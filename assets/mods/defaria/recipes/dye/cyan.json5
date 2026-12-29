@@ -1,0 +1,7 @@
+// Cyan dye, mixed.
+{
+  tags: ["hand"],
+  inputs: [{ item: "dye", when: { color: "colors/blue" } }, { item: "dye", when: { color: "colors/green" } }],
+  outputs: [{ item: "dye", properties: { color: "colors/cyan" }, count: 2 }],
+  time: 0.5,
+}

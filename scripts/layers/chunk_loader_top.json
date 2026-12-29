@@ -1,0 +1,12 @@
+{
+  "source": "drafts/machines/ceramic-chunk-loader_3_top.png",
+  "layers": {
+    "chunk_loader_top": {
+      "key": "t",
+      "levels": [
+        0,
+        7
+      ]
+    }
+  }
+}

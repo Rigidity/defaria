@@ -1,0 +1,6 @@
+// Wool of any color.
+{
+  layers: [
+    { image: "wool", material: "$color" },
+  ],
+}

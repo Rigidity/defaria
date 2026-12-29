@@ -1,0 +1,12 @@
+{
+  "source": "drafts/plants/thin-glowing-reeds_3.png",
+  "layers": {
+    "ribbon_grass": {
+      "key": "g",
+      "levels": [
+        0,
+        7
+      ]
+    }
+  }
+}

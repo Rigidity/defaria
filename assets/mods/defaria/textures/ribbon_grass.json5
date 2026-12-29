@@ -1,0 +1,3 @@
+{
+  layers: [{ image: "ribbon_grass", material: "grass" }],
+}

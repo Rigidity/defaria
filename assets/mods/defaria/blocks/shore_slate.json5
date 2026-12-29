@@ -1,0 +1,9 @@
+{
+  name: "Shore Slate",
+  model: "cube",
+  textures: { all: "shore_slate" },
+  made_of: "stone",
+  hardness: 0.5,
+  weight: 1.5,
+  category: "natural",
+}

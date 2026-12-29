@@ -1,0 +1,15 @@
+{
+  "source": "drafts/materials/dye-wooden-bowl_2.png",
+  "layers": {
+    "items/dye_paste": {
+      "key": "p",
+      "colors": ["#ffced9", "#fda8b3", "#f74041", "#e50a04", "#a70402", "#720304", "#5f0405"],
+      "levels": [0, 6]
+    },
+    "items/dye_bowl": {
+      "key": "b",
+      "colors": ["#d1ae80", "#a27044", "#885b36", "#5a3821", "#442b1a", "#2c1b0f"],
+      "levels": [0, 7]
+    }
+  }
+}

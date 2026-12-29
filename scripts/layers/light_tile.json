@@ -1,0 +1,33 @@
+{
+  "source": "drafts/lighting/inlaid-light-tile_2.png",
+  "layers": {
+    "light_tile_inlay": {
+      "key": "i",
+      "colors": [
+        "#8eb0b0",
+        "#5cbebb",
+        "#2fe6dd",
+        "#25fff8",
+        "#c9fefd"
+      ],
+      "levels": [
+        1,
+        7
+      ]
+    },
+    "light_tile_stone": {
+      "key": "s",
+      "colors": [
+        "#6c6e71",
+        "#7f8587",
+        "#8b8c8e",
+        "#929394",
+        "#a5a6a7"
+      ],
+      "levels": [
+        1,
+        6
+      ]
+    }
+  }
+}

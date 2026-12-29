@@ -5,15 +5,15 @@ settle
 time set noon
 weather clear 100000
 fill 55 100 55 75 100 75 soil[turf=grass]
-fill 63 101 64 63 101 64 loose_stick[wood=birch]
+fill 63 101 64 63 101 64 loose_stick[wood=hushwood]
 fill 64 101 64 65 101 64 velvet_moss
 wait 3
 hold MouseLeft 1
 wait 1
 hold KeyC 1
 wait 40
-give pickaxe[head=copper] 1
-hotbar 1 pickaxe[head=copper]
+give pickaxe[head=luma] 1
+hotbar 1 pickaxe[head=luma]
 hold Digit1 1
 camera 62.5 102.6 65.7 0 -52
 wait 2

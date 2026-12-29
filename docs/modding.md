@@ -203,6 +203,8 @@ log, and a mod adding a wood gets its logs, planks and tool handles too.
   palettes: {
     bark: ["#2e2014", "#483422", "#5e462e", "#74583a"],
   },
+  // Optional: images of its own for some textures (see below).
+  images: { log_side: "oak_bark" },
   hardness: 1,                     // required: how hard it is to break
   weight: 1,                       // required: what a block of it weighs
   // The tool that works it (see below).
@@ -222,6 +224,35 @@ Hardness has no unit: dirt is about 0.5, stone 1.5 and iron 3. Weight is
 what a whole block of the material weighs, on the game's
 [weight scale](#weight): wood 1, earth 1.5, stone 2, metal 3 or 4. Every
 material needs both.
+
+`images` gives a material a look of its own beyond its colors. A texture
+that takes any material (see [Textures](#textures)) has an image for every
+layer, which each material shows in its own palette, so a new wood or ore
+needs no images. For a texture named here, the layer the material colors
+shows the material's image instead:
+
+```json5
+// materials/birch.json5
+images: {
+  leaves: "birch_leaves",
+  // A texture it colors several layers of: which, by their `role`.
+  log_top: { heartwood: "birch_log_top", bark: "birch_log_top_bark" },
+},
+```
+
+- A texture of another mod's goes by its full id: `"defaria:ore": "tin_ore"`.
+  An image is the material's mod's, unless it names another.
+- A layer without a `role` goes by the name of its input: `head` for
+  `$head` or `#head`.
+- The texture's other layers, a layer you don't give an image for, and
+  textures you don't name stay as they are.
+- It's for the textures themselves: the `pieces` of a
+  [connected](#connected-textures) one stay the texture's.
+
+Make a texture's own images fit any material, and keep `images` for what
+players know by its shape: ores, bark, leaves. Tools, ingots and machines
+are better told apart by their colors alone, or each new material would
+need a picture for each of them.
 
 `tool` is the kind of tool that works it (`pickaxe`, `axe`, `shovel`, or
 any name a mod's items use), and with a `level`, the least level of tool
@@ -254,17 +285,17 @@ The base game's heads:
 |---|---|---|---|
 | wood (the tools' `default`s) | 0.35 | 0 | 300 |
 | stone | 0.7 | 1 | 390 |
-| copper | 0.85 | 1 | 420 |
-| gold | 1.3 | 1 | 170 |
-| iron | 1 | 2 | 540 |
+| Luma | 0.85 | 1 | 420 |
+| Veyrite | 1.3 | 1 | 170 |
+| Brindle | 1 | 2 | 540 |
 
 And its drill and chainsaw bodies:
 
 | Body | `tool_heating` | `tool_cooling` | Works from cold to overheating |
 |---|---|---|---|
-| iron | 0.22 | 0.8 | 4.5 seconds |
-| gold | 0.18 | 1 | 5.6 seconds |
-| copper | 0.16 | 1.2 | 6.3 seconds |
+| Brindle | 0.22 | 0.8 | 4.5 seconds |
+| Veyrite | 0.18 | 1 | 5.6 seconds |
+| Luma | 0.16 | 1.2 | 6.3 seconds |
 
 Each palette is 2 to 8 hex colors, darkest first: `#rrggbb`, or
 `#rrggbbaa` with an alpha, for see-through materials like water. They're
@@ -314,16 +345,15 @@ An input can instead be a **tag**, `#name`: an input called `name` that
 takes only materials with that tag. A texture whose inputs are all tags is
 made for every combination of tagged materials as the game loads, so every
 tile it could need exists, and a mod adding a material with the tag gets
-its tiles without writing a texture. And `{name}` in a layer's `image`
-(for a tag input) is the name of that input's material, so each material
-can bring its own image:
+its tiles without writing a texture:
 
 ```json5
-// textures/soil_turf.json5: the side of any soil under any turf. Sand's
-// is sand.png with grass_side.png over it, colored sand and grass.
+// textures/soil_turf.json5: the side of any soil under any turf. Every
+// soil is dirt.png in its own colors, but those with an image of their own
+// (sand's `images` has `soil_turf: "sand"`).
 {
   layers: [
-    { image: "{soil}", material: "#soil" },
+    { image: "dirt", material: "#soil" },
     { image: "grass_side", material: "#turf" },
   ],
 }
@@ -333,11 +363,10 @@ A layer's `material` can be a list of tags, `["#soil", "#mud"]`: one
 input, named after the first tag (`soil`), taking materials with any of
 them.
 
-`{name}` gives the material's id without its mod (`sand` for
-`defaria:sand`), and the image is looked up in that material's mod, unless
-the image names a mod of its own (`"defaria:{soil}"`). A missing image is
-reported, and the tiles that use it show the placeholder. A texture's
-inputs are all `$name`s or all `#tag`s, not a mix.
+A material can have [an image of its own](#materials) for a layer it
+colors. A missing image is reported, and the tiles that use it show the
+placeholder. A texture's inputs are all `$name`s or all `#tag`s, not a
+mix.
 
 All mods together have room for 2048 tiles, counting every combination a
 tagged texture makes and every animation frame after the first. A
@@ -2437,9 +2466,11 @@ tags: ["cuttable"],
   other tags, one that makes it from something else (a slab turned on its
   side) or only by `chance`, and a `hidden` one are more ways to make it. Left out, a shape's
   blocks have only the recipes files give them. The recipe's id is its block's
-  (`defaria:slab(defaria:planks)[wood=defaria:oak]`), which is how an
+  (`defaria:slab(defaria:planks)[wood=defaria:sailwood]`), which is how an
   item `teaches` it: `teaches: ["slab(planks)"]`. If files replace it for
   every material, there's none with that id to teach: name the files.
+  It's also how many pieces a recipe with [`shapes: true`](#recipes) works
+  on.
 - Only a plain block can be shaped: not a fluid, a conduit or a machine,
   not `replaceable`, and with no `block_entity`, `script`, `support`,
   `parts` or property the engine sets. Each block a shape can't be made
@@ -2452,7 +2483,7 @@ tags: ["cuttable"],
 The base game and the test mods have the same three: `slab` and
 `vertical_slab` (each half a [half](#halves), so two share a voxel) and
 `stairs`, which turn [corners](#corners), all made from the blocks tagged
-`cuttable` (in the base game, its rock, planks, cobbled and smooth stone, bricks and thatch).
+`cuttable` (in the base game, its rock, planks, cobbled and smooth stone, bricks, thatch and wool).
 
 ## Items
 
@@ -2761,12 +2792,15 @@ parts: {
   or anything else that differs from copy to copy except wear. A part
   given `data` by a script can't be fitted, as that would lose the data.
   The tool property's `name` is what players see on the part.
-- **`wears`** marks the part that wears out, one for each tool. Its wear is
-  the tool's: it stays with it when it's taken off, and comes along when it's
-  fitted. So its item is `unique`, and the tool's `tool.durability` has to be
-  the same whatever its other parts are. The part shows how much is left of
-  it as the tool does, and a broken one is broken on any tool.
-- A tool with `parts` has no `weight`: it weighs what they do together.
+- **`wears`** marks the part that wears out: one for each tool with a
+  `tool.durability`, and none for an item without, such as a wrench, which has
+  parts all the same. Its wear is the tool's: it stays with it when it's taken
+  off, and comes along when it's fitted. So its item is `unique`, and the
+  tool's `tool.durability` has to be the same whatever its other parts are.
+  The part shows how much is left of it as the tool does, and a broken one is
+  broken on any tool.
+- A tool with `parts` is `unique`, and has no `weight`: it weighs what they
+  do together.
 - It stays the same copy whatever's fitted to it, with its place in the
   hotbar and its `data`. One with `data` of its own can't be taken apart, as
   that would have nowhere to go, and a tool that's [hot](#tools-that-heat-up)
@@ -3075,8 +3109,8 @@ left by their room; in a shortage, those needs are served whole, the
 smallest first, until the power runs out, so some machines run and the
 rest wait.
 All that's moved on a network is capped by its **throughput**: its
-weakest conduit's (in the base game a copper wire passes 4000 W, an
-iron one 680 W), so one iron wire anywhere limits the whole network. A
+weakest conduit's (in the base game a Luma wire passes 4000 W, a
+Brindle one 680 W), so one Brindle wire anywhere limits the whole network. A
 frozen network moves nothing, so its batteries keep their charge. A mod
 can add a kind on any of them, a steam network on the `fluid` solver
 say, and conduits on it join only each other. The test mods' kinds are
@@ -3173,8 +3207,9 @@ from leaves and a torch from charcoal are two files and one torch.
 
 **Materials.** `materials` names materials the inputs and outputs use:
 the recipe is made once for each combination, with `{name}` in them
-filled with the material's id. A combination that names something that
-isn't there is skipped, so one file smelts every ore that has an ingot
+filled with the material's id. A combination that only gives back what it
+takes (white wool dyed white) is skipped, and so is one that names
+something that isn't there, so one file smelts every ore that has an ingot
 into it, and coal (an `#ore` but not a `#metal`) makes no recipe:
 
 ```json5
@@ -3189,8 +3224,42 @@ into it, and coal (an `#ore` but not a `#metal`) makes no recipe:
 ```
 
 Each combination is its own recipe, with an id of the file's and its
-materials: `defaria:smelt_ore[ore=defaria:iron]`. A recipe none of whose
+materials: `defaria:smelt_ore[ore=defaria:brindle]`. A recipe none of whose
 combinations work is an error.
+
+**Shapes.** `shapes: true` makes a recipe for blocks work on every
+[shape](#shapes) they're cut into as well, any mod's:
+
+```json5
+// recipes/dye_wool.json5
+{
+  tags: ["hand"],
+  materials: { color: "#color" },
+  inputs: [
+    { item: "wool", when: { color: "white" }, count: 4 },
+    { item: "dye", when: { color: "{color}" } },
+  ],
+  outputs: [{ item: "wool", properties: { color: "{color}" }, count: 4 }],
+  shapes: true,                     // and wool slabs, wool stairs, ...
+  time: 1,
+}
+```
+
+- For each shape, the blocks it takes and gives that come in the shape are
+  its pieces instead, in the same materials. The rest stays as it is: the
+  dye, anything with `keep`, energy, the time, and blocks not cut into the
+  shape. A block with something the shape leaves out (`shaped: false`), such
+  as ore in stone, has no pieces.
+- It takes as many pieces as the shape's own `recipe` cuts the blocks into,
+  rounded down (at least 1): four blocks are eight slabs, or five stairs.
+  What it gives keeps the recipe's proportions. Where either would be over
+  100, which is all a slot holds, it takes and gives fewer. A shape with
+  no `recipe` is left out, as is one that too few blocks are given for.
+- Each shape's is a recipe of its own, with the shape in its id:
+  `defaria:dye_wool(defaria:slab)[color=defaria:red]`. An item that
+  `teaches` the file teaches them all.
+- It's an error if no shape is made of both a block it takes and one it
+  gives.
 
 Slabs, stairs and the like need no recipes of their own: their
 [shape](#shapes)'s `recipe` makes one for each block and material. Those
@@ -3579,7 +3648,6 @@ with `sea.fluid`, which must be a fluid (`fluid` in its block).
 surface are, in blocks: `0.875` leaves its shores standing an eighth of a
 block (two pixels) out of it, and left out it's full to the brim. The sea
 stands at that height ever after: a channel dug from it fills no higher.
-Worlds made before generator 8 keep theirs full.
 `sea.area` (at least 1) is how many columns of sea the world is taken to
 have: what the sea gives (to a cut breached from it, a pump) and takes
 in moves its level by that much spread over them (4096 by 4096 columns:
@@ -3652,6 +3720,21 @@ saying where, by its `type`:
   loose stones on any of them, the Wick Tips on soil. A block with
   no `support` goes only on the `top`; one that can stand on none of the
   ground is an error.
+
+  Its `feature` can also be a list of `{ feature, from, to }`, to put
+  different things among different [trees](#trees): the base game's Lush
+  Forest has Hushwood sticks where its Hushwood grows and Sailwood sticks
+  among its Sailwood. Each spot takes the first whose range holds the pick
+  the trees there grow by, and nothing if none does, all with the one
+  `chance`. That needs a `cells` placement in the same `features`, and
+  each feature goes only on ground they can all stand on:
+
+  ```json5
+  {
+    feature: [{ feature: "birch_stick", to: -0.25 }, { feature: "oak_stick", from: -0.25 }],
+    placement: { type: "surface", chance: 0.01 },
+  }
+  ```
 - **`cells`**: trees, one to a cell of a grid where noise says so (see
   [Trees](#trees)). Its `feature` is a list of trees to choose among,
   each `{ feature, from, to }`.
@@ -3868,9 +3951,7 @@ track comes sooner, after a sixth to a half of the shortest silence.
 A track can also name `biomes`, a list of biome ids. A missing or empty
 list allows any location. Otherwise the player's current biome on this
 planet must match one of the ids. While the biome is unknown, or in a
-world without biomes, only unrestricted tracks can play. If a planet uses
-different biome files in `earlier_regions`, list both ids on a track to
-play it in both generations of the world.
+world without biomes, only unrestricted tracks can play.
 When a silence ends, one of the tracks matching both the biome and
 `when` plays at random. With none, it looks again after 15 seconds. A
 track plays to its end wherever the player goes. Tracks play as they
@@ -3888,8 +3969,8 @@ command). Left out, the planet has no music.
     silence: [120, 360],
     tracks: [
       // The meadow's day and night tracks. The other regions have their own pairs.
-      { sound: "music/glowing_meadow_day", biomes: ["meadow", "v6/meadow"], when: { time: [0.25, 0.75] } },
-      { sound: "music/glowing_meadow_night", biomes: ["meadow", "v6/meadow"], when: { time: [0.75, 0.25] } },
+      { sound: "music/glowing_meadow_day", biomes: ["meadow"], when: { time: [0.25, 0.75] } },
+      { sound: "music/glowing_meadow_night", biomes: ["meadow"], when: { time: [0.75, 0.25] } },
     ],
   },
 }
@@ -4006,9 +4087,7 @@ Rivers and plateaus, each optional too, change the land everywhere
 `width`, `banks` and `edge` are more than 0, at most 1; `threshold` is
 -1 to 1, and `reach` and `plateaus.height` more than 0. Inside a river the land is smooth: no
 overhangs or cliffs. Neither changes the calm land around the start.
-They come with version 4 of the generator: a world made before keeps
-generating without them. The base game's planet has both
-(`scenarios/rivers-and-plateaus.txt`).
+The base game's planet has both (`scenarios/rivers-and-plateaus.txt`).
 
 Caves, also optional, are carved out of `land`'s ground under its
 surface, wherever it is (not only where it's rugged):
@@ -4069,8 +4148,9 @@ As on `land`, trees and structures stand on the highest top of each
 column, and the cover grows on every top. The test mods' `masses` planet shows it
 (`scenarios/floating-masses.txt`).
 
-The world records the version of the generator that made it (see
-`docs/world-format.md`), so it keeps generating as it did.
+Changing a planet changes the land every world on it has yet to make.
+What a world has already saved stays as it was, so there can be seams
+where the two meet.
 
 ### Biomes
 
@@ -4129,11 +4209,9 @@ competes with another for space. Where structures would overlap, earlier
 candidates reserve their entire footprint, planet first, then biomes in
 list order. Keep the order stable to keep the same landscape.
 
-Generator 5 added regional surface cover, trees and veins. Generator 6
-adds regional structures, pools and rocks. A positive `clearing` on
-pools and rocks now protects both the origin and the actual player
-start, including when the initial column was underwater and the player
-starts on the nearest dry land. Earlier versions clear only the origin.
+A positive `clearing` on pools and rocks protects both the origin and the
+actual player start, including when the initial column was underwater and
+the player starts on the nearest dry land.
 
 ```json5
 // biomes/desert.json5
@@ -4165,21 +4243,7 @@ biomes' land fades out with the rest of the shape (`calm`). A `masses`
 planet's biomes change only its ground, picked by its own climate
 (`inland` and `smooth` are 0 there).
 
-Biomes come with version 3 of the generator: a world made before keeps
-generating without them, as its planet's own ground and shape. The test
-mods' `varied` planet shows four (`scenarios/biomes.txt`).
-
-To preserve existing worlds across a change of regions, the planet can
-give `earlier_regions`, in order of increasing `through` (at least 1 and
-less than the current generator version). The first entry whose `through`
-is at least the world's saved generator number supplies **both** lists,
-`biomes` and `features`, in place of the planet's current ones. Omission
-inside an entry means no biomes or no placements. Without a matching
-entry the current lists apply. The older generator's own limits still
-apply. See `planets/home.json5`, where `through: 6` keeps the climate and
-placements from before generator 7. Keep previous definitions under
-distinct names when changing them, and retain placement order since it
-affects the seed. Other planet settings, including the shape, are shared.
+The test mods' `varied` planet shows four (`scenarios/biomes.txt`).
 
 ### Trees
 
@@ -4335,6 +4399,12 @@ a `vein` (see [Veins](#veins)), a `pool` (see [Pools](#pools)) or a
 ```json5
 // features/tuft.json5: a block state, as a planet's ground names them
 { type: "block", block: "tuft" }
+```
+
+```json5
+// features/cinderbloom.json5: `random` properties take any of their values,
+// each as likely, wherever it's placed. Here, each flower faces its own way.
+{ type: "block", block: "cinderbloom", properties: { color: "colors/red" }, random: ["facing"] }
 ```
 
 A tree:
@@ -4577,8 +4647,7 @@ places them with a `pools` placement in its `features`:
 
 `fill` leaves the pool's surface under its banks, by as much all the way
 across it: `0.875`, an eighth of a block. It's only how the pool starts:
-filled up by a player, it stays full. Worlds made before generator 8 have
-full ones.
+filled up by a player, it stays full.
 
 Wherever a pool's fluid would get out (beside it or under it the
 ground isn't solid: a cave, air down a slope, a plant; or over it, below
@@ -5022,11 +5091,11 @@ What protects from a hazard (gear, worn or carried) isn't built yet.
 
 A mod changes another mod's definitions with patches:
 `patches/<mod>/<kind>/<name>.json5` changes `<mod>:<name>` in that
-kind's folder, so `patches/defaria/recipes/smelt_ore_lump.json5` changes
-the base game's `defaria:smelt_ore_lump` recipe:
+kind's folder, so `patches/defaria/recipes/smelt_metal_chunk.json5` changes
+the base game's `defaria:smelt_metal_chunk` recipe:
 
 ```json5
-// patches/defaria/materials/iron.json5: iron, harder and conducting less
+// patches/defaria/materials/brindle.json5: Brindle, harder and conducting less
 { hardness: 6, stats: { conductivity: 0.5 } }
 ```
 
@@ -5352,12 +5421,6 @@ when omitted. The coordinates show the current column's biome. The sound
 event `discovery` plays once for a player's first settled visit to a planet
 or to a biome on that planet. The two can share one notice. A return is
 silent. Brief crossings near the border don't count.
-
-The world's saved generator selects the same biome list for both terrain
-and discoveries. Visits use the biome id unless the definition gives a
-`discovery_id`, a stable key in the mod's namespace. It need not refer to
-a file. For example, a biome moved to `v6/meadow` keeps its old visits
-with `discovery_id: "meadow"`.
 
 ### Reserve bars
 

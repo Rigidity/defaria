@@ -4,7 +4,7 @@
   name: "{head} Pickaxe",
   properties: {
     head: { materials: ["#wood", "#rock", "#metal"], default: "stone" },
-    handle: { materials: "#wood", default: "oak" },
+    handle: { materials: "#wood", default: "sailwood" },
   },
   texture: { texture: "pickaxe", materials: { head: "{head}", handle: "{handle}" } },
   description: "For breaking rock.",

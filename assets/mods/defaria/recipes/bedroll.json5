@@ -1,5 +1,5 @@
-// A bedroll from a bundle of leaves of any wood, by hand. A stand-in
-// until the game has cloth.
+// A bedroll from a bundle of leaves of any wood, by hand, so a
+// new player can sleep before finding anything rarer.
 {
   tags: ["hand"],
   inputs: [{ item: "leaves", count: 6 }],

@@ -1,0 +1,30 @@
+{
+  "source": "drafts/plants/airy-green-sapling_6.png",
+  "layers": {
+    "sapling_bark": {
+      "key": "b",
+      "colors": [
+        "#513b3c",
+        "#614241",
+        "#6f4e4b"
+      ],
+      "levels": [
+        2,
+        5
+      ]
+    },
+    "sapling_leaves": {
+      "key": "l",
+      "colors": [
+        "#64784b",
+        "#619350",
+        "#78a457",
+        "#9cc163"
+      ],
+      "levels": [
+        3,
+        7
+      ]
+    }
+  }
+}

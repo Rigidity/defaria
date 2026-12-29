@@ -1,5 +1,5 @@
 {
   layers: [
-    { image: "crusher_front", material: "iron" },
+    { image: "crusher_front", material: "brindle" },
   ],
 }

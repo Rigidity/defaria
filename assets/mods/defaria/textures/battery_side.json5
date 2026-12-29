@@ -1,6 +1,7 @@
-// A Brindle machine casing face; see images/SOURCES.md.
+// The battery's front: bars of charge, in Luma.
 {
   layers: [
-    { image: "battery_side", material: "iron" },
+    { image: "battery_side", material: "brindle" },
+    { image: "battery_bars", material: "luma" },
   ],
 }

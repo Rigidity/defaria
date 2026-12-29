@@ -60,15 +60,16 @@ The code is in `crates/defaria_core/src/save.rs` (folders and `world.json5`),
 `crates/defaria_server/src/save.rs` (the store), `crates/defaria_server/src/save/region.rs`,
 `crates/defaria_server/src/save/chunk.rs` and `crates/defaria_server/src/save/player.rs`; the
 data folder's files in `src/identity.rs` and `src/mod_transfer.rs`. Every format here has a version
-number. When a format changes, bump its version and keep reading the old one. A build that finds a
+number. When a format changes, bump its version; there's no need to keep reading the old one
+(see "Breaking changes" in `AGENTS.md`). A build that finds a
 version newer than it knows leaves the file alone: a newer region file or
 chunk means that region is played (generated afresh) but never written, and a
 region file the game can't read at all is treated the same way. Players are
 told of both in chat (`crates/defaria_server/src/warnings.rs`).
 
 A world that can't be opened isn't played at all, and nothing in its folder
-is written: one whose `world.json5` can't be read, is of a newer format, was
-made by a newer generator or names a planet no loaded mod has, or whose
+is written: one whose `world.json5` can't be read, is of another format, was
+made by another version of the generator or names a planet no loaded mod has, or whose
 folder can't be written to. The menu says why, and a dedicated server prints
 it and exits with an error (`save::check_world`). It's the same for one of
 its planets (`planet.json5`): a player who'd go there stays where they are
@@ -80,60 +81,29 @@ and is told why, and one saved there starts on the world's first planet.
 {
   format: 8,          // this file's format
   seed: 233808922,    // the terrain's seed, every planet's
-  generator: 1,       // the version of the terrain generator that made it
+  generator: 8,       // the version of the terrain generator that made it
   planet: "defaria:home",  // the planet it starts on, by id
   time: 52000,        // the world's time, once it's been played
 }
 ```
 
-Format 8 holds several planets, each in its folder in `planets/`, with
+A world holds several planets, each in its folder in `planets/`, with
 its own regions, `loaders.json5`, `built.json5`, `conduits.json5` and
-`planet.json5` (its sea's balance and weather, which `world.json5` kept
-before); `planet` names the one the world starts on, where new players
-arrive. A world of an older format had one planet: as it opens, its
-regions and those files are moved into that planet's folder, with the
-sea's balance and weather its `world.json5` kept, and `world.json5` is
-written as format 8. Every planet is generated with the world's `seed`
-and `generator`, and shares its `time`.
+`planet.json5`. `planet` names the one the world starts on, picked when
+it's made, where new players arrive; a world naming a planet no loaded mod
+has isn't opened. Every planet is generated with the world's `seed`, and
+shares its `time`: ticks, 20 a second of play, from its first day's
+midnight (`day::WorldTime`). How far into its day that is depends on the
+planet's day (see "Days and the sky" in `docs/modding.md`). A world with no
+`time`, one not yet played, starts at its planet's `start`.
 
-Format 7 keeps the weather, `weather`: how hard it's raining, `rain`
-(0 for not at all, up to 1), and the world's time it changes next,
-`until`, if that's been decided (`weather::Weather`). A world without
-it starts dry, and its first dry spell is decided as it's played.
-
-Format 6 records the version of the terrain generator that made the
-world, `generator` (`GENERATOR` in `crates/defaria_core/src/save.rs`;
-version 2 added caves, so a version 1 world has none where it's still
-generated, version 3 biomes, so a world from before has its
-planet's own ground and shape everywhere, version 4 rivers and
-plateaus, version 5 biomes' own features and version 6 regional pools,
-rocks and structures plus pool and rock clearings around the actual start,
-version 7 broader regions, smaller fossil trunks and regional ores and
-ground cover on the first planet, version 8 seas and pools short of the
-brim, as their `fill` says: an older world's stay full, and its sea is
-kept at the brim). The planet's `earlier_regions` keeps
-its previous biome and feature lists for generators 1 through 6, so
-the world keeps generating as that version did, so a change to how
-planets generate doesn't leave seams where saved land meets new. A
-world with no `generator` (of an older format) was made by version 1.
-A world made by a newer generator than the build's isn't opened. Format 5
-names the world's planet, `planet`, picked when it's made: the
-world is generated, lit and timed by it whatever planets other mods add.
-A world with no `planet` (of an older format) is put on the first planet
-loaded, and keeps it. A world naming a planet no loaded mod has isn't
-opened. Format 4 keeps the sea's balance, `sea`: what the world's sea has taken
-in (fluid poured into it) less what it's given (to a cut breached from
-it, a pump), in thousandths of a block (`fluid::SeaBalance`). It moves
-the sea's level, spread over its planet's `sea.area`, so fluid is never
-made or lost. A world with no `sea` (one not yet played, or of an older
-format) has its sea where its planet puts it. Format 3 keeps the world's `time`: ticks, 20 a second of play, from its
-first day's midnight (`day::WorldTime`); how far into its day that is
-depends on the planet's day (see "Days and the sky" in
-`docs/modding.md`). A world with no `time` (one not yet played, or of an
-older format) starts at its planet's `start`. Format 2 keeps players by
-id in `players/`. A format 1 world is played (and written back as this
-build's format), but the single `player.json5` it kept is left alone,
-unread: its player starts as a new one.
+`generator` is the version of the terrain generator that made the world
+(`GENERATOR` in `crates/defaria_core/src/save.rs`). A world is opened only
+by a build with the same one, and only if it's of the build's own format:
+nothing makes land as an older version did, or brings an older world up to
+date. Most changes to how planets generate leave the version alone, so
+worlds go on with the new land, with seams where it meets what they saved.
+See "The generator's version" in `docs/decisions.md`.
 
 Written when the world is created, again each time it's opened, and again
 with the time whenever the chunks are saved (every autosave, the `save`
@@ -194,8 +164,9 @@ what it's given (to a cut breached from it, a pump), in thousandths of
 a block (`fluid::SeaBalance`): it moves the sea's level, spread over
 the planet's `sea.area`. A planet with none (one not yet played) has
 its sea where the planet puts it. `weather` is how hard it's raining,
-`rain`, and the world's time that changes next, `until` (see format 7
-of `world.json5`); a planet without it starts dry. `soaked`
+`rain` (0 for not at all, up to 1), and the world's time that changes
+next, `until`, if that's been decided (`weather::Weather`); a planet
+without it starts dry. `soaked`
 (`weather::Soaked`, new in format 2; without it, none) is what of the
 rain lies on the land: how much has ever `fallen`, and how much of it is
 `wet` still, in blocks deep. A folder whose file
@@ -360,15 +331,15 @@ player and on any server.
   game_mode: "survival", // or "creative"; new players start in survival
   active_slot: 2,     // the hotbar slot in hand, 0 to 8
   // Each hotbar slot's item, or null for an empty slot.
-  hotbar: ["defaria:dirt", null, "defaria:pickaxe[handle=defaria:oak,head=defaria:iron]"],
+  hotbar: ["defaria:dirt", null, "defaria:pickaxe[handle=defaria:sailwood,head=defaria:brindle]"],
   // Which of `inventory` each slot naming one copy of a unique item
   // names, from 0. Left out when none does.
   hotbar_copies: [null, null, 2, null, null, null, null, null, null],
   inventory: [        // what the inventory holds, how many of each
     { item: "defaria:dirt", count: 1250 },
-    { item: "defaria:pickaxe[handle=defaria:oak,head=defaria:iron]", count: 1 },
+    { item: "defaria:pickaxe[handle=defaria:sailwood,head=defaria:brindle]", count: 1 },
     // A worn one: 37.5 of its durability used.
-    { item: "defaria:pickaxe[handle=defaria:oak,head=defaria:iron]", count: 1, wear: 37500 },
+    { item: "defaria:pickaxe[handle=defaria:sailwood,head=defaria:brindle]", count: 1, wear: 37500 },
     { item: "defaria:bucket", count: 2 },
     // Two more, each holding 600 thousandths of a block of water.
     { item: "defaria:bucket", count: 2, fluid: { fluid: "defaria:water", amount: 600 } },
@@ -408,7 +379,7 @@ player and on any server.
   // saved name, and recipes learned otherwise, by id. Left out when
   // they've neither.
   recipes: {
-    carried: ["defaria:log[wood=defaria:oak]", "defaria:stone"],
+    carried: ["defaria:log[wood=defaria:sailwood]", "defaria:stone"],
     learned: [],
   },
   // The clues they've found (`clues/` in a mod), by id. Left out when
@@ -418,7 +389,7 @@ player and on any server.
   // were last on.
   visits: {
     planets: ["defaria:home"],
-    regions: [["defaria:home", "defaria:meadow"]],
+    regions: [["defaria:home", "defaria:glowing_meadow"]],
     last_planet: "defaria:home",
   },
   // Only while they're respawning and the air there hasn't been checked: at
@@ -441,7 +412,7 @@ broken, and dropped for an item that no longer wears. An item with something in 
 (see "Chunk blob"), and is listed by itself. The
 hotbar names kinds of items rather than holding them, so a slot can name
 something the inventory has none of. A slot of a unique item, or of one with something in it, names one copy
-of it too (`hotbar_copies`, since format 15); one that names none, or one
+of it too (`hotbar_copies`); one that names none, or one
 that isn't there, takes up any copy no other slot names.
 
 Items are saved by name, like blocks in chunks: the item's id, then its
@@ -468,49 +439,25 @@ what it says. A player without one (new to the world) starts as a new player,
 on the ground where new players start, in survival (creative in headless runs
 and tests), with a new player's inventory and hotbar. A client keeps which way
 its player looks, so a player who joins is turned the way their file says by a
-message of its own. A player's file that can't be read (newer than the build,
-or damaged) is reported, to them in the chat too, and left alone: that player
-starts as a new player, and nothing is saved over the file while they play, on
-any planet. It's tried again when they next join. The name is only for
-reading: who a player is is the file's name.
+message of its own. A player's file that can't be read (of another format than
+the build's, or damaged) is reported, to them in the chat too, and left alone:
+that player starts as a new player, and nothing is saved over the file while
+they play, on any planet. It's tried again when they next join. The name is only
+for reading: who a player is is the file's name.
 
-Format 3 moved the file from the world's `player.json5` to
-`players/<id>.json5` and added `name` and `position`. Format 4 added
-`look` to the position; a format 3 file still reads, its player looking
-where new players do. Format 5 added `stats`; an earlier file's player
-has every stat at its `start`. Format 6 added `script_data`, format 7 a unique
-item's `data`, format 8 `quests` and format 9 `respawn`. A quest no mod defines any more
-is kept, unseen, and comes back if the mod does; a goal's count past
-what the quest asks for now counts as all of it. Format 10 added a tool's
-`wear`, and format 11 `recipes`; an earlier file's player has carried
-nothing, and knows what their inventory opens once they join. An item
-or recipe no mod defines any more is kept, and counts again if the mod
-does. So is the value of a stat none does. Format 12 added `clues`; an earlier file's player has found none.
-A clue no mod defines any more is kept, unseen, and comes back if the
-mod does. Format 13 added `planet` and `respawn_planet`; an earlier
-file's are the planet the world starts on. A player sent to another
-planet is saved there with no `position`, and arrives where new players
-do; one whose `planet` no loaded mod has joins the world's first. Format 14
-counts `wear` in thousandths of a use, where earlier files counted whole ones
-(blocks mined): a worn tool in one reads as nearly new. Format
-15 added `hotbar_copies`, and format 16 an item's `packed`; an earlier
-file's items hold nothing. Format 17 added
-`visits`, recording discovered planet ids, planet and biome id pairs, and the
-last settled planet, and format 18 `worn`; an earlier file's player has
-discovered nothing and wears nothing. The two were made apart, each without the
-other's fields: 17 without those of 15 and 16 either. Format 19 has those of 17
-and before.
+Quests, clues, items, recipes and stats no mod defines any more are kept,
+unseen, and come back if the mod does. A goal's count past what the quest asks
+for now counts as all of it. A player sent to another planet is saved there
+with no `position`, and arrives where new players do; one whose `planet` no
+loaded mod has joins the world's first.
 
 What's worn in a slot the player hasn't any more, or doesn't go in it any
 more, goes back with what they carry as they join, whatever it weighs. One
 that no loaded mod defines stays on, as a missing item, doing nothing.
 
-Format 20 added the optional `checking_air`. A pending bed check resumes at the
-bed, and a pending fallback resumes at the start, including after a transfer.
-Ordinary arrivals leave it out.
-
-Format 22 has all of these. It reads 1–20; nothing wrote 21, so a file that says
-it is one isn't read.
+A pending bed check (`checking_air`) resumes at the bed, and a pending fallback
+resumes at the start, including after a transfer. Ordinary arrivals leave it
+out.
 
 ## `storage.json5`
 
@@ -1011,7 +958,7 @@ The parts the base game saves:
 | `slots` | 3 | machines with `slots` | a table by group name of lists, a table per slot: `{}` when empty, or `{ item, count }`, the item by its saved name (as in players' files), with `fluid` (a block id) and `amount` for a fluid container holding some, `data` (a table) for a unique item whose data a script changed, `wear` for a worn tool (as in players' files), and `packed` for a block's item with what the block held in it (below) |
 | `grave` | 2 | gravestones (blocks with `grave`) | `{ carried, worn }`: a list of what its player carried, a table per stack as a slot's (`{ item, count }`, with `fluid`, `amount`, `data`, `wear` and `packed` as in `slots`), and a table of what they wore, by slot, each as such a stack. Version 1 was the list alone |
 | `laid_item` | 1 | items put down (blocks with `laid_item`) | `{ stack, turn }`: the item, a table as a slot's, left out where nothing lies; and how many quarter turns it's turned, counter-clockwise from above, from 0, its top to the north, to 3 |
-| `recipe` | 1 | machines with `recipes` | `{ recipe, ticks }` while one is running: the recipe's id (`defaria:smelt_ore[ore=defaria:iron]` for one of a templated recipe's materials) and how many of its network ticks have run; `{}` when none is. Its inputs were taken when it started, so they're in no slot |
+| `recipe` | 1 | machines with `recipes` | `{ recipe, ticks }` while one is running: the recipe's id (`defaria:smelt_ore[ore=defaria:brindle]` for one of a templated recipe's materials) and how many of its network ticks have run; `{}` when none is. Its inputs were taken when it started, so they're in no slot |
 | `status` | 1 | machines with a `script` | what the script last said it's doing (`m:set_status`), a string of at most 40 characters, empty for nothing |
 | `pipe` | 1 | conduits on a network the `fluid` solver runs (pipes) | a list of `{ fluid, amount }`, the fluid's block id and the amount in thousandths of a block: the pipe's share of its network's fluid when its chunk was saved; an empty list when it held none |
 | `sides` | 1 | machines with item or fluid ports | a list of changes from the mod's layout. Each has `kind` (network id) and `face`. A closed face has just those two. Otherwise `source` names a declared face on the same network and `role` is input, output or store. Both faces are local direction names, with north the front for machines with a facing. |
@@ -1063,7 +1010,7 @@ its index into the palette, packed least significant bit first into
 
 The palette lists block states by name: the block's id, plus its property
 values in the block's property order (sorted by name) if it has any, as in
-`defaria:lamp` and `defaria:log[axis=x,wood=defaria:birch]`. A material
+`defaria:lamp` and `defaria:log[axis=x,wood=defaria:hushwood]`. A material
 property's value is the material's id, or `none`. Air is `air`. Names, rather than the game's internal
 state numbers, keep saves valid when mods are added, removed or reordered. When
 loading, a state whose properties changed becomes its block's default state.

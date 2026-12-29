@@ -1,0 +1,47 @@
+{
+  "source": "drafts/machines/ceramic-solar-panel_2_top.png",
+  "layers": {
+    "solar_frame": {
+      "key": "f",
+      "colors": [
+        "#dad1c9",
+        "#e6ddd5",
+        "#eae2da",
+        "#ede6de",
+        "#f2eae0"
+      ],
+      "levels": [
+        5,
+        7
+      ]
+    },
+    "solar_grid": {
+      "key": "g",
+      "colors": [
+        "#81463c",
+        "#8d4f45",
+        "#9e5444",
+        "#ba6b55",
+        "#f19973"
+      ],
+      "levels": [
+        2,
+        4
+      ]
+    },
+    "solar_cell": {
+      "key": "c",
+      "colors": [
+        "#110920",
+        "#160b2b",
+        "#1c0e35",
+        "#22113c",
+        "#2a1444"
+      ],
+      "levels": [
+        0,
+        3
+      ]
+    }
+  }
+}

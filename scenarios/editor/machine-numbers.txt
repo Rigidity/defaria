@@ -44,7 +44,7 @@ set .machine.slots.items { max_weight: 600 }
 errors 0
 save
 expect .machine.slots.items { max_weight: 600 }
-open defaria/recipes/smelt_ore_lump.json5
+open defaria/recipes/smelt_metal_chunk.json5
 remove .min_heat
 errors 0
 set .min_heat 1

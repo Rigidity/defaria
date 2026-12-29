@@ -1,6 +1,0 @@
-{
-  layers: [
-    { image: "bluebell_stem", material: "grass" },
-    { image: "bluebell_bloom", palette: ["#5035a6", "#8455dc", "#c89cff", "#f7e3ff"] },
-  ],
-}

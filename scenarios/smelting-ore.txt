@@ -9,8 +9,8 @@ fill 40 80 40 56 80 56 stone        # a floor in the air
 fill 40 81 40 56 87 56 air
 fill 48 81 44 48 81 44 furnace[facing=south]
 wait 2
-put 48 81 44 input 3 ore_lump[metal=iron]
-put 48 81 44 fuel 1 coal
+put 48 81 44 input 3 metal_chunk[metal=brindle]
+put 48 81 44 fuel 1 volcanite
 wait 1530                           # 25 seconds and a bit
 inspect Slots
 inspect Burning

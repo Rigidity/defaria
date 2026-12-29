@@ -4,15 +4,19 @@
 {
   name: "{head} Wrench",
   properties: {
-    head: { materials: "#metal", default: "iron" },
-    handle: { materials: "#wood", default: "oak" },
+    head: { materials: "#metal", default: "brindle" },
+    handle: { materials: "#wood", default: "sailwood" },
   },
   texture: { texture: "wrench", materials: { head: "{head}", handle: "{handle}" } },
   unique: true,
   action: "wrench",
   // Mostly as hard as its head.
   hardness: { materials: { head: 3, handle: 1 } },
-  // Half a block of its materials; head to handle 2 to 1.
-  weight: { base: 0.5, materials: { head: 2, handle: 1 } },
+  // What it comes apart into, and is put together from. It weighs what they
+  // do, and never wears out.
+  parts: {
+    head: { item: "wrench_head" },
+    handle: { item: "stick" },
+  },
   category: "tools",
 }

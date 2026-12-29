@@ -1,0 +1,6 @@
+// The end of a chunk loader: rings of violet light.
+{
+  layers: [
+    { image: "chunk_loader_top", palette: ["#490a69", "#781ca2", "#b320e9", "#f355ff", "#f6aafe", "#fefefe"] },
+  ],
+}

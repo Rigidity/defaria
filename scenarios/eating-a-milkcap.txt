@@ -13,8 +13,8 @@ wait 5
 hold MouseLeft 1                                          # lock the cursor
 hold KeyC 1                                               # survival
 wait 60                                                   # and down onto it
-give mushroom 5
-hotbar 1 mushroom
+give milkcap 5
+hotbar 1 milkcap
 stat hunger 50
 wait 5
 press MouseRight                                          # eat one

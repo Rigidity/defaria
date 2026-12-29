@@ -12,7 +12,7 @@
     },
   },
   model: "defaria:cube",
-  textures: { side: "defaria:machine_side", end: "defaria:machine_top", north: "launch_controller_front" },
+  textures: { all: "defaria:machine_side", north: "launch_controller_front" },
   variants: [
     { when: { facing: "south" }, rotate: [0, 180, 0] },
     { when: { facing: "east" }, rotate: [0, 270, 0] },
@@ -20,7 +20,7 @@
   ],
   launch_control: true,
   hardness: 2,
-  made_of: "defaria:iron",
+  made_of: "defaria:brindle",
   weight: 4,
   category: "defaria:machines",
 }

@@ -1,0 +1,7 @@
+// White dye.
+{
+  tags: ["hand"],
+  inputs: [{ item: "pinlight" }],
+  outputs: [{ item: "dye", properties: { color: "colors/white" } }],
+  time: 0.5,
+}

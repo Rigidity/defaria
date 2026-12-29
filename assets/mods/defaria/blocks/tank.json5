@@ -11,7 +11,7 @@
     fluid: { fluids: "#tankable", default: "water" },
   },
   model: "cube",
-  textures: { side: "tank_side", end: "fluid_port" },
+  textures: { side: "tank_side", end: "tank_end" },
   variants: [
     {
       when: { level: { not: "0" } },
@@ -19,7 +19,7 @@
     },
   ],
   hardness: 2,
-  made_of: "iron",
+  made_of: "brindle",
   weight: 4,
   category: "machines",
   machine: {

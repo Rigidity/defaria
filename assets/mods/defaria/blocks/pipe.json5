@@ -15,7 +15,7 @@
   name: "{metal} Pipe",
   description: "Carries fluid. Use Brindle for lava.",
   properties: {
-    metal: { materials: "#metal", default: "iron" },
+    metal: { materials: "#metal", default: "brindle" },
     connect: { connections: true },
   },
   textures: {

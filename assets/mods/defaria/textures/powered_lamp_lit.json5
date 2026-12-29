@@ -1,0 +1,7 @@
+// A powered lamp's panel, lit warm white.
+{
+  layers: [
+    { image: "powered_lamp_frame", material: "brindle" },
+    { image: "powered_lamp_panel", palette: ["#f2bf62", "#fad27c", "#ffe298", "#ffeeb8", "#fff7da", "#fffdf4"] },
+  ],
+}

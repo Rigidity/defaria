@@ -1,0 +1,13 @@
+// A bright turquoise conductor for long wire runs.
+{
+  name: "Luma",
+  tags: ["metal", "ore"],
+  palette: ["#073c47", "#04575b", "#007776", "#0c9892", "#25bdae", "#56dfc4", "#a6f6e2", "#effffb"],
+  images: { ore: "luma_ore" },
+  hardness: 2,
+  // What's made of it needs a pickaxe.
+  tool: { kind: "pickaxe" },
+  weight: 3,
+  stats: { conductivity: 1, throughput: 1.25, max_temperature: 1358, tool_damage: 0.85, tool_level: 1, tool_durability: 420, tool_heating: 0.16, tool_cooling: 1.2 },
+  sounds: { break: "metal_break", place: "metal", hit: "metal_hit", step: "stone_step" },
+}

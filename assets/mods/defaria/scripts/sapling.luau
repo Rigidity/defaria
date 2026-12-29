@@ -1,6 +1,6 @@
 -- A sapling (blocks/sapling.json5) grows into a tree of its wood: the
 -- feature named as its wood is, the tree the terrain grows
--- (features/oak.json5 for oak). It takes about its `growth_time` stat, in
+-- (features/sailwood.json5 for sailwood). It takes about its `growth_time` stat, in
 -- seconds of the world's time. That's saved with the world and passes
 -- while nobody's near too: one that came due meanwhile grows when someone
 -- comes back.

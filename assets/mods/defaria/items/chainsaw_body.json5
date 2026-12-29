@@ -1,7 +1,7 @@
 // The rest of a chainsaw, which never wears. Only a saw chain fits it.
 {
   name: "{metal} Chainsaw Body",
-  properties: { metal: { materials: "#metal", default: "iron" } },
+  properties: { metal: { materials: "#metal", default: "brindle" } },
   texture: { texture: "chainsaw_body", materials: { metal: "{metal}" } },
   description: "For a chainsaw. Its metal says how quickly it heats and cools.",
   hardness: { materials: { metal: 1 } },

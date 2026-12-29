@@ -1416,7 +1416,7 @@ mod tests {
         let ctx = Context::default();
         let mut editor = Editor::new(Project::scan(&mods_dir()));
         let mut ui_state = EditorUi::default();
-        let file = FileRef::new("defaria", "materials/oak.json5");
+        let file = FileRef::new("defaria", "materials/sailwood.json5");
         editor.open(&file).unwrap();
         let before = "{palette:['#333333' /* one */, '#333333' /* two */]}";
         editor.current().unwrap().type_json(before.into(), 0.0);

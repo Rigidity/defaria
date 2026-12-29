@@ -7,6 +7,8 @@
 //! A world names the planet it's on, the first one loaded until it does
 //! ([`Content::planet`]).
 
+use std::ops::Range;
+
 use bevy::prelude::*;
 
 use super::{
@@ -112,8 +114,6 @@ pub struct Planet {
     pub veins: Vec<Veins>,
     /// Its biomes; none, the planet's ground and shape everywhere.
     pub biomes: Option<Biomes>,
-    /// Older versions in ascending order. Use the first that covers the save.
-    pub earlier_regions: Vec<EarlierRegions>,
     /// Its `pools` placements, in the order it lists them.
     pub pools: Vec<Pools>,
     /// Its `rocks` placements, in the order it lists them.
@@ -125,41 +125,6 @@ pub struct Planet {
     pub music: Option<Music>,
     /// Its background sounds: each looped while its `when` holds.
     pub ambience: Vec<Track>,
-}
-
-impl Planet {
-    /// Worlds from before this generator use the planet's own ground everywhere.
-    pub const BIOMES_SINCE: u32 = 3;
-    /// Worlds from before this generator have seas and pools full to the
-    /// brim, whatever their `fill`.
-    pub const FILL_SINCE: u32 = 8;
-
-    /// The sea of a world that version `generator` made: its generated
-    /// land, and the level its flow keeps it at, go by this one.
-    pub fn sea_for(&self, generator: u32) -> Sea {
-        let mut sea = self.sea;
-        if generator < Self::FILL_SINCE {
-            sea.fill = FULL_FLUID;
-        }
-        sea
-    }
-
-    /// The biome and placement lists for a world that predates the current ones.
-    pub fn earlier_regions_for(&self, generator: u32) -> Option<&EarlierRegions> {
-        self.earlier_regions
-            .iter()
-            .find(|entry| generator <= entry.through)
-    }
-
-    /// Resolve the biome indices of terrain generated with this world's version.
-    pub fn biomes_for(&self, generator: u32) -> Option<&Biomes> {
-        if generator < Self::BIOMES_SINCE {
-            return None;
-        }
-        self.earlier_regions_for(generator)
-            .map_or(&self.biomes, |entry| &entry.biomes)
-            .as_ref()
-    }
 }
 
 /// Where a planet is for ships (`crate::ship`).
@@ -178,7 +143,6 @@ pub struct Space {
 /// that lists it fills in what it leaves out ([`PlanetBiome`]).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Biome {
-    pub discovery_id: Option<String>,
     pub name: Option<String>,
     /// Its range in each of the climate noises it names, by name.
     pub climate: Vec<(String, f32, f32)>,
@@ -234,7 +198,6 @@ pub struct Biomes {
 /// One of a planet's biomes, all filled in.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PlanetBiome {
-    pub discovery_id: String,
     pub name: String,
     pub id: String,
     /// Where it is: (climate, low, high), with climate counted as in
@@ -337,9 +300,7 @@ pub struct Sea {
     /// over them.
     pub area: u64,
     /// How much of the fluid each voxel at its surface has, just under
-    /// `level`, in [`FULL_FLUID`] units: 1 to all of it. A world made
-    /// before [`Planet::FILL_SINCE`] has full ones: read it through
-    /// [`Planet::sea_for`].
+    /// `level`, in [`FULL_FLUID`] units: 1 to all of it.
     pub fill: u16,
 }
 
@@ -351,9 +312,15 @@ impl Sea {
 }
 
 /// What grows or lies here and there on the ground.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Cover {
-    pub block: BlockState,
+    /// The states of one block, at least one: each is in any of them, at
+    /// random. With `kinds`, those of each of them in turn.
+    pub blocks: Vec<BlockState>,
+    /// What it chooses among by which trees grow there, the first whose
+    /// range holds the pick of the [`Trees`] beside it; nothing where none
+    /// does. Empty for one that's the same everywhere.
+    pub kinds: Vec<CoverKind>,
     /// The ground blocks it stands on, by its `support`: of the planet's
     /// and its biomes' (a biome's own cover, only that biome's) tops,
     /// shores and rock.
@@ -365,6 +332,16 @@ pub struct Cover {
     pub per_thousand: u64,
     /// Only in this of the planet's biomes, if it's a biome's.
     pub biome: Option<u8>,
+}
+
+/// One of what a [`Cover`] chooses among, where the trees' pick is from
+/// `from` (included) to `to`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CoverKind {
+    /// Which of the cover's `blocks` are its states.
+    pub blocks: Range<usize>,
+    pub from: f32,
+    pub to: f32,
 }
 
 /// A noise's size and layers.
@@ -769,31 +746,6 @@ pub fn bake_planet(
         namespace,
         content,
     )?;
-    let mut earlier_regions = Vec::new();
-    let mut previous = 0;
-    for (index, old) in def.earlier_regions.iter().enumerate() {
-        let at = |error: String| format!("`earlier_regions` {}: {error}", index + 1);
-        if old.through <= previous || old.through >= crate::save::GENERATOR {
-            return Err(at(format!(
-                "`through` must increase from 1 and stay below {}",
-                crate::save::GENERATOR
-            )));
-        }
-        let (features, biomes) = bake_regions(
-            &old.features,
-            old.biomes.as_ref(),
-            ground,
-            namespace,
-            content,
-        )
-        .map_err(at)?;
-        earlier_regions.push(EarlierRegions {
-            through: old.through,
-            features,
-            biomes,
-        });
-        previous = old.through;
-    }
     let kit = def
         .kit
         .as_ref()
@@ -893,18 +845,9 @@ pub fn bake_planet(
         structures,
         veins,
         biomes,
-        earlier_regions,
         pools,
         rocks,
     })
-}
-
-/// The climate and placements a saved generator still uses.
-#[derive(Debug, Clone, PartialEq)]
-pub struct EarlierRegions {
-    pub through: u32,
-    pub features: Features,
-    pub biomes: Option<Biomes>,
 }
 
 fn bake_regions(
@@ -940,7 +883,8 @@ fn bake_regions(
             ),
             None => (&grounds[..], made_of),
         };
-        cover.top_only = content.block_of(cover.block).support.is_none();
+        cover.top_only =
+            (cover.blocks.iter()).any(|&block| content.block_of(block).support.is_none());
         cover.on = stood_on(cover, all, content);
         if stood_on(cover, used, content).is_empty() {
             let from = match cover.biome {
@@ -949,7 +893,7 @@ fn bake_regions(
             };
             return Err(format!(
                 "{from}: `{}` can't stand on any of the ground, by its `support`",
-                content.block_of(cover.block).id
+                content.block_of(cover.blocks[0]).id
             ));
         }
     }
@@ -1038,11 +982,6 @@ pub fn bake_biome(def: &BiomeDef, namespace: &str, content: &Content) -> Result<
     };
     let features = bake_features(&def.features, namespace, content)?;
     Ok(Biome {
-        discovery_id: def
-            .discovery_id
-            .as_deref()
-            .map(|key| qualify(key, namespace))
-            .transpose()?,
         name: def.name.clone(),
         features,
         climate,
@@ -1145,7 +1084,6 @@ fn planet_biomes(
                 })
                 .collect::<Result<Vec<_>, String>>()?;
             Ok(PlanetBiome {
-                discovery_id: biome.discovery_id.clone().unwrap_or_else(|| id.clone()),
                 name: biome.name.clone().unwrap_or_else(|| title_case(&id)),
                 id,
                 ranges,
@@ -1320,6 +1258,13 @@ fn bake_features(
                 rocks.push(bake_rocks(&placed.feature, placement, namespace, content).map_err(at)?);
             }
         }
+    }
+    if trees.is_none() && covers.iter().any(|cover: &Cover| !cover.kinds.is_empty()) {
+        return Err(
+            "a `surface` placement with a list of features goes by which trees grow there: \
+             `features` needs a `cells` placement too"
+                .into(),
+        );
     }
     Ok(Features {
         covers,
@@ -1629,24 +1574,45 @@ fn bake_cover(
     namespace: &str,
     content: &Content,
 ) -> Result<Cover, String> {
-    let FeatureChoiceDef::One(feature) = feature else {
-        return Err("a `surface` placement places one feature".into());
-    };
     if !(0.0..=1.0).contains(&def.chance) {
         return Err(format!("`placement.chance` of {}: it's 0 to 1", def.chance));
     }
-    let id = qualify(feature, namespace)?;
-    let block = match content.feature(&id) {
-        Some(Feature::Block(block)) => *block,
-        Some(_) => {
-            return Err(format!(
+    let states = |feature: &str| {
+        let id = qualify(feature, namespace)?;
+        match content.feature(&id) {
+            Some(Feature::Block(blocks)) => Ok(blocks.clone()),
+            Some(_) => Err(format!(
                 "`{id}` isn't a `block` feature, which a `surface` placement places"
-            ));
+            )),
+            None => Err(format!("no feature `{id}`")),
         }
-        None => return Err(format!("no feature `{id}`")),
+    };
+    let mut kinds = Vec::new();
+    let blocks = match feature {
+        FeatureChoiceDef::One(feature) => states(feature)?,
+        FeatureChoiceDef::Choices(choices) if choices.is_empty() => {
+            return Err("`feature` is empty: name a feature to place".into());
+        }
+        FeatureChoiceDef::Choices(choices) => {
+            let mut blocks = Vec::new();
+            for (i, choice) in choices.iter().enumerate() {
+                let at = |error: String| format!("`feature` {}: {error}", i + 1);
+                let states = states(&choice.feature).map_err(at)?;
+                let (from, to) = pick_range(choice).map_err(at)?;
+                let start = blocks.len();
+                blocks.extend(states);
+                kinds.push(CoverKind {
+                    blocks: start..blocks.len(),
+                    from,
+                    to,
+                });
+            }
+            blocks
+        }
     };
     Ok(Cover {
-        block,
+        blocks,
+        kinds,
         // The planet's grounds aren't known yet.
         on: Vec::new(),
         top_only: false,
@@ -1662,11 +1628,27 @@ fn stood_on(cover: &Cover, grounds: &[Ground], content: &Content) -> Vec<BlockSt
             true => vec![ground.top],
             false => vec![ground.top, ground.shore, ground.rock],
         })
-        .filter(|&ground| content.supports(cover.block, ground))
+        .filter(|&ground| (cover.blocks.iter()).all(|&block| content.supports(block, ground)))
         .collect();
     on.sort_unstable();
     on.dedup();
     on
+}
+
+/// The picks a choice of feature is for: from the first (included) to the
+/// second.
+fn pick_range(choice: &GrowDef) -> Result<(f32, f32), String> {
+    for (name, bound) in [("from", choice.from), ("to", choice.to)] {
+        if bound.is_some_and(|bound| !bound.is_finite()) {
+            return Err(format!("`{name}` isn't a number"));
+        }
+    }
+    let from = choice.from.unwrap_or(f32::NEG_INFINITY);
+    let to = choice.to.unwrap_or(f32::INFINITY);
+    if from >= to {
+        return Err(format!("`from` {from} isn't below `to` {to}"));
+    }
+    Ok((from, to))
 }
 
 fn bake_trees(
@@ -1700,18 +1682,7 @@ fn bake_trees(
                 Some(_) => return Err(at(format!("`{id}` isn't a tree"))),
                 None => return Err(at(format!("no feature `{id}`"))),
             };
-            for (name, bound) in [("from", grow.from), ("to", grow.to)] {
-                if bound.is_some_and(|bound| !bound.is_finite()) {
-                    return Err(at(format!("`{name}` isn't a number")));
-                }
-            }
-            let (from, to) = (
-                grow.from.unwrap_or(f32::NEG_INFINITY),
-                grow.to.unwrap_or(f32::INFINITY),
-            );
-            if from >= to {
-                return Err(at(format!("`from` {from} isn't below `to` {to}")));
-            }
+            let (from, to) = pick_range(grow).map_err(at)?;
             Ok(Grow { tree, from, to })
         })
         .collect::<Result<_, String>>()?;
@@ -1960,39 +1931,6 @@ mod tests {
         let start = text.find("  features: [").unwrap();
         let end = start + text[start..].find("\n  ],").unwrap() + "\n  ],".len();
         format!("{}  features: {features},{}", &text[..start], &text[end..])
-    }
-
-    #[test]
-    fn earlier_regions_validate_their_versions_and_references() {
-        let text = planet_with_features("[]");
-        for (regions, reason) in [
-            ("[{through: 0}]", "through"),
-            ("[{through: 5}, {through: 5}]", "through"),
-            ("[{through: 5}, {through: 3}]", "through"),
-            ("[{through: 99999}]", "through"),
-            (
-                r#"[{through: 6, biomes: {blend: 1, list: ["gone"]}}]"#,
-                "no biome",
-            ),
-            (
-                r#"[{through: 6, features: [{feature: "gone", placement: {type: "surface", chance: 1}}]}]"#,
-                "gone",
-            ),
-        ] {
-            let planet = text.replace(
-                "features: []",
-                &format!("features: [], earlier_regions: {regions}"),
-            );
-            let loaded = Content::from_mods(test_mods(&[("planets/test.json5", &planet)]));
-            assert!(
-                loaded
-                    .errors
-                    .iter()
-                    .any(|error| error.contains("earlier_regions") && error.contains(reason)),
-                "{regions}: {:?}",
-                loaded.errors
-            );
-        }
     }
 
     #[test]
@@ -2859,6 +2797,90 @@ mod tests {
         }
     }
 
+    /// A `surface` placement with a list chooses by the trees beside it: it
+    /// needs some, features to choose among, and each a block's.
+    #[test]
+    fn a_surface_placement_chooses_by_the_trees() {
+        let load = |feature: &str| {
+            let line = format!(
+                "  features: [\n    {{ feature: {feature}, placement: {{ type: \"surface\", \
+                 chance: 0.5 }} }},\n"
+            );
+            let planet = planet_with("    rock", r#"{ block: "fixture:stone" }"#).replacen(
+                "  features: [\n",
+                &line,
+                1,
+            );
+            Content::from_mods(test_mods(&[
+                ("planets/mine.json5", &planet),
+                (
+                    "features/rock.json5",
+                    r#"{ type: "block", block: "fixture:stone" }"#,
+                ),
+                (
+                    "features/cap.json5",
+                    r#"{ type: "block", block: "fixture:mushroom" }"#,
+                ),
+            ]))
+        };
+        let content = load(r#"[{ feature: "fixture:tuft", to: 0 }, { feature: "fixture:fern" }]"#);
+        assert!(content.errors.is_empty(), "{:#?}", content.errors);
+        let planet = content.planets.iter().find(|p| p.id.starts_with("test:"));
+        let cover = &planet.unwrap().covers[0];
+        assert_eq!(cover.kinds.len(), 2);
+        assert_eq!(cover.kinds[0].to, 0.0);
+        assert_eq!(cover.kinds[1].blocks.end, cover.blocks.len());
+        // They go only where all of them can stand: a mushroom on rock, but
+        // not one that's beside a tuft in the list. What needs no support
+        // goes on the top alone, and so does a list with it.
+        let on = |feature: &str| {
+            let content = load(feature);
+            assert!(content.errors.is_empty(), "{:#?}", content.errors);
+            let planet = content.planets.iter().find(|p| p.id.starts_with("test:"));
+            let cover = &planet.unwrap().covers[0];
+            let rock = cover.on.contains(&planet.unwrap().ground.rock);
+            (cover.top_only, cover.on.len(), rock)
+        };
+        let (tuft, cap) = (r#"{ feature: "fixture:tuft" }"#, r#"{ feature: "cap" }"#);
+        let rock = r#"{ feature: "rock" }"#;
+        let tufts = on(&format!("[{tuft}]"));
+        assert!(!tufts.0 && tufts.1 > 0 && !tufts.2, "{tufts:?}");
+        let caps = on(&format!("[{cap}]"));
+        assert!(!caps.0 && caps.2, "{caps:?}");
+        assert_eq!(on(&format!("[{tuft}, {cap}]")), tufts);
+        assert_eq!(on(&format!("[{cap}, {tuft}]")), tufts);
+        assert_eq!(on(&format!("[{tuft}, {rock}]")), (true, 1, false));
+        for (feature, error) in [
+            (
+                "[]",
+                "`features` 1: `feature` is empty: name a feature to place",
+            ),
+            (
+                r#"[{ feature: "fixture:oak" }]"#,
+                "`feature` 1: `fixture:oak` isn't a `block` feature, which a `surface` placement places",
+            ),
+            (
+                r#"[{ feature: "fixture:tuft", from: 1, to: 0 }]"#,
+                "`feature` 1: `from` 1 isn't below `to` 0",
+            ),
+        ] {
+            let errors = load(feature).errors;
+            assert!(errors.iter().any(|e| e.ends_with(error)), "{errors:#?}");
+        }
+        // With no trees, there's nothing to choose by.
+        let choices = FeatureChoiceDef::Choices(vec![GrowDef {
+            feature: "tuft".into(),
+            from: None,
+            to: None,
+        }]);
+        let placed = PlacedFeatureDef {
+            feature: choices,
+            placement: PlacementDef::Surface(SurfaceDef { chance: 0.5 }),
+        };
+        let error = bake_features(&[placed], "fixture", fixture()).unwrap_err();
+        assert!(error.contains("needs a `cells` placement"), "{error}");
+    }
+
     /// A `structures` placement places its structure features, picked
     /// evenly; a feature that isn't a structure, a cell narrower than the
     /// widest structure, or picks by noise are errors.
@@ -2923,8 +2945,6 @@ mod tests {
         let [grassland, desert, highlands, _] = &biomes.list[..] else {
             unreachable!()
         };
-        assert_eq!(grassland.discovery_id, grassland.id);
-        assert_eq!(desert.discovery_id, "fixture:dunes");
         assert_eq!(grassland.ground, planet.ground);
         assert_eq!(grassland.land, BiomeLand::PLANET);
         let sand = block_with("soil", &[("soil", "fixture:sand")]);
@@ -3104,7 +3124,7 @@ mod tests {
         assert!(varied.covers.is_empty() && varied.trees.is_none());
         let list = &varied.biomes.as_ref().unwrap().list;
         let desert = &list[1].features;
-        assert_eq!(desert.covers[0].block, block("dead_bush"));
+        assert_eq!(desert.covers[0].blocks, [block("dead_bush")]);
         assert_eq!(desert.covers[0].biome, Some(1));
         assert!(desert.trees.is_none());
         assert_eq!(desert.veins[0].biome, Some(1));

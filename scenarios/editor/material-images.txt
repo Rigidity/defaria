@@ -1,0 +1,37 @@
+# A material's own images for textures: one for the only layer it colors, or
+# one by layer where it colors several.
+# Run: cargo editor --headless scenarios/editor/material-images.txt
+open defaria/materials/sailwood.json5
+settle
+errors 0
+set .images {}
+wait 5
+screenshot target/scenarios/editor/material-images/empty.png
+wait 1
+set .images.leaves "hushwood_leaves"                 # an image for the one layer
+set .images.log_top { bark: "hushwood_log_top_bark" }  # one of two layers
+errors 0
+wait 5
+screenshot target/scenarios/editor/material-images/set.png
+wait 1
+set .images.log_top "hushwood_log_top"               # which layer?
+errors 1
+undo
+errors 0
+set .images.leaves "nowhere"                      # no such image
+errors 1
+remove .images.leaves
+errors 0
+save
+unsaved 0
+expect .images { log_top: { bark: "hushwood_log_top_bark" } }
+open defaria/images/hushwood_leaves.png
+rename pale_leaves                                # its uses follow
+open defaria/materials/hushwood.json5
+expect .images.leaves "pale_leaves"
+settle
+open defaria/textures/log_side.json5
+rename trunk_side                                 # and a texture's
+open defaria/materials/hushwood.json5
+expect .images.trunk_side "hushwood_log_side"
+print

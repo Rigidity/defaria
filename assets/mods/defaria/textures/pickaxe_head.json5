@@ -1,5 +1,4 @@
-// PLACEHOLDER: the head as it's drawn on the pickaxe, until it has a picture of
-// its own.
+// The head as it's drawn on the pickaxe.
 {
   layers: [{ image: "items/pickaxe_head", material: "$material" }],
 }

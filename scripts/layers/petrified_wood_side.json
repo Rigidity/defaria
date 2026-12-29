@@ -1,0 +1,12 @@
+{
+  "source": "drafts/terrain/petrified-log_4_side.png",
+  "layers": {
+    "petrified_wood_side": {
+      "key": "s",
+      "levels": [
+        0,
+        7
+      ]
+    }
+  }
+}

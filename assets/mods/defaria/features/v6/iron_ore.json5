@@ -1,7 +1,0 @@
-// Tough enough for tool heads and the load-bearing shell of a machine.
-{
-  type: "vein",
-  block: { block: "stone", properties: { ore: "iron" } },
-  size: [5, 12],
-  replaces: { block: "stone", when: { ore: "none" } },
-}

@@ -2,7 +2,7 @@
 // it makes the stone mossy.
 {
   tags: ["hand"],
-  inputs: [{ item: "tuft", count: 2 }],
+  inputs: [{ item: "ribbon_grass", count: 2 }],
   outputs: [{ item: "moss" }],
   time: 0.5,
 }

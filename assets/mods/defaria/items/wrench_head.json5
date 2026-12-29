@@ -1,0 +1,10 @@
+// The working part of a wrench. It never wears out.
+{
+  name: "{material} Wrench Head",
+  properties: { material: { materials: "#metal", default: "brindle" } },
+  texture: { texture: "wrench_head", materials: { material: "{material}" } },
+  description: "For a wrench.",
+  hardness: { materials: { material: 1 } },
+  weight: { base: 0.4, materials: { material: 1 } },
+  category: "tools",
+}

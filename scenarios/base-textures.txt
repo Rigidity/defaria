@@ -1,0 +1,73 @@
+# The blocks and items with art of their own that a player meets first: each
+# wood's sapling, planks, each ore, the machines that burn and smelt, lamps
+# and light tiles, and the bedroll each way round.
+# Run: cargo headless scenarios/base-textures.txt
+camera 22 111 16 180 -28
+settle
+time set 12:00
+fill 8 100 10 40 100 44 smooth_stone
+fill 8 101 30 40 110 30 smooth_stone
+fill 8 101 14 40 101 18 soil[turf=grass]
+fill 10 102 16 10 102 16 cinderbloom[color=colors/yellow]
+fill 12 102 16 12 102 16 wick_tip
+fill 14 102 16 14 102 16 sapling
+fill 16 102 16 16 102 16 sapling[wood=hushwood]
+fill 18 102 16 18 102 16 sapling[wood=paperthorn]
+fill 20 102 16 20 102 16 sapling[wood=wickwood]
+fill 10 101 24 11 102 25 petrified_wood
+fill 13 101 24 13 101 24 chunk_loader
+fill 15 101 24 15 101 24 wick_lantern
+fill 17 101 24 17 101 24 gravestone
+fill 19 101 24 19 101 24 bedroll
+fill 21 101 24 21 101 24 bedroll[color=colors/blue,facing=south]
+fill 23 101 24 23 101 24 bedroll[color=colors/yellow,facing=east]
+fill 25 101 24 25 101 24 bedroll[color=colors/green,facing=west]
+fill 27 101 24 27 101 24 electric_furnace[facing=north]
+fill 28 101 24 28 101 24 electric_furnace[facing=north,lit=true]
+fill 30 101 24 30 101 24 combustion_generator[facing=north]
+fill 31 101 24 31 101 24 combustion_generator[facing=north,lit=true]
+fill 10 101 29 12 103 29 stone[ore=brindle]
+fill 13 101 29 15 103 29 stone[ore=luma]
+fill 16 101 29 18 103 29 stone[ore=veyrite]
+fill 19 101 29 21 103 29 stone[ore=volcanite]
+fill 10 104 29 12 106 29 planks
+fill 13 104 29 15 106 29 planks[wood=hushwood]
+fill 16 104 29 18 106 29 planks[wood=paperthorn]
+fill 19 104 29 21 106 29 planks[wood=wickwood]
+fill 24 101 29 24 101 29 powered_lamp
+fill 25 101 29 25 101 29 powered_lamp[lit=true]
+fill 26 101 29 26 101 29 powered_lamp[color=colors/red]
+fill 27 101 29 27 101 29 powered_lamp[color=colors/red,lit=true]
+fill 28 101 29 28 101 29 powered_lamp[color=colors/blue,lit=true]
+fill 24 103 29 25 104 29 light_tile
+fill 26 103 29 27 104 29 light_tile[color=colors/red]
+fill 28 103 29 29 104 29 light_tile[color=colors/green]
+hotbar 1 axe_head
+hotbar 2 pickaxe_head
+hotbar 3 shovel_head
+hotbar 4 drill_body
+hotbar 5 bedroll
+hotbar 6 bedroll[color=colors/blue]
+hotbar 7 glow_paste
+hotbar 8 sapling[wood=paperthorn]
+hotbar 9 wick_lantern
+camera 15.5 103.6 11.5 180 -12
+wait 30
+screenshot target/scenarios/base-textures/0-plants.png
+wait 1
+camera 15.5 104.2 19.5 180 -22
+wait 10
+screenshot target/scenarios/base-textures/1-blocks.png
+wait 1
+camera 26 104.2 19.5 180 -22
+wait 10
+screenshot target/scenarios/base-textures/2-machines.png
+wait 1
+camera 16 104 24.9 180 0
+wait 10
+screenshot target/scenarios/base-textures/3-walls.png
+wait 1
+camera 27 103.5 25.9 180 -5
+wait 10
+screenshot target/scenarios/base-textures/4-lamps.png
+wait 1

@@ -664,6 +664,7 @@ mod flight {
         use defaria_core::{
             content::{Direction, PortRole},
             machine::sides::{Side, Sides},
+            player::Look,
         };
         use defaria_server::machine::MachinePorts;
 
@@ -773,6 +774,10 @@ mod flight {
             })
             .unwrap();
         run_more(&mut app, "hold MouseRight 1\nwait 10");
+        let facing = Look {
+            yaw: 0.75,
+            pitch: -0.25,
+        };
         {
             use defaria_server::ship::flight::{Request, check};
             let world = server(&mut app);
@@ -794,6 +799,17 @@ mod flight {
                 Some("Every passenger needs room to stand")
             );
             world.get_mut::<Body>(crew).unwrap().teleport(feet);
+            world
+                .entity_mut(crew)
+                .insert(defaria_server::spawn::PlaceOnGround);
+            assert_eq!(
+                check(world, &request).err(),
+                Some("A passenger isn't ready")
+            );
+            world
+                .entity_mut(crew)
+                .remove::<defaria_server::spawn::PlaceOnGround>()
+                .insert(facing);
         }
         let button = button_at(&mut app, "Launch");
         click(&mut app, button);
@@ -810,6 +826,9 @@ mod flight {
             Flights::open(Some(&broken), &content, registry).is_err()
         };
         assert!(!refuses(&data));
+        let mut changed = data.clone();
+        changed["ships"][0]["passengers"][0]["file"]["position"] = serde_json::Value::Null;
+        assert!(refuses(&changed), "missing passenger position");
         let mut changed = data.clone();
         changed["ships"][0]["passengers"][0]["feet"] = serde_json::json!([3.5, 2.6, 1.5]);
         assert!(
@@ -902,15 +921,16 @@ mod flight {
         let delta = landed_tank(&mut app) - TANK;
         let world = server(&mut app);
         let players: Vec<_> = world
-            .query_filtered::<(&PlayerId, &Body), With<Connection>>()
+            .query_filtered::<(&PlayerId, &Body, &Look), With<Connection>>()
             .iter(world)
             .collect();
         assert_eq!(players.len(), 2);
-        for (player, body) in players {
+        for (player, body, look) in players {
             let local = body.position.floor().as_ivec3() - delta;
             assert_eq!(local.y, 73);
             if *player == id {
                 assert_eq!(local, IVec3::new(65, 73, 89));
+                assert_eq!(*look, facing);
             }
         }
         let tank = machine(world, TANK + delta);

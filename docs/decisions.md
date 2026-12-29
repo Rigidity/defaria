@@ -3,6 +3,23 @@
 Choices made deliberately simple for now, with what's wrong with them and
 what should replace them. Newest first.
 
+## Each block lists the light of every color it comes in (2026-12-28)
+
+**Context.** Lamps, powered lamps, torches and light tiles come in every
+`#color` material, and give off light of their color.
+
+**Decision.** Each of those blocks has a variant for each of the base game's
+12 colors with its `light`, since a `light` is three plain numbers and can't
+come from a material.
+
+**What's wrong with it.** A mod that adds a color gets the colored blocks
+from its material file alone, but they give off the light of a plain lamp
+until the mod patches all four. The same dozen lines are in four files.
+
+**When to revisit.** When a mod adds a color, or a fifth block gives off
+colored light. A material could then have a light color, which a block's
+`light` refers to and scales.
+
 ## An item put down is one block holding any item, drawn as an entity (2026-12-28)
 
 **Context.** The designer asked for every item to go on the ground, as loose
@@ -956,9 +973,7 @@ features, each where its block's `support` lets it stand.
 
 The generator's version stays: it makes the same land, and a world made
 before gets the stones and sticks in what hasn't been changed or saved, so
-nobody in one is left without a first tool. (One from before biomes placed
-features, generator 5, gets the stones alone; dead bushes and leaves still
-give it sticks.) Mixing covers' seeds better
+nobody in one is left without a first tool. Mixing covers' seeds better
 (2026-12-27), so that a biome's second cover doesn't lie a fixed way from
 the planet's first, moved the stones and dead bushes of unsaved land too:
 lone blocks, which leave no seam.
@@ -1037,9 +1052,6 @@ distant land, weather) assumed one world.
 - *The console and tools* talk to the first planet's app: the console's
   commands run there, and `list`, `say` to a player, `op`'s names and
   `planet <id> <player>` see only its players.
-- *An older world* has its one planet's regions and files moved into
-  that planet's folder as it opens (a few renames), rather than being
-  regenerated.
 
 **What's wrong with it.** Each running planet costs a whole app: its
 schedules, a copy of the content and its own script runtime, so the
@@ -5014,25 +5026,25 @@ the averages that a surface's corners are at come out even in.
 **What should replace it.** The side a fall came over, kept with the fluid
 as it falls, if any of this shows in play.
 
-## Images are named after their materials (2026-11-25)
+## Materials override a texture's images (2026-12-28)
 
-**Context.** Each soil (dirt, sand, gravel) has its own image, not just its
-own colors, so the soil textures pick the image by material: `{soil}` in a
-layer's `image` is the soil material's name (see Textures in
-`docs/modding.md`).
+**Context.** Ores, bark, leaves and soils look better with a shape of
+their own than recoloured. They used to be found by name (`{soil}` in a
+layer's `image`), so a mod adding a wood or an ore had to draw every image
+of one, or it showed the placeholder: images for every material times
+every texture, which palettes are there to avoid.
 
-**Decision.** A material's image is found by name: a soil `clay` in mod
-`clay` is drawn with `clay:clay`, so a mod adding a soil names its image
-after the material.
+**Decision.** A texture's own images suit any material, and a material
+says which of its own replace them, by texture (`images` in a material
+file). Nothing requires them.
 
-**What's wrong with it.** It's a convention: nothing in the material file
-says which image is its own, and a material can have only one image per
-mod name.
+**What's wrong with it.** They're by texture, so a material with one image
+for several textures names it for each (sand's `soil` and `soil_turf`),
+and a new texture that shares an image shows its own until the materials
+name it too. A connected texture's `pieces` can't be replaced.
 
-**What should replace it.** If materials ever need several images, or
-images shared between them, let a material name its images by role, the
-way it names palettes (`images: { soil: "sand" }`), and have `{soil}` look
-there first.
+**What should replace it.** Nothing yet. If the repeating grows, a
+material could replace an image wherever it colors it.
 
 ## Light filters are per block and dim every colour alike (2026-11-26)
 
@@ -5573,33 +5585,27 @@ are, with the sea's where they connect to it.
 **When to revisit.** When caves need water of their own (aquifers,
 lava), or a planet has caves and overhangs under its sea.
 
-## The generator's version is saved with the world (2026-12-01)
+## The generator's version is saved with the world, and older worlds are refused (2026-12-01, changed 2026-12-28)
 
 **Context.** Changing how planets generate changes every chunk not yet
 saved, so a world saved before the change has seams where saved land
-meets newly generated land.
+meets newly generated land. At first each world kept generating as the
+version that made it did: the engine had a switch for each version, and
+the first planet kept copies of its old biomes and features. That's the
+backwards compatibility `AGENTS.md` says not to add, and it had content
+authors choosing between two of every biome.
 
-**Decision.** `world.json5` records the version of the generator that
-made the world (`generator`, `defaria_core::save::GENERATOR`, format 6;
-a world saved before has 1, the heightmap, which version 1 still
-generates). A world made by a newer generator than the build knows isn't
-opened, as one of a newer format isn't. The server keeps the
-world's version (`TerrainSettings::generator`). For generator 7 the
-first planet keeps its old climate and placement lists in
-`earlier_regions`, including copies of the biome and feature definitions
-that changed. This leaves the engine independent of the mod's names and
-preserves the ordering that seeds earlier terrain. The ground, shape and
-unchanged features are shared across versions.
+**Decision.** There's one generator, and mods hold only today's content.
+`world.json5` records the version of the generator that made the world
+(`generator`, `defaria_core::save::GENERATOR`), and a build opens only
+worlds of its own, and of its own world format: any other is refused, its
+folder untouched, and the menu says why. A change to generation leaves the
+version as it is unless old worlds shouldn't go on with the new land, so
+tuning a planet costs its worlds only seams.
 
-**What's wrong with it.** A change to generation must bump `GENERATOR`
-and keep older worlds generating as they did where that's a switch (a
-feature off below the version that added it, as caves are below 2,
-`Terrain::with_generator`), or accept their seams.
+**What's wrong with it.** A bump ends every world made before it.
 
-**What should replace it.** Nothing, while switches are cheap. If old
-versions pile up, drop the oldest and say so when such a world opens.
-
-**When to revisit.** When a generator change can't be a switch.
+**When to revisit.** When players have worlds they'd mind losing.
 
 ## Seas and pools start short of the brim (2026-12-28)
 
@@ -5616,10 +5622,8 @@ which flow moves every lake and channel joined to it towards, so that
 level is where the generator puts the surface (`Sea::surface`), not the
 top of the voxel.
 
-It came with generator 8. A world made by an older one generates full
-seas and pools still, and its sea is kept at the brim
-(`Planet::sea_for`), so it has no seams and nothing in it moves. Its
-saved chunks aren't touched.
+It came with generator 8, so worlds made before it, whose seas are full,
+aren't opened.
 
 **What's wrong with it.** A scoop from a pool's surface takes the 0.875
 that's in that voxel, so a one-block bucket takes a second click to fill.
@@ -6322,8 +6326,8 @@ depth, shore) is the nearest biome's alone, so a border is a sharp line
 of blocks. The rock under everything stays the planet's, since the
 generator fills whole chunks of it without looking at their columns
 (`Span::rock`, the surface tracker). A biome places its own features
-beside the planet's, which go everywhere. Generator 6 adds pools, rock
-formations and structures to cover, trees and veins. A landmark belongs
+beside the planet's, which go everywhere: cover, trees, veins, pools, rock
+formations and structures. A landmark belongs
 to the biome at its center and can extend into a neighboring biome. Where both have a cover, the biome's rolls first. A
 biome's grass colour is a turf material on its top, not a tint.
 

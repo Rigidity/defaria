@@ -52,6 +52,15 @@ class Split(unittest.TestCase):
     def test_grays_are_the_games(self):
         self.assertEqual([split_layers.gray(v) for v in range(8)], [0, 36, 73, 109, 146, 182, 219, 255])
 
+    def test_a_layer_is_as_solid_as_its_alpha_says(self):
+        given = {"source": "pane.png", "layers": {"pane": {"key": "p", "levels": [1, 6], "alpha": [40, 140]}}}
+        pane = split_layers.layer_images(image(*METAL), given)["pane"][0]
+        self.assertEqual((pane[0][3], pane[2][3], pane[3]), (40, 140, CLEAR))
+        self.assertTrue(40 < pane[1][3] < 140)
+        given["layers"]["pane"]["alpha"] = [0, 140]
+        with self.assertRaisesRegex(Problem, "alpha"):
+            split_layers.layer_images(image(*METAL), given)
+
     def test_pixels_go_to_the_nearest_color_and_spread_over_the_levels(self):
         keys, levels = split(image(*METAL, *WOOD), settings())
         self.assertEqual(keys, "hhhww...........")
@@ -80,6 +89,22 @@ class Split(unittest.TestCase):
         rows[20][3] = METAL[1]
         keys, _ = split_layers.split(rows, settings(split=grid("", 32)))
         self.assertEqual(keys[20][3], "h")
+
+    def test_an_image_moves_down_over_clear_pixels(self):
+        rows = image(*METAL)
+        self.assertIs(split_layers.lower(rows, 0), rows)
+        moved = split_layers.lower(rows, 2)
+        self.assertEqual(len(moved), 16)
+        self.assertEqual(moved[2], rows[0])
+        self.assertEqual(moved[0], [CLEAR] * 16)
+        for down in [15, 1]:
+            with self.assertRaises(Problem):
+                split_layers.lower(split_layers.lower(rows, 15), down)
+        for wrong in [-1, 16, True, "1"]:
+            with self.assertRaises(Problem):
+                split_layers.lower(rows, wrong)
+        with self.assertRaises(Problem):
+            split_layers.lower(image(height=32), 1)
 
     def test_mistakes_are_reported(self):
         layers = settings()["layers"]

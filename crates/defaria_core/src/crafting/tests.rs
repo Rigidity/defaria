@@ -212,36 +212,37 @@ fn inputs_are_named_by_what_their_items_share() {
 fn the_base_game_crafts_from_the_terrain() {
     let content = Content::load(crate::content::MODS_DIR);
     assert!(content.errors.is_empty(), "{:#?}", content.errors);
-    let oak = [("wood", "defaria:oak")];
+    let oak = [("wood", "defaria:sailwood")];
     let have = have(&[
         (item(&content, "defaria:log", &oak), 4),
         (item(&content, "defaria:leaves", &oak), 4),
         (content.default_item("defaria:stone").unwrap(), 8),
-        (content.default_item("defaria:tuft").unwrap(), 16),
+        (content.default_item("defaria:ribbon_grass").unwrap(), 16),
     ]);
     for id in [
-        "defaria:sticks[wood=defaria:oak]",
-        "defaria:pickaxe[head=defaria:stone,wood=defaria:oak]",
-        "defaria:pickaxe[head=defaria:oak,wood=defaria:oak]",
+        "defaria:sticks[wood=defaria:sailwood]",
+        "defaria:pickaxe[head=defaria:stone,wood=defaria:sailwood]",
+        "defaria:pickaxe[head=defaria:sailwood,wood=defaria:sailwood]",
         "defaria:torch",
         "defaria:stone_slab[rock=defaria:stone]",
         "defaria:stone_stairs[rock=defaria:stone]",
         "defaria:stone_vertical_slab[rock=defaria:stone]",
-        "defaria:planks[wood=defaria:oak]",
+        "defaria:planks[wood=defaria:sailwood]",
         "defaria:cobblestone[rock=defaria:stone]",
         "defaria:stone_bricks[rock=defaria:stone]",
         "defaria:thatch",
-        "defaria:stairs(defaria:planks)[wood=defaria:oak]",
+        "defaria:stairs(defaria:planks)[wood=defaria:sailwood]",
         "defaria:slab(defaria:cobblestone)[rock=defaria:stone]",
         "defaria:vertical_slab(defaria:stone_bricks)[rock=defaria:stone]",
         "defaria:stairs(defaria:thatch)",
+        "defaria:stairs(defaria:wool)[color=defaria:colors/white]",
     ] {
         let recipe = recipe(&content, id);
         assert_ne!(craftable(&content, &have, recipe), Craftable::No, "{id}");
     }
     let pickaxe = recipe(
         &content,
-        "defaria:pickaxe[head=defaria:stone,wood=defaria:oak]",
+        "defaria:pickaxe[head=defaria:stone,wood=defaria:sailwood]",
     );
     assert_eq!(
         craftable(&content, &have, pickaxe),
@@ -280,7 +281,7 @@ fn meadow_plants_make_a_light_by_hand() {
     let make = recipe(&content, "defaria:wick_lantern");
     let tile = recipe(&content, "defaria:light_tile");
     let placed_light = |id| content.state(content.default_state(id).unwrap()).light;
-    let grass = one("defaria:tuft");
+    let grass = one("defaria:ribbon_grass");
     let craft = |carried: &BTreeMap<ItemState, u32>, recipe: &Recipe| {
         let known = crate::recipe_knowledge::known_recipes(
             &content,
@@ -292,9 +293,9 @@ fn meadow_plants_make_a_light_by_hand() {
     assert_eq!(craft(&have(&[(grass, 2)]), make).units, 0);
     for id in [
         "defaria:wick_tip",
-        "defaria:bluebell",
-        "defaria:daisy",
-        "defaria:mushroom",
+        "defaria:duskbell",
+        "defaria:pinlight",
+        "defaria:milkcap",
     ] {
         assert_ne!(placed_light(id), [0; 3], "{id}");
         let carried = have(&[(one(id), 1), (grass, 2)]);
@@ -336,71 +337,74 @@ fn meadow_plants_make_a_light_by_hand() {
     }
 }
 
-/// The base game's stained glass and lamps are made by hand from glass,
-/// a torch and the flowers that colour them, and moss from tufts.
+/// What comes in colors is dyed by hand, with dye made from plants or
+/// mixed from other dyes along the way.
 #[test]
-fn the_base_games_glass_and_lamps_take_their_colours_from_plants() {
+fn the_base_games_colors_come_from_plants() {
     let content = Content::load(crate::content::MODS_DIR);
     assert!(content.errors.is_empty(), "{:#?}", content.errors);
     let one = |id: &str| content.default_item(id).unwrap();
-    let carried = have(&[
+    let bloom = |color: &str| {
+        let color = format!("defaria:colors/{color}");
+        item(
+            &content,
+            "defaria:cinderbloom",
+            &[("color", color.as_str())],
+        )
+    };
+    let craft = |have: &BTreeMap<ItemState, u32>, id: &str, color: &str| {
+        let id = match id.split_once('/') {
+            // `dyed/wool/slab`: the shape's of `dyed/wool`.
+            Some((_, rest)) if rest.contains('/') => {
+                let (file, shape) = id.rsplit_once('/').unwrap();
+                format!("{file}(defaria:{shape})")
+            }
+            _ => id.to_owned(),
+        };
+        let id = format!("defaria:{id}[color=defaria:colors/{color}]");
+        craftable(&content, have, recipe(&content, &id))
+    };
+    let red = have(&[
         (one("defaria:glass"), 4),
-        (one("defaria:torch"), 1),
-        (
-            item(
-                &content,
-                "defaria:tulip",
-                &[("petals", "defaria:petals/red")],
-            ),
-            2,
-        ),
-        (one("defaria:bluebell"), 1),
-        (one("defaria:tuft"), 2),
+        (one("defaria:lamp"), 4),
+        (one("defaria:torch"), 4),
+        (one("defaria:ribbon_grass"), 24),
+        (bloom("red"), 1),
     ]);
+    assert_eq!(craft(&red, "dye/bloom", "red"), Craftable::Now);
+    // The dye's made first, and white wool from the tufts, cut or not.
     for id in [
-        "defaria:stained_glass/red",
-        "defaria:stained_glass/blue",
-        "defaria:lamp",
-        "defaria:moss",
+        "glass",
+        "lamp",
+        "torch",
+        "wool",
+        "wool/slab",
+        "wool/vertical_slab",
+        "wool/stairs",
     ] {
+        let id = format!("dyed/{id}");
         assert_eq!(
-            craftable(&content, &carried, recipe(&content, id)),
-            Craftable::Now,
+            craft(&red, &id, "red"),
+            Craftable::WithIntermediates,
             "{id}"
         );
+        assert_eq!(craft(&red, &id, "blue"), Craftable::No, "{id}");
+        // Orange takes yellow too.
+        assert_eq!(craft(&red, &id, "orange"), Craftable::No, "{id}");
     }
-    // A coloured lamp makes its lamp first.
+    // Pieces already cut are dyed as they are.
+    for (shape, count) in [("slab", 8), ("vertical_slab", 8), ("stairs", 5)] {
+        let dye = item(&content, "defaria:dye", &[("color", "defaria:colors/blue")]);
+        let pieces = one(&format!("defaria:{shape}(defaria:wool)"));
+        let cut = have(&[(pieces, count), (dye, 1)]);
+        let id = format!("dyed/wool/{shape}");
+        assert_eq!(craft(&cut, &id, "blue"), Craftable::Now, "{id}");
+    }
+    let mut both = red;
+    both.insert(bloom("yellow"), 1);
     assert_eq!(
-        craftable(&content, &carried, recipe(&content, "defaria:red_lamp")),
+        craft(&both, "dyed/glass", "orange"),
         Craftable::WithIntermediates
-    );
-    // A Honeybell stains glass yellow, never red.
-    let yellow = have(&[
-        (one("defaria:glass"), 3),
-        (
-            item(
-                &content,
-                "defaria:tulip",
-                &[("petals", "defaria:petals/yellow")],
-            ),
-            1,
-        ),
-    ]);
-    assert_eq!(
-        craftable(
-            &content,
-            &yellow,
-            recipe(&content, "defaria:stained_glass/yellow")
-        ),
-        Craftable::Now
-    );
-    assert_eq!(
-        craftable(
-            &content,
-            &yellow,
-            recipe(&content, "defaria:stained_glass/red")
-        ),
-        Craftable::No
     );
 }
 
@@ -411,9 +415,9 @@ fn base_metal_names_follow_the_material_through_crafting() {
     let content = Content::load(crate::content::MODS_DIR);
     let name = |state| &content.item_state(state).unwrap().name;
     for (id, metal) in [
-        ("defaria:iron", "Brindle"),
-        ("defaria:copper", "Luma"),
-        ("defaria:gold", "Veyrite"),
+        ("defaria:brindle", "Brindle"),
+        ("defaria:luma", "Luma"),
+        ("defaria:veyrite", "Veyrite"),
     ] {
         let ore = item(
             &content,
@@ -421,9 +425,9 @@ fn base_metal_names_follow_the_material_through_crafting() {
             &[("rock", "defaria:stone"), ("ore", id)],
         );
         assert_eq!(name(ore), &format!("{metal} Ore in Stone"));
-        let chunk = item(&content, "defaria:ore_lump", &[("metal", id)]);
+        let chunk = item(&content, "defaria:metal_chunk", &[("metal", id)]);
         assert_eq!(name(chunk), &format!("{metal} Chunk"));
-        let melt = recipe(&content, &format!("defaria:smelt_ore_lump[metal={id}]"));
+        let melt = recipe(&content, &format!("defaria:smelt_metal_chunk[metal={id}]"));
         let (ingot, _) = melt.sure_outputs().next().unwrap();
         assert_eq!(name(ingot), &format!("{metal} Ingot"));
         let carried = have(&[
@@ -440,7 +444,7 @@ fn base_metal_names_follow_the_material_through_crafting() {
                 Craftable::Now,
             ),
             (
-                format!("pickaxe[head={id},wood=defaria:oak]"),
+                format!("pickaxe[head={id},wood=defaria:sailwood]"),
                 "Pickaxe",
                 Craftable::WithIntermediates,
             ),
@@ -463,36 +467,36 @@ fn the_base_games_machines_are_made_from_ingots() {
     let one = |id: &str| content.default_item(id).unwrap();
     let ingot = |metal: &str| item(&content, "defaria:ingot", &[("metal", metal)]);
     let carried = have(&[
-        (ingot("defaria:iron"), 12),
-        (ingot("defaria:copper"), 4),
-        (ingot("defaria:gold"), 1),
+        (ingot("defaria:brindle"), 12),
+        (ingot("defaria:luma"), 4),
+        (ingot("defaria:veyrite"), 1),
         (one("defaria:glass"), 4),
         (one("defaria:furnace"), 1),
         (
-            item(&content, "defaria:planks", &[("wood", "defaria:oak")]),
+            item(&content, "defaria:planks", &[("wood", "defaria:sailwood")]),
             5,
         ),
         (
-            item(&content, "defaria:stick", &[("wood", "defaria:oak")]),
+            item(&content, "defaria:stick", &[("wood", "defaria:sailwood")]),
             2,
         ),
         (one("defaria:loose_stone"), 4),
         (one("defaria:lamp"), 1),
     ]);
     for id in [
-        "defaria:wire[metal=defaria:copper]",
-        "defaria:pipe[metal=defaria:iron]",
-        "defaria:tube[metal=defaria:iron]",
-        "defaria:wrench[metal=defaria:iron,wood=defaria:oak]",
+        "defaria:wire[metal=defaria:luma]",
+        "defaria:pipe[metal=defaria:brindle]",
+        "defaria:tube[metal=defaria:brindle]",
+        "defaria:metal_wrench_head[metal=defaria:brindle]",
         "defaria:bucket",
-        "defaria:metal_pickaxe_head[metal=defaria:iron]",
-        "defaria:metal_axe_head[metal=defaria:copper]",
+        "defaria:metal_pickaxe_head[metal=defaria:brindle]",
+        "defaria:metal_axe_head[metal=defaria:luma]",
         "defaria:rock_axe_head[rock=defaria:stone]",
         "defaria:rock_shovel_head[rock=defaria:stone]",
-        "defaria:drill_bit[metal=defaria:iron]",
-        "defaria:drill_body[metal=defaria:iron]",
-        "defaria:saw_chain[metal=defaria:iron]",
-        "defaria:chainsaw_body[metal=defaria:iron]",
+        "defaria:drill_bit[metal=defaria:brindle]",
+        "defaria:drill_body[metal=defaria:brindle]",
+        "defaria:saw_chain[metal=defaria:brindle]",
+        "defaria:chainsaw_body[metal=defaria:brindle]",
         "defaria:machine_casing",
         "defaria:crate",
     ] {
@@ -503,11 +507,12 @@ fn the_base_games_machines_are_made_from_ingots() {
         );
     }
     for id in [
-        "defaria:pickaxe[head=defaria:iron,wood=defaria:oak]",
-        "defaria:axe[head=defaria:copper,wood=defaria:oak]",
-        "defaria:shovel[head=defaria:stone,wood=defaria:oak]",
-        "defaria:drill[bit=defaria:iron,body=defaria:iron]",
-        "defaria:chainsaw[body=defaria:iron,chain=defaria:iron]",
+        "defaria:pickaxe[head=defaria:brindle,wood=defaria:sailwood]",
+        "defaria:axe[head=defaria:luma,wood=defaria:sailwood]",
+        "defaria:shovel[head=defaria:stone,wood=defaria:sailwood]",
+        "defaria:wrench[head=defaria:brindle,wood=defaria:sailwood]",
+        "defaria:drill[bit=defaria:brindle,body=defaria:brindle]",
+        "defaria:chainsaw[body=defaria:brindle,chain=defaria:brindle]",
     ] {
         assert_eq!(
             craftable(&content, &carried, recipe(&content, id)),
@@ -544,9 +549,9 @@ fn the_base_games_machines_are_made_from_ingots() {
     for id in [
         "defaria:repair_rock_axe_head[rock=defaria:stone]",
         "defaria:repair_rock_shovel_head[rock=defaria:stone]",
-        "defaria:repair_metal_pickaxe_head[metal=defaria:iron]",
-        "defaria:repair_metal_axe_head[metal=defaria:copper]",
-        "defaria:repair_metal_shovel_head[metal=defaria:gold]",
+        "defaria:repair_metal_pickaxe_head[metal=defaria:brindle]",
+        "defaria:repair_metal_axe_head[metal=defaria:luma]",
+        "defaria:repair_metal_shovel_head[metal=defaria:veyrite]",
     ] {
         assert!(recipe(&content, id).repair.is_some(), "{id}");
     }
@@ -708,8 +713,8 @@ fn by_products_are_used_but_not_made_for() {
 fn base_ore_is_never_cracked_for_its_rock() {
     let content = Content::load(crate::content::MODS_DIR);
     assert!(content.errors.is_empty(), "{:#?}", content.errors);
-    let ore = item(&content, "defaria:stone", &[("ore", "defaria:iron")]);
-    let log = item(&content, "defaria:log", &[("wood", "defaria:oak")]);
+    let ore = item(&content, "defaria:stone", &[("ore", "defaria:brindle")]);
+    let log = item(&content, "defaria:log", &[("wood", "defaria:sailwood")]);
     let carried = [(ore, 20), (log, 5)];
     let have = have(&carried);
     let mut made = 0;
@@ -722,12 +727,12 @@ fn base_ore_is_never_cracked_for_its_rock() {
     }
     assert!(made > 1, "the ore, and what logs make");
     // Every ore asked for is cracked, one at a time.
-    let refine = "defaria:refine_ore[metal=defaria:iron,rock=defaria:stone]";
+    let refine = "defaria:refine_ore[metal=defaria:brindle,rock=defaria:stone]";
     assert_eq!(plan_for(&content, &carried, refine, 50).units, 20);
     // Nor is coal split for its rock, though it is for its coal.
-    let coal = item(&content, "defaria:stone", &[("ore", "defaria:coal")]);
+    let coal = item(&content, "defaria:stone", &[("ore", "defaria:volcanite")]);
     let cobbles = "defaria:cobblestone[rock=defaria:stone]";
-    let split = "defaria:split_coal[rock=defaria:stone]";
+    let split = "defaria:split_volcanite[rock=defaria:stone]";
     assert_eq!(plan_for(&content, &[(coal, 5)], cobbles, 1).units, 0);
     assert_eq!(plan_for(&content, &[(coal, 5)], split, 9).units, 5);
 }

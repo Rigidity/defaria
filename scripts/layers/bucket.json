@@ -1,0 +1,33 @@
+{
+  "source": "drafts/tools/copper-bucket_4.png",
+  "layers": {
+    "items/bucket_bands": {
+      "key": "b",
+      "colors": [
+        "#5a5b5c",
+        "#717273",
+        "#78797b",
+        "#898888",
+        "#999999"
+      ],
+      "levels": [
+        0,
+        4
+      ]
+    },
+    "items/bucket": {
+      "key": "c",
+      "colors": [
+        "#612c21",
+        "#6c3426",
+        "#763b2d",
+        "#e57857",
+        "#ffd3bb"
+      ],
+      "levels": [
+        0,
+        7
+      ]
+    }
+  }
+}

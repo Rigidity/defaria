@@ -1,7 +1,7 @@
-// The hanging flower heads share Duskbell's silhouette.
+// A lantern of petals on a leafy stem.
 {
   layers: [
-    { image: "bluebell_stem", material: "grass" },
-    { image: "bluebell_bloom", palette: ["#ab460d", "#f19b14", "#ffd94e", "#fff7bd"] },
+    { image: "honeybell_stem", material: "grass" },
+    { image: "honeybell_bloom", palette: ["#ab460d", "#d9701a", "#f19b14", "#ffc23a", "#ffe06a", "#fff7bd"] },
   ],
 }

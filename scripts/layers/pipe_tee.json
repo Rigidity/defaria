@@ -1,0 +1,12 @@
+{
+  "source": "work/pipe-pieces/tee.png",
+  "layers": {
+    "pipe_tee": {
+      "key": "p",
+      "levels": [
+        2,
+        7
+      ]
+    }
+  }
+}

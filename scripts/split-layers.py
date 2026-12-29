@@ -33,6 +33,9 @@ Settings:
 - `source`: the color image, in the art repo (~/Documents/defaria-art, or
   the folder in $DEFARIA_ART). 16 pixels wide, and 16 tall or a strip of
   16x16 frames.
+- `down`: optional, how many pixels to move the image down, so that a plant
+  drawn above the bottom edge stands on the ground. What it moves off must
+  be clear. `split` and `shades` are of the image once it's moved.
 - `layers`: each image to write, named as textures name it, under
   assets/mods/defaria/images. A pixel goes to the layer with the color
   nearest its own (in Oklab), so list a few from each material: a light, a
@@ -42,6 +45,9 @@ Settings:
   pixels get; the rest fall between by lightness. [1, 6] by default. Two
   layers of one image can take different ranges, so they stay apart when
   they're made of the same material.
+- `alpha`: optional, how solid the layer's darkest and lightest pixels are,
+  0 to 255, for one that's seen through, such as glass; the rest fall
+  between by level. The image's own by default.
 - `split`: optional corrections, a character per pixel: a layer's key puts
   the pixel in that layer, `-` clears it and `.` leaves it as it was.
 - `shades`: optional corrections to the levels: a digit sets the pixel's
@@ -202,7 +208,7 @@ def check_layers(layers):
         raise Problem("`layers` needs an object with the settings of each layer")
     keys = [layer.get("key") for layer in layers.values()]
     for name, layer in layers.items():
-        only_keys(name, layer, ["key", "colors", "levels"])
+        only_keys(name, layer, ["key", "colors", "levels", "alpha"])
         key = layer.get("key")
         if not isinstance(key, str) or len(key) != 1 or not key.isalpha() or keys.count(key) > 1:
             raise Problem(f"{name} needs a `key`, a letter of its own")
@@ -217,12 +223,19 @@ def check_layers(layers):
             or not 0 <= levels[0] <= levels[1] < LEVELS
         ):
             raise Problem(f"{name}'s `levels` need two whole numbers from 0 to {LEVELS - 1}, darkest first")
+        alpha = layer.get("alpha", [255, 255])
+        if (
+            not isinstance(alpha, list)
+            or [type(value) for value in alpha] != [int, int]
+            or not all(0 < value <= 255 for value in alpha)
+        ):
+            raise Problem(f"{name}'s `alpha` needs two whole numbers from 1 to 255, the darkest pixels' first")
 
 
 def split(rows, settings):
     """Which layer each pixel is in and at what level: two grids, holding a
     layer's key or None, and a level or None."""
-    only_keys("the file", settings, ["source", "layers", "split", "shades", "note"])
+    only_keys("the file", settings, ["source", "down", "layers", "split", "shades", "note"])
     layers = settings.get("layers")
     check_layers(layers)
     height = len(rows)
@@ -275,16 +288,37 @@ def layer_images(rows, settings):
     """Each layer's name and its rows of gray pixels, as see-through as the
     image's."""
     keys, levels = split(rows, settings)
+
+    def alpha(layer, x, y):
+        if "alpha" not in layer:
+            return rows[y][x][3]
+        low, high = layer.get("levels", [1, 6])
+        part = min(max((levels[y][x] - low) / (high - low), 0), 1) if high > low else 1
+        return int(layer["alpha"][0] + part * (layer["alpha"][1] - layer["alpha"][0]) + 0.5)
+
     return {
         name: [
             [
-                (*(gray(levels[y][x]),) * 3, rows[y][x][3]) if keys[y][x] == layer["key"] else CLEAR
+                (*(gray(levels[y][x]),) * 3, alpha(layer, x, y)) if keys[y][x] == layer["key"] else CLEAR
                 for x in range(SIZE)
             ]
             for y in range(len(rows))
         ]
         for name, layer in settings["layers"].items()
     }
+
+
+def lower(rows, down):
+    """The image moved down, over the clear pixels under it."""
+    if type(down) is not int or not 0 <= down < SIZE:
+        raise Problem(f"`down` needs a whole number from 0 to {SIZE - 1}")
+    if down == 0:
+        return rows
+    if len(rows) != SIZE:
+        raise Problem("`down` doesn't work on a strip of frames")
+    if any(pixel[3] for row in rows[-down:] for pixel in row):
+        raise Problem(f"`down` would move pixels off the image's bottom {down} rows")
+    return [[CLEAR] * len(rows[0]) for _ in range(down)] + rows[:-down]
 
 
 def load(name):
@@ -297,7 +331,7 @@ def load(name):
     source = ART / settings["source"]
     if not source.exists():
         raise Problem(f"there's no {source} (set DEFARIA_ART to the art repo's folder)")
-    return read_png(source), settings
+    return lower(read_png(source), settings.get("down", 0)), settings
 
 
 def show(rows, settings):

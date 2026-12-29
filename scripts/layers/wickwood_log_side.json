@@ -1,0 +1,12 @@
+{
+  "source": "drafts/plants/log-frost-veined_2_side.png",
+  "layers": {
+    "wickwood_log_side": {
+      "key": "l",
+      "levels": [
+        1,
+        7
+      ]
+    }
+  }
+}

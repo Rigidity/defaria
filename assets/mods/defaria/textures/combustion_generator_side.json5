@@ -1,8 +1,0 @@
-// The combustion generator's flywheel side (see images/SOURCES.md), with a
-// Luma socket at its hub, as on `energy_port`.
-{
-  layers: [
-    { image: "generator_front", material: "iron" },
-    { image: "port", material: "copper" },
-  ],
-}

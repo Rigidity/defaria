@@ -1,0 +1,7 @@
+// A lit lamp of any color, in the plain lamp's cage.
+{
+  layers: [
+    { image: "lamp_cage", palette: ["#3e1d12", "#642f1c", "#8e4a2c", "#b66a44", "#dc9668"] },
+    { image: "lamp_glass", material: "$color", role: "glow" },
+  ],
+}

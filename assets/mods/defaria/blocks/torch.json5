@@ -4,8 +4,10 @@
 // walk through it. Held in hand, it lights the way as it does placed
 // (anything whose block gives off light does).
 {
-  name: "Torch",
+  name: "{color} Torch",
   properties: {
+    // Plain, or any color.
+    color: { materials: "#color", optional: true },
     // The side it rests on: the face clicked. Clicked under a ceiling,
     // it stands on whatever floor is there.
     on: {
@@ -25,6 +27,19 @@
     { when: { on: "south" }, model: "torch_wall", rotate: [0, 180, 0] },
     { when: { on: "east" }, model: "torch_wall", rotate: [0, 270, 0] },
     { when: { on: "west" }, model: "torch_wall", rotate: [0, 90, 0] },
+    { when: { color: { not: "none" } }, textures: { all: { texture: "colored_torch", materials: { color: "{color}" } } } },
+    { when: { color: "colors/white" }, light: [13, 13, 14] },
+    { when: { color: "colors/gray" }, light: [7, 7, 8] },
+    { when: { color: "colors/black" }, light: [3, 2, 6] },
+    { when: { color: "colors/brown" }, light: [9, 6, 3] },
+    { when: { color: "colors/red" }, light: [14, 3, 2] },
+    { when: { color: "colors/orange" }, light: [14, 7, 2] },
+    { when: { color: "colors/yellow" }, light: [14, 12, 4] },
+    { when: { color: "colors/green" }, light: [3, 14, 4] },
+    { when: { color: "colors/cyan" }, light: [3, 12, 13] },
+    { when: { color: "colors/blue" }, light: [3, 6, 14] },
+    { when: { color: "colors/purple" }, light: [8, 4, 14] },
+    { when: { color: "colors/pink" }, light: [14, 6, 10] },
   ],
   light: [14, 12, 8],
   hardness: 0.05,

@@ -1,0 +1,12 @@
+{
+  name: "Pink",
+  tags: ["color"],
+  palette: ["#6a2446", "#b04878", "#d8709e", "#f4a2c4"],
+  palettes: {
+    glow: ["#a02460", "#d04488", "#f470ac", "#ffa0cc", "#ffdcec"],
+    petals: ["#6a2240", "#b44c7c", "#e68ab2", "#ffd0e2"],
+  },
+  // Only a color: what's colored has a hardness and weight of its own.
+  hardness: 0,
+  weight: 0,
+}

@@ -1175,8 +1175,8 @@ fn base_game_stones(content: &Content) -> [BlockState; 4] {
     let state = |id: &str, values: &[(&str, &str)]| content.block_state(id, values).unwrap();
     [
         state("defaria:stone", &[]),
-        state("defaria:stone", &[("ore", "defaria:iron")]),
-        state("defaria:stone", &[("ore", "defaria:coal")]),
+        state("defaria:stone", &[("ore", "defaria:brindle")]),
+        state("defaria:stone", &[("ore", "defaria:volcanite")]),
         state("defaria:mossy_stone", &[]),
     ]
 }

@@ -6,7 +6,7 @@
   materials: { metal: "#metal", rock: "#rock" },
   inputs: [{ item: "stone", when: { rock: "{rock}", ore: "{metal}" } }],
   outputs: [
-    { item: "ore_lump", properties: { metal: "{metal}" } },
+    { item: "metal_chunk", properties: { metal: "{metal}" } },
     { item: "stone", properties: { rock: "{rock}" } },
   ],
   time: 1,

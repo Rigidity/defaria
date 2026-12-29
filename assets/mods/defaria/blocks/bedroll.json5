@@ -1,11 +1,23 @@
 // A bedroll: using it (right click) makes it where you come back when you
-// die, while it stands. Placeholder look, from the log's side in a
-// woollen red, until it has art of its own.
+// die, while it stands. Its pillow
+// is at the end away from you as you place it.
 {
-  name: "Bedroll",
+  name: "{color} Bedroll",
+  properties: {
+    // Plain, or any color.
+    color: { materials: "#color", optional: true },
+    // The way its head points: the way you look as you place it.
+    facing: { values: ["north", "south", "east", "west"], place: "look" },
+  },
   description: "Sets where you come back when you die",
   model: "bedroll",
   textures: { all: "bedroll" },
+  variants: [
+    { when: { color: { not: "none" } }, textures: { all: { texture: "colored_bedroll", materials: { color: "{color}" } } } },
+    { when: { facing: "south" }, rotate: [0, 180, 0] },
+    { when: { facing: "east" }, rotate: [0, 270, 0] },
+    { when: { facing: "west" }, rotate: [0, 90, 0] },
+  ],
   respawn: true,
   hardness: 0.5,
   weight: 1,

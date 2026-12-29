@@ -1,4 +1,7 @@
 // The torch's item: its tile, flat, as the icon.
 {
   texture: "torch",
+  variants: [
+    { when: { color: { not: "none" } }, texture: { texture: "colored_torch", materials: { color: "{color}" } } },
+  ],
 }

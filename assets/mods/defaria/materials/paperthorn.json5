@@ -1,0 +1,23 @@
+// Twisting silver trunks with sparse, coppery leaves.
+{
+  name: "Paperthorn",
+  tags: ["wood"],
+  palette: ["#54383a", "#866459", "#b68c71", "#dcb58a"],
+  palettes: {
+    leaves: ["#591b31", "#943334", "#c4612f", "#f2a34d"],
+    bark: ["#3b3144", "#796367", "#b9a088", "#efd8b6"],
+    heartwood: ["#773e34", "#99563c", "#be784c", "#eab072"],
+  },
+  images: {
+    leaves: "paperthorn_leaves",
+    log_side: "paperthorn_log_side",
+    log_top: { heartwood: "paperthorn_log_top", bark: "paperthorn_log_top_bark" },
+    sapling: { leaves: "paperthorn_sapling_leaves", bark: "paperthorn_sapling_bark" },
+  },
+  hardness: 0.8,
+  // What's made of it needs an axe.
+  tool: { kind: "axe" },
+  weight: 1,
+  stats: { throughput: 0.5, max_temperature: 570 },
+  sounds: { break: "wood_break", place: "wood_place", hit: "wood_hit", step: "wood_step" },
+}

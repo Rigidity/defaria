@@ -1,0 +1,11 @@
+{
+  name: "Green",
+  tags: ["color"],
+  palette: ["#1a4a14", "#2e7a22", "#48a234", "#74c652"],
+  palettes: {
+    glow: ["#136626", "#239a3a", "#48c852", "#7eea78", "#d0ffc4"],
+  },
+  // Only a color: what's colored has a hardness and weight of its own.
+  hardness: 0,
+  weight: 0,
+}

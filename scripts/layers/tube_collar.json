@@ -1,0 +1,12 @@
+{
+  "source": "work/pipe-pieces/flange.png",
+  "layers": {
+    "tube_collar": {
+      "key": "p",
+      "levels": [
+        1,
+        6
+      ]
+    }
+  }
+}

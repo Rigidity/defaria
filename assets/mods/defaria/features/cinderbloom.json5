@@ -1,1 +1,1 @@
-{ type: "block", block: "tulip", properties: { petals: "petals/red" } }
+{ type: "block", block: "cinderbloom", properties: { color: "colors/red" }, random: ["facing"] }

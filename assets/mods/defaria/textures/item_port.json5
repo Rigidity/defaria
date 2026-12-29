@@ -2,7 +2,7 @@
 // Veyrite socket over it, so the network it takes shows.
 {
   layers: [
-    { image: "machine_side", material: "iron" },
-    { image: "port", material: "gold" },
+    { image: "machine_side", material: "brindle" },
+    { image: "port", material: "veyrite" },
   ],
 }

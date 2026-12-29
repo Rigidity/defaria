@@ -3,8 +3,8 @@
 # Run: cargo headless scenarios/base-tools.txt
 camera 64 56 92 0 -37.9          # the start's view, flying
 hotbar 1 pickaxe
-hotbar 2 pickaxe[head=birch,handle=spruce]
-hotbar 3 stick[wood=spruce]
+hotbar 2 pickaxe[head=hushwood,handle=paperthorn]
+hotbar 3 stick[wood=paperthorn]
 wait 2
 hold MouseLeft 1                 # lock the cursor
 wait 1

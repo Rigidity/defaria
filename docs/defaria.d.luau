@@ -148,7 +148,7 @@ export type Hit = {
 
 -- A tree a player is about to fell, before it comes down.
 export type FelledTree = {
-	-- The feature it grew from: "defaria:oak".
+	-- The feature it grew from: "defaria:sailwood".
 	id: string,
 	-- Where it grew: the voxel above the ground.
 	root: vector,
@@ -165,7 +165,7 @@ export type FelledTree = {
 -- A tree a script is shaping, as the land is made. Positions are from its
 -- root, vector.zero.
 declare class ShapedTree
-	-- Its feature: "defaria:oak".
+	-- Its feature: "defaria:sailwood".
 	id: string
 	-- Where in the world its root is.
 	pos: vector

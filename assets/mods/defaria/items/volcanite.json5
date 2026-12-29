@@ -1,0 +1,10 @@
+// Cracked Volcanite. Burns longer than charcoal.
+{
+  name: "Volcanite",
+  description: "Hot enough for metal. Burns for 60 seconds.",
+  texture: "volcanite",
+  upright_in_hand: true,
+  weight: 0.2,
+  category: "materials",
+  stats: { fuel: 60, fuel_heat: 1 },
+}

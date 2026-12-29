@@ -2,7 +2,7 @@
 {
   name: "{metal} Ingot",
   description: "Shape into tools, wire or pipes. Brindle also makes machine casings.",
-  properties: { metal: { materials: "#metal", default: "iron" } },
+  properties: { metal: { materials: "#metal", default: "brindle" } },
   texture: { texture: "ingot", materials: { metal: "{metal}" } },
   upright_in_hand: true,
   hardness: { materials: { metal: 1 } },

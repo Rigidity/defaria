@@ -1,0 +1,12 @@
+{
+  "source": "drafts/machines/ceramic-battery-charge-bars_2_top.png",
+  "layers": {
+    "machine_side": {
+      "key": "c",
+      "levels": [
+        5,
+        7
+      ]
+    }
+  }
+}

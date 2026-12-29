@@ -134,6 +134,13 @@ pub struct MaterialDef {
     /// one if it has none.
     #[serde(default)]
     pub palettes: BTreeMap<String, Vec<String>>,
+    /// Images of its own, by texture (`ore`, `defaria:log_top`): where the
+    /// texture is made with this material, the layer the material colors
+    /// shows this image instead of the texture's. A texture it isn't given
+    /// for shows the texture's own image in the material's palette.
+    #[serde(default)]
+    #[schemars(extend("x-ref-keys" = "textures"))]
+    pub images: BTreeMap<String, LayerImagesDef>,
     /// How hard it is to break, unitless: dirt is about 0.5, stone 1.5.
     pub hardness: f32,
     /// What a whole block of it weighs, on the game's weight scale: earth
@@ -154,6 +161,15 @@ pub struct MaterialDef {
     /// mined. Left out, they break by hand.
     #[serde(default)]
     pub tool: Option<MaterialToolDef>,
+}
+
+/// A material's own images for one texture: an image, for the one layer the
+/// material colors, or an image by layer, for a texture where it colors
+/// several. A layer goes by its `role`, or by its input's name without one.
+#[derive(Debug, Clone)]
+pub enum LayerImagesDef {
+    One(String),
+    Layers(BTreeMap<String, String>),
 }
 
 /// A material's `tool`, what mines the blocks made of it, or a drop's,
@@ -1348,6 +1364,11 @@ pub struct RecipeDef {
     /// outputs. Its inputs are what mending it takes.
     #[serde(default)]
     pub repair: Option<RecipeRepairDef>,
+    /// Also does it to every shape its blocks are cut into (`shapes/`):
+    /// a recipe that dyes wool dyes its slabs and stairs too, as many of
+    /// them as the blocks it takes are cut into. Default false.
+    #[serde(default)]
+    pub shapes: bool,
     /// Only learned by analysing an item that `teaches` it (or from a
     /// script's `player:learn`), never from its ingredients: an extra or
     /// shortcut recipe found in ruins. Default false.
@@ -1957,10 +1978,6 @@ pub struct PlanetDef {
     /// Left out, one: the planet's own `ground` and `shape` everywhere.
     #[serde(default)]
     pub biomes: Option<PlanetBiomesDef>,
-    /// Older worlds' biome and feature lists, in increasing order of the
-    /// last generator version that uses each. Leave out to use today's lists.
-    #[serde(default)]
-    pub earlier_regions: Vec<EarlierRegionsDef>,
     /// How the planet's air, temperature, radiation and the like change
     /// survival players' stats: each a stat's change a second, while
     /// where they are (how deep, how much sky they see, the time of day)
@@ -1976,20 +1993,6 @@ pub struct PlanetDef {
     /// out. Left out, none.
     #[serde(default)]
     pub ambience: Vec<AmbienceDef>,
-}
-
-/// Both lists replace the planet's current ones on the older generators.
-#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
-#[serde(deny_unknown_fields)]
-pub struct EarlierRegionsDef {
-    /// Last generator version using these lists, inclusive.
-    pub through: u32,
-    /// The complete climate and biome list then. Omit for no biomes.
-    #[serde(default)]
-    pub biomes: Option<PlanetBiomesDef>,
-    /// The complete planet-wide placements then. Omit for none.
-    #[serde(default)]
-    pub features: Vec<PlacedFeatureDef>,
 }
 
 /// A planet's `mending`: how a damaged block left alone gets whole again.
@@ -2133,15 +2136,15 @@ pub struct AtmosphereWhenDef {
 #[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct PlacedFeatureDef {
-    /// A feature's id (`features/`), or for a `cells` placement a list of
-    /// features to choose among.
+    /// A feature's id (`features/`), or for a `cells` or `surface` placement
+    /// a list of features to choose among, by which trees grow there.
     #[schemars(extend("x-ref" = "features"))]
     pub feature: FeatureChoiceDef,
     pub placement: PlacementDef,
 }
 
 /// What a placement places: one feature, or one of several, each where
-/// a `cells` placement's kinds noise is within its range.
+/// the pick of a `cells` placement's trees is within its range.
 #[derive(Debug, Clone, PartialEq)]
 pub enum FeatureChoiceDef {
     One(String),
@@ -2153,7 +2156,8 @@ pub enum FeatureChoiceDef {
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum PlacementDef {
     /// On top of the ground, in a share of its columns: a `block`
-    /// feature (the cover of tufts on grass).
+    /// feature (the cover of tufts on grass), or one of a list by the
+    /// trees that grow there.
     Surface(SurfaceDef),
     /// One in each cell of a grid, where noise says so: trees.
     Cells(CellsDef),
@@ -2602,10 +2606,6 @@ pub struct ClimateNoiseDef {
 #[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct BiomeDef {
-    /// Stable key for saved visits, qualified like an id. Defaults to this
-    /// biome's id. Keep the old key when moving a historical definition.
-    #[serde(default)]
-    pub discovery_id: Option<String>,
     /// The name shown on arrival and beside coordinates. Defaults to the title of the id.
     #[serde(default)]
     pub name: Option<String>,
@@ -2701,8 +2701,7 @@ pub struct SeaDef {
     pub area: u64,
     /// How full the voxels at its surface are, in blocks: more than 0, up
     /// to 1. 0.875 leaves its shores standing an eighth of a block out of
-    /// it. Left out, 1: full to the brim. Worlds made before generator 8
-    /// have full ones.
+    /// it. Left out, 1: full to the brim.
     #[serde(default)]
     pub fill: Option<f32>,
 }
@@ -3029,11 +3028,12 @@ pub struct KindsDef {
     pub altitude: f32,
 }
 
-/// A tree that grows where the pick is from `from` (included) to `to`.
+/// A feature that goes where the trees' pick is from `from` (included) to
+/// `to`: one of the trees, or of what lies on the ground among them.
 #[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct GrowDef {
-    /// A tree feature.
+    /// A tree feature in a `cells` placement, a `block` one in a `surface`.
     #[schemars(extend("x-ref" = "features"))]
     pub feature: String,
     #[serde(default)]
@@ -3048,12 +3048,29 @@ pub struct GrowDef {
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum FeatureDef {
     Tree(TreeDef),
-    /// One block state: what a `surface` placement puts on the ground.
-    Block(StateDef),
+    /// One block: what a `surface` placement puts on the ground.
+    Block(BlockFeatureDef),
     Structure(StructureFeatureDef),
     Vein(VeinDef),
     Pool(PoolDef),
     Rock(RockDef),
+}
+
+/// A feature that is one block.
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct BlockFeatureDef {
+    #[schemars(extend("x-ref" = "blocks"))]
+    pub block: String,
+    /// The values of the properties it doesn't leave at their defaults. A
+    /// material property's value is a material id, which a reference in
+    /// the same mod can leave the mod out of.
+    #[serde(default)]
+    pub properties: BTreeMap<String, String>,
+    /// The properties that take any of their values, each as likely, at
+    /// random wherever it's placed: the way a flower faces.
+    #[serde(default)]
+    pub random: Vec<String>,
 }
 
 /// A feature that stands a formation of one block (rock) on the ground:
@@ -3118,8 +3135,7 @@ pub struct PoolDef {
     pub gap: Option<[u32; 2]>,
     /// How full the voxels at its surface start, in blocks: more than 0,
     /// up to 1. 0.875 leaves its banks standing an eighth of a block out
-    /// of it. Left out, 1: full to the brim. Worlds made before generator
-    /// 8 have full ones.
+    /// of it. Left out, 1: full to the brim.
     #[serde(default)]
     pub fill: Option<f32>,
     /// What closes its sides and floor where the ground beside it isn't
@@ -4151,7 +4167,7 @@ pub struct ItemDef {
     /// tool's that says which it has: every one of its properties is a
     /// part's. A player takes it apart, and changes its parts for others,
     /// in their inventory. It weighs what they do together, so it has no
-    /// `weight`.
+    /// `weight`, and it's `unique`.
     #[serde(default)]
     pub parts: BTreeMap<String, ItemPartDef>,
     /// What eating it, wearing it out and overheating it sound like,
@@ -4205,7 +4221,7 @@ pub struct WearAddsDef {
     pub max_weight: f32,
 }
 
-/// One of the parts a tool is put together from.
+/// One of the parts an item is put together from.
 #[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct ItemPartDef {
@@ -4215,7 +4231,7 @@ pub struct ItemPartDef {
     pub item: String,
     /// It's what wears out, and the tool with it: `tool.durability` goes by
     /// it alone, and its wear stays with it when it's taken off. One part
-    /// is, whose item is `unique`.
+    /// is, whose item is `unique`; none of an item that never wears out.
     #[serde(default)]
     pub wears: bool,
 }
@@ -4606,7 +4622,8 @@ deserialize_forms!(
     FeatureChoiceDef,
     CountDef,
     SlotGroupDef,
-    TreeFormDef
+    TreeFormDef,
+    LayerImagesDef
 );
 
 /// The JSON Schema of a type read in several forms ([`Forms`]): any one of
@@ -4630,6 +4647,15 @@ macro_rules! schema_forms {
 }
 
 schema_forms! {
+    LayerImagesDef => "A material's own images for one texture: an image, for the one layer the material colors, or an image by layer, for a texture where it colors several. A layer goes by its `role`, or by its input's name without one.":
+        |_g| [
+            schemars::json_schema!({ "type": "string", "x-ref": "images" }),
+            schemars::json_schema!({
+                "type": "object",
+                "additionalProperties": { "type": "string" },
+                "x-ref": "images",
+            }),
+        ];
     TextureRef => "A texture as blocks and items name it: its id, or its id with materials for its `$inputs`.":
         |g| [schemars::json_schema!({ "type": "string", "x-ref": "textures" }), g.subschema_for::<BoundTexture>()];
     PropertyDef => "A block or item property: a list of values, or the materials or fluids it can be. Its default is `default`, or else its first value.":
@@ -4652,7 +4678,7 @@ schema_forms! {
         ];
     SupportsDef => "What a block stands on: a matcher of blocks, or a rule `{ side, blocks, solid }`.":
         |g| [g.subschema_for::<MatcherDef>(), g.subschema_for::<SupportMap>()];
-    FeatureChoiceDef => "What a placement places: a feature's id, or for `cells` a list of features each with the range of the kinds noise it grows in.":
+    FeatureChoiceDef => "What a placement places: a feature's id, or for `cells` and `surface` a list of features, each with the range of the trees' pick it goes in.":
         |g| [g.subschema_for::<String>(), g.subschema_for::<Vec<GrowDef>>()];
     CountDef => "How many: a number, or `[min, max]` for one picked between them.":
         |g| [g.subschema_for::<u32>(), g.subschema_for::<(u32, u32)>()];
@@ -4689,6 +4715,18 @@ impl Forms for TextureRef {
 
     fn from_map<'de, A: MapAccess<'de>>(m: A) -> Result<Self, A::Error> {
         map(m).map(TextureRef::Bound)
+    }
+}
+
+impl Forms for LayerImagesDef {
+    const EXPECTING: &'static str = "an image, or an image for each layer by its role";
+
+    fn from_str<E: de::Error>(value: &str) -> Result<Self, E> {
+        Ok(LayerImagesDef::One(value.into()))
+    }
+
+    fn from_map<'de, A: MapAccess<'de>>(m: A) -> Result<Self, A::Error> {
+        map(m).map(LayerImagesDef::Layers)
     }
 }
 

@@ -1,8 +1,7 @@
-// The electric furnace's front while it smelts: fire in the firebox and a
-// glowing vent, in the colours of fire.
+// The electric furnace's front while it smelts: its coil bright with power.
 {
   layers: [
-    { image: "furnace_front", material: "iron" },
-    { image: "furnace_fire", palette: ["#3c0a04", "#8a1e06", "#d0480a", "#f4901a", "#ffd25a", "#fff4b0"] },
+    { image: "electric_furnace_front", material: "brindle" },
+    { image: "electric_furnace_coil", palette: ["#04176b", "#0731aa", "#0262c5", "#009cd9", "#00cbe0", "#02fffa"] },
   ],
 }

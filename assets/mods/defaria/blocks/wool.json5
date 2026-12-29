@@ -1,0 +1,13 @@
+// Wool of any color.
+{
+  name: "{color} Wool",
+  properties: { color: { materials: "#color", default: "colors/white" } },
+  model: "cube",
+  textures: { all: { texture: "wool", materials: { color: "{color}" } } },
+  hardness: 0.4,
+  weight: 0.5,
+  category: "building",
+  // Cut into slabs and stairs (`shapes/`).
+  tags: ["cuttable"],
+  sounds: { all: "leaves", step: "cloth_step" },
+}

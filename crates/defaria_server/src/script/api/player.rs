@@ -467,7 +467,7 @@ impl ScriptPlayers<'_, '_> {
                 let id: String = lua.unpack(arg())?;
                 // A recipe file's, every combination it makes, or one's.
                 let recipes: Vec<String> = (content.recipes.iter())
-                    .filter(|recipe| recipe.id == id || recipe.template() == id)
+                    .filter(|recipe| recipe.is_named(&id))
                     .map(|recipe| recipe.id.clone())
                     .collect();
                 if recipes.is_empty() {
@@ -578,7 +578,7 @@ fn count(lua: &Lua, value: Value) -> mlua::Result<u32> {
     Ok(n as u32)
 }
 
-/// Property values a script gave (`{ head = "defaria:iron" }`), if any,
+/// Property values a script gave (`{ head = "defaria:brindle" }`), if any,
 /// as text.
 fn arg_values(lua: &Lua, value: Value) -> mlua::Result<Option<Vec<(String, String)>>> {
     let Some(table): Option<Table> = lua.unpack(value)? else {

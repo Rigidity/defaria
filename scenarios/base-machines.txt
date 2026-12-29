@@ -1,7 +1,7 @@
 # The base game's machines on a platform in the sky. A combustion
-# generator burning logs powers an electric furnace down a copper wire,
+# generator burning logs powers an electric furnace down a Luma wire,
 # with a battery and a solar panel on the same network. A crate feeds
-# the furnace lumps of iron ore through a tube. A pump draws from a
+# the furnace chunks of Brindle through a tube. A pump draws from a
 # walled pool into a tank, and an outlet given water pours it out.
 # `network` reports what the energy and fluid networks hold, and
 # `inspect Slots` the furnace's ingots.
@@ -38,7 +38,7 @@ fill 25 46 29 29 46 29 wire
 fill 25 46 30 25 46 31 wire
 wait 2
 put 24 46 30 fuel 8 log
-put 24 48 34 items 3 ore_lump[metal=iron]
+put 24 48 34 items 3 metal_chunk[metal=brindle]
 put 34 46 34 fluid 1 water
 wait 30
 screenshot target/scenarios/base-machines/0-running.png

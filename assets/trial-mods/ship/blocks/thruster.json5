@@ -7,7 +7,7 @@
   textures: { all: "thruster_side", down: "thruster_nozzle" },
   ship: { thruster: { lift: 150, burn: 0.01, fuel: "#rocket_fuel" } },
   hardness: 2,
-  made_of: "defaria:iron",
+  made_of: "defaria:brindle",
   weight: 4,
   category: "defaria:machines",
 }

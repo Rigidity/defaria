@@ -9,12 +9,12 @@ fill 30 101 14 52 106 36 stone   # rock, far into the wall
 fill 30 101 14 38 106 36 soil    # and dirt, on the left
 fill 46 101 36 48 104 36 log
 give drill 1
-give drill[bit=gold,body=copper] 1
-give drill[bit=copper,body=gold] 1
+give drill[bit=veyrite,body=luma] 1
+give drill[bit=luma,body=veyrite] 1
 give axe 1
-hotbar 3 drill[bit=copper,body=gold]
+hotbar 3 drill[bit=luma,body=veyrite]
 hotbar 4 axe
-hotbar 2 drill[bit=gold,body=copper]
+hotbar 2 drill[bit=veyrite,body=luma]
 hotbar 1 drill
 wait 2
 hold MouseLeft 1                 # lock the cursor
@@ -58,9 +58,9 @@ screenshot target/scenarios/drill/6-log.png
 wait 1
 hold Digit2 1                    # the other metals
 wait 30
-screenshot target/scenarios/drill/7-gold-bit.png
+screenshot target/scenarios/drill/7-veyrite-bit.png
 wait 1
-give ingot 6                      # two short of one of iron alone
+give ingot 6                      # two short of one of Brindle alone
 wait 1
 hold KeyE 1                      # and its recipe
 wait 10

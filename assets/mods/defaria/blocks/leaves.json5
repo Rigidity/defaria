@@ -4,7 +4,7 @@
   name: "{wood} Leaves",
   description: "Cut with an axe to keep them",
   properties: {
-    wood: { materials: "#wood", default: "oak" },
+    wood: { materials: "#wood", default: "sailwood" },
   },
   model: "cube",
   render: "cutout",

@@ -1,0 +1,12 @@
+{
+  "source": "drafts/materials/wool-fleece-curls_1.png",
+  "layers": {
+    "wool": {
+      "key": "l",
+      "levels": [
+        2,
+        7
+      ]
+    }
+  }
+}

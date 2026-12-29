@@ -1,0 +1,4 @@
+// The head as it's drawn on the wrench.
+{
+  layers: [{ image: "items/wrench_head", material: "$material" }],
+}

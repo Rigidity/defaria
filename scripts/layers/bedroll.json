@@ -1,0 +1,33 @@
+{
+  "source": "drafts/decorations/bedroll-from-above_2.png",
+  "layers": {
+    "bedroll_pillow": {
+      "key": "p",
+      "colors": [
+        "#f1eac9",
+        "#f6f1d3",
+        "#fbfbe9",
+        "#fcfcec",
+        "#fffffd"
+      ],
+      "levels": [
+        0,
+        7
+      ]
+    },
+    "bedroll_blanket": {
+      "key": "b",
+      "colors": [
+        "#c40001",
+        "#d20004",
+        "#eb000f",
+        "#f10112",
+        "#fe202a"
+      ],
+      "levels": [
+        1,
+        6
+      ]
+    }
+  }
+}

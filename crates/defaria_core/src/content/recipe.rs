@@ -25,15 +25,24 @@ use super::{
 };
 use crate::{machine::SLOT_SIZE, network::TICKS_PER_SECOND};
 
+mod shaped;
+
+pub(super) use shaped::bake_shaped;
+
 /// A recipe, baked: for a templated one, one combination of its materials.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Recipe {
     /// Minimum heat in a fuel burner, ignored in other machines.
     pub min_heat: u32,
     /// Its file's id, and for a templated one its materials:
-    /// `defaria:smelt_ore[ore=defaria:iron]`. One a shape makes has the id
-    /// of the block it gives. What a machine's progress is saved under.
+    /// `defaria:smelt_ore[ore=defaria:brindle]`. One a shape makes has the id
+    /// of the block it gives, and one a file's `shapes` makes its shape's
+    /// after the file's (`defaria:dye_wool(defaria:slab)[..]`). What a
+    /// machine's progress is saved under.
     pub id: String,
+    /// The id of the file it's from, which items teach it by: the start of
+    /// its own.
+    pub file: String,
     /// Who makes it: machines whose `recipes` name one of these, and the
     /// player for [`HAND`].
     pub tags: Vec<String>,
@@ -111,10 +120,17 @@ impl Recipe {
             .sum()
     }
 
-    /// Its file's id: for a templated recipe, the id all its
-    /// combinations share (`defaria:smelt_ore`).
+    /// Its id without its materials: for a templated recipe, the id all its
+    /// combinations share (`defaria:smelt_ore`). Those a file's `shapes`
+    /// make have one of their own for each shape.
     pub fn template(&self) -> &str {
         self.id.split_once('[').map_or(&self.id, |(file, _)| file)
+    }
+
+    /// Whether `id` names it: its own, its [`Self::template`]'s or its
+    /// file's.
+    pub fn is_named(&self, id: &str) -> bool {
+        [self.id.as_str(), self.template(), &self.file].contains(&id)
     }
 
     /// The item it's a way to make: the first it gives. Lists of recipes
@@ -919,6 +935,7 @@ pub(super) fn bake_shape_recipes(
             energy: None,
         }],
         repair: None,
+        shapes: false,
         hidden: false,
         time: def.time,
         min_heat: 0,
@@ -1046,6 +1063,8 @@ fn bake_one(
     }
     let recipe = Recipe {
         id,
+        // A shape's are baked one by one, with their materials in the id.
+        file: file_id.split('[').next().unwrap_or(file_id).to_owned(),
         tags,
         inputs,
         outputs,
@@ -1067,7 +1086,29 @@ fn bake_one(
     if recipe.has_tag(HAND) {
         check_hand(&recipe).map_err(Miss::Fail)?;
     }
+    // One a file writes out may do that, as a new one in the editor does
+    // until it's filled in.
+    let nothing = |output| given_back(output, &recipe.inputs);
+    if !values.is_empty()
+        && recipe.repair.is_none()
+        && !recipe.outputs.is_empty()
+        && recipe.outputs.iter().all(nothing)
+    {
+        return Err(Miss::Skip("it only gives back what it takes".into()));
+    }
     Ok(recipe)
+}
+
+/// Whether `output` is an item that `inputs` take as many of, so making it
+/// changes nothing: white wool dyed white.
+fn given_back(output: &RecipeOutput, inputs: &[RecipeInput]) -> bool {
+    let RecipeOutput::Item(output) = output else {
+        return false;
+    };
+    inputs.iter().any(|input| {
+        matches!(input, RecipeInput::Item { items, count, keep: false }
+            if *items == [output.item] && *count >= output.max)
+    })
 }
 
 /// What a recipe's `repair` mends: the tools its matcher matches, each of

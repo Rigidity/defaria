@@ -1,7 +1,6 @@
-// The gravestone, until it has art of its own: the stone image, pale and
-// gray.
+// Pale stone with a star carved in it, over a ledge.
 {
   layers: [
-    { image: "stone", palette: ["#5d5f66", "#7a7c82", "#96979b", "#b4b3b0"] },
+    { image: "gravestone", palette: ["#797e82", "#919598", "#adabac", "#c0bebd", "#d8d7cf", "#f1efe1"] },
   ],
 }

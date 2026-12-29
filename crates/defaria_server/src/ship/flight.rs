@@ -13,12 +13,11 @@ use crate::{
     inventory::player::{KeepSavedPlayer, LeftPlayer, LeftPlayers, PlayersWaiting, Saved},
     network::{NetworkId, NetworkMap, Networks, transit},
     planet::{Arrival, Arrivals, depart},
-    save::{
-        chunk::StateNames,
-        player::{PlayerFile, SavedPosition},
-    },
+    respawn_point::CheckAir,
+    save::{chunk::StateNames, player::PlayerFile},
     script::schedule::{ScheduleQueue, Scheduled, ScheduledTicks},
     server::{Connection, Incoming, Joining, PlayerInputs},
+    spawn::PlaceOnGround,
     stats::Dead,
     streaming::{BeforeChunkSave, ChunksSaving, SaveNow, SaveOnExit},
 };
@@ -31,7 +30,7 @@ use defaria_core::{
     machine::{EnergyBuffer, Tanks},
     net::{ClientMessage, ServerMessage},
     physics::{Aabb, Shapes, WorldShapes, collides},
-    player::SIZE,
+    player::{Look, SIZE},
     save::{WorldFiles, WorldFolder},
     ship::{find, trips},
     world::{ChunkCoord, ChunkMap, VoxelBlock},
@@ -93,7 +92,15 @@ pub fn check(world: &mut World, request: &Request) -> Result<Ready, &'static str
              content: Res<Content>,
              players: Query<
                 (&Connection, &PlayerInputs, Saved),
-                (Without<Dead>, Without<KeepSavedPlayer>),
+                // A player still waiting for a spawn has no saved position
+                // or view to carry to the other planet.
+                (
+                    Without<Dead>,
+                    Without<KeepSavedPlayer>,
+                    Without<PlaceOnGround>,
+                    Without<CheckAir>,
+                    With<Look>,
+                ),
             >| {
                 let Request {
                     pilot,
@@ -794,11 +801,13 @@ impl Flight {
         let mut ids = Vec::new();
         for mut p in self.passengers.drain(..) {
             ids.push(p.id);
-            p.file.position = Some(SavedPosition {
-                feet: (p.feet + at.as_dvec3()).to_array(),
-                flying: false,
-                look: p.file.position.and_then(|pos| pos.look),
-            });
+            let position = p
+                .file
+                .position
+                .as_mut()
+                .expect("checked at boarding or load");
+            position.feet = (p.feet + at.as_dvec3()).to_array();
+            position.flying = false;
             world.resource_scope(|world, mut waiting: Mut<PlayersWaiting>| {
                 waiting.save(
                     world.resource::<WorldFiles>(),
@@ -899,6 +908,7 @@ impl Flights {
                         || p.feet.min_element() < 0.
                         || p.feet.cmpge(site.size.as_dvec3()).any()
                         || p.file.planet.as_deref() != Some(ship.to.as_str())
+                        || p.file.position.is_none_or(|pos| pos.look.look().is_none())
                         || p.file.format != crate::save::player::PLAYER_FORMAT
                         || !p.keeps_inventory(content)
                 })

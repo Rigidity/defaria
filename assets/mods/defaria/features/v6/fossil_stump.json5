@@ -1,9 +1,0 @@
-// An old trunk worn down to its broad foot. The exposed top shows its rings.
-{
-  type: "rock",
-  block: { block: "petrified_wood" },
-  form: "column",
-  size: [4, 7],
-  height: [6, 12],
-  rough: 0.38,
-}

@@ -4,17 +4,15 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use bevy::platform::collections::HashMap;
 
-use super::{
-    Def,
-    fill::{fill, fill_with},
-    material::palette,
-};
+use super::{Def, fill::fill, material::palette};
 use crate::{
     content::palette::Palette,
     content::{
         Animation, BlockState, Connect, ConnectPieces, Content, Piece, Texture, TextureLayer,
         check_name, matcher, qualify,
-        schema::{AnimationDef, LayerDef, MatcherDef, TextureDef, TextureRef},
+        schema::{
+            AnimationDef, LayerDef, LayerImagesDef, MatcherDef, MaterialDef, TextureDef, TextureRef,
+        },
     },
 };
 
@@ -29,11 +27,6 @@ pub(super) struct Template {
 }
 
 impl Template {
-    /// The layers of its connected pieces, if it has them.
-    fn piece_layers(&self) -> &[LayerTemplate] {
-        self.connect.as_ref().map_or(&[], ConnectTemplate::layers)
-    }
-
     /// Whether every input is a `#tag`, so the texture is baked for every
     /// combination of tagged materials at load.
     fn permutes(&self) -> bool {
@@ -48,33 +41,16 @@ struct ConnectTemplate {
     with: Option<MatcherDef>,
 }
 
-impl ConnectTemplate {
-    /// Its pieces' layers, if they're given as layers.
-    fn layers(&self) -> &[LayerTemplate] {
-        match &self.pieces {
-            PiecesTemplate::Layers(layers) => layers,
-            PiecesTemplate::Border(_) => &[],
-        }
-    }
-}
-
 enum PiecesTemplate {
     Layers(Vec<LayerTemplate>),
     Border(u32),
 }
 
 struct LayerTemplate {
-    image: LayerImage,
+    /// The image's asset path, relative to `assets/`. A material that fills
+    /// the layer's input can have one of its own instead ([`OwnImages`]).
+    image: String,
     color: LayerColor,
-}
-
-enum LayerImage {
-    /// The image's asset path, relative to `assets/`.
-    Path(String),
-    /// An image name with `{input}`s in it, filled with the name of each
-    /// input's material (its id without the mod). Without a mod of its
-    /// own, it's in the mod of the first input's material.
-    Pattern(String),
 }
 
 enum LayerColor {
@@ -83,10 +59,28 @@ enum LayerColor {
     Input { name: String, role: Option<String> },
 }
 
+impl LayerColor {
+    /// What a material's `images` call the layer, if a material fills it:
+    /// its role, or its input without one.
+    fn layer_name(&self) -> Option<&str> {
+        match self {
+            LayerColor::Input { name, role } => Some(role.as_deref().unwrap_or(name)),
+            _ => None,
+        }
+    }
+}
+
+/// A material's own images for one texture, as asset paths.
+pub(super) enum OwnImages {
+    /// For the one layer it colors.
+    One(String),
+    /// By [`LayerColor::layer_name`].
+    Layers(BTreeMap<String, String>),
+}
+
 /// A texture file as a template, and problems that don't stop it loading:
 /// an image file that isn't there is reported, and the texture shows the
-/// placeholder tile (see `block_texture::build`) until it is. Images named
-/// by their inputs' materials are checked when the texture is baked.
+/// placeholder tile (see `block_texture::build`) until it is.
 pub(super) fn template(
     def: &Def<TextureDef>,
     content: &Content,
@@ -102,12 +96,11 @@ pub(super) fn template(
         for (i, layer) in defs.iter().enumerate() {
             let layer = layer_template(layer, &def.namespace, content, &textures.dirs, &mut inputs)
                 .map_err(|error| format!("{what} {}: {error}", i + 1))?;
-            if let LayerImage::Path(path) = &layer.image
-                && !textures.images.contains(path)
-            {
+            if !textures.images.contains(&layer.image) {
                 problems.push(format!(
-                    "{what} {}: there's no {path}; the texture shows a placeholder",
+                    "{what} {}: there's no {}; the texture shows a placeholder",
                     i + 1,
+                    layer.image,
                 ));
             }
             layers.push(layer);
@@ -151,28 +144,6 @@ pub(super) fn template(
     if tagged > 0 && tagged < inputs.len() {
         return Err("a texture's inputs are all `$name` or all `#tag`, not both".into());
     }
-    let piece_layers = connect.as_ref().map_or(&[][..], ConnectTemplate::layers);
-    let numbered =
-        (layers.iter().enumerate()).map(|(i, layer)| (format!("layer {}", i + 1), layer));
-    let pieces = (piece_layers.iter().enumerate())
-        .map(|(i, layer)| (format!("`connect` piece layer {}", i + 1), layer));
-    for (name, layer) in numbered.chain(pieces) {
-        if let LayerImage::Pattern(pattern) = &layer.image {
-            let mut untagged = None;
-            fill_with(pattern, |input| {
-                if !inputs.get(input).is_some_and(Option::is_some) {
-                    untagged.get_or_insert(input.to_owned());
-                }
-                Some(String::new())
-            })
-            .map_err(|error| format!("{name}: {error}"))?;
-            if let Some(input) = untagged {
-                return Err(format!(
-                    "{name}: image `{pattern}` uses `{{{input}}}`, which isn't a `#tag` input"
-                ));
-            }
-        }
-    }
     let animation = def.def.animation.map(animation).transpose()?;
     Ok((
         Template {
@@ -214,11 +185,7 @@ fn layer_template(
     dirs: &HashMap<String, String>,
     inputs: &mut BTreeMap<String, Option<Vec<String>>>,
 ) -> Result<LayerTemplate, String> {
-    let image = if layer.image.contains('{') {
-        LayerImage::Pattern(layer.image.clone())
-    } else {
-        LayerImage::Path(image_path(&qualify(&layer.image, namespace)?, dirs)?)
-    };
+    let image = image_path(&qualify(&layer.image, namespace)?, dirs)?;
     let role = layer.role.clone();
     let mut input = |name: &str, tag: Option<Vec<String>>| {
         check_name(name).map_err(|error| format!("input {error}"))?;
@@ -293,22 +260,125 @@ pub(super) struct Textures {
     pub(super) images: BTreeSet<String>,
     /// Each mod's folder, by namespace.
     pub(super) dirs: HashMap<String, String>,
+    /// Materials' own images, by material and then texture.
+    pub(super) own_images: HashMap<String, BTreeMap<String, OwnImages>>,
 }
 
 impl Textures {
+    /// Takes in a material's `images`, once every template is in and before
+    /// any texture is baked. Those that name no texture, or no layer of it
+    /// the material can color, are left out, and come back as problems, as
+    /// do images that are missing (whose tiles show the placeholder).
+    pub(super) fn add_own_images(
+        &mut self,
+        def: &Def<MaterialDef>,
+        content: &Content,
+    ) -> Vec<String> {
+        let mut problems = Vec::new();
+        let mut own = BTreeMap::new();
+        for (texture, images) in &def.def.images {
+            match self.own_images(texture, images, def, content) {
+                Ok((id, images)) => {
+                    let paths: Vec<&String> = match &images {
+                        OwnImages::One(path) => vec![path],
+                        OwnImages::Layers(paths) => paths.values().collect(),
+                    };
+                    for path in paths {
+                        if !self.images.contains(path) {
+                            problems.push(format!(
+                                "`images`: `{texture}`: there's no {path}; the tiles that use it show a placeholder"
+                            ));
+                        }
+                    }
+                    own.insert(id, images);
+                }
+                Err(error) => problems.push(format!("`images`: `{texture}`: {error}")),
+            }
+        }
+        self.own_images.insert(def.id.clone(), own);
+        problems
+    }
+
+    /// One texture's entry of a material's `images`, checked: the texture's
+    /// id and the images' paths.
+    fn own_images(
+        &self,
+        texture: &str,
+        images: &LayerImagesDef,
+        def: &Def<MaterialDef>,
+        content: &Content,
+    ) -> Result<(String, OwnImages), String> {
+        let id = qualify(texture, &def.namespace)?;
+        let template = (self.templates.get(&id)).ok_or_else(|| format!("no texture `{id}`"))?;
+        let material = &content.materials[&def.id];
+        // The layers whose input takes the material.
+        let layers: Vec<&str> = (template.layers.iter())
+            .filter(|layer| match &layer.color {
+                LayerColor::Input { name, .. } => (template.inputs[name].as_ref())
+                    .is_none_or(|tags| tags.iter().any(|tag| material.has_tag(tag))),
+                _ => false,
+            })
+            .filter_map(|layer| layer.color.layer_name())
+            .collect();
+        let names = (layers.iter().map(|name| format!("`{name}`")))
+            .collect::<Vec<_>>()
+            .join(", ");
+        if layers.is_empty() {
+            return Err("none of its layers takes this material".into());
+        }
+        let path = |image: &str| image_path(&qualify(image, &def.namespace)?, &self.dirs);
+        let images = match images {
+            LayerImagesDef::One(image) => {
+                if layers.len() > 1 {
+                    return Err(format!(
+                        "the material colors {} of its layers, so say which the image is for ({names})",
+                        layers.len()
+                    ));
+                }
+                OwnImages::One(path(image)?)
+            }
+            LayerImagesDef::Layers(images) => {
+                if let Some(name) = images.keys().find(|name| !layers.contains(&name.as_str())) {
+                    return Err(format!(
+                        "the material colors no layer `{name}` of it, only {names}"
+                    ));
+                }
+                let paths = (images.iter())
+                    .map(|(name, image)| Ok((name.clone(), path(image)?)))
+                    .collect::<Result<_, String>>()?;
+                OwnImages::Layers(paths)
+            }
+        };
+        Ok((id, images))
+    }
+
+    /// The image of a layer of texture `id`: the own one of the material
+    /// that fills it, or the layer's.
+    fn image(
+        &self,
+        id: &str,
+        layer: &LayerTemplate,
+        materials: &BTreeMap<String, String>,
+    ) -> String {
+        let own = match &layer.color {
+            LayerColor::Input { name, .. } => (self.own_images.get(&materials[name]))
+                .and_then(|textures| textures.get(id))
+                .and_then(|images| match images {
+                    OwnImages::One(path) => Some(path),
+                    OwnImages::Layers(paths) => paths.get(layer.color.layer_name()?),
+                }),
+            _ => None,
+        };
+        own.unwrap_or(&layer.image).clone()
+    }
+
     /// Bakes texture `id` for every combination its inputs can take: none
     /// for a texture without inputs, every combination of tagged materials
     /// for one whose inputs are `#tag`s. Every tile is made or none is.
-    /// Images that are missing (so their tiles show the placeholder) come
-    /// back with the result, each once.
-    pub(super) fn bake_all(
-        &self,
-        id: &str,
-        content: &mut Content,
-    ) -> Result<BTreeSet<String>, String> {
+    pub(super) fn bake_all(&self, id: &str, content: &mut Content) -> Result<(), String> {
         let template = &self.templates[id];
         if !template.inputs.is_empty() && !template.permutes() {
-            return Ok(BTreeSet::new());
+            return Ok(());
         }
         let choices: Vec<(&String, Vec<&String>)> = template
             .inputs
@@ -346,24 +416,10 @@ impl Textures {
                 materials
             })
             .collect();
-        // Check every combination's images before making any tile. Fixed
-        // images were checked with the template.
-        let mut missing = BTreeSet::new();
-        for materials in &combinations {
-            for layer in template.layers.iter().chain(template.piece_layers()) {
-                if matches!(layer.image, LayerImage::Path(_)) {
-                    continue;
-                }
-                let image = self.image(&layer.image, materials)?;
-                if !self.images.contains(&image) {
-                    missing.insert(image);
-                }
-            }
-        }
         for materials in &combinations {
             self.bake(id, materials, content)?;
         }
-        Ok(missing)
+        Ok(())
     }
 
     /// The layer of texture `id` with these materials for its inputs,
@@ -414,13 +470,17 @@ impl Textures {
         if content.textures.len() >= MAX_TILES {
             return Err(format!("there's no room for more than {MAX_TILES} tiles"));
         }
-        let layers = self.layers(&template.layers, materials, content)?;
+        let layers = self.layers(id, &template.layers, materials, content)?;
         let connect = match &template.connect {
             None => None,
             Some(connect) => Some(Connect {
                 pieces: match &connect.pieces {
                     PiecesTemplate::Layers(pieces) => {
-                        ConnectPieces::Layers(self.layers(pieces, materials, content)?)
+                        ConnectPieces::Layers(
+                            // Its pieces are strips, which no material has
+                            // its own of.
+                            self.colored(pieces, materials, content, |layer| layer.image.clone())?,
+                        )
                     }
                     PiecesTemplate::Border(border) => ConnectPieces::Border(*border),
                 },
@@ -441,17 +501,33 @@ impl Textures {
         Ok(layer)
     }
 
-    /// Layers with these materials for their inputs.
+    /// Texture `id`'s layers with these materials for their inputs, and the
+    /// images those have of their own for it.
     fn layers(
         &self,
+        id: &str,
         layers: &[LayerTemplate],
         materials: &BTreeMap<String, String>,
         content: &Content,
     ) -> Result<Vec<TextureLayer>, String> {
+        self.colored(layers, materials, content, |layer| {
+            self.image(id, layer, materials)
+        })
+    }
+
+    /// Layers with these materials for their inputs, and the image `image`
+    /// gives for each.
+    fn colored(
+        &self,
+        layers: &[LayerTemplate],
+        materials: &BTreeMap<String, String>,
+        content: &Content,
+        image: impl Fn(&LayerTemplate) -> String,
+    ) -> Result<Vec<TextureLayer>, String> {
         layers
             .iter()
             .map(|layer| {
-                let image = self.image(&layer.image, materials)?;
+                let image = image(layer);
                 let (material, role) = match &layer.color {
                     LayerColor::Palette(palette) => {
                         return Ok(TextureLayer {
@@ -502,29 +578,6 @@ impl Textures {
         Ok(())
     }
 
-    /// The asset path of a layer's image with these materials. A pattern
-    /// is filled with the materials' names and, unless it names a mod, is
-    /// in the mod of the first one.
-    fn image(
-        &self,
-        image: &LayerImage,
-        materials: &BTreeMap<String, String>,
-    ) -> Result<String, String> {
-        let pattern = match image {
-            LayerImage::Path(path) => return Ok(path.clone()),
-            LayerImage::Pattern(pattern) => pattern,
-        };
-        let mut first_mod = None;
-        let name = fill_with(pattern, |input| {
-            let (material_mod, name) = materials.get(input)?.split_once(':')?;
-            first_mod.get_or_insert(material_mod);
-            Some(name.to_owned())
-        })?;
-        // The template checked that every `{}` names an input.
-        let namespace = first_mod.ok_or_else(|| format!("image `{pattern}` names no input"))?;
-        image_path(&qualify(&name, namespace)?, &self.dirs)
-    }
-
     /// Bakes a reference from a block or item, with `{property}` filled
     /// in from `values`.
     pub(super) fn bake_ref(
@@ -552,7 +605,7 @@ impl Textures {
 }
 
 /// A baked texture's id: the texture's, with its inputs' materials, as in
-/// `defaria:log_side(bark=defaria:birch)`.
+/// `defaria:log_side(bark=defaria:hushwood)`.
 fn texture_key(id: &str, materials: &BTreeMap<String, String>) -> String {
     if materials.is_empty() {
         return id.into();

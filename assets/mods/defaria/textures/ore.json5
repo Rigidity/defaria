@@ -1,8 +1,8 @@
-// Flecks of `$ore` in `$rock`: new-defaria's ore overlay over the rock
-// (see images/SOURCES.md).
+// Any ore in any rock. An ore shows as these specks in its colors, unless it
+// has an image of its own (a material's `images`).
 {
   layers: [
-    { image: "stone", material: "$rock" },
-    { image: "ore_overlay", material: "$ore" },
+    { image: "stone", material: "#rock" },
+    { image: "ore", material: "#ore" },
   ],
 }
