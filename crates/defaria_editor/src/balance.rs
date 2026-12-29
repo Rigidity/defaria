@@ -16,7 +16,7 @@ use std::{
     collections::{HashMap, HashSet},
 };
 
-use bevy_egui::egui::Rect;
+use bevy_egui::egui::{Event, Rect};
 use defaria_core::content::{Content, title_case};
 
 use crate::{
@@ -45,6 +45,10 @@ pub struct Balance {
     order: Order,
     /// The cell being typed in.
     active: Option<Active>,
+    /// What was typed for it, before the frame it's first drawn on.
+    held: Vec<Event>,
+    /// The last thing said that's only so until it's dealt with.
+    said: Option<String>,
     /// A cell to scroll to, and to point out until the next click.
     reveal: Option<Place>,
     pointed_out: Option<Place>,
@@ -149,10 +153,6 @@ impl Balance {
 
     /// Shows a group, once the cell being typed in is dealt with.
     pub fn show(&mut self, group: Group, editor: &mut Editor) {
-        if group != self.group {
-            // It was about what's shown now.
-            editor.status = None;
-        }
         if self.commit(editor) {
             self.group = group;
         }
@@ -358,12 +358,13 @@ impl Balance {
     /// meant for it.
     pub fn commit(&mut self, editor: &mut Editor) -> bool {
         if !self.typing() {
-            self.active = None;
+            self.leave(editor);
             return true;
         }
         if let Some(active) = self.active.as_mut().filter(|active| active.lost) {
             active.keyboard = false;
-            editor.status = Some(format!("{} isn't in the table as it was", active.label));
+            let said = format!("{} isn't in the table as it was", active.label);
+            self.say(editor, said);
             return false;
         }
         let taken = self.take(editor);
@@ -381,15 +382,16 @@ impl Balance {
         let new = match active.field.read(&active.text) {
             Ok(new) => new,
             Err(error) => {
-                editor.status = Some(format!("{}: {error}", active.label));
+                let said = format!("{}: {error}", active.label);
                 active.error = Some(error);
+                self.say(editor, said);
                 return false;
             }
         };
         let said = new.as_ref().map_or("left out".into(), write::inline);
         // Left out already.
         if new.is_none() && active.expected.is_none() {
-            self.active = None;
+            self.leave(editor);
             return true;
         }
         let edited = editor.edit_value(
@@ -417,12 +419,13 @@ impl Balance {
             }
             Err(EditError::Changed) => {
                 active.changed = true;
-                editor.status = Some(format!("{} changed while you were typing", active.label));
+                let said = format!("{} changed while you were typing", active.label);
+                self.say(editor, said);
                 false
             }
             Err(EditError::Refused(error)) => {
-                editor.status = Some(error.clone());
-                active.error = Some(error);
+                active.error = Some(error.clone());
+                self.say(editor, error);
                 false
             }
         }
@@ -455,14 +458,20 @@ impl Balance {
         }
     }
 
-    /// Leaves the cell being typed in as it was, and what was said of what
-    /// was typed with it.
+    /// Leaves the cell being typed in as it was.
     fn leave(&mut self, editor: &mut Editor) {
-        if let Some(active) = self.active.take()
-            && (active.error.is_some() || active.changed)
-        {
+        self.active = None;
+        if self.said.is_some() && editor.status == self.said {
             editor.status = None;
         }
+        self.said = None;
+    }
+
+    /// Says something that's only so until the cell being typed in is dealt
+    /// with. Other messages, such as why saving failed, stay after that.
+    fn say(&mut self, editor: &mut Editor, message: String) {
+        editor.status = Some(message.clone());
+        self.said = Some(message);
     }
 
     /// Whether a cell has something typed in it that isn't taken yet.
@@ -482,7 +491,10 @@ impl Balance {
 
     fn step(&mut self, editor: &mut Editor, back: bool) -> bool {
         if self.typing() {
-            editor.status = Some("Press Enter or Escape in the cell you're typing in first".into());
+            self.say(
+                editor,
+                "Press Enter or Escape in the cell you're typing in first".into(),
+            );
             return false;
         }
         self.active = None;
@@ -603,7 +615,7 @@ fn differ(here: Option<&Json>, disk: Option<&Json>, path: &mut Vec<Step>, found:
 /// Whether a row has every one of these words, in its name, its file or
 /// its text cells.
 fn matches(row: &Row, words: &[&str]) -> bool {
-    // Every file's extension is the same, and isn't shown.
+    // Every file's extension is the same, so it finds nothing.
     let file = row.key.file.to_string();
     let file = file.trim_end_matches(".json5");
     let mut text = format!("{}\n{file}\n{}", row.name, row.key.state);
@@ -614,7 +626,10 @@ fn matches(row: &Row, words: &[&str]) -> bool {
         }
     }
     let text = text.to_lowercase();
-    words.iter().all(|word| text.contains(word))
+    words.iter().all(|word| {
+        let name = word.strip_suffix(".json5").filter(|name| !name.is_empty());
+        text.contains(name.unwrap_or(word))
+    })
 }
 
 /// Orders two rows by a column, or by name (`None`). Ones with nothing

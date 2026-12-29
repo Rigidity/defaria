@@ -5,8 +5,9 @@
 use std::collections::BTreeMap;
 
 use bevy_egui::egui::{
-    self, Align, Align2, Button, Color32, CursorIcon, FontId, Id, Key, Label, Layout, Popup, Pos2,
-    Rect, RichText, ScrollArea, Sense, Stroke, StrokeKind, TextEdit, Ui, UiBuilder,
+    self, Align, Align2, Button, Color32, CursorIcon, Event, FocusDirection, FontId, Id, Key,
+    Label, Layout, Popup, Pos2, Rect, RichText, ScrollArea, Sense, Stroke, StrokeKind, TextEdit,
+    Ui, UiBuilder,
     scroll_area::ScrollBarVisibility,
     style::ScrollAnimation,
     text::{CCursor, LayoutJob, TextFormat},
@@ -78,6 +79,9 @@ pub fn show(
     }
     ui.add_space(2.0);
     let act = grid(ui, editor, balance, facts, current);
+    if !matches!(act, Some(Act::Finish(Some(_)))) {
+        balance.held.clear();
+    }
     match act? {
         Act::Begin(place) => {
             // What was typed in the last cell is dealt with first.
@@ -88,8 +92,10 @@ pub fn show(
         }
         Act::Goto(place) => {
             if balance.commit(editor) {
-                editor.status =
-                    Some("Everything made of the material uses this number".to_string());
+                balance.say(
+                    editor,
+                    "Everything made of the material uses this number".into(),
+                );
                 balance.goto(place);
             }
         }
@@ -107,9 +113,12 @@ pub fn show(
             let from = balance.active.as_ref().map(|active| active.place.clone());
             if balance.commit(editor) {
                 balance.refresh(editor, facts.content, facts.refs);
-                // At the table's edge it stays where it is, as egui would
-                // leave the keyboard with something that doesn't show it.
-                let next = from.and_then(|from| Some(balance.next(&from, way?).unwrap_or(from)));
+                // At the table's edge it stays where it is, unless its row
+                // was only there while it was typed in.
+                let next = from.and_then(|from| {
+                    let here = balance.order.rows.contains(&from.row);
+                    balance.next(&from, way?).or(here.then_some(from))
+                });
                 if let Some(next) = next {
                     balance.begin(&next);
                     balance.reveal = Some(next);
@@ -122,6 +131,11 @@ pub fn show(
             }
         }
         Act::Cancel => balance.leave(editor),
+    }
+    if balance.active.is_none() {
+        balance.held.clear();
+    } else if !balance.held.is_empty() {
+        ui.ctx().request_repaint();
     }
     None
 }
@@ -722,9 +736,36 @@ fn about(ui: &mut Ui, row: &Row, column: &Column, cell: &Cell, value: &Value) {
     ui.label(RichText::new(hint).weak());
 }
 
+/// The key that ends typing in a cell, if this presses one, and whether
+/// it's with Shift.
+fn ending(event: &Event) -> Option<(Key, bool)> {
+    match event {
+        Event::Key {
+            key: key @ (Key::Enter | Key::Tab | Key::Escape),
+            pressed: true,
+            modifiers,
+            ..
+        } => Some((*key, modifiers.shift)),
+        _ => None,
+    }
+}
+
+/// Takes out what's typed after the key that goes on to another cell.
+fn typed_after(events: &mut Vec<Event>) -> Vec<Event> {
+    let goes_on = |event| matches!(ending(event), Some((Key::Enter | Key::Tab, _)));
+    let Some(end) = events.iter().position(goes_on) else {
+        return Vec::new();
+    };
+    let (typed, rest) = (events.split_off(end + 1).into_iter())
+        .partition(|event| matches!(event, Event::Key { .. } | Event::Text(_) | Event::Paste(_)));
+    events.extend::<Vec<_>>(rest);
+    typed
+}
+
 /// The cell being typed in.
 fn typing(ui: &mut Ui, balance: &mut Balance, rect: Rect, cell: &Cell) -> Option<Act> {
     let id = Id::new("balance typing");
+    let held = std::mem::take(&mut balance.held);
     let active = balance.active.as_mut()?;
     if active.focus {
         active.focus = false;
@@ -738,6 +779,17 @@ fn typing(ui: &mut Ui, balance: &mut Balance, rect: Rect, cell: &Cell) -> Option
         ui.memory_mut(|memory| memory.request_focus(id));
     }
     active.refocus = false;
+    let had_keyboard = ui.memory(|memory| memory.has_focus(id));
+    if had_keyboard {
+        // Tab goes where the table says, not where egui does.
+        ui.memory_mut(|memory| memory.move_focus(FocusDirection::None));
+        // Several keys can come in one frame, if the last was slow. Those
+        // after Tab or Enter are for the next cell, a frame later.
+        balance.held = ui.input_mut(|input| {
+            input.events.splice(0..0, held);
+            typed_after(&mut input.events)
+        });
+    }
     let wrong = active.error.is_some() || active.changed;
     let hint = match cell {
         Cell::Number(value) if matches!(value.shown, Shown::Default(_)) => cell.text(),
@@ -747,8 +799,6 @@ fn typing(ui: &mut Ui, balance: &mut Balance, rect: Rect, cell: &Cell) -> Option
         rect.shrink(1.0),
         TextEdit::singleline(&mut active.text)
             .id(id)
-            // Tab goes where the table says, below.
-            .lock_focus(true)
             .font(text_font())
             .hint_text(hint)
             .horizontal_align(Align::RIGHT)
@@ -779,37 +829,23 @@ fn typing(ui: &mut Ui, balance: &mut Balance, rect: Rect, cell: &Cell) -> Option
             },
         );
     }
-    let ended = ui.input(|input| {
-        input.events.iter().find_map(|event| match event {
-            egui::Event::Key {
-                key: key @ (Key::Enter | Key::Tab | Key::Escape),
-                pressed: true,
-                modifiers,
-                ..
-            } => Some((*key, modifiers.shift)),
-            _ => None,
-        })
-    });
+    let ended = ui.input(|input| input.events.iter().find_map(ending));
     // What Escape would be for is known only from the frame before: by now
     // it has closed a menu, or left the search field.
     let ctx = ui.ctx();
     let alone = ctx.memory(|memory| memory.focused().is_none()) && !Popup::is_any_open(ctx);
     let alone_before = std::mem::replace(&mut active.alone, alone);
-    // Tab is egui's to take in the first two frames the cell has the
-    // keyboard, and moves it on already.
-    if let Some((Key::Tab, back)) = ended
-        && (has_keyboard || response.lost_focus())
-    {
-        return Some(Act::Finish(Some(if back { Way::Left } else { Way::Right })));
+    // It gives the keyboard up on Enter, and to a click elsewhere.
+    let lost = had_keyboard || response.lost_focus();
+    match ended {
+        Some((Key::Tab, back)) if has_keyboard => {
+            Some(Act::Finish(Some(if back { Way::Left } else { Way::Right })))
+        }
+        // egui takes the keyboard away for Escape, but not for a held one,
+        // and there's leaving it though a click took the keyboard.
+        Some((Key::Escape, _)) => (has_keyboard || lost || alone_before).then_some(Act::Cancel),
+        _ if has_keyboard || !lost => None,
+        Some((Key::Enter, back)) => Some(Act::Finish(Some(if back { Way::Up } else { Way::Down }))),
+        _ => Some(Act::Finish(None)),
     }
-    if !response.lost_focus() {
-        // It's left as it was with Escape though a click took the keyboard.
-        let escape = matches!(ended, Some((Key::Escape, _)));
-        return (escape && alone_before && !has_keyboard).then_some(Act::Cancel);
-    }
-    Some(match ended {
-        Some((Key::Escape, _)) => Act::Cancel,
-        Some((Key::Enter, back)) => Act::Finish(Some(if back { Way::Up } else { Way::Down })),
-        _ => Act::Finish(None),
-    })
 }

@@ -352,6 +352,8 @@ fn machines_and_wires_and_recipes_have_the_games_numbers() {
     let from = bench.value(&iron, "hardness").from.clone().unwrap();
     assert_eq!(from.row, row("fixture/materials/iron.json5"));
     assert_eq!(bench.text(&iron, "conduit.throughput.base"), "1000");
+    let note = &bench.value(&iron, "conduit.throughput").note;
+    assert!(note.contains("change every Wire and nothing"), "{note}");
     // A block of several materials says what each has.
     bench.show(Group::Blocks);
     let named = |file: &str| row(&format!("fixture/blocks/{file}.json5"));
@@ -920,8 +922,9 @@ fn the_filter_finds_names_files_and_tags_and_keeps_the_cell_typed_in() {
     bench.balance.filter("json");
     bench.refresh();
     assert_eq!(bench.names(), [""; 0]);
-    bench.balance.filter("COPPER");
+    bench.balance.filter("copper.json5");
     bench.refresh();
+    assert_eq!(bench.names(), ["copper"]);
     bench.begin(&row("fixture/materials/copper.json5"), "hardness", "5");
     bench.balance.filter("iron");
     bench.refresh();
@@ -1163,6 +1166,74 @@ fn typing_moves_between_cells_and_nothing_typed_is_lost() {
     frame(&ctx, editor, &mut state, &[press(egui::Key::Escape, none)]);
     frame(&ctx, editor, &mut state, &[]);
     assert_eq!(shown(&state, &tin, "hardness").as_deref(), Some("7"));
+
+    // Or all in one slow frame, or two.
+    let tab = press(egui::Key::Tab, none);
+    let enter = press(egui::Key::Enter, none);
+    let back = press(egui::Key::Tab, egui::Modifiers::SHIFT);
+    for (at, keys) in [1, 3, 5].into_iter().enumerate() {
+        assert!(state.balance.begin(&place(&gold, "hardness")));
+        for _ in 0..at {
+            frame(&ctx, editor, &mut state, &[]);
+        }
+        let typed = [
+            text("31"),
+            enter.clone(),
+            text("32"),
+            tab.clone(),
+            text("33"),
+            back.clone(),
+            text("34"),
+        ];
+        let (first, then) = typed.split_at(keys);
+        frame(&ctx, editor, &mut state, first);
+        frame(&ctx, editor, &mut state, then);
+        for _ in 0..4 {
+            frame(&ctx, editor, &mut state, &[]);
+        }
+        assert_eq!(shown(&state, &gold, "hardness").as_deref(), Some("31"));
+        assert_eq!(shown(&state, &tin, "weight").as_deref(), Some("33"));
+        let active = state.balance.active.as_ref().expect("back at tin's first");
+        assert_eq!(active.place, place(&tin, "hardness"));
+        assert_eq!((active.began.as_str(), active.text.as_str()), ("32", "34"));
+        frame(&ctx, editor, &mut state, &[press(egui::Key::Escape, none)]);
+        assert!(state.balance.active.is_none());
+        for _ in 0..3 {
+            assert!(state.balance.undo(editor));
+        }
+        frame(&ctx, editor, &mut state, &[]);
+    }
+
+    // A row that's only shown while it's typed in goes with it, and the
+    // search stays.
+    assert!(state.balance.begin(&place(&gold, "hardness")));
+    frame(&ctx, editor, &mut state, &[]);
+    state.balance.filter("tin");
+    frame(&ctx, editor, &mut state, &[]);
+    assert_eq!(state.balance.rows().len(), 2);
+    frame(&ctx, editor, &mut state, &[text("35"), enter]);
+    frame(&ctx, editor, &mut state, &[]);
+    assert!(state.balance.active.is_none());
+    assert_eq!(state.balance.filtered(), "tin");
+    assert_eq!(state.balance.rows(), std::slice::from_ref(&tin));
+    state.balance.filter("");
+    assert!(state.balance.undo(editor));
+    frame(&ctx, editor, &mut state, &[]);
+
+    // Why a number was refused goes with it, though it was typed over, but
+    // not why saving failed.
+    assert!(state.balance.begin(&place(&gold, "hardness")));
+    frame(&ctx, editor, &mut state, &[]);
+    frame(&ctx, editor, &mut state, &[text("1,5"), tab]);
+    frame(&ctx, editor, &mut state, &[text("2")]);
+    assert!(editor.status.is_some());
+    frame(&ctx, editor, &mut state, &[press(egui::Key::Escape, none)]);
+    assert_eq!(editor.status, None);
+    editor.status = Some("the disk is full".into());
+    state.balance.show(Group::Tools, editor);
+    state.balance.show(Group::Materials, editor);
+    assert_eq!(editor.status.take().as_deref(), Some("the disk is full"));
+    frame(&ctx, editor, &mut state, &[]);
 
     // Saving takes what's being typed first.
     assert!(state.balance.begin(&place(&tin, "weight")));
