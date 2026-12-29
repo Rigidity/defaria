@@ -1,4 +1,4 @@
-// A wire, in its metal: dull metal.
+// A wire, in its metal: woven strands of it.
 {
   layers: [
     { image: "wire", material: "$metal" },

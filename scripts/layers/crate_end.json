@@ -1,0 +1,12 @@
+{
+  "source": "drafts/machines/ceramic-crate-latch_2_top.png",
+  "layers": {
+    "crate_end": {
+      "key": "c",
+      "levels": [
+        1,
+        7
+      ]
+    }
+  }
+}

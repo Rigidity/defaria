@@ -2,6 +2,8 @@
 {
   layers: [
     { image: "tank_side", material: "brindle" },
+    { image: "tank_bands", material: "brindle" },
+    { image: "tank_window", material: "brindle" },
     { image: "tank_fill_3", material: "$fluid" },
   ],
 }

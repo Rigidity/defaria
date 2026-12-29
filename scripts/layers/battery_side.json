@@ -1,0 +1,33 @@
+{
+  "source": "drafts/machines/ceramic-battery-charge-bars_2_front.png",
+  "layers": {
+    "battery_bars": {
+      "key": "b",
+      "colors": [
+        "#297528",
+        "#2a7a28",
+        "#4ccb3c",
+        "#5be43f",
+        "#59e743"
+      ],
+      "levels": [
+        2,
+        6
+      ]
+    },
+    "battery_side": {
+      "key": "c",
+      "colors": [
+        "#969594",
+        "#abaaa9",
+        "#dfdfde",
+        "#ecebea",
+        "#fdfdfc"
+      ],
+      "levels": [
+        5,
+        7
+      ]
+    }
+  }
+}

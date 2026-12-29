@@ -1,6 +1,7 @@
-// A Brindle machine casing face; see images/SOURCES.md.
+// The outlet's front: a Brindle spout out of the casing.
 {
   layers: [
     { image: "outlet_front", material: "brindle" },
+    { image: "outlet_spout", material: "brindle" },
   ],
 }

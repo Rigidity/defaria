@@ -1,7 +1,7 @@
 // The combustion generator's front while it burns fuel.
 {
   layers: [
-    { image: "combustion_generator_front", material: "luma" },
+    { image: "combustion_generator_front", material: "brindle" },
     { image: "combustion_generator_fire", palette: ["#c9490c", "#e45809", "#ef7d22", "#fc9a0b", "#feba1b", "#fddc98"] },
   ],
 }

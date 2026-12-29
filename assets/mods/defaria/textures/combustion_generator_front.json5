@@ -1,7 +1,7 @@
-// The combustion generator's front, cold: a Luma casing around ash.
+// The combustion generator's front, cold: the casing around ash.
 {
   layers: [
-    { image: "combustion_generator_front", material: "luma" },
+    { image: "combustion_generator_front", material: "brindle" },
     { image: "combustion_generator_fire", palette: ["#17141a", "#221d23", "#2f292d", "#3d3638", "#4d4544", "#625854"] },
   ],
 }

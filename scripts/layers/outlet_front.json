@@ -1,0 +1,33 @@
+{
+  "source": "drafts/machines/ceramic-outlet_1_front.png",
+  "layers": {
+    "outlet_spout": {
+      "key": "s",
+      "colors": [
+        "#4d2815",
+        "#754a2e",
+        "#ae754e",
+        "#da9466",
+        "#fcbd90"
+      ],
+      "levels": [
+        0,
+        5
+      ]
+    },
+    "outlet_front": {
+      "key": "c",
+      "colors": [
+        "#c4c2c1",
+        "#d7d6d5",
+        "#ebebea",
+        "#f1f0ef",
+        "#fcfcfb"
+      ],
+      "levels": [
+        5,
+        7
+      ]
+    }
+  }
+}

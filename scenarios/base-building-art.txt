@@ -1,0 +1,41 @@
+# The base game's glass, smooth and mossy stone, torches, bucket, wrench,
+# Ribbon Grass and Rattlebrush, to look at their art.
+# Run: cargo headless scenarios/base-building-art.txt
+time set noon
+camera 31 50 42 0 -28
+settle
+fill 14 40 14 48 58 46 air
+fill 14 45 14 48 45 46 soil[turf=mint_grass]
+fill 18 46 30 21 48 30 glass
+fill 23 46 30 26 48 30 stained_glass[color=colors/red]
+fill 27 46 30 29 48 30 stained_glass[color=colors/cyan]
+fill 31 46 30 34 48 30 smooth_stone
+fill 35 46 30 37 48 30 stone
+fill 38 46 30 41 48 30 mossy_stone
+fill 24 46 35 24 46 35 torch
+fill 26 46 35 26 46 35 torch[color=colors/purple]
+fill 33 47 31 33 47 31 torch[on=north]
+fill 35 47 31 35 47 31 torch[color=colors/green,on=north]
+fill 28 46 34 30 46 36 ribbon_grass
+fill 32 46 35 32 46 35 rattlebrush
+fill 34 46 36 34 46 36 rattlebrush[facing=east]
+fill 36 46 35 36 46 35 cinderbloom
+fill 37 46 36 37 46 36 duskbell
+hotbar 1 bucket
+wait 20
+screenshot target/scenarios/base-building-art/0-all.png
+wait 1
+camera 30 47.6 39 0 -15
+hotbar 1 wrench
+wait 20
+screenshot target/scenarios/base-building-art/1-plants-and-torches.png
+wait 1
+camera 23 47.5 34 0 0
+hotbar 1 torch
+wait 20
+screenshot target/scenarios/base-building-art/2-glass.png
+wait 1
+camera 36.5 47.5 35 0 0
+wait 20
+screenshot target/scenarios/base-building-art/3-stone.png
+wait 1

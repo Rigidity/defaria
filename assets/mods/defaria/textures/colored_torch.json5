@@ -1,7 +1,8 @@
 // The torch with a flame of any color.
 {
   layers: [
-    { image: "torch_stick", palette: ["#2e1e10", "#4e3420", "#6e4c2e", "#8a643c"] },
+    { image: "torch_stick", palette: ["#2a1a10", "#573820", "#8b5f34", "#bb8544", "#e4b267", "#f7d691"] },
+    { image: "torch_binding", palette: ["#3d3a3c", "#6b686b", "#98989a"] },
     { image: "torch_flame", material: "$color", role: "glow" },
   ],
 }

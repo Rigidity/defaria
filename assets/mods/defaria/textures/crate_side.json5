@@ -1,6 +1,7 @@
-// A Brindle machine casing face; see images/SOURCES.md.
+// A crate's side, with its latch.
 {
   layers: [
     { image: "crate_side", material: "brindle" },
+    { image: "crate_latch", material: "brindle" },
   ],
 }
