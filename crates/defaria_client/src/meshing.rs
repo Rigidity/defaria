@@ -280,7 +280,7 @@ pub fn remesh_changed_chunks(
         let parts = parts.get(entity).ok();
         show_meshes(
             &mut commands,
-            (entity, coord),
+            (entity, Some(coord.into())),
             built,
             parts,
             &mut meshes,
@@ -301,7 +301,7 @@ pub fn apply_finished_meshes(
             commands.entity(entity).remove::<MeshTask>();
             show_meshes(
                 &mut commands,
-                (entity, *coord),
+                (entity, Some((*coord).into())),
                 built,
                 parts,
                 &mut meshes,
@@ -327,9 +327,11 @@ pub struct ChunkParts {
 #[reflect(Component)]
 pub struct SortedFrom(Option<IVec3>);
 
+/// Shows a chunk's meshes on `entity`, in the turn of the `cube` they're in,
+/// unless it moves.
 fn show_meshes(
     commands: &mut Commands,
-    (entity, coord): (Entity, ChunkCoord),
+    (entity, cube): (Entity, Option<LandCube>),
     built: ChunkMeshes,
     parts: Option<&ChunkParts>,
     meshes: &mut Assets<Mesh>,
@@ -369,9 +371,9 @@ fn show_meshes(
                 cutout: part("Cut-out faces"),
                 translucent: part("Translucent faces"),
             };
-            commands
-                .entity(parts.translucent)
-                .insert(LandCube::from(coord));
+            if let Some(cube) = cube {
+                commands.entity(parts.translucent).insert(cube);
+            }
             commands.entity(entity).insert(parts);
             parts
         }

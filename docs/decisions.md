@@ -5166,15 +5166,17 @@ them, so they must be drawn back to front.
 
 **Decision.** Each chunk's translucent faces are one mesh on a child
 entity. The meshes are drawn in the order of the cubes they're in, the
-farthest from the eyes first (`meshing/draw_order.rs`, #81), which is right
-for any two chunks whatever is in them: Bevy's own order, by how deep the
-middle of each mesh is in the view, isn't, and drew hard-edged bands along
-chunk borders. Distant land's cubes, of several sizes, are compared at the
-biggest size at which they differ. Raindrops, cracks and items go with the
-cube they're in, and Bevy's order holds within one. Inside a mesh,
-`sort_translucent_faces` (`crates/defaria_client/src/meshing.rs`) orders the faces farthest
-first from the camera by their centres, rewriting the index buffer when
-the camera has moved a block (near chunks) or a chunk (far ones).
+farthest from the eyes first (`meshing/draw_order.rs`, #81), which is
+right for any two chunks whatever is in them: Bevy's own order, by how
+deep the middle of each mesh is in the view, isn't, and drew hard-edged
+bands along chunk borders. Distant land's cubes, of several sizes, are
+compared at the biggest size at which they differ. A ship lifting off
+has cubes of its own that move with it, and goes among the land as one.
+Raindrops, cracks and items go with the cube they're in, and Bevy's
+order holds within one. Inside a mesh, `sort_translucent_faces`
+(`crates/defaria_client/src/meshing.rs`) orders the faces farthest first
+from the camera by their centres, rewriting the index buffer when the
+camera has moved a block (near chunks) or a chunk (far ones).
 
 **What's wrong with it.** Sorting by face centres is an approximation:
 big faces at grazing angles can blend in the wrong order. Each re-sort

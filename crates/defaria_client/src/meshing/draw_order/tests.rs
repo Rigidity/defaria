@@ -170,12 +170,12 @@ fn extract_from(main: &mut World, render: &mut World, extract: impl FnOnce(&mut 
 /// cube if it's land's. Which are drawn first to last, by their places in
 /// `meshes`.
 fn drawn_order(eye: Vec3, meshes: &[(TransparentSortingInfo3d, Option<LandCube>)]) -> Vec<usize> {
-    drawn_order_with(eye, meshes, &[], &[])
+    drawn_order_with(eye, meshes, &[], &[], &[])
 }
 
 /// As [`drawn_order`], with some of `meshes`, by their places in it, on a
 /// side of the land, and some `moved` since Bevy first saw them, so that
-/// their middles are there now. The same whichever way Bevy keeps where
+/// their middles are there now, or in cubes that are `moving`. The same whichever way Bevy keeps where
 /// meshes are, for the GPU to work out what to draw from or not, and
 /// wherever in the world the view is drawn around.
 fn drawn_order_with(
@@ -183,11 +183,12 @@ fn drawn_order_with(
     meshes: &[(TransparentSortingInfo3d, Option<LandCube>)],
     sides: &[(usize, LandSide)],
     moved: &[(usize, Vec3)],
+    moving: &[(usize, MovingCube)],
 ) -> Vec<usize> {
-    let here = draw(eye, meshes, sides, moved, true, IVec3::ZERO);
+    let here = draw(eye, meshes, sides, (moved, moving), true, IVec3::ZERO);
     let far_out = IVec3::new(1_000_096, -64, -9_999_968);
     for (gpu, origin) in [(false, IVec3::ZERO), (true, far_out), (false, far_out)] {
-        assert_eq!(here, draw(eye, meshes, sides, moved, gpu, origin));
+        assert_eq!(here, draw(eye, meshes, sides, (moved, moving), gpu, origin));
     }
     here
 }
@@ -196,7 +197,7 @@ fn draw(
     eye: Vec3,
     meshes: &[(TransparentSortingInfo3d, Option<LandCube>)],
     sides: &[(usize, LandSide)],
-    moved: &[(usize, Vec3)],
+    (moved, moving): (&[(usize, Vec3)], &[(usize, MovingCube)]),
     gpu: bool,
     origin: IVec3,
 ) -> Vec<usize> {
@@ -221,6 +222,9 @@ fn draw(
         .collect();
     for &(i, side) in sides {
         app.world_mut().entity_mut(entities[i]).insert(side);
+    }
+    for &(i, cube) in moving {
+        app.world_mut().entity_mut(entities[i]).insert(cube);
     }
     let mut main = std::mem::take(app.world_mut());
     let world = app.sub_app_mut(RenderApp).world_mut();
@@ -411,7 +415,10 @@ fn what_moves_is_drawn_where_it_has_got_to() {
         (3, Vec3::new(8.0, 8.0, -7.0)),
         (4, Vec3::new(8.0, 8.0, -9.0)),
     ];
-    assert_eq!(drawn_order_with(eye, &meshes, &[], &moved), [4, 3, 0, 2, 1]);
+    assert_eq!(
+        drawn_order_with(eye, &meshes, &[], &moved, &[]),
+        [4, 3, 0, 2, 1]
+    );
 }
 
 /// A raindrop on the far side of a pond's middle is drawn over the pond,
@@ -426,7 +433,10 @@ fn rain_is_drawn_over_the_land_in_its_own_cube() {
         (at(8.0, 8.0, -1.0), chunk(0, 0, -1)),
     ];
     let sides = [(0, LandSide::InFront)];
-    assert_eq!(drawn_order_with(eye, &meshes, &sides, &[]), [3, 1, 0, 2]);
+    assert_eq!(
+        drawn_order_with(eye, &meshes, &sides, &[], &[]),
+        [3, 1, 0, 2]
+    );
 }
 
 /// From under a pond, a raindrop above it is drawn before the surface it's
@@ -440,7 +450,36 @@ fn rain_seen_from_under_water_is_drawn_before_its_surface() {
         (at(8.0, 8.0, -1.0), chunk(0, 0, -1)),
     ];
     let sides = [(1, LandSide::Behind)];
-    assert_eq!(drawn_order_with(eye, &meshes, &sides, &[]), [2, 1, 0]);
+    assert_eq!(drawn_order_with(eye, &meshes, &sides, &[], &[]), [2, 1, 0]);
+}
+
+/// The pieces of a ship lifting off are drawn by their own cubes, wherever
+/// those are among the chunks: here the lower piece is in front of the upper
+/// one, though its middle is deeper in the view, and in a chunk further
+/// from the eyes. The ship goes among the land as one.
+#[test]
+fn whats_in_moving_cubes_is_drawn_together_by_those() {
+    let eye = Vec3::new(8.0, 22.0, 30.0);
+    let meshes = [
+        (at(8.0, 9.0, 1.0), None),
+        (at(8.0, 24.0, 15.0), None),
+        // The land beyond the ship's chunk, in it and in front of it, and a
+        // raindrop.
+        (at(8.0, 24.0, -1.0), chunk(0, 1, -1)),
+        (at(8.0, 17.0, 15.9), chunk(0, 1, 0)),
+        (at(8.0, 17.0, 17.0), chunk(0, 1, 1)),
+        (at(1.0, 30.0, 1.0), None),
+    ];
+    let cube = |y: f32| MovingCube {
+        middle: Vec3::new(8.0, y, 8.0),
+        whole: Vec3::new(8.0, 23.0, 8.0),
+    };
+    let sides = [(5, LandSide::InFront)];
+    let moving = [(0, cube(15.0)), (1, cube(31.0))];
+    assert_eq!(
+        drawn_order_with(eye, &meshes, &sides, &[], &moving),
+        [2, 3, 1, 0, 5, 4]
+    );
 }
 
 /// What's in hand is drawn after everything, wherever the player is, and

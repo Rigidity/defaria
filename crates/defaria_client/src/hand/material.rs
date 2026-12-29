@@ -15,9 +15,9 @@ pub const SHADER_PATH: &str = "shaders/hand.wesl";
 
 /// How much nearer than it is a see-through thing in hand is sorted, in
 /// blocks: nearer than any of the world's see-through faces. It's sorted as
-/// though it were at the world's origin (see the module), so this is more
-/// than the player can be from there. `meshing::draw_order` knows what's in
-/// hand by it.
+/// though it were at the origin the view is drawn around (`crate::origin`),
+/// so this is more than the player can be from there. `meshing::draw_order`
+/// knows what's in hand by it.
 pub const DRAWN_LAST: f32 = 1e9;
 
 pub struct HandMaterialPlugin;
