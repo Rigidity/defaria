@@ -1,0 +1,7 @@
+// Brown dye.
+{
+  tags: ["hand"],
+  inputs: [{ item: "dead_bush" }],
+  outputs: [{ item: "dye", properties: { color: "colors/brown" } }],
+  time: 0.5,
+}

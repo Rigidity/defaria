@@ -1,0 +1,8 @@
+// A powered lamp of the lamp's color.
+{
+  tags: ["hand"],
+  materials: { color: "#color" },
+  inputs: [{ item: "lamp", when: { color: "{color}" } }, { item: "wire" }],
+  outputs: [{ item: "powered_lamp", properties: { color: "{color}" } }],
+  time: 1,
+}

@@ -1,9 +1,28 @@
 // Gives off warm white light: red, green and blue levels, out of 15.
 {
-  name: "Lamp",
+  name: "{color} Lamp",
+  properties: {
+    // Plain, or any color.
+    color: { materials: "#color", optional: true },
+  },
   model: "cube",
   textures: { all: "lamp" },
   light: [15, 14, 12],
+  variants: [
+    { when: { color: { not: "none" } }, textures: { all: { texture: "colored_lamp", materials: { color: "{color}" } } } },
+    { when: { color: "colors/white" }, light: [14, 14, 15] },
+    { when: { color: "colors/gray" }, light: [8, 8, 9] },
+    { when: { color: "colors/black" }, light: [3, 2, 6] },
+    { when: { color: "colors/brown" }, light: [10, 6, 3] },
+    { when: { color: "colors/red" }, light: [15, 3, 2] },
+    { when: { color: "colors/orange" }, light: [15, 8, 2] },
+    { when: { color: "colors/yellow" }, light: [15, 13, 4] },
+    { when: { color: "colors/green" }, light: [3, 15, 4] },
+    { when: { color: "colors/cyan" }, light: [3, 13, 14] },
+    { when: { color: "colors/blue" }, light: [3, 6, 15] },
+    { when: { color: "colors/purple" }, light: [9, 4, 15] },
+    { when: { color: "colors/pink" }, light: [15, 6, 11] },
+  ],
   hardness: 0.3,
   weight: 1,
   category: "lighting",

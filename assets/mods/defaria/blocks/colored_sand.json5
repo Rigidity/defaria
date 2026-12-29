@@ -1,0 +1,10 @@
+{
+  name: "{color} Sand",
+  properties: { color: { materials: "#color", default: "colors/white" } },
+  model: "cube",
+  textures: { all: { texture: "colored_sand", materials: { color: "{color}" } } },
+  made_of: "sand",
+  hardness: 0.5,
+  weight: 1.5,
+  category: "natural",
+}

@@ -1348,6 +1348,11 @@ pub struct RecipeDef {
     /// outputs. Its inputs are what mending it takes.
     #[serde(default)]
     pub repair: Option<RecipeRepairDef>,
+    /// Also does it to every shape its blocks are cut into (`shapes/`):
+    /// a recipe that dyes wool dyes its slabs and stairs too, as many of
+    /// them as the blocks it takes are cut into. Default false.
+    #[serde(default)]
+    pub shapes: bool,
     /// Only learned by analysing an item that `teaches` it (or from a
     /// script's `player:learn`), never from its ingredients: an extra or
     /// shortcut recipe found in ruins. Default false.
@@ -3020,12 +3025,29 @@ pub struct GrowDef {
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum FeatureDef {
     Tree(TreeDef),
-    /// One block state: what a `surface` placement puts on the ground.
-    Block(StateDef),
+    /// One block: what a `surface` placement puts on the ground.
+    Block(BlockFeatureDef),
     Structure(StructureFeatureDef),
     Vein(VeinDef),
     Pool(PoolDef),
     Rock(RockDef),
+}
+
+/// A feature that is one block.
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct BlockFeatureDef {
+    #[schemars(extend("x-ref" = "blocks"))]
+    pub block: String,
+    /// The values of the properties it doesn't leave at their defaults. A
+    /// material property's value is a material id, which a reference in
+    /// the same mod can leave the mod out of.
+    #[serde(default)]
+    pub properties: BTreeMap<String, String>,
+    /// The properties that take any of their values, each as likely, at
+    /// random wherever it's placed: the way a flower faces.
+    #[serde(default)]
+    pub random: Vec<String>,
 }
 
 /// A feature that stands a formation of one block (rock) on the ground:

@@ -631,7 +631,10 @@ impl Call<'_, '_, '_> {
                 stem.grown_at = Some(self.time);
                 (blocks, Some(stem))
             }
-            defaria_core::content::Feature::Block(state) => (vec![(pos, *state, true)], None),
+            defaria_core::content::Feature::Block(states) => {
+                let pick = defaria_core::perlin::splitmix64(&mut rng) % states.len() as u64;
+                (vec![(pos, states[pick as usize], true)], None)
+            }
             defaria_core::content::Feature::Structure(_) => {
                 return Err(mlua::Error::runtime(format!(
                     "`{id}` is a structure, which scripts can't place yet"

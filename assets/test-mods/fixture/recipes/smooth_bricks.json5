@@ -1,0 +1,10 @@
+// Bricks of any rock ground smooth, by hand, whole or cut: their slabs
+// too.
+{
+  tags: ["hand"],
+  materials: { rock: "#rock" },
+  inputs: [{ item: "stone_bricks", when: { rock: "{rock}" } }],
+  outputs: [{ item: "smooth_stone", properties: { rock: "{rock}" } }],
+  shapes: true,
+  time: 1,
+}

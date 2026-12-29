@@ -467,7 +467,7 @@ impl ScriptPlayers<'_, '_> {
                 let id: String = lua.unpack(arg())?;
                 // A recipe file's, every combination it makes, or one's.
                 let recipes: Vec<String> = (content.recipes.iter())
-                    .filter(|recipe| recipe.id == id || recipe.template() == id)
+                    .filter(|recipe| recipe.is_named(&id))
                     .map(|recipe| recipe.id.clone())
                     .collect();
                 if recipes.is_empty() {

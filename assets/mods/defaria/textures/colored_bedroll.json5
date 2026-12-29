@@ -1,0 +1,6 @@
+// A bedroll of any color.
+{
+  layers: [
+    { image: "log_side", material: "$color" },
+  ],
+}

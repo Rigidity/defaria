@@ -373,18 +373,18 @@ mod tests {
     #[test]
     fn biomes_grow_their_own_cover() {
         let terrain = Terrain::new(seed(), varied());
-        let block = |id: &str| fixture().default_state(&format!("fixture:{id}")).unwrap();
         let expected = [
-            Some(block("tuft")),
-            Some(block("dead_bush")),
+            Some("fixture:tuft"),
+            Some("fixture:dead_bush"),
             None,
-            Some(block("fern")),
+            Some("fixture:fern"),
         ];
         let mut seen = [0; 4];
         for (x, z) in columns(4000, 7) {
             let column = terrain.column_at(x, z);
             if let Some(cover) = column.cover.top {
-                assert_eq!(Some(cover), expected[column.biome as usize], "({x}, {z})");
+                let id = fixture().block_of(cover).id.as_str();
+                assert_eq!(Some(id), expected[column.biome as usize], "({x}, {z})");
                 seen[column.biome as usize] += 1;
             }
         }

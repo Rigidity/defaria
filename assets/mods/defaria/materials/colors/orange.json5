@@ -1,0 +1,11 @@
+{
+  name: "Orange",
+  tags: ["color"],
+  palette: ["#6a300a", "#b45a14", "#e07e24", "#f8a650"],
+  palettes: {
+    glow: ["#a03c04", "#d8600c", "#f88a22", "#ffb050", "#ffe0a8"],
+  },
+  // Only a color: what's colored has a hardness and weight of its own.
+  hardness: 0,
+  weight: 0,
+}

@@ -49,7 +49,7 @@ fn teaches(
             super::qualify(file, namespace).map_err(|error| format!("`teaches`: {error}"))?;
         let before = taught.len();
         for recipe in &content.recipes {
-            if recipe.template() == file && !taught.contains(&recipe.id) {
+            if recipe.is_named(&file) && !taught.contains(&recipe.id) {
                 taught.push(recipe.id.clone());
             }
         }
@@ -164,7 +164,7 @@ use super::{
     player::{check_player, laid_block},
     quest::bake_quests,
     reaction::bake_reaction,
-    recipe::bake_recipe,
+    recipe::{bake_recipe, bake_shaped},
     schema::*,
     stat::bake_stat,
     support,
@@ -608,7 +608,17 @@ pub fn bake(mods: Vec<LoadedMod>, errors: &mut Vec<String>) -> Content {
     }
     for def in &defs.recipes {
         match bake_recipe(&def.id, &def.namespace, &def.def, &content) {
-            Ok(recipes) => content.add_recipes(recipes),
+            Ok(recipes) => {
+                let shapes = def.def.shapes.then(|| {
+                    let shapes = defs.shapes.iter().map(|shape| (&*shape.id, &shape.def));
+                    bake_shaped(&recipes, shapes, &content)
+                });
+                content.add_recipes(recipes);
+                match shapes.transpose() {
+                    Ok(shaped) => content.add_recipes(shaped.unwrap_or_default()),
+                    Err(error) => report(&def.file, Err(error)),
+                }
+            }
             Err(error) => report(&def.file, Err(error)),
         }
     }

@@ -1,7 +1,0 @@
-// A lamp tinted green with a fern, by hand.
-{
-  tags: ["hand"],
-  inputs: [{ item: "lamp" }, { item: "fern" }],
-  outputs: [{ item: "green_lamp" }],
-  time: 0.5,
-}

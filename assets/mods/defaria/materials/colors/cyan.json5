@@ -1,0 +1,11 @@
+{
+  name: "Cyan",
+  tags: ["color"],
+  palette: ["#0e4a52", "#1a7c86", "#2ea8b2", "#62d0d6"],
+  palettes: {
+    glow: ["#0c6a78", "#1698a4", "#34c8cc", "#74ece4", "#d0fff8"],
+  },
+  // Only a color: what's colored has a hardness and weight of its own.
+  hardness: 0,
+  weight: 0,
+}

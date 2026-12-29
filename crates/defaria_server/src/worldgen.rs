@@ -124,7 +124,9 @@ impl TerrainBlocks {
 
     /// Whether `state` is any of the covers.
     fn is_cover(&self, state: BlockState) -> bool {
-        self.covers.iter().any(|(cover, _)| cover.block == state)
+        self.covers
+            .iter()
+            .any(|(cover, _)| cover.blocks.contains(&state))
     }
 
     /// Whether `state` is any tree's log.
@@ -511,16 +513,20 @@ impl Terrain {
             let ground = self.blocks.ground_of(biome);
             let mut found = Covers::default();
             for (c, salt) in own.chain(planets) {
-                if hash(self.seed ^ salt, x, z) % 1000 >= c.per_thousand {
+                let mut roll = hash(self.seed ^ salt, x, z);
+                if roll % 1000 >= c.per_thousand {
                     continue;
                 }
+                // Mixed again, as only a few rolls get here.
+                let pick = splitmix64(&mut roll) % c.blocks.len() as u64;
+                let block = c.blocks[pick as usize];
                 for (on, found, allowed) in [
                     (ground.top, &mut found.top, true),
                     (ground.shore, &mut found.shore, !c.top_only),
                     (ground.rock, &mut found.rock, !c.top_only),
                 ] {
                     if allowed && found.is_none() && c.on.contains(&on) {
-                        *found = Some(c.block);
+                        *found = Some(block);
                     }
                 }
             }
@@ -1871,8 +1877,9 @@ mod tests {
                     if !solid(pos) {
                         if blocks.is_cover(state) {
                             let on = generated(&terrain)(pos - IVec3::Y);
-                            let stands = (blocks.covers.iter())
-                                .any(|(cover, _)| cover.block == state && cover.on.contains(&on));
+                            let stands = (blocks.covers.iter()).any(|(cover, _)| {
+                                cover.blocks.contains(&state) && cover.on.contains(&on)
+                            });
                             assert!(stands, "{id}: {pos} on {on:?}");
                         }
                         continue;
@@ -2344,6 +2351,44 @@ mod tests {
         }
     }
 
+    /// A cover whose feature has `random` properties is in each of their
+    /// states about as often, the same ones every time.
+    #[test]
+    fn covers_are_in_any_of_their_states() {
+        let mut planet = (fixture().planets.iter())
+            .find(|p| p.id == "fixture:varied")
+            .unwrap()
+            .clone();
+        planet.covers.clear();
+        let mut ferns = Vec::new();
+        for biome in &mut planet.biomes.as_mut().unwrap().list {
+            for cover in &biome.features.covers {
+                if cover.blocks.contains(&block("fern")) {
+                    ferns.clone_from(&cover.blocks);
+                }
+            }
+        }
+        assert_eq!(ferns.len(), 4);
+        let terrain = Terrain::new(TerrainSettings::default().seed, &planet);
+        let again = Terrain::new(TerrainSettings::default().seed, &planet);
+        let mut counts = HashMap::<BlockState, usize>::new();
+        for column in (-24..24).flat_map(|x| (-24..24).map(move |z| IVec2::new(x, z))) {
+            let (ground, same) = (terrain.make_ground(column), again.make_ground(column));
+            for (column, same) in ground.columns.iter().zip(&same.columns) {
+                assert_eq!(column.cover.top, same.cover.top);
+                if let Some(state) = column.cover.top.filter(|state| ferns.contains(state)) {
+                    *counts.entry(state).or_default() += 1;
+                }
+            }
+        }
+        let total: usize = counts.values().sum();
+        assert!(total > 1000, "{total} ferns");
+        for state in ferns {
+            let share = counts[&state] as f64 / total as f64;
+            assert!((0.2..0.3).contains(&share), "{state:?}: {share}");
+        }
+    }
+
     /// Even where a tree's crown reaches into a formation, only loose
     /// pieces scattered on the ground are replaceable by tree parts.
     #[test]
@@ -2355,7 +2400,7 @@ mod tests {
             .unwrap()
             .clone();
         let stone = block("cobblestone");
-        planet.covers[0].block = stone;
+        planet.covers[0].blocks = vec![stone];
         for placement in &mut planet.rocks {
             placement.rock.block = stone;
         }
@@ -3540,7 +3585,7 @@ mod tests {
         let mut planet = planet().clone();
         let ground = planet.ground;
         planet.covers.push(Cover {
-            block: block("mushroom"),
+            blocks: vec![block("mushroom")],
             on: vec![ground.top, ground.shore, ground.rock],
             top_only: false,
             per_thousand: 100,

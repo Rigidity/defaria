@@ -1,0 +1,7 @@
+// Pink dye, mixed.
+{
+  tags: ["hand"],
+  inputs: [{ item: "dye", when: { color: "colors/red" } }, { item: "dye", when: { color: "colors/white" } }],
+  outputs: [{ item: "dye", properties: { color: "colors/pink" }, count: 2 }],
+  time: 0.5,
+}

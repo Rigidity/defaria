@@ -1266,10 +1266,7 @@ fn items_in_tubes_are_saved_and_come_back() {
     assert!(before.len() >= 2, "{before:?}");
     crate::testing::move_loader(&mut app, Vec3::new(8.0, 40.0, -16.0 * 100.0));
     assert!(carried(&mut app).is_empty());
-    crate::testing::move_loader(&mut app, crate::testing::HOME);
-    for _ in 0..3 {
-        app.update();
-    }
+    load_home_again(&mut app);
     // Back where they were (some went on before the chunk unloaded),
     // none made or lost.
     assert!(!carried(&mut app).is_empty());
@@ -1364,6 +1361,17 @@ fn a_crate_that_cant_leave_goes_back_where_it_was() {
     assert_eq!(held(&app, &[line.to], loaded.item), 2);
 }
 
+/// Brings the loader home, with no time passing until the next
+/// [`run_ticks`]: loading takes any number of frames, and items in tubes
+/// would get to the end of the line in enough of them.
+fn load_home_again(app: &mut App) {
+    app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::ZERO));
+    crate::testing::move_loader(app, crate::testing::HOME);
+    for _ in 0..3 {
+        app.update();
+    }
+}
+
 /// Sends `stack` down a tube, and unloads its chunk and loads it again on
 /// the way.
 fn comes_back_in_a_tube(name: &str, stack: ItemStack) {
@@ -1375,10 +1383,7 @@ fn comes_back_in_a_tube(name: &str, stack: ItemStack) {
     assert_eq!(carried(&mut app).len(), 1);
     crate::testing::move_loader(&mut app, Vec3::new(8.0, 40.0, -16.0 * 100.0));
     assert!(carried(&mut app).is_empty());
-    crate::testing::move_loader(&mut app, crate::testing::HOME);
-    for _ in 0..3 {
-        app.update();
-    }
+    load_home_again(&mut app);
     let [back] = &carried(&mut app)[..] else {
         panic!("it didn't come back");
     };

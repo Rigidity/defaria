@@ -1,0 +1,7 @@
+// Until something is shorn for it.
+{
+  tags: ["hand"],
+  inputs: [{ item: "tuft", count: 4 }],
+  outputs: [{ item: "wool", properties: { color: "colors/white" } }],
+  time: 1,
+}

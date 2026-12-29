@@ -120,10 +120,10 @@ wait 1
 # Lamps are meant to be bright: every kind, the powered one on the wire.
 fill 30 101 20 44 104 27 air
 fill 31 101 20 31 101 20 lamp
-fill 34 101 20 34 101 20 red_lamp
+fill 34 101 20 34 101 20 lamp[color=colors/red]
 fill 37 101 20 37 101 20 powered_lamp
-fill 40 101 20 40 101 20 green_lamp
-fill 43 101 20 43 101 20 blue_lamp
+fill 40 101 20 40 101 20 lamp[color=colors/green]
+fill 43 101 20 43 101 20 lamp[color=colors/blue]
 wait 10
 camera 37.5 101.1 27 0 -3
 wait 5

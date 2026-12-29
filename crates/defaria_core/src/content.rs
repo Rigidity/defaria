@@ -2308,7 +2308,7 @@ mod tests {
             .iter()
             .chain(biomes.iter().flat_map(|b| &b.features.covers))
             .filter(|cover| cover.per_thousand > 0);
-        land.extend(covers.map(|cover| cover.block));
+        land.extend(covers.flat_map(|cover| cover.blocks.clone()));
         land.extend(
             planet
                 .veins
@@ -2451,20 +2451,20 @@ mod tests {
             for cover in planet.covers.iter().chain(&biome.features.covers) {
                 // Rattlebrush also drops sticks, but cannot stand in for local timber.
                 if !matches!(
-                    content.block_of(cover.block).id.as_str(),
+                    content.block_of(cover.blocks[0]).id.as_str(),
                     "defaria:loose_stick" | "defaria:loose_stone"
                 ) {
                     continue;
                 }
                 let lies_here = cover.per_thousand > 0 && cover.on.contains(&top);
-                if !lies_here || hit_rule(&content, cover.block, None).is_err() {
+                if !lies_here || hit_rule(&content, cover.blocks[0], None).is_err() {
                     continue;
                 }
-                have.extend(could_give(&content, cover.block, None));
+                have.extend(could_give(&content, cover.blocks[0], None));
             }
             let common = |id: &str| {
                 let covers = planet.covers.iter().chain(&biome.features.covers);
-                let of = covers.filter(|cover| content.block_of(cover.block).id == id);
+                let of = covers.filter(|cover| content.block_of(cover.blocks[0]).id == id);
                 of.map(|cover| cover.per_thousand).sum::<u64>()
             };
             let stones = common("defaria:loose_stone");
@@ -2533,7 +2533,7 @@ mod tests {
         let axe = ids("log planks crate");
         let hand = ids(
             "leaves tuft dead_bush loose_stone loose_stick fern bluebell daisy tulip mushroom sapling glass \
-             stained_glass thatch torch bedroll lamp red_lamp green_lamp blue_lamp powered_lamp \
+             stained_glass thatch torch bedroll lamp powered_lamp wool \
              wick_tip velvet_moss wick_lantern light_tile laid_item",
         );
         let mut seen = 0;
@@ -2550,7 +2550,7 @@ mod tests {
             }
             let needs = match whole {
                 "gravestone" => continue,
-                "soil" | "black_sand" => Some("shovel"),
+                "soil" | "colored_sand" => Some("shovel"),
                 _ if axe.contains(&whole) => Some("axe"),
                 _ if hand.contains(&whole) => None,
                 _ => Some("pickaxe"),

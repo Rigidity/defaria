@@ -2425,6 +2425,8 @@ tags: ["cuttable"],
   (`defaria:slab(defaria:planks)[wood=defaria:oak]`), which is how an
   item `teaches` it: `teaches: ["slab(planks)"]`. If files replace it for
   every material, there's none with that id to teach: name the files.
+  It's also how many pieces a recipe with [`shapes: true`](#recipes) works
+  on.
 - Only a plain block can be shaped: not a fluid, a conduit or a machine,
   not `replaceable`, and with no `block_entity`, `script`, `support`,
   `parts` or property the engine sets. Each block a shape can't be made
@@ -2437,7 +2439,7 @@ tags: ["cuttable"],
 The base game and the test mods have the same three: `slab` and
 `vertical_slab` (each half a [half](#halves), so two share a voxel) and
 `stairs`, which turn [corners](#corners), all made from the blocks tagged
-`cuttable` (in the base game, its rock, planks, cobbled and smooth stone, bricks and thatch).
+`cuttable` (in the base game, its rock, planks, cobbled and smooth stone, bricks, thatch and wool).
 
 ## Items
 
@@ -3176,6 +3178,38 @@ into it, and coal (an `#ore` but not a `#metal`) makes no recipe:
 Each combination is its own recipe, with an id of the file's and its
 materials: `defaria:smelt_ore[ore=defaria:iron]`. A recipe none of whose
 combinations work is an error.
+
+**Shapes.** `shapes: true` makes a recipe for blocks work on every
+[shape](#shapes) they're cut into as well, any mod's:
+
+```json5
+// recipes/dye_wool.json5
+{
+  tags: ["hand"],
+  materials: { color: "#color" },
+  inputs: [
+    { item: "wool", when: { color: "white" }, count: 4 },
+    { item: "dye", when: { color: "{color}" } },
+  ],
+  outputs: [{ item: "wool", properties: { color: "{color}" }, count: 4 }],
+  shapes: true,                     // and wool slabs, wool stairs, ...
+  time: 1,
+}
+```
+
+- For each shape, the blocks it takes and gives that come in the shape are
+  its pieces instead, in the same materials. The rest stays as it is: the
+  dye, anything with `keep`, energy, the time, and blocks not cut into the
+  shape.
+- It takes as many pieces as the shape's own `recipe` cuts the blocks into,
+  rounded down (at least 1, and at most 100): four blocks are eight slabs,
+  or five stairs. What it gives keeps the recipe's proportions. A shape with
+  no `recipe` is left out, as is one that too few blocks are given for.
+- Each shape's is a recipe of its own, with the shape in its id:
+  `defaria:dye_wool(defaria:slab)[color=defaria:red]`. An item that
+  `teaches` the file teaches them all.
+- It's an error if no shape is made of both a block it takes and one it
+  gives.
 
 Slabs, stairs and the like need no recipes of their own: their
 [shape](#shapes)'s `recipe` makes one for each block and material. Those
@@ -4286,6 +4320,12 @@ a `vein` (see [Veins](#veins)), a `pool` (see [Pools](#pools)) or a
 ```json5
 // features/tuft.json5: a block state, as a planet's ground names them
 { type: "block", block: "tuft" }
+```
+
+```json5
+// features/cinderbloom.json5: `random` properties take any of their values,
+// each as likely, wherever it's placed. Here, each flower faces its own way.
+{ type: "block", block: "tulip", properties: { color: "colors/red" }, random: ["facing"] }
 ```
 
 A tree:

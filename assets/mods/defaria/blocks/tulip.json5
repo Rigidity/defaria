@@ -1,19 +1,22 @@
 // A tulip, drawn as two crossed quads like the grass tuft, its bloom in
 // any of several petal colors. It stands on grass, or bare dirt.
 {
-  name: "{petals} Cinderbloom",
+  name: "{color} Cinderbloom",
   properties: {
-    petals: {
-      materials: ["petals/red", "petals/yellow", "petals/pink", "petals/white"],
-      default: "petals/red",
-    },
+    color: { materials: "#color", default: "colors/red" },
+    // Which way it's turned: the way you look as you plant it, and any way
+    // in the wild (`features/`).
+    facing: { values: ["north", "south", "east", "west"], place: "look" },
   },
   variants: [
-    { when: { petals: "petals/yellow" }, name: "Honeybell", textures: { all: "honeybell" } },
+    { when: { color: "colors/yellow" }, name: "Honeybell", textures: { all: "honeybell" } },
+    { when: { facing: "south" }, rotate: [0, 180, 0] },
+    { when: { facing: "west" }, rotate: [0, 90, 0] },
+    { when: { facing: "east" }, rotate: [0, 270, 0] },
   ],
   model: "cross",
   render: "cutout",
-  textures: { all: { texture: "tulip", materials: { petals: "{petals}" } } },
+  textures: { all: { texture: "tulip", materials: { color: "{color}" } } },
   hardness: 0.05,
   weight: 0.05,
   // It takes up no room: water and lava fill its cell as they would air.
