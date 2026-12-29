@@ -28,7 +28,7 @@ use defaria_core::{
     content::{Around, BlockBox, BlockState, Content, Space},
     day::WorldTime,
     identity::PlayerId,
-    machine::Tanks,
+    machine::{EnergyBuffer, Tanks},
     net::{ClientMessage, ServerMessage},
     physics::{Aabb, Shapes, WorldShapes, collides},
     player::SIZE,
@@ -297,11 +297,30 @@ pub fn launch(world: &mut World, request: &Request, ready: Ready) -> Result<Flig
     } = ready;
     // A read-only source would keep its original copy on disk.
     let store = &world.resource::<crate::streaming::WorldSource>().store;
+    let entities = world.resource::<BlockEntities>();
+    let registry = world.resource::<BlockEntityParts>();
+    let content = world.resource::<Content>();
+    let mut snapshots = bevy::platform::collections::HashMap::new();
     let mut seen = HashSet::new();
     for &pos in &blocks {
         let region = super::landing::region_at(pos);
         if seen.insert(region) && store.read_only(region) {
             return Err("The launch site can't be saved");
+        }
+        if let Some(id) = entities.get(pos) {
+            let entity = world.get_entity(id).map_err(|_| "A machine isn't ready")?;
+            // Machine saves are signed. Keep both the payload and the
+            // proportional debit within their exact integer ranges.
+            if entity
+                .get::<Tanks>()
+                .is_some_and(|tanks| tanks.0.iter().any(|tank| tank.amount > i64::MAX as u64))
+                || entity
+                    .get::<EnergyBuffer>()
+                    .is_some_and(|buffer| buffer.stored > i64::MAX as u64)
+            {
+                return Err("A machine holds more than can be saved");
+            }
+            snapshots.insert(id, registry.snapshot(entity, content));
         }
     }
     let feet: Vec<_> = aboard.iter().map(|(_, feet)| *feet).collect();
@@ -312,7 +331,7 @@ pub fn launch(world: &mut World, request: &Request, ready: Ready) -> Result<Flig
                   mut voxels: Voxels,
                   entities: Res<BlockEntities>,
                   registry: Res<BlockEntityParts>,
-                  held: Query<(&SavedParts, Option<&Tanks>)>,
+                  held: Query<&Tanks, With<SavedParts>>,
                   networks: Res<Networks>,
                   mut pools: ResMut<NetworkMap<FluidNet>>,
                   pending: Res<Reclaim>,
@@ -325,7 +344,7 @@ pub fn launch(world: &mut World, request: &Request, ready: Ready) -> Result<Flig
                 let mut pipes = HashSet::<NetworkId>::new();
                 let total: u128 = blocks
                     .iter()
-                    .filter_map(|&pos| held.get(entities.get(pos)?).ok()?.1)
+                    .filter_map(|&pos| held.get(entities.get(pos)?).ok())
                     .flat_map(|tanks| &tanks.0)
                     .filter(|tank| tank.fluid.as_ref().is_some_and(|id| fuels.contains(id)))
                     .map(|tank| u128::from(tank.amount))
@@ -355,10 +374,8 @@ pub fn launch(world: &mut World, request: &Request, ready: Ready) -> Result<Flig
                         .collect();
                     let mut parts = BTreeMap::new();
                     if let Some(entity) = entities.get(pos) {
-                        let (saved, tanks) =
-                            held.get(entity).map_err(|_| "A machine isn't ready")?;
-                        parts = saved.0.clone();
-                        if let Some(mut tanks) = tanks.cloned() {
+                        parts = snapshots.remove(&entity).ok_or("A machine isn't ready")?.0;
+                        if let Ok(mut tanks) = held.get(entity).cloned() {
                             for tank in &mut tanks.0 {
                                 if tank.fluid.as_ref().is_some_and(|id| fuels.contains(id)) {
                                     let share =

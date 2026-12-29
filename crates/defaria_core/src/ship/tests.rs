@@ -396,6 +396,15 @@ fn not_being_able_to_come_back_is_only_a_warning() {
     };
     let expected = (181.39 * 0.026 - 1.39) / (1.0 - 0.026);
     assert!((more - expected).abs() < 1e-3, "{more}");
+    let exact = to_rocks(&ShipStats {
+        hull: 70.615,
+        cargo: 4.128,
+        carried: 0.,
+        fuel: 4.128,
+        ..first_ship()
+    });
+    assert_eq!(fuel_litres(exact.fuel), 2243);
+    assert_eq!(exact.back, None);
     // The last fraction of an outbound litre isn't there for the return.
     let tight = to_rocks(&ShipStats {
         hull: 174.,

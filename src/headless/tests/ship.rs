@@ -1291,6 +1291,18 @@ mod flight {
             assert!(world.get::<Connection>(pilot).is_some());
             reason
         };
+        let tank = machine(world, TANK);
+        let ready = flight::check(world, &request).unwrap();
+        world.get_mut::<Tanks>(tank).unwrap().0[0].amount = u64::MAX;
+        assert!(
+            flight::launch(world, &request, ready)
+                .err()
+                .unwrap()
+                .contains("more than can be saved")
+        );
+        assert_eq!(world.get::<Tanks>(tank).unwrap().0[0].amount, u64::MAX);
+        assert!(world.get::<Connection>(pilot).is_some());
+        world.get_mut::<Tanks>(tank).unwrap().0[0].amount = 16000;
         // A stale tube item at a block that's no longer a tube.
         let item = world
             .resource::<Content>()
@@ -1322,6 +1334,38 @@ mod flight {
         world.get_mut::<Body>(pilot).unwrap().teleport(feet);
         run_more(&mut app, "fill 64 71 91 64 71 91 wire[on=down]\nwait 6");
         assert!(try_launch(server(&mut app)).contains("launch pad"));
+    }
+
+    #[test]
+    fn a_late_machine_change_travels_before_the_next_save_pass() {
+        use defaria_server::ship::flight::{self, Request};
+        let mut app = game();
+        let pilot = empty_pack(&mut app);
+        run_more(
+            &mut app,
+            "put 64 71 90 fluid 14 water\nwait 3\nhold MouseRight 1\nwait 6",
+        );
+        let world = server(&mut app);
+        let request = Request {
+            pilot,
+            control: CONTROL,
+            to: ROCKS.into(),
+            aim: IVec3::new(64, 33, 92),
+        };
+        // As a script can do after the saved parts were updated this frame.
+        let item = world
+            .resource::<Content>()
+            .default_item("fixture:stone")
+            .unwrap();
+        let storage = machine(world, CRATE);
+        world.get_mut::<Slots>(storage).unwrap().0[0].slots[0] = Some(ItemStack::new(item, 6));
+        let ready = flight::check(world, &request).unwrap();
+        let ship = flight::launch(world, &request, ready).unwrap();
+        world.resource_mut::<Flights>().ships.push(ship);
+        arrive(&mut app);
+        let pos = landed_tank(&mut app) + CRATE - TANK;
+        let world = server(&mut app);
+        assert_eq!(world.get::<Slots>(machine(world, pos)).unwrap().total(), 6);
     }
 
     #[test]

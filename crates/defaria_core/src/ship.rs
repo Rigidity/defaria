@@ -406,7 +406,7 @@ fn steps(from: &Planet, to: &Planet) -> Option<f32> {
 fn needs(stats: &ShipStats, weight: f32, fuel: f32, steps: f32) -> (f32, Option<Short>) {
     let each = stats.burn * steps;
     let needed = weight * each;
-    if needed <= fuel {
+    if fuel_litres(needed) <= fuel_litres(fuel) {
         return (needed, None);
     }
     // What's added has to be lifted too.

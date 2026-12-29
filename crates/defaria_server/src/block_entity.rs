@@ -114,6 +114,7 @@ pub struct BlockEntityParts(Vec<PartFns>);
 #[derive(Clone)]
 pub(crate) struct PartFns {
     pub key: &'static str,
+    snapshot: fn(EntityRef, &Content) -> Option<SavedPart>,
     restores: fn(&SavedPart, BlockState, &Content) -> bool,
     add: fn(&mut EntityCommands, Option<&SavedPart>, BlockState, &Content),
     /// Its saved form, if it goes with its block of this state as it's
@@ -124,6 +125,18 @@ pub(crate) struct PartFns {
 }
 
 impl BlockEntityParts {
+    /// Read the live components between updates. A late hook (for example,
+    /// a machine catching up) can run after this frame's `NoteChanges`.
+    pub(crate) fn snapshot(&self, entity: EntityRef, content: &Content) -> SavedParts {
+        SavedParts(
+            self.iter()
+                .filter_map(|part| {
+                    (part.snapshot)(entity, content).map(|value| (part.key.to_owned(), value))
+                })
+                .collect(),
+        )
+    }
+
     /// A flight must not use the empty fallback for unreadable parts.
     /// Even a successful read can drop slots if a group has shrunk.
     pub(crate) fn restores(
@@ -166,6 +179,13 @@ impl RegisterBlockEntityPart for App {
         parts.0.push(PartFns {
             key: P::KEY,
             add: add_part::<P>,
+            snapshot: |entity, content| {
+                let part = entity.get::<P>().filter(|_| P::SAVED)?;
+                Some(SavedPart {
+                    version: P::VERSION,
+                    value: part.save(content),
+                })
+            },
             restores: |saved, state, content| {
                 P::SAVED
                     && P::load(&saved.value, saved.version, state, content)
