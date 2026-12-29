@@ -1,0 +1,7 @@
+// Purple dye, from violet petals.
+{
+  tags: ["hand"],
+  inputs: [{ item: "duskbell" }],
+  outputs: [{ item: "dye", properties: { color: "colors/purple" } }],
+  time: 0.5,
+}

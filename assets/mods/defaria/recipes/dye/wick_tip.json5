@@ -1,0 +1,7 @@
+// Cyan dye, from glowing teal buds.
+{
+  tags: ["hand"],
+  inputs: [{ item: "wick_tip" }],
+  outputs: [{ item: "dye", properties: { color: "colors/cyan" } }],
+  time: 0.5,
+}
