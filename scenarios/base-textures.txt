@@ -8,11 +8,11 @@ time set 12:00
 fill 8 100 10 40 100 44 smooth_stone
 fill 8 101 30 40 110 30 smooth_stone
 fill 8 101 14 40 101 18 soil[turf=grass]
-fill 10 102 16 10 102 16 tulip[color=colors/yellow]
+fill 10 102 16 10 102 16 cinderbloom[color=colors/yellow]
 fill 12 102 16 12 102 16 wick_tip
 fill 14 102 16 14 102 16 sapling
-fill 16 102 16 16 102 16 sapling[wood=birch]
-fill 18 102 16 18 102 16 sapling[wood=spruce]
+fill 16 102 16 16 102 16 sapling[wood=hushwood]
+fill 18 102 16 18 102 16 sapling[wood=paperthorn]
 fill 20 102 16 20 102 16 sapling[wood=wickwood]
 fill 10 101 24 11 102 25 petrified_wood
 fill 13 101 24 13 101 24 chunk_loader
@@ -26,13 +26,13 @@ fill 27 101 24 27 101 24 electric_furnace[facing=north]
 fill 28 101 24 28 101 24 electric_furnace[facing=north,lit=true]
 fill 30 101 24 30 101 24 combustion_generator[facing=north]
 fill 31 101 24 31 101 24 combustion_generator[facing=north,lit=true]
-fill 10 101 29 12 103 29 stone[ore=iron]
-fill 13 101 29 15 103 29 stone[ore=copper]
-fill 16 101 29 18 103 29 stone[ore=gold]
-fill 19 101 29 21 103 29 stone[ore=coal]
+fill 10 101 29 12 103 29 stone[ore=brindle]
+fill 13 101 29 15 103 29 stone[ore=luma]
+fill 16 101 29 18 103 29 stone[ore=veyrite]
+fill 19 101 29 21 103 29 stone[ore=volcanite]
 fill 10 104 29 12 106 29 planks
-fill 13 104 29 15 106 29 planks[wood=birch]
-fill 16 104 29 18 106 29 planks[wood=spruce]
+fill 13 104 29 15 106 29 planks[wood=hushwood]
+fill 16 104 29 18 106 29 planks[wood=paperthorn]
 fill 19 104 29 21 106 29 planks[wood=wickwood]
 fill 24 101 29 24 101 29 powered_lamp
 fill 25 101 29 25 101 29 powered_lamp[lit=true]
@@ -49,7 +49,7 @@ hotbar 4 drill_body
 hotbar 5 bedroll
 hotbar 6 bedroll[color=colors/blue]
 hotbar 7 glow_paste
-hotbar 8 sapling[wood=spruce]
+hotbar 8 sapling[wood=paperthorn]
 hotbar 9 wick_lantern
 camera 15.5 103.6 11.5 180 -12
 wait 30

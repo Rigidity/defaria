@@ -2,11 +2,11 @@
 // wood's tree, as the terrain grows them (`world.place_feature`,
 // scripts/sapling.luau).
 // Leaves drop one now and then. A wood needs a tree feature of its own
-// id (features/oak.json5 for oak) for its saplings to grow.
+// id (features/sailwood.json5 for sailwood) for its saplings to grow.
 {
   name: "{wood} Sapling",
   properties: {
-    wood: { materials: "#wood", default: "oak" },
+    wood: { materials: "#wood", default: "sailwood" },
     // Which way it's turned: the way you look as you plant it.
     facing: { values: ["north", "south", "east", "west"], place: "look" },
   },

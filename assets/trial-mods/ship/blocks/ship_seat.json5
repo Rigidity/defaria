@@ -7,7 +7,7 @@
   textures: { all: "ship_seat" },
   ship: { seat: true },
   hardness: 1,
-  made_of: "defaria:iron",
+  made_of: "defaria:brindle",
   weight: 4,
   category: "defaria:machines",
 }

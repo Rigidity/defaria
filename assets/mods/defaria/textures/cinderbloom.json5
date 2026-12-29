@@ -1,0 +1,8 @@
+// A Cinderbloom: a green stem, colored as the grass tufts, under petals of any
+// color that open upward like a flame.
+{
+  layers: [
+    { image: "cinderbloom_stem", material: "grass" },
+    { image: "cinderbloom_bloom", material: "$color", role: "petals" },
+  ],
+}

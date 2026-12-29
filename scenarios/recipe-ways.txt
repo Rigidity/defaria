@@ -8,9 +8,9 @@ fill 48 81 44 48 81 44 furnace[facing=south]
 give stick 9
 give leaves 3
 give charcoal 6
-give stone[ore=copper] 5
-give metal_dust[metal=copper] 5
-give ore_lump[metal=copper] 3
+give stone[ore=luma] 5
+give metal_dust[metal=luma] 5
+give metal_chunk[metal=luma] 3
 give planks 140
 give wrench 1
 hotbar 1 stick
@@ -64,7 +64,7 @@ wait 10
 screenshot target/scenarios/recipe-ways/3-furnace.png
 wait 1
 put 48 81 44 fuel 3 charcoal
-put 48 81 44 input 3 metal_dust[metal=copper]
+put 48 81 44 input 3 metal_dust[metal=luma]
 wait 60
 screenshot target/scenarios/recipe-ways/4-smelting.png
 wait 2

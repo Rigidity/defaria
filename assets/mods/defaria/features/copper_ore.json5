@@ -1,7 +1,0 @@
-// A bright, turquoise conductor for long wire runs.
-{
-  type: "vein",
-  block: { block: "stone", properties: { ore: "copper" } },
-  size: [4, 11],
-  replaces: { block: "stone", when: { ore: "none" } },
-}

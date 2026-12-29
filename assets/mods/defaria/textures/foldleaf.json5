@@ -1,0 +1,3 @@
+{
+  layers: [{ image: "foldleaf", palette: ["#0e3636", "#186358", "#39a36d", "#a4d66d"] }],
+}

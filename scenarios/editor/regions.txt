@@ -1,6 +1,6 @@
 # Rename a biome, check that its planet follows, then edit one of a biome's placements.
 wait 3
-open defaria/biomes/meadow.json5
+open defaria/biomes/glowing_meadow.json5
 rename old_meadow
 errors 0
 open defaria/planets/home.json5
@@ -9,8 +9,8 @@ expect .music.tracks[2].biomes[0] "old_meadow"
 save-all
 unsaved 0
 errors 0
-open defaria/biomes/cool_upland.json5
-expect .features[7].feature "iron_ore"
+open defaria/biomes/lush_forest.json5
+expect .features[7].feature "brindle_ore"
 expect .features[7].placement.contained true
 remove .features[7].placement.contained
 errors 0

@@ -4,8 +4,8 @@
 {
   name: "{bit} Drill",
   properties: {
-    bit: { materials: "#metal", default: "iron" },
-    body: { materials: "#metal", default: "iron" },
+    bit: { materials: "#metal", default: "brindle" },
+    body: { materials: "#metal", default: "brindle" },
   },
   texture: { texture: "drill", materials: { bit: "{bit}", body: "{body}" } },
   description: "For rock, metal and dirt. Faster hot, until it overheats.",

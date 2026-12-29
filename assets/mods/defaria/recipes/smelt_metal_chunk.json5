@@ -1,0 +1,11 @@
+// A chunk of any metal smelts
+// into an ingot of it: one recipe per `#metal` material, twelve seconds of a
+// furnace's burning (500 W).
+{
+  tags: ["smelting"],
+  materials: { metal: "#metal" },
+  inputs: [{ item: "metal_chunk", when: { metal: "{metal}" } }, { energy: 6000 }],
+  outputs: [{ item: "ingot", properties: { metal: "{metal}" } }],
+  min_heat: 1,
+  time: 12,
+}

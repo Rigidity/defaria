@@ -1,7 +1,7 @@
 // A battery: a casing and three Luma ingots, by hand.
 {
   tags: ["hand"],
-  inputs: [{ item: "machine_casing" }, { item: "ingot", when: { metal: "copper" }, count: 3 }],
+  inputs: [{ item: "machine_casing" }, { item: "ingot", when: { metal: "luma" }, count: 3 }],
   outputs: [{ item: "battery" }],
   time: 3,
 }

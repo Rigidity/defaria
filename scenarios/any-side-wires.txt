@@ -1,5 +1,5 @@
 # Wires join any side of the machines that make, store or use power. Each
-# kind stands by itself with copper wire on its front, back, left, right
+# kind stands by itself with Luma wire on its front, back, left, right
 # and top, then a power line that never touches a machine's back: it runs
 # from the sides of two generators past the sides of a battery and a crusher
 # and the front of an electric furnace, and all of them run, the battery
@@ -61,10 +61,10 @@ fill 28 100 10 32 100 12 solar_panel
 fill 28 101 10 32 101 12 wire
 fill 33 101 11 33 101 11 powered_lamp
 wait 2
-put 10 100 12 fuel 8 coal
-put 11 100 13 fuel 8 coal
-put 15 100 11 input 10 ore_lump[metal=iron]
-put 20 100 13 input 40 ore_lump[metal=iron]
+put 10 100 12 fuel 8 volcanite
+put 11 100 13 fuel 8 volcanite
+put 15 100 11 input 10 metal_chunk[metal=brindle]
+put 20 100 13 input 40 metal_chunk[metal=brindle]
 wait 1500                                                 # the crusher's buffer fills first
 network 12 100 12
 network 30 101 11

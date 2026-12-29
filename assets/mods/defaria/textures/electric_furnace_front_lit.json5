@@ -1,7 +1,7 @@
 // The electric furnace's front while it smelts: its coil bright with power.
 {
   layers: [
-    { image: "electric_furnace_front", material: "iron" },
+    { image: "electric_furnace_front", material: "brindle" },
     { image: "electric_furnace_coil", palette: ["#04176b", "#0731aa", "#0262c5", "#009cd9", "#00cbe0", "#02fffa"] },
   ],
 }

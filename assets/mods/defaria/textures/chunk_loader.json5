@@ -1,7 +1,7 @@
 // The side of a chunk loader: a pale casing with Luma bolts.
 {
   layers: [
-    { image: "chunk_loader_side", material: "iron" },
-    { image: "chunk_loader_bolts", material: "copper" },
+    { image: "chunk_loader_side", material: "brindle" },
+    { image: "chunk_loader_bolts", material: "luma" },
   ],
 }

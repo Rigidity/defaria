@@ -164,7 +164,7 @@
     { feature: "rock_arch", placement: { type: "rocks", cell: 512, count: 1, clearing: 48 } },
     // Each biome scatters as many loose sticks of its own wood.
     { feature: "loose_stone", placement: { type: "surface", chance: 0.01 } },
-    { feature: "dead_bush", placement: { type: "surface", chance: 0.009 } },
+    { feature: "rattlebrush", placement: { type: "surface", chance: 0.009 } },
   ],
   // Three climate points in a triangle. Every pair can meet directly.
   // Separate scales keep the two noise grids from lining up.
@@ -174,16 +174,16 @@
       slope: { scale: 570, octaves: 1 },
     },
     blend: 0.2,
-    list: ["cool_upland", "meadow", "ancient_valleys"],
+    list: ["lush_forest", "glowing_meadow", "ancient_valleys"],
   },
   // Pick once at the end of a quiet spell. Dawn opens the day, sunset the night.
   music: {
     silence: [120, 360],
     tracks: [
-      { sound: "music/lush_forest_day", biomes: ["cool_upland"], when: { time: [0.25, 0.75] } },
-      { sound: "music/lush_forest_night", biomes: ["cool_upland"], when: { time: [0.75, 0.25] } },
-      { sound: "music/glowing_meadow_day", biomes: ["meadow"], when: { time: [0.25, 0.75] } },
-      { sound: "music/glowing_meadow_night", biomes: ["meadow"], when: { time: [0.75, 0.25] } },
+      { sound: "music/lush_forest_day", biomes: ["lush_forest"], when: { time: [0.25, 0.75] } },
+      { sound: "music/lush_forest_night", biomes: ["lush_forest"], when: { time: [0.75, 0.25] } },
+      { sound: "music/glowing_meadow_day", biomes: ["glowing_meadow"], when: { time: [0.25, 0.75] } },
+      { sound: "music/glowing_meadow_night", biomes: ["glowing_meadow"], when: { time: [0.75, 0.25] } },
       { sound: "music/ancient_valleys_day", biomes: ["ancient_valleys"], when: { time: [0.25, 0.75] } },
       { sound: "music/ancient_valleys_night", biomes: ["ancient_valleys"], when: { time: [0.75, 0.25] } },
     ],

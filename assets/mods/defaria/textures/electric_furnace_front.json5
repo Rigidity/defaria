@@ -1,7 +1,7 @@
 // The electric furnace's front, cold: a Brindle casing around a dark coil.
 {
   layers: [
-    { image: "electric_furnace_front", material: "iron" },
+    { image: "electric_furnace_front", material: "brindle" },
     { image: "electric_furnace_coil", palette: ["#14161f", "#1c2130", "#272e40", "#364055", "#48546b", "#5d6b82"] },
   ],
 }

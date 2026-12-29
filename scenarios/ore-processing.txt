@@ -1,4 +1,4 @@
-# Five blocks of copper ore through a separator and crusher into an
+# Five blocks of Luma ore through a separator and crusher into an
 # electric furnace. Four yield five ingots. The last waits as a chunk.
 # The separator keeps the rock: only chunks go on to the crusher.
 # Run: cargo headless scenarios/ore-processing.txt
@@ -18,7 +18,7 @@ fill 46 81 43 47 81 43 wire
 wait 5
 put 46 81 44 fuel 6 log
 wait 1900                            # charge all three buffers before feeding ore
-put 48 85 44 input 5 stone[ore=copper]
+put 48 85 44 input 5 stone[ore=luma]
 wait 550
 network 48 83 43
 network 48 84 44
@@ -56,6 +56,6 @@ hold KeyE 1
 # The dust should rest level in the glove, like the chunk.
 hotbar 2 separator
 hotbar 3 crusher
-hotbar 1 metal_dust[metal=copper]
+hotbar 1 metal_dust[metal=luma]
 wait 24
 screenshot target/scenarios/ore-processing/dust.png

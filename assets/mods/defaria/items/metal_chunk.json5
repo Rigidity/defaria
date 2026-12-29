@@ -1,0 +1,13 @@
+// Metal freed from its rock. Keep its id, properties and smelt
+// recipe so saved stacks and running furnaces still work.
+{
+  name: "{metal} Chunk",
+  description: "Smelt directly or crush four into five dust",
+  properties: { metal: { materials: "#metal", default: "brindle" } },
+  texture: { texture: "metal_chunk", materials: { metal: "{metal}" } },
+  upright_in_hand: true,
+  hardness: { materials: { metal: 1 } },
+  // A quarter of a block of the metal.
+  weight: { base: 0.25, materials: { metal: 1 } },
+  category: "materials",
+}

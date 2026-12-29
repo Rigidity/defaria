@@ -1,7 +1,7 @@
 // A powered lamp without power: a dark panel in a Brindle frame.
 {
   layers: [
-    { image: "powered_lamp_frame", material: "iron" },
+    { image: "powered_lamp_frame", material: "brindle" },
     { image: "powered_lamp_panel", palette: ["#303238", "#3c3f46", "#484b53", "#565a63", "#666a74", "#7e838e"] },
   ],
 }

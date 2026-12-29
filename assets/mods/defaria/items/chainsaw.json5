@@ -2,8 +2,8 @@
 {
   name: "{chain} Chainsaw",
   properties: {
-    chain: { materials: "#metal", default: "iron" },
-    body: { materials: "#metal", default: "iron" },
+    chain: { materials: "#metal", default: "brindle" },
+    body: { materials: "#metal", default: "brindle" },
   },
   texture: { texture: "chainsaw", materials: { chain: "{chain}", body: "{body}" } },
   description: "For wood. Sneak to cut a single log. Faster hot, until it overheats.",

@@ -5,7 +5,7 @@
 wait 3
 errors 0
 new defaria items soup
-set .texture "mushroom"
+set .texture "milkcap"
 set .food { feeds: { hunger: 5 }, leaves: "stick" }
 set .sounds { eat: "glass" }
 errors 0

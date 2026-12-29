@@ -605,7 +605,7 @@ impl Textures {
 }
 
 /// A baked texture's id: the texture's, with its inputs' materials, as in
-/// `defaria:log_side(bark=defaria:birch)`.
+/// `defaria:log_side(bark=defaria:hushwood)`.
 fn texture_key(id: &str, materials: &BTreeMap<String, String>) -> String {
     if materials.is_empty() {
         return id.into();

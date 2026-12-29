@@ -578,7 +578,7 @@ fn count(lua: &Lua, value: Value) -> mlua::Result<u32> {
     Ok(n as u32)
 }
 
-/// Property values a script gave (`{ head = "defaria:iron" }`), if any,
+/// Property values a script gave (`{ head = "defaria:brindle" }`), if any,
 /// as text.
 fn arg_values(lua: &Lua, value: Value) -> mlua::Result<Option<Vec<(String, String)>>> {
     let Some(table): Option<Table> = lua.unpack(value)? else {

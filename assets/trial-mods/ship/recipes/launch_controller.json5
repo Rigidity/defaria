@@ -2,8 +2,8 @@
 {
   tags: ["hand"],
   inputs: [
-    { item: "defaria:ingot", when: { metal: "defaria:iron" }, count: 4 },
-    { item: "defaria:ingot", when: { metal: "defaria:copper" }, count: 2 },
+    { item: "defaria:ingot", when: { metal: "defaria:brindle" }, count: 4 },
+    { item: "defaria:ingot", when: { metal: "defaria:luma" }, count: 2 },
   ],
   outputs: [{ item: "launch_controller" }],
   time: 3,

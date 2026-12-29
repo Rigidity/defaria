@@ -1,5 +1,5 @@
 {
   layers: [
-    { image: "separator_front", material: "iron" },
+    { image: "separator_front", material: "brindle" },
   ],
 }

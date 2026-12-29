@@ -241,9 +241,9 @@ fn a_separator_stops_until_its_rock_is_taken() {
         let item = content.item("defaria:stone").unwrap();
         item.state(values).unwrap()
     };
-    let (iron, rock) = (stone(&[("ore", "defaria:iron")]), stone(&[]));
-    let chunk = content.item("defaria:ore_lump").unwrap();
-    let chunk = chunk.state(&[("metal", "defaria:iron")]).unwrap();
+    let (iron, rock) = (stone(&[("ore", "defaria:brindle")]), stone(&[]));
+    let chunk = content.item("defaria:metal_chunk").unwrap();
+    let chunk = chunk.state(&[("metal", "defaria:brindle")]).unwrap();
     // A slot holds 100 of weight: 50 stone, at 2 each.
     let slots = holdings.slots.as_mut().unwrap();
     let output = slots.group_mut("output").unwrap();

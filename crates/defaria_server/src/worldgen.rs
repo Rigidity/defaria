@@ -2312,8 +2312,8 @@ mod tests {
         let terrain = Terrain::new(TerrainSettings::default().seed, planet);
         let regions = &planet.biomes.as_ref().unwrap().list;
         let index = |id| regions.iter().position(|b| b.id == id).unwrap();
-        let forest = index("defaria:cool_upland");
-        let meadow = index("defaria:meadow");
+        let forest = index("defaria:lush_forest");
+        let meadow = index("defaria:glowing_meadow");
         let valley = index("defaria:ancient_valleys");
         let mut ground = vec![0; regions.len()];
         let mut stems = vec![0; regions.len()];
@@ -2339,7 +2339,7 @@ mod tests {
             }
         }
         let strays = woods["defaria:wickwood"];
-        for id in ["defaria:oak", "defaria:birch"] {
+        for id in ["defaria:sailwood", "defaria:hushwood"] {
             assert!(0 < strays && strays < woods[id], "{woods:?}");
         }
         assert!(stems[valley] > 0 && ground.iter().all(|&n| n > 0));

@@ -1,6 +1,6 @@
 # What leaves give, in survival. Looked at with nothing in hand, they say
 # they're only kept with an axe; broken by hand, they give a stick or a
-# sapling at most; cut with an axe, themselves. Then an oak is grown and
+# sapling at most; cut with an axe, themselves. Then a Sailwood is grown and
 # felled: its logs are kept, and its crown falls without leaving leaves.
 # Run: cargo headless scenarios/leaf-drops.txt
 camera 65.5 102.6 68.5 0 0
@@ -8,7 +8,7 @@ settle
 fill 55 100 50 76 100 70 soil[turf=grass]   # a lawn in the air
 fill 55 101 50 76 125 70 air
 fill 61 101 65 70 104 65 leaves             # a hedge
-fill 65 101 55 65 101 55 sapling            # an oak to be, behind it
+fill 65 101 55 65 101 55 sapling            # a Sailwood to be, behind it
 random-ticks 512                            # so the sapling starts to grow
 hotbar 1 none
 hold MouseLeft 1                            # lock the cursor
@@ -41,9 +41,9 @@ wait 1
 hold MouseLeft 60                           # and with the axe
 wait 5
 inspect Inventory
-camera 65.5 102.6 57.5 0 -5                 # at the oak's trunk
+camera 65.5 102.6 57.5 0 -5                 # at the Sailwood's trunk
 wait 20
-screenshot target/scenarios/leaf-drops/2-oak.png
+screenshot target/scenarios/leaf-drops/2-sailwood.png
 wait 1
 hold MouseLeft 240                          # fell it
 wait 5

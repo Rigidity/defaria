@@ -8,9 +8,9 @@ fill 60 88 84 68 88 96 stone
 settle
 give drill 1
 hotbar 1 drill
-give drill_bit[metal=copper] 1
-give drill_bit[metal=gold] 1
-give drill_body[metal=copper] 1
+give drill_bit[metal=luma] 1
+give drill_bit[metal=veyrite] 1
+give drill_body[metal=luma] 1
 give saw_chain 1
 give chainsaw_body 1
 give pickaxe_head[material=stone] 1

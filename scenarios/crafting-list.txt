@@ -1,30 +1,30 @@
 # The crafting list of the base game in survival, for telling its recipes
 # apart: with a little of everything, most can't be made, then with plenty of
-# stone and sticks, stone tools can be and iron ones can't. The hotbar has
+# stone and sticks, stone tools can be and Brindle ones can't. The hotbar has
 # counts of one to four digits, tools, items that have run out and an empty
 # slot, each with its key. At --size 2560x1440 the interface is twice as big,
 # so double the `cursor` places too.
 # Run: cargo headless scenarios/crafting-list.txt
 camera 30.5 47.62 33.5 -90 -12
 settle
-give ingot[metal=iron] 1
+give ingot[metal=brindle] 1
 give stone 1
 give stick 1
 give log 1
-give coal 1
+give volcanite 1
 give torch 1
 give soil[soil=sand] 7
 give planks 40
-give pickaxe[head=iron] 1
+give pickaxe[head=brindle] 1
 give pickaxe[head=stone] 1
 hotbar 1 pickaxe[head=stone]
-hotbar 2 pickaxe[head=iron]
+hotbar 2 pickaxe[head=brindle]
 hotbar 3 torch
 hotbar 4 soil[soil=sand]
 hotbar 5 planks
 hotbar 6 soil[soil=dirt]
-hotbar 7 axe[head=stone]         # none of either: iron still isn't stone
-hotbar 8 axe[head=iron]
+hotbar 7 axe[head=stone]         # none of either: Brindle still isn't stone
+hotbar 8 axe[head=brindle]
 wait 5
 hold MouseLeft 1                 # lock the cursor
 wait 1

@@ -846,18 +846,18 @@ fn base_rocky_ore_is_split_by_hand_or_machine() {
     let stone = |rock, ore| item(&content, "defaria:stone", &[("rock", rock), ("ore", ore)]);
     let weight = |item| content.item_state(item).unwrap().weight;
     for ore in [
-        "defaria:iron",
-        "defaria:copper",
-        "defaria:gold",
-        "defaria:coal",
+        "defaria:brindle",
+        "defaria:luma",
+        "defaria:veyrite",
+        "defaria:volcanite",
     ] {
-        let inside = if ore == "defaria:coal" {
+        let inside = if ore == "defaria:volcanite" {
             ItemOutput {
                 max: 2,
-                ..ItemOutput::exactly(content.default_item("defaria:coal").unwrap(), 1)
+                ..ItemOutput::exactly(content.default_item("defaria:volcanite").unwrap(), 1)
             }
         } else {
-            ItemOutput::exactly(item(&content, "defaria:ore_lump", &[("metal", ore)]), 1)
+            ItemOutput::exactly(item(&content, "defaria:metal_chunk", &[("metal", ore)]), 1)
         };
         for rock in rocks {
             let (block, plain) = (stone(rock, ore), stone(rock, NONE));
@@ -902,11 +902,11 @@ fn base_rocky_ore_is_split_by_hand_or_machine() {
 fn the_base_game_smelts_ore_into_ingots() {
     let content = Content::load(crate::content::MODS_DIR);
     assert!(content.errors.is_empty(), "{:#?}", content.errors);
-    for metal in ["defaria:copper", "defaria:gold", "defaria:iron"] {
+    for metal in ["defaria:luma", "defaria:veyrite", "defaria:brindle"] {
         let recipe = content
-            .recipe(&format!("defaria:smelt_ore_lump[metal={metal}]"))
+            .recipe(&format!("defaria:smelt_metal_chunk[metal={metal}]"))
             .unwrap();
-        let chunk = item(&content, "defaria:ore_lump", &[("metal", metal)]);
+        let chunk = item(&content, "defaria:metal_chunk", &[("metal", metal)]);
         assert!(recipe.has_tag("smelting"));
         assert_eq!(recipe.ticks, 12 * TICKS_PER_SECOND);
         assert_eq!(
@@ -930,7 +930,7 @@ fn the_base_game_smelts_ore_into_ingots() {
     }
     assert!(
         content
-            .recipe("defaria:smelt_ore_lump[metal=defaria:coal]")
+            .recipe("defaria:smelt_metal_chunk[metal=defaria:volcanite]")
             .is_none()
     );
 }
@@ -947,14 +947,14 @@ fn base_crusher_turns_four_matching_chunks_into_five_ingots_via_dust() {
             .unwrap();
         recipe.runs_on(&machine.recipes.as_ref().unwrap().tags)
     };
-    for metal in ["defaria:copper", "defaria:gold", "defaria:iron"] {
+    for metal in ["defaria:luma", "defaria:veyrite", "defaria:brindle"] {
         let recipe = |name: &str| {
             content
                 .recipe(&format!("defaria:{name}[metal={metal}]"))
                 .unwrap()
         };
         let dust = item(&content, "defaria:metal_dust", &[("metal", metal)]);
-        let chunk = item(&content, "defaria:ore_lump", &[("metal", metal)]);
+        let chunk = item(&content, "defaria:metal_chunk", &[("metal", metal)]);
         let crush = recipe("crush_chunks");
         assert!(runs("defaria:crusher", crush));
         assert_eq!(crush.ticks, 6 * TICKS_PER_SECOND);
@@ -975,10 +975,10 @@ fn base_crusher_turns_four_matching_chunks_into_five_ingots_via_dust() {
         );
         let melt = recipe("smelt_dust");
         assert_eq!(melt.min_heat, 1);
-        assert_eq!(melt.min_heat, recipe("smelt_ore_lump").min_heat);
+        assert_eq!(melt.min_heat, recipe("smelt_metal_chunk").min_heat);
         for furnace in ["defaria:furnace", "defaria:electric_furnace"] {
             assert!(runs(furnace, melt));
-            assert!(runs(furnace, recipe("smelt_ore_lump")));
+            assert!(runs(furnace, recipe("smelt_metal_chunk")));
         }
         assert_eq!(
             melt.inputs,
@@ -992,6 +992,6 @@ fn base_crusher_turns_four_matching_chunks_into_five_ingots_via_dust() {
             ]
         );
         assert_eq!(melt.ticks, 12 * TICKS_PER_SECOND);
-        assert_eq!(melt.outputs, recipe("smelt_ore_lump").outputs);
+        assert_eq!(melt.outputs, recipe("smelt_metal_chunk").outputs);
     }
 }

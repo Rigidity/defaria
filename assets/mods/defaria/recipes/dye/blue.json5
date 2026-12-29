@@ -1,7 +1,7 @@
 // Blue dye.
 {
   tags: ["hand"],
-  inputs: [{ item: "bluebell" }],
+  inputs: [{ item: "duskbell" }],
   outputs: [{ item: "dye", properties: { color: "colors/blue" } }],
   time: 0.5,
 }

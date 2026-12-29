@@ -1,7 +1,7 @@
 // Green dye.
 {
   tags: ["hand"],
-  inputs: [{ item: "fern" }],
+  inputs: [{ item: "foldleaf" }],
   outputs: [{ item: "dye", properties: { color: "colors/green" } }],
   time: 0.5,
 }

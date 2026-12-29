@@ -1,4 +1,4 @@
 // The bucket item's icon, in Brindle.
 {
-  layers: [{ image: "items/bucket", material: "iron" }],
+  layers: [{ image: "items/bucket", material: "brindle" }],
 }

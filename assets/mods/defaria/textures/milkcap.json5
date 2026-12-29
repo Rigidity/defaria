@@ -1,0 +1,6 @@
+{
+  layers: [
+    { image: "milkcap_stalk", palette: ["#5c4a3c", "#a08a74", "#d8c6ae", "#f4ead8"] },
+    { image: "milkcap_cap", palette: ["#30647a", "#78bcb9", "#c1f1db", "#fffde3"] },
+  ],
+}

@@ -313,15 +313,15 @@ player and on any server.
   game_mode: "survival", // or "creative"; new players start in survival
   active_slot: 2,     // the hotbar slot in hand, 0 to 8
   // Each hotbar slot's item, or null for an empty slot.
-  hotbar: ["defaria:dirt", null, "defaria:pickaxe[handle=defaria:oak,head=defaria:iron]"],
+  hotbar: ["defaria:dirt", null, "defaria:pickaxe[handle=defaria:sailwood,head=defaria:brindle]"],
   // Which of `inventory` each slot naming one copy of a unique item
   // names, from 0. Left out when none does.
   hotbar_copies: [null, null, 2, null, null, null, null, null, null],
   inventory: [        // what the inventory holds, how many of each
     { item: "defaria:dirt", count: 1250 },
-    { item: "defaria:pickaxe[handle=defaria:oak,head=defaria:iron]", count: 1 },
+    { item: "defaria:pickaxe[handle=defaria:sailwood,head=defaria:brindle]", count: 1 },
     // A worn one: 37.5 of its durability used.
-    { item: "defaria:pickaxe[handle=defaria:oak,head=defaria:iron]", count: 1, wear: 37500 },
+    { item: "defaria:pickaxe[handle=defaria:sailwood,head=defaria:brindle]", count: 1, wear: 37500 },
     { item: "defaria:bucket", count: 2 },
     // Two more, each holding 600 thousandths of a block of water.
     { item: "defaria:bucket", count: 2, fluid: { fluid: "defaria:water", amount: 600 } },
@@ -361,7 +361,7 @@ player and on any server.
   // saved name, and recipes learned otherwise, by id. Left out when
   // they've neither.
   recipes: {
-    carried: ["defaria:log[wood=defaria:oak]", "defaria:stone"],
+    carried: ["defaria:log[wood=defaria:sailwood]", "defaria:stone"],
     learned: [],
   },
   // The clues they've found (`clues/` in a mod), by id. Left out when
@@ -371,7 +371,7 @@ player and on any server.
   // were last on.
   visits: {
     planets: ["defaria:home"],
-    regions: [["defaria:home", "defaria:meadow"]],
+    regions: [["defaria:home", "defaria:glowing_meadow"]],
     last_planet: "defaria:home",
   },
   // Only while they're respawning and the air there hasn't been checked: at
@@ -940,7 +940,7 @@ The parts the base game saves:
 | `slots` | 3 | machines with `slots` | a table by group name of lists, a table per slot: `{}` when empty, or `{ item, count }`, the item by its saved name (as in players' files), with `fluid` (a block id) and `amount` for a fluid container holding some, `data` (a table) for a unique item whose data a script changed, `wear` for a worn tool (as in players' files), and `packed` for a block's item with what the block held in it (below) |
 | `grave` | 2 | gravestones (blocks with `grave`) | `{ carried, worn }`: a list of what its player carried, a table per stack as a slot's (`{ item, count }`, with `fluid`, `amount`, `data`, `wear` and `packed` as in `slots`), and a table of what they wore, by slot, each as such a stack. Version 1 was the list alone |
 | `laid_item` | 1 | items put down (blocks with `laid_item`) | `{ stack, turn }`: the item, a table as a slot's, left out where nothing lies; and how many quarter turns it's turned, counter-clockwise from above, from 0, its top to the north, to 3 |
-| `recipe` | 1 | machines with `recipes` | `{ recipe, ticks }` while one is running: the recipe's id (`defaria:smelt_ore[ore=defaria:iron]` for one of a templated recipe's materials) and how many of its network ticks have run; `{}` when none is. Its inputs were taken when it started, so they're in no slot |
+| `recipe` | 1 | machines with `recipes` | `{ recipe, ticks }` while one is running: the recipe's id (`defaria:smelt_ore[ore=defaria:brindle]` for one of a templated recipe's materials) and how many of its network ticks have run; `{}` when none is. Its inputs were taken when it started, so they're in no slot |
 | `status` | 1 | machines with a `script` | what the script last said it's doing (`m:set_status`), a string of at most 40 characters, empty for nothing |
 | `pipe` | 1 | conduits on a network the `fluid` solver runs (pipes) | a list of `{ fluid, amount }`, the fluid's block id and the amount in thousandths of a block: the pipe's share of its network's fluid when its chunk was saved; an empty list when it held none |
 | `sides` | 1 | machines with item or fluid ports | a list of changes from the mod's layout. Each has `kind` (network id) and `face`. A closed face has just those two. Otherwise `source` names a declared face on the same network and `role` is input, output or store. Both faces are local direction names, with north the front for machines with a facing. |
@@ -992,7 +992,7 @@ its index into the palette, packed least significant bit first into
 
 The palette lists block states by name: the block's id, plus its property
 values in the block's property order (sorted by name) if it has any, as in
-`defaria:lamp` and `defaria:log[axis=x,wood=defaria:birch]`. A material
+`defaria:lamp` and `defaria:log[axis=x,wood=defaria:hushwood]`. A material
 property's value is the material's id, or `none`. Air is `air`. Names, rather than the game's internal
 state numbers, keep saves valid when mods are added, removed or reordered. When
 loading, a state whose properties changed becomes its block's default state.

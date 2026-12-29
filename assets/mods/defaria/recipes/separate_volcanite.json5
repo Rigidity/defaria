@@ -1,0 +1,11 @@
+// As split by hand: the Volcanite, and the rock it was in.
+{
+  tags: ["separating"],
+  materials: { rock: "#rock" },
+  inputs: [{ item: "stone", when: { rock: "{rock}", ore: "volcanite" } }, { energy: 1000 }],
+  outputs: [
+    { item: "volcanite", count: [1, 2] },
+    { item: "stone", properties: { rock: "{rock}" } },
+  ],
+  time: 2,
+}

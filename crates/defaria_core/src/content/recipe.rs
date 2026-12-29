@@ -35,7 +35,7 @@ pub struct Recipe {
     /// Minimum heat in a fuel burner, ignored in other machines.
     pub min_heat: u32,
     /// Its file's id, and for a templated one its materials:
-    /// `defaria:smelt_ore[ore=defaria:iron]`. One a shape makes has the id
+    /// `defaria:smelt_ore[ore=defaria:brindle]`. One a shape makes has the id
     /// of the block it gives, and one a file's `shapes` makes its shape's
     /// after the file's (`defaria:dye_wool(defaria:slab)[..]`). What a
     /// machine's progress is saved under.

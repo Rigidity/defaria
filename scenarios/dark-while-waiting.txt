@@ -39,22 +39,22 @@ fill 29 101 16 29 101 18 solar_panel
 fill 31 101 16 31 101 18 solar_panel
 fill 30 101 20 30 101 20 crusher[facing=south]
 wait 2
-put 8 101 18 fuel 8 coal
-put 10 101 18 fuel 8 coal
-put 17 101 18 fuel 8 coal
-put 14 101 20 fuel 8 coal
-put 14 101 20 input 20 ore_lump[metal=iron]
-put 8 101 20 input 20 ore_lump[metal=iron]
-put 10 101 20 input 80 ore_lump[metal=iron]
-put 12 101 20 input 30 stone[ore=copper]
-put 17 101 20 input 80 ore_lump[metal=iron]
-put 18 101 20 input 80 ore_lump[metal=iron]
-put 19 101 20 input 80 ore_lump[metal=iron]
-put 20 101 20 input 80 ore_lump[metal=iron]
-put 21 101 20 input 80 ore_lump[metal=iron]
-put 22 101 20 input 80 ore_lump[metal=iron]
-put 25 101 20 input 80 ore_lump[metal=iron]
-put 30 101 20 input 80 ore_lump[metal=iron]
+put 8 101 18 fuel 8 volcanite
+put 10 101 18 fuel 8 volcanite
+put 17 101 18 fuel 8 volcanite
+put 14 101 20 fuel 8 volcanite
+put 14 101 20 input 20 metal_chunk[metal=brindle]
+put 8 101 20 input 20 metal_chunk[metal=brindle]
+put 10 101 20 input 80 metal_chunk[metal=brindle]
+put 12 101 20 input 30 stone[ore=luma]
+put 17 101 20 input 80 metal_chunk[metal=brindle]
+put 18 101 20 input 80 metal_chunk[metal=brindle]
+put 19 101 20 input 80 metal_chunk[metal=brindle]
+put 20 101 20 input 80 metal_chunk[metal=brindle]
+put 21 101 20 input 80 metal_chunk[metal=brindle]
+put 22 101 20 input 80 metal_chunk[metal=brindle]
+put 25 101 20 input 80 metal_chunk[metal=brindle]
+put 30 101 20 input 80 metal_chunk[metal=brindle]
 wait 300
 network 8 101 19
 network 10 101 19

@@ -2,7 +2,7 @@
 // cells, by hand.
 {
   tags: ["hand"],
-  inputs: [{ item: "machine_casing" }, { item: "glass", count: 2 }, { item: "ingot", when: { metal: "gold" } }],
+  inputs: [{ item: "machine_casing" }, { item: "glass", count: 2 }, { item: "ingot", when: { metal: "veyrite" } }],
   outputs: [{ item: "solar_panel" }],
   time: 3,
 }

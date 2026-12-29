@@ -2,7 +2,7 @@
 // Luma socket at its hub, as on `energy_port`.
 {
   layers: [
-    { image: "generator_front", material: "iron" },
-    { image: "port", material: "copper" },
+    { image: "generator_front", material: "brindle" },
+    { image: "port", material: "luma" },
   ],
 }
