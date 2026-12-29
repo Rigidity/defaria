@@ -58,6 +58,16 @@ the outside version. **Keep and save** replaces it with yours. A deleted
 file can be recreated or its edits discarded. Save all skips conflicts
 and saves the other files. Undo after Revert restores even incomplete JSON5.
 
+The editor writes a temporary copy before replacing a file. A rename
+also prepares the patches and references before changing any files. If a
+write or move fails, your edits stay open and the editor tries to put
+the files back. If another edit or a disk error prevents that, the error
+names the hidden `.defaria-…` folder beside each affected file. Compare
+its `original` with the file on disk before retrying. Save a copy of any
+other changes you want to keep, including any `withdrawn` file there.
+Recovery is manual in that case. A rename across files isn't atomic if
+the editor or computer stops mid-rename.
+
 ### Comparing and tuning numbers
 
 **Balance**, beside **Files** at the top of the editor, puts the mods'

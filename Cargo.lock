@@ -2800,6 +2800,7 @@ dependencies = [
  "json5",
  "jsonschema",
  "rand",
+ "rustix 1.1.6",
  "schemars",
  "serde",
  "serde_json",

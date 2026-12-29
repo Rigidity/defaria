@@ -3,6 +3,9 @@
 //! scripts both work through these methods.
 
 mod reconcile;
+mod transaction;
+
+use transaction::Transaction;
 
 use std::{collections::BTreeMap, fs};
 
@@ -21,26 +24,10 @@ use crate::{
     write,
 };
 
-fn create_new(path: &std::path::Path, contents: impl AsRef<[u8]>) -> std::io::Result<()> {
-    use std::io::Write;
-    fs::File::create_new(path)?.write_all(contents.as_ref())
-}
-
-fn verify_source(project: &Project, file: &FileRef, source: &str) -> Result<(), String> {
-    let disk = fs::read(project.path_of(file)).map_err(|e| format!("{file}: {e}"))?;
-    if disk != source.as_bytes() {
-        return Err(format!(
-            "{file} changed on disk during rename. Check it and try again."
-        ));
-    }
-    Ok(())
-}
-
-/// Create the new name exclusively. A file created while references
-/// were being collected must never be replaced by a rename.
-fn move_file(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
-    fs::hard_link(from, to)?;
-    fs::remove_file(from)
+fn create_new(path: &std::path::Path, contents: impl Into<Vec<u8>>) -> Result<(), String> {
+    let mut transaction = Transaction::default();
+    transaction.stage(path.into(), path.into(), None, contents.into())?;
+    transaction.commit()
 }
 
 /// Edits closer together than this, in seconds, undo as one (typing a
@@ -803,7 +790,7 @@ impl Editor {
 
     /// Compare the actual bytes, even when a write didn't change the size
     /// or timestamp. None on disk means a file deleted elsewhere.
-    fn check_disk(&mut self, file: &FileRef, keep: bool) -> Result<(), String> {
+    fn check_disk(&mut self, file: &FileRef, keep: bool) -> Result<Option<Vec<u8>>, String> {
         let baseline = if let Some(doc) = self.docs.get(file) {
             doc.disk_text.as_bytes()
         } else if let Some(script) = self.scripts.get(file) {
@@ -811,7 +798,7 @@ impl Editor {
         } else if let Some(image) = self.images.get(file) {
             &image.disk
         } else {
-            return Ok(());
+            return Ok(None);
         };
         let disk = match fs::read(self.project.path_of(file)) {
             Ok(bytes) => Some(bytes),
@@ -838,13 +825,13 @@ impl Editor {
                     "{file} was restored. Save normally to write your changes."
                 ));
             }
-            return Ok(());
+            return Ok(disk);
         }
         // A passive scan must not silently authorize replacing a
         // subsequent version under the same warning.
         if keep {
             if self.conflicts.get(file) == Some(&disk) {
-                return Ok(());
+                return Ok(disk);
             }
             self.conflicts.insert(file.clone(), disk);
             return Err(format!(
@@ -936,7 +923,32 @@ impl Editor {
                 return Ok(());
             }
         }
-        let bytes = if let Some(script) = self.scripts.get(file) {
+        let bytes = self.encoded(file)?;
+        let path = self.project.path_of(file);
+        let before = self.check_disk(file, keep)?;
+        let recreate = before.is_none();
+        if recreate && let Some(folder) = path.parent() {
+            fs::create_dir_all(folder).map_err(|error| format!("{file}: {error}"))?;
+        }
+        let mut transaction = Transaction::default();
+        transaction.stage(path.clone(), path, before, bytes.clone())?;
+        if let Err(problem) = transaction.commit() {
+            // A late change must raise the same warning as an early one.
+            let _ = self.check_disk(file, keep);
+            return Err(problem);
+        }
+        self.mark_saved(file, bytes);
+        if recreate {
+            self.rescan();
+        } else {
+            self.project.restamp(file);
+        }
+        self.status = Some(format!("Saved {file}"));
+        Ok(())
+    }
+
+    fn encoded(&self, file: &FileRef) -> Result<Vec<u8>, String> {
+        Ok(if let Some(script) = self.scripts.get(file) {
             script.text.as_bytes().to_vec()
         } else if let Some(image) = self.images.get(file) {
             image.png()
@@ -946,20 +958,10 @@ impl Editor {
                 return Err(format!("{file} doesn't read, so it can't be saved"));
             }
             doc.current.source.as_bytes().to_vec()
-        };
-        let path = self.project.path_of(file);
-        // Compare after encoding, immediately before the write.
-        self.check_disk(file, keep)?;
-        let recreate = self.conflicts.get(file) == Some(&None);
-        if recreate {
-            if let Some(folder) = path.parent() {
-                fs::create_dir_all(folder).map_err(|error| format!("{file}: {error}"))?;
-            }
-            create_new(&path, &bytes)
-        } else {
-            fs::write(&path, &bytes)
-        }
-        .map_err(|error| format!("{file}: {error}"))?;
+        })
+    }
+
+    fn mark_saved(&mut self, file: &FileRef, bytes: Vec<u8>) {
         if let Some(script) = self.scripts.get_mut(file) {
             script.saved.clone_from(&script.text);
         } else if let Some(image) = self.images.get_mut(file) {
@@ -971,13 +973,6 @@ impl Editor {
             doc.current.number_conflicts.clear();
         }
         self.conflicts.remove(file);
-        if recreate {
-            self.rescan();
-        } else {
-            self.project.restamp(file);
-        }
-        self.status = Some(format!("Saved {file}"));
-        Ok(())
     }
 
     /// Saves every changed file.
@@ -1056,7 +1051,7 @@ impl Editor {
             .next()
             .unwrap_or(name)
             .replace(['-', '.'], "_");
-        create_new(&path, script_template(&short)).map_err(|error| error.to_string())?;
+        create_new(&path, script_template(&short))?;
         self.rescan();
         self.open(&file)?;
         self.generation += 1;
@@ -1086,7 +1081,7 @@ impl Editor {
             fs::create_dir_all(folder).map_err(|error| error.to_string())?;
         }
         let bytes = image.png();
-        create_new(&path, &bytes).map_err(|error| error.to_string())?;
+        create_new(&path, bytes.clone())?;
         image.mark_saved(bytes);
         self.images.insert(file.clone(), image);
         self.rescan();
@@ -1113,7 +1108,7 @@ impl Editor {
         if let Some(folder) = path.parent() {
             fs::create_dir_all(folder).map_err(|error| error.to_string())?;
         }
-        create_new(&path, text).map_err(|error| error.to_string())?;
+        create_new(&path, text)?;
         self.rescan();
         self.open(&file)?;
         self.generation += 1;
@@ -1227,7 +1222,6 @@ impl Editor {
                 return Err(format!("{to} is already there: rename that patch first"));
             }
         }
-        let mut touched = Vec::new();
         let mut docs = self.docs.clone();
         let mut originals = BTreeMap::new();
         for reference in uses.iter().filter(|u| !u.patch) {
@@ -1254,18 +1248,8 @@ impl Editor {
             } else {
                 value.set(&reference.path, Json::String(text))?;
             }
-            let target = if reference.file == *file {
-                &renamed
-            } else {
-                patch_moves
-                    .iter()
-                    .find(|(from, _)| *from == reference.file)
-                    .map_or(&reference.file, |(_, to)| to)
-            };
-            if !touched.contains(target) {
-                touched.push(target.clone());
-            }
         }
+        let named = originals.keys().filter(|t| *t != file).count();
         for (path, before) in originals {
             let doc = docs.get_mut(&path).unwrap();
             let value = doc.value.as_ref().map_err(Clone::clone)?;
@@ -1324,32 +1308,66 @@ impl Editor {
                 }
             }
         }
-        // The file moves first, so a move that fails changes nothing.
-        let to = self.project.path_of(&renamed);
-        if let Some(folder) = to.parent() {
-            fs::create_dir_all(folder).map_err(|error| format!("{renamed}: {error}"))?;
-        }
-        for target in patch_moves.iter().map(|(_, to)| to).chain([&renamed]) {
-            if self
-                .project
-                .path_of(target)
-                .try_exists()
-                .map_err(|e| e.to_string())?
-            {
-                return Err(format!("{target} is already there"));
+        // Keep edits and rewritten history private until *all* files
+        // have been installed. A moved file can itself contain references.
+        let mut transaction = Transaction::default();
+        let mut saved = Vec::new();
+        for &from in &affected {
+            let to = if from == file {
+                &renamed
+            } else {
+                patch_moves
+                    .iter()
+                    .find(|(old, _)| old == from)
+                    .map_or(from, |(_, new)| new)
+            };
+            let path = self.project.path_of(from);
+            let before = if let Some(bytes) = self.check_disk(from, false)? {
+                bytes
+            } else if let Some(text) = sources.get(from) {
+                text.as_bytes().to_vec()
+            } else {
+                // An unopened image or script isn't read for references.
+                fs::read(&path).map_err(|e| format!("{from}: {e}"))?
+            };
+            let after = if let Some(doc) = docs.get(from) {
+                doc.current.source.as_bytes().to_vec()
+            } else if self.is_dirty(from) {
+                self.encoded(from)?
+            } else {
+                before.clone()
+            };
+            if after != before {
+                saved.push((from, after.clone()));
             }
+            transaction.stage(path, self.project.path_of(to), Some(before), after)?;
         }
-        for touched in affected {
-            self.check_disk(touched, false)?;
-            if let Some(text) = sources.get(touched) {
-                verify_source(&self.project, touched, text)?;
+        if let Err(problem) = transaction.commit() {
+            for from in affected {
+                let _ = self.check_disk(from, false);
             }
+            // A rescan can close the rename dialog if the source is
+            // missing. Keep any recovery paths available in the status.
+            self.status = Some(problem.clone());
+            return Err(problem);
         }
-        move_file(&self.project.path_of(file), &to).map_err(|error| format!("{file}: {error}"))?;
+
         self.docs = docs;
-        if let Some(mut doc) = self.docs.remove(file) {
-            doc.file = renamed.clone();
-            self.docs.insert(renamed.clone(), doc);
+        for (from, bytes) in saved {
+            self.mark_saved(from, bytes);
+        }
+        for (from, to) in patch_moves
+            .iter()
+            .map(|(a, b)| (a, b))
+            .chain([(file, &renamed)])
+        {
+            if let Some(mut doc) = self.docs.remove(from) {
+                doc.file = to.clone();
+                self.docs.insert(to.clone(), doc);
+            }
+            if self.open.as_ref() == Some(from) {
+                self.open = Some(to.clone());
+            }
         }
         if let Some(mut image) = self.images.remove(file) {
             image.file = renamed.clone();
@@ -1359,38 +1377,8 @@ impl Editor {
             script.file = renamed.clone();
             self.scripts.insert(renamed.clone(), script);
         }
-        if self.open.as_ref() == Some(file) {
-            self.open = Some(renamed.clone());
-        }
-        let mut moved_patches = 0;
-        for (from, to) in &patch_moves {
-            let to_path = self.project.path_of(to);
-            if let Some(folder) = to_path.parent() {
-                fs::create_dir_all(folder).map_err(|error| format!("{to}: {error}"))?;
-            }
-            move_file(&self.project.path_of(from), &to_path)
-                .map_err(|error| format!("{from}: {error}"))?;
-            if let Some(mut doc) = self.docs.remove(from) {
-                doc.file = to.clone();
-                self.docs.insert(to.clone(), doc);
-            }
-            if self.open.as_ref() == Some(from) {
-                self.open = Some(to.clone());
-            }
-            moved_patches += 1;
-        }
-        if self.is_dirty(&renamed) && !touched.contains(&renamed) {
-            touched.push(renamed.clone());
-        }
-        let saved: Result<(), String> = touched.iter().try_for_each(|touched| self.save(touched));
-        if let Err(problem) = saved {
-            self.rescan();
-            self.generation += 1;
-            return Err(problem);
-        }
         self.rescan();
         self.generation += 1;
-        let named = touched.iter().filter(|t| **t != renamed).count();
         let files = |n: usize| {
             if n == 1 {
                 "1 file".to_string()
@@ -1398,7 +1386,7 @@ impl Editor {
                 format!("{n} files")
             }
         };
-        self.status = Some(match moved_patches {
+        self.status = Some(match patch_moves.len() {
             0 => format!(
                 "Renamed {file} to {renamed}, and {} that name it",
                 files(named)
@@ -1520,6 +1508,7 @@ impl Editor {
 
 #[cfg(test)]
 mod tests {
+    mod recovery;
     use std::path::PathBuf;
 
     use super::*;
@@ -2705,7 +2694,7 @@ mod tests {
         editor.keep(&script).unwrap();
         let other = path.with_file_name("new.luau");
         fs::write(&other, "-- outside").unwrap();
-        assert!(move_file(&path, &other).is_err());
+        assert!(editor.rename(&script, "sub/new").is_err());
         assert_eq!(fs::read_to_string(other).unwrap(), "-- outside");
         assert_eq!(fs::read_to_string(path).unwrap(), "-- mine");
         fs::remove_dir_all(root.parent().unwrap()).unwrap();
@@ -2744,16 +2733,24 @@ mod tests {
         let mut editor = Editor::new(Project::scan(&root));
         let rock = FileRef::new("demo", "materials/rock.json5");
         let mut sources = BTreeMap::new();
-        crate::refs::RefIndex::build_with_sources(&editor.project, &editor.docs, |file, text| {
-            sources.insert(file.clone(), text);
-        });
+        let index = crate::refs::RefIndex::build_with_sources(
+            &editor.project,
+            &editor.docs,
+            |file, text| {
+                sources.insert(file.clone(), text);
+            },
+        );
         let path = editor.project.path_of(&rock);
         editor.open(&rock).unwrap();
         editor
             .set(&parse_path("name"), Json::String("Mine".into()))
             .unwrap();
         fs::write(&path, "{name:'New'}").unwrap();
-        assert!(verify_source(&editor.project, &rock, &sources[&rock]).is_err());
+        assert!(
+            editor
+                .rename_indexed(&rock, "other", &index, &sources)
+                .is_err()
+        );
         assert!(editor.delete(&rock).is_err());
         assert!(editor.rename(&rock, "other").is_err());
         assert!(editor.is_dirty(&rock));
