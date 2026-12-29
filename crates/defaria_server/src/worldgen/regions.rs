@@ -65,7 +65,7 @@ fn broad_regions_can_all_meet_without_a_strip_in_between() {
 fn milkcaps_are_scarce_and_none_grow_in_the_valleys() {
     let base = content::Content::load(content::MODS_DIR);
     let planet = base.planet().unwrap();
-    let cap = base.default_state("defaria:mushroom").unwrap();
+    let cap = base.default_state("defaria:milkcap").unwrap();
     let regions = &planet.biomes.as_ref().unwrap().list;
     let rates: Vec<u64> = (regions.iter())
         .map(|region| {
@@ -91,10 +91,10 @@ fn the_base_game_has_regional_deposits() {
             .unwrap()
     };
     let ores = [
-        ore("defaria:iron"),
-        ore("defaria:copper"),
-        ore("defaria:gold"),
-        ore("defaria:coal"),
+        ore("defaria:brindle"),
+        ore("defaria:luma"),
+        ore("defaria:veyrite"),
+        ore("defaria:volcanite"),
         base.default_state("defaria:sunstone").unwrap(),
     ];
     let mut deposits = [[0usize; 5]; 3];
@@ -175,9 +175,9 @@ fn the_base_game_supports_survival_starts_in_all_three_regions() {
             .unwrap()
     };
     let ores = [
-        ore("defaria:iron"),
-        ore("defaria:copper"),
-        ore("defaria:coal"),
+        ore("defaria:brindle"),
+        ore("defaria:luma"),
+        ore("defaria:volcanite"),
     ];
     for seed in [TerrainSettings::default().seed, 0, 14, 99, 1001] {
         let t = Terrain::new(seed, base.planet().unwrap());
@@ -199,15 +199,15 @@ fn the_base_game_supports_survival_starts_in_all_three_regions() {
                     let is = |id| !block.is_air() && base.block_of(block).id == id;
                     if col.biome == 2 {
                         assert!(
-                            !is("defaria:mushroom") && !is("defaria:tuft"),
+                            !is("defaria:milkcap") && !is("defaria:ribbon_grass"),
                             "{seed} {pos}"
                         );
                     }
                     stones += usize::from(is("defaria:loose_stone"));
-                    handles += usize::from(is("defaria:dead_bush") || is("defaria:loose_stick"));
+                    handles += usize::from(is("defaria:rattlebrush") || is("defaria:loose_stick"));
                     wood += usize::from(t.blocks.is_log(block));
-                    caps += usize::from(is("defaria:mushroom"));
-                    tufts += usize::from(is("defaria:tuft"));
+                    caps += usize::from(is("defaria:milkcap"));
+                    tufts += usize::from(is("defaria:ribbon_grass"));
                     for depth in 1..=30 {
                         let rock = at(pos - IVec3::Y * (1 + depth));
                         if let Some(i) = ores.iter().position(|&ore| ore == rock) {
@@ -268,20 +268,20 @@ fn the_base_game_walk_reaches_the_lantern_and_early_machines() {
         (68, 19, 88, "loose_stone"),
         (62, 19, 86, "loose_stone"),
         (70, 18, 81, "loose_stone"),
-        (59, 18, 88, "mushroom"),
+        (59, 18, 88, "milkcap"),
         (62, 22, 18, "wick_tip"),
-        (65, 21, 19, "tuft"),
-        (60, 22, 18, "tuft"),
+        (65, 21, 19, "ribbon_grass"),
+        (60, 22, 18, "ribbon_grass"),
         (60, 14, 66, "sunstone"),
     ] {
         let pos = IVec3::new(x, y, z);
         assert_eq!(base.block_of(at(pos)).id, format!("defaria:{id}"), "{pos}");
     }
     for (x, y, z, id) in [
-        (56, 12, 97, "coal"),
-        (50, 8, 88, "iron"),
-        (61, 8, 92, "copper"),
-        (32, -37, -31, "gold"),
+        (56, 12, 97, "volcanite"),
+        (50, 8, 88, "brindle"),
+        (61, 8, 92, "luma"),
+        (32, -37, -31, "veyrite"),
     ] {
         let pos = IVec3::new(x, y, z);
         assert_eq!(

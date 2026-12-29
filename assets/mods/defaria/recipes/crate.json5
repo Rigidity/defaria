@@ -1,7 +1,7 @@
 // A crate: five planks of any wood braced with a Brindle ingot, by hand.
 {
   tags: ["hand"],
-  inputs: [{ item: "planks", count: 5 }, { item: "ingot", when: { metal: "iron" } }],
+  inputs: [{ item: "planks", count: 5 }, { item: "ingot", when: { metal: "brindle" } }],
   outputs: [{ item: "crate" }],
   time: 2,
 }

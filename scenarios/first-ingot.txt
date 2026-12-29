@@ -1,4 +1,4 @@
-# A first ingot without coal. Give only raw materials, then move them by hand.
+# A first ingot without Volcanite. Give only raw materials, then move them by hand.
 camera 48.5 82.95 47.5 0 -15
 settle
 fill 40 80 40 56 80 56 stone
@@ -10,9 +10,9 @@ wait 2
 hold KeyC 1
 wait 35
 give log 4
-give ore_lump[metal=iron] 1
+give metal_chunk[metal=brindle] 1
 hotbar 1 log
-hotbar 2 ore_lump[metal=iron]
+hotbar 2 metal_chunk[metal=brindle]
 hotbar 3 none
 wait 5
 hold MouseRight 1

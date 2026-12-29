@@ -5,7 +5,7 @@
 {
   name: "{frame} Tube",
   properties: {
-    frame: { materials: "#metal", default: "iron" },
+    frame: { materials: "#metal", default: "brindle" },
     connect: { connections: true },
   },
   textures: {

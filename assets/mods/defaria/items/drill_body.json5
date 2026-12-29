@@ -1,7 +1,7 @@
 // The rest of a drill, which never wears. Only a drill bit fits it.
 {
   name: "{metal} Drill Body",
-  properties: { metal: { materials: "#metal", default: "iron" } },
+  properties: { metal: { materials: "#metal", default: "brindle" } },
   texture: { texture: "drill_body", materials: { metal: "{metal}" } },
   description: "For a drill. Its metal says how quickly it heats and cools.",
   hardness: { materials: { metal: 1 } },

@@ -4,7 +4,7 @@
   name: "{wood} Stick",
   // Lay it on solid ground, in the wood it came from.
   block: "loose_stick",
-  properties: { wood: { materials: "#wood", default: "oak" } },
+  properties: { wood: { materials: "#wood", default: "sailwood" } },
   texture: { texture: "stick", materials: { wood: "{wood}" } },
   hardness: { materials: { wood: 1 } },
   // A tenth of a block of the wood.

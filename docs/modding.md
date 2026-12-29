@@ -2448,7 +2448,7 @@ tags: ["cuttable"],
   other tags, one that makes it from something else (a slab turned on its
   side) or only by `chance`, and a `hidden` one are more ways to make it. Left out, a shape's
   blocks have only the recipes files give them. The recipe's id is its block's
-  (`defaria:slab(defaria:planks)[wood=defaria:oak]`), which is how an
+  (`defaria:slab(defaria:planks)[wood=defaria:sailwood]`), which is how an
   item `teaches` it: `teaches: ["slab(planks)"]`. If files replace it for
   every material, there's none with that id to teach: name the files.
   It's also how many pieces a recipe with [`shapes: true`](#recipes) works
@@ -3202,7 +3202,7 @@ into it, and coal (an `#ore` but not a `#metal`) makes no recipe:
 ```
 
 Each combination is its own recipe, with an id of the file's and its
-materials: `defaria:smelt_ore[ore=defaria:iron]`. A recipe none of whose
+materials: `defaria:smelt_ore[ore=defaria:brindle]`. A recipe none of whose
 combinations work is an error.
 
 **Shapes.** `shapes: true` makes a recipe for blocks work on every
@@ -5027,7 +5027,7 @@ What protects from a hazard (gear, worn or carried) isn't built yet.
 A mod changes another mod's definitions with patches:
 `patches/<mod>/<kind>/<name>.json5` changes `<mod>:<name>` in that
 kind's folder, so `patches/defaria/recipes/smelt_ore_lump.json5` changes
-the base game's `defaria:smelt_ore_lump` recipe:
+the base game's `defaria:smelt_metal_chunk` recipe:
 
 ```json5
 // patches/defaria/materials/iron.json5: iron, harder and conducting less

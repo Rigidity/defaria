@@ -2,7 +2,7 @@
 // for its heating coils, by hand.
 {
   tags: ["hand"],
-  inputs: [{ item: "machine_casing" }, { item: "furnace" }, { item: "ingot", when: { metal: "copper" }, count: 2 }],
+  inputs: [{ item: "machine_casing" }, { item: "furnace" }, { item: "ingot", when: { metal: "luma" }, count: 2 }],
   outputs: [{ item: "electric_furnace" }],
   time: 3,
 }

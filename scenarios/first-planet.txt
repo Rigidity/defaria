@@ -17,7 +17,7 @@ wait 1
 camera 58.5 26 25.5 -20 -13
 settle
 wait 5
-screenshot target/scenarios/first-planet/meadow.png
+screenshot target/scenarios/first-planet/glowing_meadow.png
 wait 1
 time set sunset
 wait 15
@@ -58,7 +58,7 @@ wait 1
 camera 96 20 104 180 -33
 settle
 wait 5
-screenshot target/scenarios/first-planet/pebbles.png
+screenshot target/scenarios/first-planet/shore_slate.png
 wait 1
 camera 176 21 10 0 -30
 settle

@@ -4,7 +4,7 @@
 {
   name: "Loose {wood} Stick",
   properties: {
-    wood: { materials: "#wood", default: "oak" },
+    wood: { materials: "#wood", default: "sailwood" },
     // Which way it lies: any way in the wild (`features/`).
     facing: { values: ["north", "south", "east", "west"], place: "look" },
   },

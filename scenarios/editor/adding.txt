@@ -14,7 +14,7 @@ screenshot target/scenarios/editor/adding/made.png
 wait 1
 open defaria/blocks/stone.json5
 set .hardness 9
-open defaria/materials/oak.json5
+open defaria/materials/sailwood.json5
 set .hardness 9
 unsaved 2
 key cmd+S
@@ -34,7 +34,7 @@ wait 1
 search
 # With a name typed, clicking away keeps it, but the keyboard goes where
 # it was clicked: Enter there makes nothing.
-open defaria/materials/oak.json5
+open defaria/materials/sailwood.json5
 click 116 623   # Scripts (1) +
 wait 2
 type ab
@@ -44,7 +44,7 @@ wait 2
 type zz
 key Enter
 wait 3
-expect-open defaria/materials/oak.json5
+expect-open defaria/materials/sailwood.json5
 # A name that's taken keeps the keyboard in the field, to fix it.
 search
 wait 2

@@ -1,0 +1,36 @@
+// Glowing Meadow. Keep space between small pools of coloured light.
+{
+  name: "Glowing Meadow",
+  climate: { humidity: [-0.4, -0.4], slope: [0.78, 0.78] },
+  ground: {
+    top: { block: "soil", properties: { soil: "dirt", turf: "mint_grass" } },
+  },
+  land: { hills: 0.14, rugged: 0, plateaus: 0, rivers: 0.42 },
+  features: [
+    { feature: "wick_tip", placement: { type: "surface", chance: 0.011 } },
+    { feature: "duskbell", placement: { type: "surface", chance: 0.008 } },
+    { feature: "pinlight", placement: { type: "surface", chance: 0.006 } },
+    { feature: "milkcap", placement: { type: "surface", chance: 0.003 } },
+    { feature: "loose_wickwood_stick", placement: { type: "surface", chance: 0.01 } },
+    { feature: "ribbon_grass", placement: { type: "surface", chance: 0.06 } },
+    {
+      feature: [{ feature: "wickwood" }],
+      placement: {
+        type: "cells",
+        cell: 10,
+        forests: {
+          scale: 80,
+          octaves: 2,
+          chance: [[-0.6, 0.06, 0], [0, 0.27, 0], [0.6, 0.47, 0]],
+        },
+        clearing: { radius: 5, edge: 6 },
+        kinds: { scale: 100, octaves: 1, altitude: 100 },
+      },
+    },
+    // Luma near the surface, with pockets of amber Sunstone.
+    { feature: "brindle_ore", placement: { type: "depth", depth: [6, 65], cell: 16, count: 5, contained: true } },
+    { feature: "luma_ore", placement: { type: "depth", depth: [5, 46], cell: 16, count: 8, contained: true } },
+    { feature: "volcanite_ore", placement: { type: "depth", depth: [3, 36], cell: 16, count: 1.5, contained: true } },
+    { feature: "sunstone", placement: { type: "depth", depth: [4, 28], cell: 16, count: 6, contained: true } },
+  ],
+}

@@ -2,7 +2,7 @@
 // chainsaw's.
 {
   name: "{metal} Saw Chain",
-  properties: { metal: { materials: "#metal", default: "iron" } },
+  properties: { metal: { materials: "#metal", default: "brindle" } },
   texture: { texture: "saw_chain", materials: { metal: "{metal}" } },
   description: "For a chainsaw. It does the work, and wears out.",
   // Each wears on its own.

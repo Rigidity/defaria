@@ -7,7 +7,7 @@ settle
 fill 42 84 40 78 86 76 stone
 fill 42 87 40 78 99 76 air
 fill 42 87 40 78 87 55 soil
-fill 42 87 56 78 87 59 pebbles
+fill 42 87 56 78 87 59 shore_slate
 fill 42 87 60 78 87 76 water
 fill 57 87 53 63 87 55 soil[turf=grass]
 fill 57 88 54 57 88 54 velvet_moss

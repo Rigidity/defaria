@@ -7,38 +7,38 @@ camera 50.5 86 54 0 -24
 settle
 fill 36 80 34 64 80 58 stone
 fill 36 81 34 64 92 58 air
-fill 43 81 40 45 83 40 stone[ore=coal]
-fill 46 81 40 48 83 40 stone[ore=copper]
-fill 49 81 40 51 83 40 stone[ore=iron]
-fill 52 81 40 54 83 40 stone[ore=gold]
+fill 43 81 40 45 83 40 stone[ore=volcanite]
+fill 46 81 40 48 83 40 stone[ore=luma]
+fill 49 81 40 51 83 40 stone[ore=brindle]
+fill 52 81 40 54 83 40 stone[ore=veyrite]
 fill 55 81 40 57 83 40 sunstone
 fill 43 81 43 45 81 43 furnace[facing=south]
-fill 46 81 43 48 81 43 wire[metal=copper]
+fill 46 81 43 48 81 43 wire[metal=luma]
 fill 49 81 43 51 81 43 machine_casing
 fill 52 81 43 54 81 43 solar_panel
 fill 55 81 43 57 81 43 glass
-fill 46 81 45 48 81 45 pipe[metal=copper]
-fill 49 81 45 51 81 45 pipe[metal=iron]
-fill 52 81 45 54 81 45 tube[frame=gold]
-hotbar 1 coal
-hotbar 2 ore_lump[metal=copper]
-hotbar 3 ingot[metal=copper]
-hotbar 4 ore_lump[metal=iron]
-hotbar 5 ingot[metal=iron]
-hotbar 6 ore_lump[metal=gold]
-hotbar 7 ingot[metal=gold]
+fill 46 81 45 48 81 45 pipe[metal=luma]
+fill 49 81 45 51 81 45 pipe[metal=brindle]
+fill 52 81 45 54 81 45 tube[frame=veyrite]
+hotbar 1 volcanite
+hotbar 2 metal_chunk[metal=luma]
+hotbar 3 ingot[metal=luma]
+hotbar 4 metal_chunk[metal=brindle]
+hotbar 5 ingot[metal=brindle]
+hotbar 6 metal_chunk[metal=veyrite]
+hotbar 7 ingot[metal=veyrite]
 hotbar 8 sunstone
-hotbar 9 pickaxe[head=iron]
+hotbar 9 pickaxe[head=brindle]
 wait 20
 screenshot target/scenarios/first-planet-materials/bench.png
 wait 1
 camera 50.5 83.7 47 0 -26
-hotbar 9 pickaxe[head=copper]
+hotbar 9 pickaxe[head=luma]
 wait 12
 screenshot target/scenarios/first-planet-materials/pipes.png
 wait 1
 camera 56.5 82.8 45.5 0 -12
-hotbar 9 pickaxe[head=gold]
+hotbar 9 pickaxe[head=veyrite]
 wait 10
 screenshot target/scenarios/first-planet-materials/glass.png
 wait 1
@@ -46,7 +46,7 @@ camera 50.5 83.2 51.5 0 -19
 fill 48 81 47 48 81 47 separator[facing=south]
 fill 50 81 47 50 81 47 crusher[facing=south]
 fill 52 81 47 52 81 47 combustion_generator[facing=south]
-hotbar 9 ingot[metal=iron]
+hotbar 9 ingot[metal=brindle]
 wait 10
 screenshot target/scenarios/first-planet-materials/machines.png
 wait 1

@@ -1,7 +1,7 @@
 // Sawn boards of any wood, three from its log.
 {
   name: "{wood} Planks",
-  properties: { wood: { materials: "#wood", default: "oak" } },
+  properties: { wood: { materials: "#wood", default: "sailwood" } },
   model: "cube",
   textures: { all: { texture: "planks", materials: { wood: "{wood}" } } },
   hardness: { materials: { wood: 1 } },

@@ -1,8 +1,0 @@
-// A Cinderbloom: a green stem, colored as the grass tufts, under petals of any
-// color that open upward like a flame.
-{
-  layers: [
-    { image: "tulip_stem", material: "grass" },
-    { image: "tulip_bloom", material: "$color", role: "petals" },
-  ],
-}

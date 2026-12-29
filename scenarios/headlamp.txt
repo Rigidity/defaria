@@ -9,10 +9,10 @@ settle
 fill -10 -66 -30 10 -50 8 stone
 fill -1 -60 -24 1 -57 3 air                                 # the tunnel
 fill -7 -60 -14 -2 -57 -9 air                               # a room off it
-fill -2 -59 -4 -2 -58 -3 stone[ore=copper]
-fill 2 -59 -4 2 -58 -3 stone[ore=iron]
-fill 2 -59 -9 2 -58 -8 stone[ore=gold]
-fill -1 -59 -25 1 -58 -25 stone[ore=coal]
+fill -2 -59 -4 -2 -58 -3 stone[ore=luma]
+fill 2 -59 -4 2 -58 -3 stone[ore=brindle]
+fill 2 -59 -9 2 -58 -8 stone[ore=veyrite]
+fill -1 -59 -25 1 -58 -25 stone[ore=volcanite]
 give wick_headlamp 1
 hotbar 1 wick_headlamp
 hotbar 2 pickaxe

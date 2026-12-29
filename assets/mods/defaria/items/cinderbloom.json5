@@ -1,0 +1,5 @@
+// Shown flat, like the plant's texture, rather than as the crossed quads.
+{
+  variants: [{ when: { color: "colors/yellow" }, texture: "honeybell" }],
+  texture: { texture: "cinderbloom", materials: { color: "{color}" } },
+}

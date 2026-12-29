@@ -29,7 +29,7 @@
     { when: { facing: "west" }, rotate: [0, 90, 0] },
   ],
   hardness: 2,
-  made_of: "iron",
+  made_of: "brindle",
   weight: 4,
   category: "machines",
   machine: {

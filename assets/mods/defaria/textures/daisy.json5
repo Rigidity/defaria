@@ -1,7 +1,0 @@
-{
-  layers: [
-    { image: "daisy_stem", material: "bluish_grass" },
-    { image: "daisy_petals", material: "colors/yellow", role: "petals" },
-    { image: "daisy_center", palette: ["#de6a17", "#ffa735", "#ffed92", "#fffde6"] },
-  ],
-}

@@ -5,7 +5,7 @@
 //! `docs/world-format.md`.
 //!
 //! Items are saved by name (`defaria:stone`,
-//! `defaria:pickaxe[handle=defaria:oak,head=defaria:iron]`), like blocks in
+//! `defaria:pickaxe[handle=defaria:sailwood,head=defaria:brindle]`), like blocks in
 //! chunks, since an `ItemState`'s number changes whenever a mod adds,
 //! removes or reorders items.
 

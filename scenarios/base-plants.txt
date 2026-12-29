@@ -1,6 +1,6 @@
 # The base game's plants, moss, stained glass and lamps, on a platform
-# in the sky: flowers of every kind on grass, mushrooms on stone and a
-# dead bush on sand, a sapling of each wood, mossy stone beside bare
+# in the sky: flowers of every kind on grass, Milkcaps on stone and a
+# Rattlebrush on sand, a sapling of each wood, mossy stone beside bare
 # stone, a wall of stained glass and the four lamps. Random ticks sped
 # up, the moss creeps over the stone; two days on, the saplings have
 # grown into their trees; then the lamps at night.
@@ -12,19 +12,19 @@ fill 14 40 14 50 70 52 air                                # clear the sky over i
 fill 16 45 20 48 45 44 soil[turf=grass]                   # the meadow
 fill 16 45 45 48 45 47 stone                              # a strip of stone
 fill 16 45 48 48 45 50 soil[soil=sand]                    # and of sand
-fill 20 46 40 20 46 40 tulip[color=colors/red]
-fill 22 46 40 22 46 40 tulip[color=colors/yellow]
-fill 24 46 40 24 46 40 tulip[color=colors/pink]
-fill 26 46 40 26 46 40 tulip[color=colors/white]
-fill 28 46 40 28 46 40 daisy
-fill 30 46 40 30 46 40 bluebell
-fill 32 46 40 32 46 40 fern
-fill 34 46 40 34 46 40 tuft
-fill 22 46 46 22 46 46 mushroom
-fill 26 46 49 26 46 49 dead_bush
+fill 20 46 40 20 46 40 cinderbloom[color=colors/red]
+fill 22 46 40 22 46 40 cinderbloom[color=colors/yellow]
+fill 24 46 40 24 46 40 cinderbloom[color=colors/pink]
+fill 26 46 40 26 46 40 cinderbloom[color=colors/white]
+fill 28 46 40 28 46 40 pinlight
+fill 30 46 40 30 46 40 duskbell
+fill 32 46 40 32 46 40 foldleaf
+fill 34 46 40 34 46 40 ribbon_grass
+fill 22 46 46 22 46 46 milkcap
+fill 26 46 49 26 46 49 rattlebrush
 fill 20 46 26 20 46 26 sapling
-fill 30 46 26 30 46 26 sapling[wood=birch]
-fill 40 46 26 40 46 26 sapling[wood=spruce]
+fill 30 46 26 30 46 26 sapling[wood=hushwood]
+fill 40 46 26 40 46 26 sapling[wood=paperthorn]
 fill 36 46 46 44 47 46 stone                              # bare stone, and moss on it
 fill 36 46 46 36 46 46 mossy_stone
 # Stained glass, a pane of each colour, and the lamps.

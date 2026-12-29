@@ -1,5 +1,5 @@
 # The base game's building blocks: a small house in the sky, with walls
-# of oak and birch planks, a row each of cobbled stone, stone bricks and
+# of Sailwood and Hushwood planks, a row each of cobbled stone, stone bricks and
 # smooth stone, glass windows, a thatch roof of stairs and slabs and a
 # stone brick step. Then a close-up of the window and the inventory
 # filtered to building.
@@ -14,8 +14,8 @@ fill 62 68 86 65 68 86 stairs(stone_bricks)[facing=south]
 fill 58 69 80 69 69 85 cobblestone
 fill 58 70 80 69 70 85 stone_bricks
 fill 58 71 80 69 73 85 planks
-fill 58 71 80 58 73 85 planks[wood=defaria:birch]
-fill 69 71 80 69 73 85 planks[wood=defaria:birch]
+fill 58 71 80 58 73 85 planks[wood=defaria:hushwood]
+fill 69 71 80 69 73 85 planks[wood=defaria:hushwood]
 fill 59 69 81 68 73 84 air
 # The door, and glass windows either side.
 fill 63 69 85 64 71 85 air

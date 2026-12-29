@@ -186,8 +186,8 @@ fn first_planet_has_one_track_per_region_and_time() {
     let music = content.planet().unwrap().music.as_ref().unwrap();
     assert_eq!(music.silence, (120.0, 360.0));
     for (biome, theme) in [
-        ("defaria:cool_upland", "lush_forest"),
-        ("defaria:meadow", "glowing_meadow"),
+        ("defaria:lush_forest", "lush_forest"),
+        ("defaria:glowing_meadow", "glowing_meadow"),
         ("defaria:ancient_valleys", "ancient_valleys"),
     ] {
         for (time, phase) in [

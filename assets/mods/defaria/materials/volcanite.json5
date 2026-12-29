@@ -1,0 +1,12 @@
+// Fuel with ember-bright veins. Crack the rock open to fire a furnace.
+{
+  name: "Volcanite",
+  tags: ["ore"],
+  palette: ["#180f1a", "#351222", "#811f2b", "#fe5433"],
+  images: { ore: "volcanite_ore" },
+  hardness: 1.2,
+  // What's made of it needs a pickaxe.
+  tool: { kind: "pickaxe" },
+  // A quarter of it is the two pieces its ore gives at most.
+  weight: 1.6,
+}

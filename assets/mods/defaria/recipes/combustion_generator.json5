@@ -2,7 +2,7 @@
 // coil, by hand.
 {
   tags: ["hand"],
-  inputs: [{ item: "machine_casing" }, { item: "furnace" }, { item: "ingot", when: { metal: "copper" } }],
+  inputs: [{ item: "machine_casing" }, { item: "furnace" }, { item: "ingot", when: { metal: "luma" } }],
   outputs: [{ item: "combustion_generator" }],
   time: 3,
 }

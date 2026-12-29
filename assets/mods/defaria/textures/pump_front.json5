@@ -1,6 +1,6 @@
 // A Brindle machine casing face; see images/SOURCES.md.
 {
   layers: [
-    { image: "pump_front", material: "iron" },
+    { image: "pump_front", material: "brindle" },
   ],
 }

@@ -1,0 +1,4 @@
+// Dry, sun-bleached twigs.
+{
+  layers: [{ image: "rattlebrush", palette: ["#411d2a", "#783631", "#b35d3d", "#f3bc73"] }],
+}

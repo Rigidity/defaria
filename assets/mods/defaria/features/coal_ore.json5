@@ -1,7 +1,0 @@
-// Fuel with ember-bright veins. Crack the rock open to fire a furnace.
-{
-  type: "vein",
-  block: { block: "stone", properties: { ore: "coal" } },
-  size: [4, 14],
-  replaces: { block: "stone", when: { ore: "none" } },
-}

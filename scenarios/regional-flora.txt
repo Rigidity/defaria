@@ -32,7 +32,7 @@ wait 1
 time set midnight
 weather clear 100000
 wait 16
-screenshot target/scenarios/regional-flora/meadow.png
+screenshot target/scenarios/regional-flora/glowing_meadow.png
 wait 1
 # Staged sample path on a raised stone platform, away from the flower light.
 camera 62.5 57 23 0 -24
@@ -42,7 +42,7 @@ fill 61 53 8 63 53 22 planks[wood=wickwood]
 fill 62 53 10 62 53 10 light_tile
 fill 62 53 15 62 53 15 light_tile
 fill 62 53 20 62 53 20 light_tile
-fill 60 54 10 60 55 10 log[wood=oak]
+fill 60 54 10 60 55 10 log[wood=sailwood]
 fill 60 56 10 60 56 10 wick_lantern
 hotbar 8 none
 wait 24

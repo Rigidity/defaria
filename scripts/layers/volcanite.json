@@ -1,0 +1,9 @@
+{
+  "source": "drafts/ores/lump-black-facets_3.png",
+  "layers": {
+    "items/volcanite": {
+      "key": "l",
+      "levels": [0, 7]
+    }
+  }
+}

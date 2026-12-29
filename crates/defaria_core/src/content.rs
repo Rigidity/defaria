@@ -287,7 +287,7 @@ pub struct ModInfo {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Texture {
     /// The texture file's id, with the materials for its inputs if it has
-    /// any: `defaria:log_side(wood=defaria:birch)`.
+    /// any: `defaria:log_side(wood=defaria:hushwood)`.
     pub id: String,
     /// The texture file's id alone: `defaria:log_side`.
     pub template: String,
@@ -1808,7 +1808,7 @@ impl Content {
     }
 
     /// The name `item` is saved under: its id, with the values of its
-    /// properties if it has any (`defaria:log[wood=defaria:birch]`).
+    /// properties if it has any (`defaria:log[wood=defaria:hushwood]`).
     /// `None` for a state that doesn't exist.
     pub fn saved_item_name(&self, item: ItemState) -> Option<String> {
         let state = self.item_state(item)?;
@@ -2282,12 +2282,7 @@ mod tests {
         for face in &moss.faces {
             assert!(face.vertices.iter().all(|v| v.pos.y <= 3.0 / 16.0));
         }
-        let cap = base
-            .item("defaria:mushroom")
-            .unwrap()
-            .food
-            .as_ref()
-            .unwrap();
+        let cap = base.item("defaria:milkcap").unwrap().food.as_ref().unwrap();
         assert_eq!(cap.feeds, [("defaria:hunger".to_string(), 8.0)]);
     }
 
@@ -2363,7 +2358,7 @@ mod tests {
             smelting = have.contains(&furnace);
         }
         for kind in ["pickaxe", "axe", "shovel"] {
-            for head in ["stone", "copper", "iron", "gold"] {
+            for head in ["stone", "luma", "brindle", "veyrite"] {
                 let id = format!("defaria:{kind}");
                 let head = format!("defaria:{head}");
                 let tool = content
@@ -2506,7 +2501,7 @@ mod tests {
         for turf in [
             "none",
             "defaria:grass",
-            "defaria:bluish_grass",
+            "defaria:mint_grass",
             "defaria:ochre",
         ] {
             let dirt = soil
@@ -2518,8 +2513,8 @@ mod tests {
                 FULL_DAMAGE.div_ceil(damage_share(damage, content.state(dirt).hardness))
             };
             assert_eq!(hits("defaria:stone"), 2, "{turf}");
-            assert_eq!(hits("defaria:copper"), 1, "{turf}");
-            assert_eq!(hits("defaria:iron"), 1, "{turf}");
+            assert_eq!(hits("defaria:luma"), 1, "{turf}");
+            assert_eq!(hits("defaria:brindle"), 1, "{turf}");
         }
     }
 
@@ -2532,7 +2527,8 @@ mod tests {
         let ids = |ids: &'static str| ids.split_whitespace().collect::<Vec<_>>();
         let axe = ids("log planks crate");
         let hand = ids(
-            "leaves tuft dead_bush loose_stone loose_stick fern bluebell daisy tulip mushroom sapling glass \
+            "leaves ribbon_grass rattlebrush loose_stone loose_stick foldleaf duskbell pinlight \
+             cinderbloom milkcap sapling glass \
              stained_glass thatch torch bedroll lamp powered_lamp wool \
              wick_tip velvet_moss wick_lantern light_tile laid_item",
         );
@@ -2541,7 +2537,7 @@ mod tests {
             let Some(id) = block.id.strip_prefix("defaria:") else {
                 continue;
             };
-            // What it's cut from: `slab(defaria:oak_planks)`.
+            // What it's cut from: `slab(defaria:planks)`.
             let whole = (id.split_once('(')).map_or(id, |(_, of)| of.trim_end_matches(')'));
             let whole = whole.strip_prefix("defaria:").unwrap_or(whole);
             // Fluids aren't mined.

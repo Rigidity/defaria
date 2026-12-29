@@ -13,7 +13,7 @@
     down: "energy_port",
   },
   hardness: 2,
-  made_of: "iron",
+  made_of: "brindle",
   weight: 3,
   category: "machines",
   block_entity: { data: { made: 0, carry: 0 } },

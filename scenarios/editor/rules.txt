@@ -25,7 +25,7 @@ expect .mineable false
 expect .fall_damage 0.5
 expect .drops[0].tool.kind "pickaxe"
 # A plant that leaves its drops when it loses its ground.
-open defaria/blocks/tuft.json5
+open defaria/blocks/ribbon_grass.json5
 set .drops_unsupported true
 errors 0
 wait 2

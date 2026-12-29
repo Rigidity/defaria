@@ -1,10 +1,10 @@
 // Trial silhouette borrowed from the fixture mod’s bent_oak, in Paperthorn.
 {
   key: {
-    "|": "log[axis=y,wood=spruce]",
-    "-": "log[axis=x,wood=spruce]",
-    "/": "log[axis=z,wood=spruce]",
-    "o": "leaves[wood=spruce]",
+    "|": "log[axis=y,wood=paperthorn]",
+    "-": "log[axis=x,wood=paperthorn]",
+    "/": "log[axis=z,wood=paperthorn]",
+    "o": "leaves[wood=paperthorn]",
   },
   // Bottom up; each row runs east, rows run south.
   layers: [

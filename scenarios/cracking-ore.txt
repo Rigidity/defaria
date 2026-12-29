@@ -6,8 +6,8 @@ camera 48.5 82.56 47.5 0 -20
 settle
 fill 38 80 36 58 80 56 stone
 fill 38 81 36 58 90 56 air
-give stone[ore=iron] 6
-hotbar 1 stone[ore=iron]
+give stone[ore=brindle] 6
+hotbar 1 stone[ore=brindle]
 wait 5
 hold MouseLeft 1
 wait 2
@@ -68,7 +68,7 @@ hold Backspace 1
 wait 1
 type volcanite
 wait 8
-give stone[ore=coal] 5
+give stone[ore=volcanite] 5
 wait 8
 cursor 655 192
 wait 2
@@ -82,5 +82,5 @@ screenshot target/scenarios/cracking-ore/4-queued.png
 wait 305
 cursor 5 5
 wait 2
-screenshot target/scenarios/cracking-ore/5-coal.png
+screenshot target/scenarios/cracking-ore/5-volcanite.png
 wait 1

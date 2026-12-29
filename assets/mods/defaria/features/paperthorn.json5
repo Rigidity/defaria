@@ -1,0 +1,10 @@
+{
+  type: "tree",
+  log: { block: "log", properties: { wood: "paperthorn", axis: "y" } },
+  leaves: { block: "leaves", properties: { wood: "paperthorn" } },
+  felling: { tool: "axe", cost: 0.3 },
+  leaf_decay: 60,
+  forms: [
+    { structure: "paperthorn", root: [5, 2] },
+  ],
+}

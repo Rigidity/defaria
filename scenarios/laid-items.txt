@@ -14,8 +14,8 @@ hold MouseLeft 1                    # lock the cursor
 wait 1
 hold KeyC 1                         # survival, where what's put down is gone from the hand
 wait 40
-give pickaxe[head=copper] 1
-hotbar 1 pickaxe[head=copper]
+give pickaxe[head=luma] 1
+hotbar 1 pickaxe[head=luma]
 hold Digit1 1
 wait 1
 camera 60.5 102.6 63.7 0 -52
@@ -38,8 +38,8 @@ hold MouseRight 1
 wait 2
 release ShiftLeft
 wait 2
-give shovel[head=iron] 1
-hotbar 1 shovel[head=iron]
+give shovel[head=brindle] 1
+hotbar 1 shovel[head=brindle]
 hold Digit1 1
 wait 1
 camera 64.5 102.6 63.7 0 -52
@@ -111,8 +111,8 @@ hold MouseRight 1
 wait 2
 release ShiftLeft
 wait 2
-give ingot[metal=copper] 1
-hotbar 1 ingot[metal=copper]
+give ingot[metal=luma] 1
+hotbar 1 ingot[metal=luma]
 hold Digit1 1
 wait 1
 camera 66.5 102.6 65.7 0 -52
@@ -123,8 +123,8 @@ hold MouseRight 1
 wait 2
 release ShiftLeft
 wait 2
-give pickaxe_head[material=gold] 1
-hotbar 1 pickaxe_head[material=gold]
+give pickaxe_head[material=veyrite] 1
+hotbar 1 pickaxe_head[material=veyrite]
 hold Digit1 1
 wait 1
 camera 68.5 102.6 65.7 0 -52
@@ -161,8 +161,8 @@ camera 62.5 101.3 65.4 0 -22         # low and close, at the headlamp
 wait 5
 screenshot target/scenarios/laid-items/3-low.png
 wait 1
-give axe[head=copper] 1
-hotbar 1 axe[head=copper]
+give axe[head=luma] 1
+hotbar 1 axe[head=luma]
 hold Digit1 1
 camera 60.5 102.6 71.7 0 -52
 wait 2
@@ -172,8 +172,8 @@ hold MouseRight 1
 wait 2
 release ShiftLeft
 wait 2
-give axe[head=copper] 1
-hotbar 1 axe[head=copper]
+give axe[head=luma] 1
+hotbar 1 axe[head=luma]
 hold Digit1 1
 camera 63.7 102.6 70.5 90 -52
 wait 2
@@ -183,8 +183,8 @@ hold MouseRight 1
 wait 2
 release ShiftLeft
 wait 2
-give axe[head=copper] 1
-hotbar 1 axe[head=copper]
+give axe[head=luma] 1
+hotbar 1 axe[head=luma]
 hold Digit1 1
 camera 64.5 102.6 69.3 180 -52
 wait 2
@@ -194,8 +194,8 @@ hold MouseRight 1
 wait 2
 release ShiftLeft
 wait 2
-give axe[head=copper] 1
-hotbar 1 axe[head=copper]
+give axe[head=luma] 1
+hotbar 1 axe[head=luma]
 hold Digit1 1
 camera 65.3 102.6 70.5 270 -52
 wait 2

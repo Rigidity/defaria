@@ -15,7 +15,7 @@
   name: "{metal} Wire",
   description: "Carries power. Luma conducts the most.",
   properties: {
-    metal: { materials: "#metal", default: "copper" },
+    metal: { materials: "#metal", default: "luma" },
     on: {
       values: ["down", "up", "north", "south", "east", "west"],
       place: {

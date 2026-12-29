@@ -1,0 +1,13 @@
+// Free the same one or two pieces of fuel a vein used to drop, and the
+// rock they were in. The Volcanite is listed first, so wanting rock never
+// splits it.
+{
+  tags: ["hand"],
+  materials: { rock: "#rock" },
+  inputs: [{ item: "stone", when: { rock: "{rock}", ore: "volcanite" } }],
+  outputs: [
+    { item: "volcanite", count: [1, 2] },
+    { item: "stone", properties: { rock: "{rock}" } },
+  ],
+  time: 1,
+}

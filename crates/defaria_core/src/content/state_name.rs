@@ -1,5 +1,5 @@
 //! State names: an id with the values of some properties, as text
-//! (`defaria:log[axis=x,wood=defaria:birch]`). Saves name block and item
+//! (`defaria:log[axis=x,wood=defaria:hushwood]`). Saves name block and item
 //! states this way, templated recipes their materials, and scenario
 //! scripts the blocks and items they use. This is the one writer and the
 //! one reader of that text.

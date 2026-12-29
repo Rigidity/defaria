@@ -28,7 +28,7 @@ errors 0
 remove .gives_off.at
 errors 0
 save
-open defaria/materials/oak.json5
+open defaria/materials/sailwood.json5
 set .particles { break: "soot", hit: "soot" }
 errors 0
 save
@@ -37,7 +37,7 @@ rename ash
 open defaria/blocks/stone_bricks.json5
 expect .particles.break "ash"
 expect .gives_off { particles: "ash", every: 0.5 }
-open defaria/materials/oak.json5
+open defaria/materials/sailwood.json5
 expect .particles { break: "ash", hit: "ash" }
 errors 0
 unsaved 0
