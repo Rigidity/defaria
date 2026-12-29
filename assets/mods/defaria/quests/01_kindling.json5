@@ -1,0 +1,12 @@
+// All the field tasks listen from the start. File order suggests a route
+// on the HUD. Track another task at any time, even before making tools.
+{
+  line: "From the surface",
+  title: "Look underfoot",
+  text: "Hold Mine over loose sticks and little piles of stone. Four stones of one kind and a stick make an axe. In the inventory, pick the axe and choose Make 1. The queue makes the head for you. Track any task here or skip it.",
+  goals: [
+    { have: "stick", text: "Pick up a stick" },
+    { have: "loose_stone", text: "Gather loose stone" },
+    { have: "axe", text: "Make an axe" },
+  ],
+}

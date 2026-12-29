@@ -30,6 +30,7 @@
   made_of: "brindle",
   weight: 4,
   category: "machines",
+  script: "production_line",
   machine: {
     facing: "facing",
     ports: [
