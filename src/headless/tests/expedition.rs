@@ -3,7 +3,7 @@
 use bevy::{ecs::system::RunSystemOnce, prelude::*};
 use defaria_core::{
     content::Content, inventory::Inventory, machine::Slots, player::Player, quest::QuestLog,
-    ship::trips,
+    ship::trips, world::Voxels,
 };
 use defaria_server::{block_edit::Placed, block_entity::BlockEntities, ship::Ships};
 
@@ -25,20 +25,7 @@ fn manufactured_parts_and_a_full_tank_for_the_round_trip() {
         (57, "ship:thruster"),
         (58, "ship:launch_controller"),
     ] {
-        let press = world
-            .resource::<BlockEntities>()
-            .get(IVec3::new(x, 70, 89))
-            .unwrap();
-        let output = world
-            .get::<Slots>(press)
-            .unwrap()
-            .0
-            .iter()
-            .find(|g| g.name == "output")
-            .unwrap();
-        let stack = output.slots[0].as_ref().unwrap();
-        assert_eq!(stack.item, content.default_item(part).unwrap());
-        assert_eq!(stack.count, 1);
+        check_delivery(world, IVec3::new(x, 70, 89), "output", part, 1);
     }
     let pack = world.get::<Inventory>(pilot).unwrap();
     for (id, count) in [
@@ -111,5 +98,131 @@ fn the_first_launch_site_does_not_count_as_spares() {
             .unwrap()
             .done
             .contains("ship:04_return")
+    );
+}
+
+// Keep checks of the trial's supply chain here with its other examples.
+// The engine's own tests use the frozen fixtures.
+fn workshop(scene: &str) -> App {
+    let mut app = test_game(Script::parse(&format!("mods trial-mods\n{scene}")).unwrap());
+    run_more(&mut app, "wait 2");
+    app
+}
+
+fn check_delivery(world: &World, at: IVec3, group: &str, id: &str, count: u32) {
+    let machine = world.resource::<BlockEntities>().get(at).unwrap();
+    let slots = world.get::<Slots>(machine).unwrap().group(group).unwrap();
+    let expected = world.resource::<Content>().default_item(id).unwrap();
+    assert_eq!(slots.total(), u64::from(count), "{at}: {slots:?}");
+    assert!(
+        slots.slots.iter().flatten().all(|s| s.item == expected),
+        "{at}: {slots:?}"
+    );
+}
+
+#[test]
+fn tubes_deliver_the_ingots_for_the_workshop() {
+    let mut app = workshop(include_str!("../../../scenarios/first-line.txt"));
+    check_delivery(
+        server(&mut app),
+        IVec3::new(30, 40, 30),
+        "items",
+        "defaria:ingot",
+        2,
+    );
+}
+
+#[test]
+fn two_presses_deliver_the_motors_for_two_thrusters() {
+    let mut app = workshop(include_str!("../../../scenarios/industry.txt"));
+    check_delivery(
+        server(&mut app),
+        IVec3::new(50, 81, 44),
+        "items",
+        "defaria:motor",
+        4,
+    );
+}
+
+#[test]
+fn observing_a_batch_needs_both_connections() {
+    let scene = include_str!("../../../scenarios/field-notes.txt");
+    let (start, end) = scene.split_once("fill 48 82 44").unwrap();
+    let mut app = workshop(start);
+    let watching = |app: &mut App| {
+        let world = server(app);
+        world
+            .query_filtered::<&QuestLog, With<Player>>()
+            .single(world)
+            .unwrap()
+            .done
+            .contains("defaria:07_line")
+    };
+    check_delivery(
+        server(&mut app),
+        IVec3::new(48, 83, 44),
+        "output",
+        "defaria:motor",
+        1,
+    );
+    assert!(!watching(&mut app));
+    run_more(&mut app, &format!("fill 48 82 44{end}"));
+    assert!(watching(&mut app));
+    check_delivery(
+        server(&mut app),
+        IVec3::new(48, 81, 44),
+        "items",
+        "defaria:motor",
+        2,
+    );
+}
+
+#[test]
+fn a_watered_bed_replaces_the_harvest_and_supplies_the_workshop() {
+    let scene = include_str!("../../../scenarios/growing-beds.txt");
+    let (start, _) = scene.split_once("# Clear a harvested flower").unwrap();
+    let mut app = workshop(start);
+    let rows = |app: &mut App| {
+        server(app)
+            .run_system_once(|voxels: Voxels| {
+                let crop = |x, z| voxels.get(IVec3::new(x, 81, z)).unwrap();
+                assert!(crop(45, 48).is_air() && crop(48, 44).is_air());
+                [(45, 44), (49, 44), (45, 46), (49, 46)]
+                    .iter()
+                    .all(|&(x, z)| !crop(x, z).is_air() && crop(x, z) == crop(x + 1, z))
+            })
+            .unwrap()
+    };
+    // Several chances for the random tick. Check the bare and dry
+    // ground both before and after harvesting the yellow flower.
+    for harvest in [false, true] {
+        if harvest {
+            run_more(&mut app, "fill 45 81 44 45 81 44 air\nwait 2");
+        }
+        for _ in 0..8 {
+            if rows(&mut app) {
+                break;
+            }
+            run_more(
+                &mut app,
+                "random-ticks 512\nwait 120\nrandom-ticks 1\nwait 2",
+            );
+        }
+        assert!(rows(&mut app), "beds did not fill after harvest={harvest}");
+    }
+    run_more(&mut app, "wait 150");
+    check_delivery(
+        server(&mut app),
+        IVec3::new(46, 81, 42),
+        "output",
+        "defaria:circuit",
+        2,
+    );
+    check_delivery(
+        server(&mut app),
+        IVec3::new(48, 81, 42),
+        "output",
+        "defaria:roasted_blooms",
+        1,
     );
 }
