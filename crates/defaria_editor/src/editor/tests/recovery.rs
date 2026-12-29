@@ -214,6 +214,8 @@ fn an_outside_edit_blocks_rollback_without_losing_either_version() {
         failure()
     });
     let error = editor.rename(&cube, "new").unwrap_err();
+    editor.rescan();
+    assert_eq!(editor.status.as_ref(), Some(&error));
     let recovery = error.split_once("Recover files from ").unwrap().1;
     let original_path = PathBuf::from(recovery).join("original");
     assert_eq!(fs::read(&original_path).unwrap(), original);
@@ -317,5 +319,100 @@ fn failed_balance_save_keeps_reconciled_numbers_and_outside_comments() {
         fs::read_to_string(path).unwrap(),
         outside.replace("hardness: 1", "hardness: 3")
     );
+    fs::remove_dir_all(root.parent().unwrap()).unwrap();
+}
+
+#[test]
+fn rollback_preserves_an_outside_deletion_and_reports_the_backup() {
+    let (root, mut editor, cube) = patched_model("deleted-during-rename");
+    let reference = FileRef::new("demo", "blocks/a.json5");
+    let path = editor.project.path_of(&reference);
+    let original = fs::read(&path).unwrap();
+    editor.open(&reference).unwrap();
+    editor
+        .set(&parse_path("name"), Json::String("Unsaved".into()))
+        .unwrap();
+    let outside = path.clone();
+    interrupt("move", editor.project.path_of(&cube), move || {
+        fs::remove_file(outside)?;
+        failure()
+    });
+    let error = editor.rename(&cube, "new").unwrap_err();
+    editor.rescan();
+    assert_eq!(editor.status.as_ref(), Some(&error));
+    let recovery = error.split_once("Recover files from ").unwrap().1;
+    assert_eq!(
+        fs::read(PathBuf::from(recovery).join("original")).unwrap(),
+        original
+    );
+    assert!(!path.exists());
+    assert_eq!(editor.conflicts[&reference], None);
+    assert!(editor.docs[&reference].text().contains("Unsaved"));
+    assert!(editor.project.path_of(&cube).is_file());
+    assert!(!root.join("demo/models/new.json5").exists());
+    fs::remove_dir_all(root.parent().unwrap()).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn saves_respect_permissions_and_leave_symlinks_intact() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let (root, mut editor, cube) = patched_model("save-permissions");
+    let path = editor.project.path_of(&cube);
+    let original = fs::read(&path).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o444)).unwrap();
+    assert!(editor.save(&cube).is_err());
+    assert_eq!(fs::read(&path).unwrap(), original);
+    let target = path.with_extension("target");
+    fs::rename(&path, &target).unwrap();
+    fs::set_permissions(&target, fs::Permissions::from_mode(0o600)).unwrap();
+    symlink(&target, &path).unwrap();
+    assert!(editor.save(&cube).is_err());
+    assert!(path.is_symlink());
+    assert_eq!(fs::read(&target).unwrap(), original);
+    assert!(editor.is_dirty(&cube));
+    fs::remove_file(&path).unwrap();
+    fs::rename(&target, &path).unwrap();
+    editor.save(&cube).unwrap();
+    assert_eq!(
+        fs::metadata(path).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    fs::remove_dir_all(root.parent().unwrap()).unwrap();
+}
+
+#[test]
+fn portable_save_restores_after_backup_but_never_overwrites_a_new_arrival() {
+    transaction::PORTABLE.set(true);
+    let (root, mut editor, cube) = patched_model("portable-save");
+    let path = editor.project.path_of(&cube);
+    let original = fs::read(&path).unwrap();
+    interrupt("publish", path.clone(), failure);
+    assert!(editor.save(&cube).unwrap_err().contains("injected failure"));
+    assert_eq!(fs::read(&path).unwrap(), original);
+    assert!(editor.is_dirty(&cube));
+    editor.save(&cube).unwrap();
+    assert_eq!(fs::read_to_string(&path).unwrap(), "// mine\n{}");
+
+    editor
+        .current()
+        .unwrap()
+        .type_json("// next\n{}".into(), 2.);
+    let outside = path.clone();
+    interrupt("publish", path.clone(), move || {
+        fs::write(outside, "// outside\n{}")
+    });
+    let error = editor.save(&cube).unwrap_err();
+    let recovery = error.split_once("Recover files from ").unwrap().1;
+    assert_eq!(
+        fs::read_to_string(PathBuf::from(recovery).join("original")).unwrap(),
+        "// mine\n{}"
+    );
+    assert_eq!(fs::read_to_string(&path).unwrap(), "// outside\n{}");
+    assert!(editor.is_dirty(&cube));
+    assert_eq!(editor.conflicts[&cube], Some(fs::read(&path).unwrap()));
+    editor.keep(&cube).unwrap();
+    assert_eq!(fs::read_to_string(path).unwrap(), "// next\n{}");
+    transaction::PORTABLE.set(false);
     fs::remove_dir_all(root.parent().unwrap()).unwrap();
 }

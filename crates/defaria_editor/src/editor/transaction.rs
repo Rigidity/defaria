@@ -129,12 +129,19 @@ impl Transaction {
 }
 
 impl Change {
-    fn staged(&self) -> PathBuf {
-        // An exchange leaves the displaced file at the staged path.
-        if cfg!(any(target_os = "macos", target_os = "linux"))
+    fn exchange(&self) -> bool {
+        #[cfg(test)]
+        if PORTABLE.get() {
+            return false;
+        }
+        cfg!(any(target_os = "macos", target_os = "linux"))
             && self.before.is_some()
             && self.from == self.to
-        {
+    }
+
+    fn staged(&self) -> PathBuf {
+        // An exchange leaves the displaced file at the staged path.
+        if self.exchange() {
             self.dir.join("original")
         } else {
             self.dir.join("staged")
@@ -153,11 +160,15 @@ impl Change {
             }
             staged.set_permissions(meta.permissions())?;
         }
-        let (first, rest) = self.after.split_at(self.after.len() / 2);
-        staged.write_all(first)?;
         #[cfg(test)]
-        inject("write", &self.to)?;
-        staged.write_all(rest)?;
+        {
+            let (first, rest) = self.after.split_at(self.after.len() / 2);
+            staged.write_all(first)?;
+            inject("write", &self.to)?;
+            staged.write_all(rest)?;
+        }
+        #[cfg(not(test))]
+        staged.write_all(&self.after)?;
         staged.sync_all()
     }
 
@@ -167,26 +178,28 @@ impl Change {
         inject("install", &self.to)?;
         if let Some(before) = &self.before {
             verify(&self.from, before)?;
+            // Writable parent directories alone allow an exchange, even
+            // if the editor couldn't have written this file in place.
+            fs::File::options().write(true).open(&self.from)?;
             if self.from == self.to {
                 #[cfg(test)]
                 inject("replace", &self.to)?;
                 // Atomic exchange keeps even an edit that raced the check.
                 #[cfg(any(target_os = "macos", target_os = "linux"))]
-                {
+                if self.exchange() {
                     use rustix::fs::{CWD, RenameFlags, renameat_with};
                     renameat_with(CWD, &staged, CWD, &self.from, RenameFlags::EXCHANGE)?;
                     self.backup = Some(staged);
                     self.published = true;
                     return Ok(());
                 }
-                #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-                {
-                    // No portable exchange. Check hard links work before
-                    // moving the original out of the way.
-                    fs::hard_link(&staged, self.dir.join("probe"))?;
-                    fs::remove_file(self.dir.join("probe"))?;
-                    self.back_up()?;
-                }
+                // No portable exchange. Check hard links work before
+                // moving the original out of the way.
+                fs::hard_link(&staged, self.dir.join("probe"))?;
+                fs::remove_file(self.dir.join("probe"))?;
+                self.back_up()?;
+                #[cfg(test)]
+                inject("publish", &self.to)?;
             }
         }
         // Never overwrite a new name, even if it appeared during commit.
@@ -218,43 +231,31 @@ impl Change {
     }
 
     fn rollback(&self) -> io::Result<()> {
-        // Even if removing the new name fails, try to restore the old one.
         let removed = if self.published {
             self.withdraw()
         } else {
             Ok(())
         };
-        if let Some(backup) = &self.backup {
+        // Restore a move even if the destination changed. For a
+        // replacement, respect an outside edit or deletion instead.
+        if let Some(backup) = &self.backup
+            && (self.from != self.to || removed.is_ok())
+        {
             fs::hard_link(backup, &self.from)?;
         }
         removed
     }
 
     fn withdraw(&self) -> io::Result<()> {
-        // Inspect the file we actually removed. If someone changed it
-        // in the meantime, put their version back without clobbering
-        // any further edits. Leave the backup if its path is taken.
-        match verify(&self.to, &self.after) {
-            Ok(()) => (),
-            // Leave an outside version (or deletion) in place.
-            Err(e)
-                if matches!(
-                    e.kind(),
-                    io::ErrorKind::NotFound | io::ErrorKind::InvalidData
-                ) =>
-            {
-                return Ok(());
-            }
-            Err(e) => return Err(e),
-        }
+        // Inspect the file we actually removed as well. If someone changed
+        // it in the meantime, put their version back without clobbering
+        // any further edits.
+        verify(&self.to, &self.after)?;
         let withdrawn = self.dir.join("withdrawn");
-        match fs::rename(&self.to, &withdrawn) {
-            Ok(()) => (),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
-            Err(e) => return Err(e),
-        }
-        if verify(&withdrawn, &self.after).is_err() {
+        fs::rename(&self.to, &withdrawn)?;
+        if let Err(problem) = verify(&withdrawn, &self.after) {
             fs::hard_link(withdrawn, &self.to)?;
+            return Err(problem);
         }
         Ok(())
     }
@@ -267,6 +268,7 @@ type Interruption = (&'static str, PathBuf, Box<dyn FnOnce() -> io::Result<()>>)
 
 #[cfg(test)]
 thread_local! {
+    pub(super) static PORTABLE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static INTERRUPT: std::cell::RefCell<Option<Interruption>> = const { std::cell::RefCell::new(None) };
 }
 

@@ -1346,6 +1346,9 @@ impl Editor {
             for from in affected {
                 let _ = self.check_disk(from, false);
             }
+            // A rescan can close the rename dialog if the source is
+            // missing. Keep any recovery paths available in the status.
+            self.status = Some(problem.clone());
             return Err(problem);
         }
 
@@ -2691,7 +2694,7 @@ mod tests {
         editor.keep(&script).unwrap();
         let other = path.with_file_name("new.luau");
         fs::write(&other, "-- outside").unwrap();
-        assert!(move_file(&path, &other).is_err());
+        assert!(editor.rename(&script, "sub/new").is_err());
         assert_eq!(fs::read_to_string(other).unwrap(), "-- outside");
         assert_eq!(fs::read_to_string(path).unwrap(), "-- mine");
         fs::remove_dir_all(root.parent().unwrap()).unwrap();
