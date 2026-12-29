@@ -71,7 +71,7 @@ impl Plugin for DynamicLightPlugin {
                 Update,
                 (
                     (light_the_held_item, hold_lights_at_the_eyes).chain(),
-                    light_the_replicas_hands,
+                    light_the_replicas_hands.after(crate::replication::TakeEntities),
                 ),
             )
             .add_systems(
@@ -1377,7 +1377,17 @@ mod tests {
             lights(&mut app),
             [(Vec3::new(15.0, 14.0, 12.0), replica, eyes)]
         );
-        *app.world_mut().get_mut::<HandLight>(replica).unwrap() = HandLight::Single([8, 8, 8]);
+        // Replica updates insert the new equipment through Commands.
+        app.add_systems(
+            Update,
+            (move |mut commands: Commands| {
+                commands
+                    .entity(replica)
+                    .insert(HandLight::Single([8, 8, 8]));
+            })
+            .in_set(crate::replication::TakeEntities)
+            .run_if(bevy::ecs::schedule::common_conditions::run_once),
+        );
         app.update();
         assert_eq!(lights(&mut app), [(Vec3::splat(8.0), replica, eyes)]);
         *app.world_mut().get_mut::<HandLight>(replica).unwrap() = HandLight::Single([0; 3]);

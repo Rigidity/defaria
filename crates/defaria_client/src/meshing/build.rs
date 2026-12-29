@@ -140,10 +140,10 @@ pub(super) struct Neighborhood {
 }
 
 /// A thin fall leaves its voxel open to light from beside it.
-fn fall_light(pos: IVec3, read: impl Fn(IVec3) -> Sample) -> Sample {
-    SIDES
-        .into_iter()
-        .fold(read(pos), |light, side| light.max(read(pos + side)))
+fn fall_light(pos: IVec3, dim: u8, read: impl Fn(IVec3) -> Sample) -> Sample {
+    SIDES.into_iter().fold(read(pos), |light, side| {
+        light.max(read(pos + side).borrowed(dim))
+    })
 }
 
 impl Neighborhood {
@@ -255,7 +255,7 @@ impl Neighborhood {
                             .find_within(pos, size)
                             .is_some_and(|fall| fall.is_thin())
                     {
-                        let light = fall_light(pos, |p| {
+                        let light = fall_light(pos, self.face_dim(content, pos), |p| {
                             let (coord, local) = ChunkCoord::split(p);
                             chunk(coord.0).map_or(OPEN_SKY.into(), |(_, light)| {
                                 Sample::at(light.at(local), colors(coord.0), local)
@@ -303,7 +303,12 @@ impl Neighborhood {
                 let fluid = self.fluid(pos);
                 fluid.is_some_and(|fluid| content.state(fluid).is_opaque())
             })
-            .map(|(&pos, _)| (pos, fall_light(pos, |p| self.light(p))))
+            .map(|(&pos, _)| {
+                (
+                    pos,
+                    fall_light(pos, self.face_dim(content, pos), |p| self.light(p)),
+                )
+            })
             .collect();
         for (pos, light) in lit {
             self.light[Self::index(pos)] = light;
@@ -571,17 +576,17 @@ impl Neighborhood {
     /// a face under it is under that much fluid; and it's as dim under a
     /// voxel nearly full as under a full one.
     fn face_light(&self, content: &Content, pos: IVec3) -> [u8; 4] {
-        let light = self.light(pos);
+        self.light(pos).levels(self.face_dim(content, pos))
+    }
+
+    fn face_dim(&self, content: &Content, pos: IVec3) -> u8 {
         let (Some(fluid), step) = self.fluids[Self::index(pos)] else {
-            return light.levels(0);
+            return 0;
         };
-        let room = content.state(self.block(pos)).fluid_room;
-        if fluid.amount >= room {
-            return light.levels(0);
+        if fluid.amount >= content.state(self.block(pos)).fluid_room {
+            return 0;
         }
-        let filter = content.state(fluid.kind).light_filter;
-        let dim = part_full_dim(filter, step, FLUID_STEPS);
-        light.levels(dim)
+        part_full_dim(content.state(fluid.kind).light_filter, step, FLUID_STEPS)
     }
 
     /// Which fluid is at `pos`, if any.

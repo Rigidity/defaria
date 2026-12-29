@@ -81,6 +81,10 @@ const FRAME_EASING: f64 = 0.1;
 
 pub struct ReplicationPlugin;
 
+/// Apply deferred replica spawns and equipment changes before lighting them.
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) struct TakeEntities;
+
 impl Plugin for ReplicationPlugin {
     fn build(&self, app: &mut App) {
         app.register_type::<Replica>()
@@ -91,7 +95,7 @@ impl Plugin for ReplicationPlugin {
             .add_systems(
                 Update,
                 (
-                    take_entities,
+                    take_entities.in_set(TakeEntities),
                     shape_items,
                     play_back,
                     light_items.after(crate::meshing::RemeshChunks),

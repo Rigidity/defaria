@@ -42,6 +42,24 @@ impl Sample {
         Self { base, extra }
     }
 
+    /// A thin fall borrows the light in the air beside it. Filter that
+    /// sample by the fall's own depth, independent of the fluid (if any)
+    /// in the neighbouring cell. Only the combined tint is available here.
+    pub fn borrowed(mut self, dim: u8) -> Self {
+        if dim != 0 && self.extra.air != [0; 3] {
+            let levels = self.extra.air.map(|v| f32::from(v) / 17.);
+            let color = tint(Vec3::from_array(levels));
+            self.extra.under = faded(
+                color
+                    .truncate()
+                    .to_array()
+                    .map(|v| (v * 255.).round() as u8),
+                (color.w.round() as u8).saturating_sub(dim),
+            );
+        }
+        self
+    }
+
     pub fn max(mut self, other: Self) -> Self {
         for c in 0..4 {
             self.base.set(c, self.base.get(c).max(other.base.get(c)));

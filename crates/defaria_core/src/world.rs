@@ -184,9 +184,9 @@ impl VoxelChanged {
 #[derive(Resource, Debug, Default)]
 pub struct FlowRedraws {
     pub chunks: HashSet<ChunkCoord>,
-    /// The subset in which opaque fluid entered or left a voxel. A light
-    /// update already redraws the chunk, and must carry that fluid too.
-    pub opaque: HashSet<ChunkCoord>,
+    /// Pending occlusion and filter changes that must accompany an
+    /// earlier relight. Otherwise they wait for the normal flow budget.
+    pub with_light: HashSet<ChunkCoord>,
 }
 
 /// The fluid in a voxel changed, without its block changing, through

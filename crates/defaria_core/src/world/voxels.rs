@@ -561,7 +561,7 @@ impl Voxels<'_, '_> {
                     .flatten()
                     .any(|f| self.content.state(f.kind).is_opaque())
             {
-                redraws.opaque.insert(coord);
+                redraws.with_light.insert(coord);
             }
         } else if let Some((a, b)) = before.zip(fluid) {
             // The client follows the same light paths as the server. A
@@ -572,7 +572,10 @@ impl Voxels<'_, '_> {
             if filter != 0
                 && ((a.amount == room) != (b.amount == room) || dim(a.amount) != dim(b.amount))
             {
-                self.touched_within(pos, 0);
+                self.redrawn_within(pos, 0, by_flow);
+                if by_flow && let Some(redraws) = &mut self.flow_redraws {
+                    redraws.with_light.insert(coord);
+                }
             }
         }
         self.redraw_above(pos, lay_above, by_flow);

@@ -922,8 +922,12 @@ fn send_chunks(
             }
             // A relit border must reach both sides together. The light
             // already triggers a remesh, so include any pending change
-            // to which voxels block it, without speeding up clear water.
-            if chunk.is_changed() || redraws.as_ref().is_some_and(|r| r.opaque.contains(coord)) {
+            // to occlusion or a filter step within a drawn height.
+            if chunk.is_changed()
+                || redraws
+                    .as_ref()
+                    .is_some_and(|r| r.with_light.contains(coord))
+            {
                 send(
                     connection,
                     ServerMessage::ChunkChanged {
@@ -2149,9 +2153,17 @@ mod tests {
                 assert!(voxels.flow_fluid(pos, water(250)));
             })
             .unwrap();
+        // No flow budget has been granted yet. A relight is already
+        // due, so its message must include the new filter.
+        let entity = app.world().resource::<ChunkMap>().get(here).unwrap();
+        app.world_mut()
+            .get_mut::<ChunkLight>(entity)
+            .unwrap()
+            .set_changed();
         app.update();
+        assert!(app.world().resource::<FlowRedraws>().chunks.contains(&here));
         assert!(client.receive().iter().any(|message| matches!(message,
-            ServerMessage::ChunkChanged { coord, chunk, .. } if *coord == here && chunk.fluid_at(local) == water(250)
+            ServerMessage::ChunkChanged { coord, chunk, light: Some(_) } if *coord == here && chunk.fluid_at(local) == water(250)
         )));
     }
 

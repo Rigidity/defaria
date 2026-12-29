@@ -156,3 +156,17 @@ fn refreshing_a_border_keeps_light_from_two_chunks_away() {
     assert_eq!(both[3], blue[3]);
     assert_eq!(blue, draw([HERE, NEXT, far].into_iter().collect(), &chunks));
 }
+
+#[test]
+fn a_thin_fall_filters_borrowed_air_by_its_own_depth() {
+    let mut chunk = Chunk::default();
+    chunk.put(AT, block("lamp"));
+    let mut tints = Tints::default();
+    refresh(&mut tints, fixture(), &chunk, None, HERE);
+    let beside = read(&tints, AT + 3 * IVec3::X);
+    let borrowed = beside.borrowed(4);
+    assert_eq!(borrowed.levels(0), beside.levels(0));
+    assert_eq!(borrowed.levels(4)[1], 8 * 17);
+    assert!(borrowed.levels(4)[2] < beside.levels(0)[2]);
+    assert_eq!(beside.borrowed(12).levels(12)[1..], [0; 3]);
+}

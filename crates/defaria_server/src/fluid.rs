@@ -465,7 +465,7 @@ fn redraw_flowed_chunks(
     }
     let pending = &mut *pending;
     pending
-        .opaque
+        .with_light
         .retain(|coord| pending.chunks.contains(coord));
     *left_before = pending.chunks.len();
     stats.redrawn += marked as u64;
@@ -2315,8 +2315,12 @@ mod tests {
             defaria_core::player::Player::default(),
             Transform::from_xyz(8.0, 8.0, 8.0),
         ));
+        let at = IVec3::splat(8);
         for x in 0..4 {
-            insert_chunk(&mut app, IVec3::new(x, 0, 0), Chunk::filled(block("stone")));
+            let mut chunk = Chunk::filled(block("stone"));
+            chunk.put(at, BlockState::AIR);
+            chunk.set_fluid_at(at, VoxelFluid::of(block("water"), 249), FULL_FLUID);
+            insert_chunk(&mut app, IVec3::new(x, 0, 0), chunk);
         }
         app.update();
         let changed = |app: &mut App| -> Vec<i32> { app.world().resource::<Marked>().0.clone() };
@@ -2328,8 +2332,17 @@ mod tests {
                 .chunks
                 .extend(xs.iter().map(|&x| ChunkCoord(IVec3::new(x, 0, 0))));
         };
-        // Four noted, and one that isn't loaded: two a frame, nearest first.
-        note(&mut app, &[3, 2, 1, 0, 9]);
+        // Four filter changes within the same drawn height, and one
+        // unloaded chunk. Even the filter changes wait for their turn.
+        app.world_mut()
+            .run_system_once(move |mut voxels: Voxels| {
+                for x in 0..4 {
+                    let pos = ChunkCoord(IVec3::X * x).origin() + at;
+                    assert!(voxels.flow_fluid(pos, VoxelFluid::of(block("water"), 250)));
+                }
+            })
+            .unwrap();
+        note(&mut app, &[9]);
         app.update();
         assert_eq!(changed(&mut app), [0, 1]);
         app.update();
@@ -2341,16 +2354,16 @@ mod tests {
         let origin = ChunkCoord(IVec3::ZERO);
         app.world_mut()
             .resource_mut::<defaria_core::world::FlowRedraws>()
-            .opaque
+            .with_light
             .insert(origin);
-        let opaque_pending = |app: &App| {
+        let light_pending = |app: &App| {
             app.world()
                 .resource::<defaria_core::world::FlowRedraws>()
-                .opaque
+                .with_light
                 .contains(&origin)
         };
         app.update();
-        assert!(opaque_pending(&app));
+        assert!(light_pending(&app));
         assert_eq!(changed(&mut app), Vec::<i32>::new());
         let mut frames = 1;
         while changed(&mut app).is_empty() {
@@ -2360,7 +2373,7 @@ mod tests {
         }
         assert_eq!(changed(&mut app), [0]);
         assert!(frames >= 4, "{frames} frames");
-        assert!(!opaque_pending(&app));
+        assert!(!light_pending(&app));
         let stats = app.world().resource::<FluidStats>().clone();
         assert_eq!((stats.redrawn, stats.redraws_waiting), (5, 0));
         // Nearer ones noted every frame don't keep a far one waiting longer
