@@ -51,6 +51,8 @@ wait 120
 random-ticks 1
 network 45 81 44                     # another Honeybell
 fluids 45 80 45 51 80 45             # still seven blocks
+wait 30
+inspect Slots                        # two circuits and one meal
 camera 48.5 82.56 44.5 0 -29
 wait 8
 hold MouseLeft 1
@@ -60,7 +62,6 @@ wait 30
 stat hunger 40
 hold MouseRight 1
 wait 8
-inspect Slots                        # two circuits and one meal
 cursor 999 174                       # the cooked meal in Output
 wait 6
 screenshot target/scenarios/growing-beds/3-roasted.png

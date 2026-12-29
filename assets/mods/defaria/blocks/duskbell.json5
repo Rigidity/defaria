@@ -1,7 +1,7 @@
 {
   name: "Duskbell",
   description: "Make purple dye or Glow Paste for lanterns and circuits",
-  tags: ["glow", "bed_crop", "edible_bloom"],
+  tags: ["glow", "bed_crop"],
   light: [6, 3, 9],
   // Which way it's turned: the way you look as you plant it, and any way
   // in the wild (`features/`).
