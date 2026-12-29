@@ -1344,6 +1344,39 @@ preview's meshing given a world of its own (a sub-app, or its own
 
 **When to revisit.** When the user wants the editor in the game.
 
+## The balance table: columns are listed in Rust, numbers are the loader's (2026-12-28)
+
+**Context.** Tuning means comparing: a pickaxe's speed in each metal, what
+each machine draws. The numbers are spread over a file each, and many are
+worked out from others.
+
+**Decision.** The editor's Balance view (`crates/defaria_editor/src/balance/`)
+is a second way to see the open files, not another store: a cell is a field
+of a file, changed by `Editor::edit_value` in the same document its page
+edits, so checks, undo histories, conflicts and saving are the ones there
+are. What's worked out is read from the `Content` the background check
+makes, with the game's own `Content::tool`, `conduit` and
+`MachineRecipes::ticks`, never worked out a second way. Which fields are worth comparing,
+their short titles and units are listed in `balance/table/groups.rs`; stats, foods,
+tanks and slot groups are columns by whatever names the files use. Nothing
+there names a mod's content.
+
+An edit checks the file on disk first, and that the number (or the whole
+list entry it's in) is what it was when typing began. Rows never move under
+an edit: a sort is as it was made until it's asked for again.
+
+**What's wrong with it.** A new number in the formats shows on its page by
+itself but in the table only once it's listed. A few of the columns
+that are worked out (damage per second, hits until broken, a machine's
+hungriest recipe) divide the game's numbers in the editor, as the
+game has no such number of its own.
+
+**What should replace it.** Units and a mark for what's worth comparing on
+the schema's fields, as `x-ref` marks references, once a second thing
+wants them.
+
+**When to revisit.** When fields worth comparing keep being left out of it.
+
 ## Chunk loader blocks: 16 a world, past that placed but idle, and free (2026-12-01)
 
 **Context.** #126 adds the block that keeps a far base running, on

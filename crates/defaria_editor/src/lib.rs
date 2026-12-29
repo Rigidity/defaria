@@ -7,6 +7,7 @@
 //! one day; for now `defaria editor` (`cargo editor`) opens it in a window
 //! of its own. [`headless`] runs it without a window, from a script.
 
+mod balance;
 mod check;
 mod code;
 mod editor;

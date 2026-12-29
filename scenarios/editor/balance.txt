@@ -1,0 +1,113 @@
+# The balance table: comparing the mods' numbers, and changing one.
+view balance
+settle
+wait 3
+screenshot target/scenarios/editor/balance/materials.png
+wait 1
+group tools
+sort =rate down
+wait 3
+screenshot target/scenarios/editor/balance/tools.png
+wait 1
+group machines
+wait 3
+screenshot target/scenarios/editor/balance/machines.png
+wait 1
+group wires
+wait 3
+screenshot target/scenarios/editor/balance/wires.png
+wait 1
+group items
+wait 3
+screenshot target/scenarios/editor/balance/items.png
+wait 1
+group blocks
+wait 3
+screenshot target/scenarios/editor/balance/blocks.png
+wait 1
+group recipes
+wait 3
+screenshot target/scenarios/editor/balance/recipes.png
+wait 1
+
+# A worked out number goes to the material's stat it's from.
+group tools
+filter pickaxe
+wait 3
+cell defaria/items/pickaxe.json5[head=defaria:brindle] tool.damage
+wait 5
+screenshot target/scenarios/editor/balance/source.png
+wait 1
+cell defaria/materials/brindle.json5 stats.tool_damage
+type 41.5
+screenshot target/scenarios/editor/balance/typing.png
+wait 1
+key Enter
+wait 2
+expect-cell defaria/materials/brindle.json5 stats.tool_damage 41.5
+key Escape
+unsaved 1
+settle
+wait 3
+screenshot target/scenarios/editor/balance/unsaved.png
+wait 1
+group tools
+wait 2
+expect-cell defaria/items/pickaxe.json5[head=defaria:brindle] tool.damage 41.5
+undo
+unsaved 0
+redo
+key cmd+S
+wait 2
+unsaved 0
+errors 0
+
+group materials
+filter
+sort hardness down
+wait 2
+
+# Tab and Shift+Tab take it and go on to the next cell that way, and
+# typing goes there.
+cell defaria/materials/veyrite.json5 weight
+type 22
+key shift+Tab
+wait 2
+type 21
+key Tab
+wait 2
+type 23
+key Enter
+wait 2
+key Escape
+expect-cell defaria/materials/veyrite.json5 hardness 21
+expect-cell defaria/materials/veyrite.json5 weight 23
+undo
+undo
+undo
+unsaved 0
+
+# What isn't a number isn't taken, and says why.
+cell defaria/materials/brindle.json5 hardness
+type heavy
+key Enter
+wait 3
+screenshot target/scenarios/editor/balance/refused.png
+wait 1
+# What's typed after clicking another cell doesn't go in the refused one.
+cell defaria/materials/veyrite.json5 weight
+type 7
+wait 2
+key Enter
+wait 2
+unsaved 0
+key Escape
+unsaved 0
+cell defaria/materials/brindle.json5 hardness
+type 900
+key Enter
+wait 2
+key Escape
+# It stays where it was until it's sorted again.
+sort hardness down
+expect-rows defaria/materials/brindle.json5

@@ -57,6 +57,62 @@ the outside version. **Keep and save** replaces it with yours. A deleted
 file can be recreated or its edits discarded. Save all skips conflicts
 and saves the other files. Undo after Revert restores even incomplete JSON5.
 
+### Comparing and tuning numbers
+
+**Balance**, beside **Files** at the top of the editor, puts the mods'
+numbers side by side: Materials, Tools, Machines, Wires & pipes, Items,
+Blocks and Recipes. Search each to filter its rows by name, file, tag or
+category, and click a column's heading to sort by it (again for the
+most first, and again for the files' own order). A row's name opens its
+page.
+
+What a cell looks like says where its number comes from:
+
+| Cell | Means |
+|---|---|
+| White | Written in the file. |
+| Gray | Left out of the file. The game uses this instead. |
+| — | Left out, and it has none, which isn't the same as 0. |
+| Blue | Worked out by the game, such as a pickaxe's damage from its head's material. Two numbers are the least and most of its states. |
+| Amber | Not what's on disk: changed and not saved, or changed on disk since. Its hover text has what's on disk. |
+| Empty | It can't have that number. Hovering says why. |
+
+Click a number to type another. Enter takes it and goes down, Tab to the
+right (with Shift, up and left), and Escape leaves it as it was. Emptying a
+cell leaves the field out, if it can be. A number worked out from a
+material's stat goes to that stat when it's clicked. That stat is shared by
+everything made of the material; a **factor** column has what one tool or
+wire multiplies it by. ⌘Z undoes the last change made in the table,
+whichever file it was in. If the file has changed since, only that number
+goes back, and not if it's the one that changed.
+
+It edits the same open files as their pages do, so ⌘S saves them,
+comments and layout stay, and the loader's check runs on what isn't saved
+yet: worked out numbers follow a change after a moment. With the game open
+in a dev build, saving restarts its world with the new numbers.
+
+Files changed by another program show their new numbers within a couple of
+seconds. If the number being typed over changes, what's typed waits until
+you choose **Use mine** or **Drop mine**, and a file with unsaved
+changes asks as it does on its page, with what differs: one version of the
+file is kept whole, so note any numbers you want from the other. Rows keep their places while numbers
+change; **Sort again** puts them back in order.
+
+What it doesn't do:
+
+- Only single numbers can be typed in. An average of materials' stats, a
+  range, a block's drops and anything that's a list are on their page.
+- Most columns show only if some file sets them (the factors always do). Ones
+  no file has yet are on the page.
+- Mods define what their stats mean, so a stat has no unit or help.
+- Blocks a shape makes (slabs, stairs) aren't listed: their numbers come
+  from the block they're cut from. A recipe that also makes them (`shapes`)
+  shows only what its file says, which is for whole blocks.
+- A number changed by another mod's patch shows as its own file has it, with
+  what the game uses in its hover text.
+- Tools' damage per second is for hits that count in full, by a tool of a
+  high enough level, with nothing scripts add.
+
 ## A mod folder
 
 ```text

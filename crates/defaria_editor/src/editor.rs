@@ -414,6 +414,14 @@ pub fn reserved(kind: DefKind, name: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Why [`Editor::edit_value`] made no change.
+#[derive(Debug, Clone, PartialEq)]
+pub enum EditError {
+    /// The value isn't what it was when the edit began.
+    Changed,
+    Refused(String),
+}
+
 /// The editor.
 #[derive(Resource)]
 pub struct Editor {
@@ -459,6 +467,13 @@ impl Editor {
 
     /// Shows `file`, reading it if it isn't open yet.
     pub fn open(&mut self, file: &FileRef) -> Result<(), String> {
+        self.read(file)?;
+        self.open = Some(file.clone());
+        Ok(())
+    }
+
+    /// Reads `file` to edit, if it hasn't been yet, without showing it.
+    fn read(&mut self, file: &FileRef) -> Result<(), String> {
         if !self.project.contains(file) && !self.is_dirty(file) {
             return Err(format!("no file {file}"));
         }
@@ -480,8 +495,79 @@ impl Editor {
             self.images
                 .insert(file.clone(), ImageDoc::read(file.clone(), bytes)?);
         }
-        self.open = Some(file.clone());
         Ok(())
+    }
+
+    /// Sets (or removes) one value of `file`, shown or not, as an undo step
+    /// of its own, if what it's an edit of is still there: `expected`, at
+    /// `guard`. The folder is read again first, so an edit is never made
+    /// over a change that hasn't been seen. Returns the file's text before
+    /// and after.
+    pub fn edit_value(
+        &mut self,
+        file: &FileRef,
+        path: &[Step],
+        new: Option<Json>,
+        guard: &[Step],
+        expected: Option<&Json>,
+    ) -> Result<(String, String), EditError> {
+        self.rescan();
+        self.read(file).map_err(EditError::Refused)?;
+        let doc = self
+            .docs
+            .get_mut(file)
+            .ok_or_else(|| EditError::Refused(format!("{file} isn't a form")))?;
+        if let Ok(value) = &doc.value
+            && value.at(guard) != expected
+        {
+            return Err(EditError::Changed);
+        }
+        let before = doc.text();
+        doc.edit(None, |json| match new {
+            Some(new) => json.set(path, new),
+            None => json
+                .remove(path)
+                .map(drop)
+                .ok_or_else(|| format!("nothing at {}", crate::value::path_text(path))),
+        })
+        .map_err(EditError::Refused)?;
+        let after = doc.text();
+        self.generation += 1;
+        Ok((before, after))
+    }
+
+    /// Undoes the last edit of `file` if that's the one that made its text
+    /// `after` of `before`.
+    pub fn step_back(&mut self, file: &FileRef, after: &str, before: &str) -> bool {
+        self.step(file, after, before, Document::undo, Document::redo)
+    }
+
+    /// Redoes the last edit of `file` undone, if that's the one that made
+    /// its text `after` of `before`.
+    pub fn step_forward(&mut self, file: &FileRef, before: &str, after: &str) -> bool {
+        self.step(file, before, after, Document::redo, Document::undo)
+    }
+
+    fn step(
+        &mut self,
+        file: &FileRef,
+        from: &str,
+        to: &str,
+        step: fn(&mut Document) -> bool,
+        back: fn(&mut Document) -> bool,
+    ) -> bool {
+        let Some(doc) = self.docs.get_mut(file) else {
+            return false;
+        };
+        if doc.text() != from || !step(doc) {
+            return false;
+        }
+        if doc.text() != to {
+            back(doc);
+            return false;
+        }
+        self.generation += 1;
+        true
     }
 
     /// The open image.

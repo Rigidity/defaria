@@ -12,6 +12,10 @@ use defaria_core::content::{DefKind, title_case};
 use schemars::Schema;
 
 use crate::{
+    balance::{
+        Balance,
+        view::{self, UNSAVED},
+    },
     check::Checker,
     editor::Editor,
     form::{self, ERROR},
@@ -37,9 +41,21 @@ pub enum Tab {
     Json5,
 }
 
+/// What the window shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum View {
+    /// The mods' files, and the open one's page.
+    #[default]
+    Files,
+    /// Their numbers, side by side.
+    Balance,
+}
+
 /// The UI's own state, beside the [`Editor`]'s.
 #[derive(bevy::prelude::Resource, Default)]
 pub struct EditorUi {
+    pub view: View,
+    pub balance: Balance,
     pub tab: Tab,
     /// Filters the file list.
     pub search: String,
@@ -111,7 +127,15 @@ const FOLD_PREVIEW_BELOW: f32 = 800.0;
 
 /// Draws the editor for a frame, at `now` seconds.
 pub fn draw(ctx: &Context, editor: &mut Editor, ui_state: &mut EditorUi, now: f64) {
-    shortcuts(ctx, editor);
+    if ctx.input(|input| input.pointer.any_click()) {
+        ui_state.balance.clicked();
+    }
+    shortcuts(ctx, editor, ui_state);
+    // What's typed in a cell is taken before anything leaves it behind.
+    if (ui_state.view != View::Balance || ui_state.quitting) && !ui_state.balance.commit(editor) {
+        ui_state.view = View::Balance;
+        ui_state.quitting = false;
+    }
     let errors = errors_by_file(editor, ui_state);
     let mut root = Ui::new(
         ctx.clone(),
@@ -120,33 +144,112 @@ pub fn draw(ctx: &Context, editor: &mut Editor, ui_state: &mut EditorUi, now: f6
             .layer_id(egui::LayerId::background())
             .max_rect(ctx.content_rect()),
     );
-    Panel::top("menu").show(&mut root, |ui| menu_bar(ui, editor));
+    Panel::top("menu").show(&mut root, |ui| menu_bar(ui, editor, ui_state));
     Panel::bottom("problems")
         .resizable(true)
         .default_size(140.0)
         .show(&mut root, |ui| problems(ui, editor, ui_state));
-    Panel::left("files")
-        .resizable(true)
-        .default_size(260.0)
-        .show(&mut root, |ui| file_list(ui, editor, ui_state, &errors));
-    egui::CentralPanel::default_margins().show(&mut root, |ui| {
-        open_file(ui, editor, ui_state, &errors, now)
-    });
+    if ui_state.view == View::Balance {
+        egui::CentralPanel::default_margins()
+            .show(&mut root, |ui| balance(ui, editor, ui_state, &errors));
+    } else {
+        Panel::left("files")
+            .resizable(true)
+            .default_size(260.0)
+            .show(&mut root, |ui| file_list(ui, editor, ui_state, &errors));
+        egui::CentralPanel::default_margins().show(&mut root, |ui| {
+            open_file(ui, editor, ui_state, &errors, now)
+        });
+    }
+    // The balance table takes what's typed as it's drawn, and what comes
+    // before this in the same frame is to be saved too.
+    save_shortcut(ctx, editor, ui_state);
     rename_window(ctx, editor, ui_state);
     delete_window(ctx, editor, ui_state);
     quit_window(ctx, editor, ui_state);
 }
 
-fn shortcuts(ctx: &Context, editor: &mut Editor) {
+fn save_shortcut(ctx: &Context, editor: &mut Editor, ui_state: &mut EditorUi) {
     if ctx.input_mut(|input| input.consume_shortcut(&SAVE)) {
-        report(editor, Editor::save_all);
+        save_all(editor, ui_state);
+    }
+}
+
+fn shortcuts(ctx: &Context, editor: &mut Editor, ui_state: &mut EditorUi) {
+    if ui_state.view != View::Balance {
+        save_shortcut(ctx, editor, ui_state);
+    } else if ui_state.balance.typing() || ui_state.balance.holds_keys() {
+        // What's typed in a cell has a history of its own until it's taken.
+        return;
     }
     if ctx.input_mut(|input| input.consume_shortcut(&REDO)) {
-        editor.redo();
+        redo(editor, ui_state);
     }
     if ctx.input_mut(|input| input.consume_shortcut(&UNDO)) {
-        editor.undo();
+        undo(editor, ui_state);
     }
+}
+
+fn save_all(editor: &mut Editor, ui_state: &mut EditorUi) {
+    view::save(editor, &mut ui_state.balance);
+}
+
+/// Undoes the open file's last change, or the balance table's.
+pub fn undo(editor: &mut Editor, ui_state: &mut EditorUi) -> bool {
+    match ui_state.view {
+        View::Files => editor.undo(),
+        View::Balance => ui_state.balance.undo(editor),
+    }
+}
+
+pub fn redo(editor: &mut Editor, ui_state: &mut EditorUi) -> bool {
+    match ui_state.view {
+        View::Files => editor.redo(),
+        View::Balance => ui_state.balance.redo(editor),
+    }
+}
+
+/// The balance table, under what's to be settled about files that changed
+/// on disk.
+fn balance(
+    ui: &mut Ui,
+    editor: &mut Editor,
+    ui_state: &mut EditorUi,
+    errors: &BTreeMap<FileRef, Vec<String>>,
+) {
+    // No block is previewed here: its camera stops drawing.
+    ui_state.preview.state = None;
+    let conflicts: Vec<FileRef> = editor.conflicts.keys().cloned().collect();
+    for file in conflicts {
+        conflict_bar(ui, editor, &file, true);
+        let differences = ui_state.balance.differences(&file);
+        if !differences.is_empty() && editor.conflicts.contains_key(&file) {
+            const SHOWN: usize = 5;
+            let mut text = differences[..differences.len().min(SHOWN)].join("; ");
+            if differences.len() > SHOWN {
+                text += &format!("; and {} more", differences.len() - SHOWN);
+            }
+            ui.weak(text).on_hover_text(differences.join("\n"));
+        }
+    }
+    ui_state.refs(editor);
+    let refs = ui_state.refs.take();
+    let facts = view::Facts {
+        content: (ui_state.checker.result.as_ref()).map(|(of, content)| (*of, &**content)),
+        refs: refs.as_ref().map(|(_, index)| index).unwrap(),
+        errors,
+    };
+    let open = view::show(ui, editor, &mut ui_state.balance, &facts);
+    ui_state.refs = refs;
+    if let Some(file) = open {
+        open_page(editor, ui_state, &file);
+    }
+}
+
+/// Opens a file's page, from wherever it's named.
+fn open_page(editor: &mut Editor, ui_state: &mut EditorUi, file: &FileRef) {
+    ui_state.view = View::Files;
+    report(editor, |editor| editor.open(file));
 }
 
 /// Runs `action`, putting its error in the status line.
@@ -167,7 +270,7 @@ fn errors_by_file(editor: &Editor, ui_state: &EditorUi) -> BTreeMap<FileRef, Vec
     by_file
 }
 
-fn menu_bar(ui: &mut Ui, editor: &mut Editor) {
+fn menu_bar(ui: &mut Ui, editor: &mut Editor, ui_state: &mut EditorUi) {
     egui::MenuBar::new().ui(ui, |ui| {
         ui.menu_button("File", |ui| {
             if ui
@@ -177,7 +280,7 @@ fn menu_bar(ui: &mut Ui, editor: &mut Editor) {
                 )
                 .clicked()
             {
-                report(editor, Editor::save_all);
+                save_all(editor, ui_state);
                 ui.close();
             }
             if ui.button("Reload from disk").clicked() {
@@ -186,28 +289,36 @@ fn menu_bar(ui: &mut Ui, editor: &mut Editor) {
             }
         });
         ui.menu_button("Edit", |ui| {
-            let (undo, redo) = editor.can_undo_redo();
+            let (can_undo, can_redo) = match ui_state.view {
+                View::Files => editor.can_undo_redo(),
+                View::Balance => ui_state.balance.can_undo_redo(),
+            };
             if ui
                 .add_enabled(
-                    undo,
+                    can_undo,
                     egui::Button::new("Undo").shortcut_text(ui.ctx().format_shortcut(&UNDO)),
                 )
                 .clicked()
             {
-                editor.undo();
+                undo(editor, ui_state);
                 ui.close();
             }
             if ui
                 .add_enabled(
-                    redo,
+                    can_redo,
                     egui::Button::new("Redo").shortcut_text(ui.ctx().format_shortcut(&REDO)),
                 )
                 .clicked()
             {
-                editor.redo();
+                redo(editor, ui_state);
                 ui.close();
             }
         });
+        ui.separator();
+        ui.selectable_value(&mut ui_state.view, View::Files, "Files")
+            .on_hover_text("Each file on its own page");
+        ui.selectable_value(&mut ui_state.view, View::Balance, "Balance")
+            .on_hover_text("Materials, tools, machines, items, blocks and recipes side by side, to compare and tune");
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             ui.label(RichText::new(editor.project.root.display().to_string()).weak());
             if let Some(status) = &editor.status {
@@ -249,6 +360,7 @@ fn problems(ui: &mut Ui, editor: &mut Editor, ui_state: &mut EditorUi) {
             }
         }
         if let Some(file) = open {
+            ui_state.view = View::Files;
             editor.open = Some(file);
         }
         for error in &errors {
@@ -261,7 +373,7 @@ fn problems(ui: &mut Ui, editor: &mut Editor, ui_state: &mut EditorUi) {
                         .on_hover_text(format!("Open {file}"))
                         .clicked()
                     {
-                        report(editor, |editor| editor.open(&file));
+                        open_page(editor, ui_state, &file);
                     }
                 }
                 None => {
@@ -438,6 +550,58 @@ fn file_list(
     }
 }
 
+/// What to do about a file that changed on disk while it had changes that
+/// aren't saved, if this one did, saying which it is if `named`. Returns
+/// whether it was read again (or closed).
+fn conflict_bar(ui: &mut Ui, editor: &mut Editor, file: &FileRef, named: bool) -> bool {
+    let Some(disk) = editor.conflicts.get(file) else {
+        return false;
+    };
+    let deleted = disk.is_none();
+    let mut reload = false;
+    let mut keep = false;
+    // A release after a rescan must not click a different action.
+    ui.push_id((file, deleted), |ui| {
+        ui.horizontal_wrapped(|ui| {
+            let what = match (named, deleted) {
+                (false, true) => "Deleted on disk".to_string(),
+                (false, false) => "Changed on disk".to_string(),
+                (true, true) => format!("{file} was deleted on disk, with changes here not saved"),
+                (true, false) => format!("{file} changed on disk, with changes here not saved"),
+            };
+            ui.colored_label(ERROR, what);
+            reload = ui
+                .button(if deleted {
+                    "Discard edits"
+                } else {
+                    "Reload from disk"
+                })
+                .on_hover_text("Discard your edits and use what's on disk")
+                .clicked();
+            keep = ui
+                .button(if deleted {
+                    "Keep and recreate"
+                } else {
+                    "Keep and save"
+                })
+                .on_hover_text("Replace the file on disk with your edits")
+                .clicked();
+        });
+    });
+    if reload {
+        report(editor, |editor| {
+            if deleted {
+                editor.discard_deleted(file)
+            } else {
+                editor.reload(file)
+            }
+        });
+    } else if keep {
+        report(editor, |editor| editor.keep(file));
+    }
+    reload
+}
+
 /// What the name field of a file being added asks for.
 enum NameField {
     Typing,
@@ -509,52 +673,8 @@ fn open_file(
         });
         return;
     };
-    if let Some(disk) = editor.conflicts.get(&file) {
-        let deleted = disk.is_none();
-        let mut reload = false;
-        let mut keep = false;
-        // A release after a rescan must not click a different action.
-        ui.push_id((&file, deleted), |ui| {
-            ui.horizontal_wrapped(|ui| {
-                ui.colored_label(
-                    ERROR,
-                    if deleted {
-                        "Deleted on disk"
-                    } else {
-                        "Changed on disk"
-                    },
-                );
-                reload = ui
-                    .button(if deleted {
-                        "Discard edits"
-                    } else {
-                        "Reload from disk"
-                    })
-                    .on_hover_text("Discard your edits and use what's on disk")
-                    .clicked();
-                keep = ui
-                    .button(if deleted {
-                        "Keep and recreate"
-                    } else {
-                        "Keep and save"
-                    })
-                    .on_hover_text("Replace the file on disk with your edits")
-                    .clicked();
-            });
-        });
-        if reload {
-            report(editor, |editor| {
-                if deleted {
-                    editor.discard_deleted(&file)
-                } else {
-                    editor.reload(&file)
-                }
-            });
-            return;
-        }
-        if keep {
-            report(editor, |editor| editor.keep(&file));
-        }
+    if conflict_bar(ui, editor, &file, false) {
+        return;
     }
     if file.kind() == FileKind::Image {
         return image_file(ui, editor, ui_state, &file, now);
@@ -597,7 +717,7 @@ fn open_file(
         };
         ui.label(RichText::new(kind).weak());
         if doc.dirty() {
-            ui.label(RichText::new("• unsaved").color(Color32::from_rgb(230, 190, 90)));
+            ui.label(RichText::new("• unsaved").color(UNSAVED));
         }
     });
     let mut action = None;
@@ -912,7 +1032,7 @@ fn script_file(
         ui.heading(file.to_string());
         ui.label(RichText::new("script").weak());
         if dirty {
-            ui.label(RichText::new("• unsaved").color(Color32::from_rgb(230, 190, 90)));
+            ui.label(RichText::new("• unsaved").color(UNSAVED));
         }
     });
     let mut action = None;
@@ -975,7 +1095,7 @@ fn image_file(ui: &mut Ui, editor: &mut Editor, ui_state: &mut EditorUi, file: &
         ui.heading(file.to_string());
         ui.label(RichText::new(format!("image, {size}")).weak());
         if dirty {
-            ui.label(RichText::new("• unsaved").color(Color32::from_rgb(230, 190, 90)));
+            ui.label(RichText::new("• unsaved").color(UNSAVED));
         }
     });
     let mut action = None;
@@ -1126,11 +1246,7 @@ fn rename_window(ctx: &Context, editor: &mut Editor, ui_state: &mut EditorUi) {
             );
         }
         if let Some(note) = unfollowed {
-            ui.label(
-                RichText::new(note)
-                    .color(Color32::from_rgb(230, 190, 90))
-                    .small(),
-            );
+            ui.label(RichText::new(note).color(UNSAVED).small());
         }
         ui.horizontal(|ui| {
             // Enter renames: the window is modal, so it's meant for this.
