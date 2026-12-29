@@ -1072,8 +1072,21 @@ mod flight {
             )
             .unwrap();
         launch(&mut app);
+        // Exit between frames after a fixed tick. The next frame rotates
+        // the message buffers before the integrated server checks for exit.
+        use bevy::ecs::message::{MessageRegistry, ShouldUpdateMessages};
+        app.world_mut()
+            .resource_mut::<MessageRegistry>()
+            .should_update = ShouldUpdateMessages::Ready;
         app.world_mut().write_message(AppExit::Success);
         app.update();
+        // A background save at launch can otherwise hide a missed exit.
+        let server_app = app
+            .world()
+            .non_send::<crate::IntegratedServer>()
+            .app()
+            .unwrap();
+        assert_eq!(server_app.should_exit(), Some(AppExit::Success));
         drop(app);
         let path = folder.join("flights.json5");
         assert!(path.exists());
