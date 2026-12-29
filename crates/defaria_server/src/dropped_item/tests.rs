@@ -313,19 +313,11 @@ fn only_using_the_item_itself_picks_it_up() {
     app.update();
     assert_eq!(held(&app), 0);
     // From eyes the client says are in reach, but the server has far.
-    app.world_mut()
-        .get_mut::<Body>(player)
-        .unwrap()
-        .position
-        .z = 14.5;
+    app.world_mut().get_mut::<Body>(player).unwrap().position.z = 14.5;
     use_at(&mut app, player, eyes, Vec3::new(4.5, 45.1, 2.5));
     app.update();
     assert_eq!(held(&app), 0, "out of the server's reach");
-    app.world_mut()
-        .get_mut::<Body>(player)
-        .unwrap()
-        .position
-        .z = 4.5;
+    app.world_mut().get_mut::<Body>(player).unwrap().position.z = 4.5;
     // Dead.
     app.world_mut()
         .entity_mut(player)
