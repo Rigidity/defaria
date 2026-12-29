@@ -297,8 +297,16 @@ fn tools_have_what_the_game_makes_of_each_material() {
         bench.value(&iron, "tool.damage.base").shown,
         Shown::Default(Some((1.0, 1.0)))
     );
-    let damage = bench.value(&iron, "tool.damage");
-    assert!(damage.note.contains("Damage factor"), "{}", damage.note);
+    // Where a number says to change it is there.
+    for (column, title) in [
+        ("tool.damage", "Damage factor"),
+        ("tool.durability", "Durability factor"),
+    ] {
+        let note = &bench.value(&iron, column).note;
+        assert!(note.contains(title), "{note}");
+        let table = &bench.balance.table;
+        assert!((table.columns.iter()).any(|column| column.title == title));
+    }
     assert!(matches!(
         bench.cell(&drill, "tool.damage.base"),
         Cell::Blank(_)
@@ -411,11 +419,12 @@ fn a_row_of_several_states_has_them_all() {
     // A pickaxe's handle makes no difference but to its weight.
     bench.show(Group::Tools);
     let pickaxe = state("fixture/items/pickaxe.json5", "head=fixture:iron");
-    let weight = &bench.value(&pickaxe, "weight").shown;
+    let weight = bench.value(&pickaxe, "weight");
     assert!(
-        matches!(weight, Shown::Worked(low, high) if low < high),
+        matches!(weight.shown, Shown::Worked(low, high) if low < high),
         "{weight:?}"
     );
+    assert_eq!(weight.note.matches("Iron Pickaxe: ").count(), 1);
 }
 
 #[test]
@@ -1129,6 +1138,44 @@ fn click(ctx: &egui::Context, editor: &mut Editor, state: &mut EditorUi, at: egu
     frame(ctx, editor, state, &[]);
 }
 
+/// A cell whose file stops reading isn't drawn, and has the keyboard again
+/// once it does, unless something else has it.
+#[test]
+fn a_cell_that_comes_back_has_the_keyboard_it_had() {
+    let mut bench = Bench::demo("comes-back");
+    let ctx = egui::Context::default();
+    let mut state = EditorUi::default();
+    state.view = View::Balance;
+    let gold = row(GOLD);
+    let path = bench.path(&gold);
+    let text = bench.on_disk(&gold);
+    let editor = &mut bench.editor;
+    let typed = |text: &str| egui::Event::Text(text.into());
+    for _ in 0..3 {
+        frame(&ctx, editor, &mut state, &[]);
+    }
+    let at = state.balance.rect(&gold, "hardness").unwrap().center();
+    click(&ctx, editor, &mut state, at);
+    frame(&ctx, editor, &mut state, &[typed("6")]);
+    let search = egui::Id::new("balance search");
+    for (elsewhere, then) in [(false, "65"), (true, "65")] {
+        fs::write(&path, "{ half").unwrap();
+        editor.rescan();
+        frame(&ctx, editor, &mut state, &[]);
+        assert!(state.balance.active.as_ref().unwrap().lost);
+        if elsewhere {
+            ctx.memory_mut(|memory| memory.request_focus(search));
+        }
+        frame(&ctx, editor, &mut state, &[]);
+        fs::write(&path, &text).unwrap();
+        editor.rescan();
+        frame(&ctx, editor, &mut state, &[]);
+        frame(&ctx, editor, &mut state, &[typed("5")]);
+        let active = state.balance.active.as_ref().unwrap();
+        assert_eq!((active.text.as_str(), active.lost), (then, false));
+    }
+}
+
 /// Clicking another cell takes what's typed and goes there, whichever is
 /// drawn first, but not away from what can't be taken.
 #[test]
@@ -1189,6 +1236,14 @@ fn clicking_another_cell_takes_whats_typed() {
     state.balance.active.as_mut().unwrap().text = "1,5".into();
     click(&ctx, editor, &mut state, egui::pos2(1200.0, 500.0));
     assert!(state.balance.active.is_some());
+    // But not when it's to leave the search field.
+    let search = egui::Id::new("balance search");
+    ctx.memory_mut(|memory| memory.request_focus(search));
+    frame(&ctx, editor, &mut state, &[]);
+    let escape = press(egui::Key::Escape, egui::Modifiers::NONE);
+    frame(&ctx, editor, &mut state, &[escape]);
+    frame(&ctx, editor, &mut state, &[]);
+    assert_eq!(state.balance.active.as_ref().unwrap().text, "1,5");
     let escape = press(egui::Key::Escape, egui::Modifiers::NONE);
     frame(&ctx, editor, &mut state, &[escape]);
     frame(&ctx, editor, &mut state, &[]);

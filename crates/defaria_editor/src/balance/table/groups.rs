@@ -134,6 +134,7 @@ pub fn tools(facts: &Facts) -> Table {
     table.field(ITEM, "tool.damage", "Damage per hit", "hardness");
     table.field(ITEM, "tool.damage.base", "Damage factor", "×");
     table.help(OWN_FACTOR);
+    table.always();
     table.field(ITEM, "tool.interval", "Time per hit", "s");
     table.worked(
         "=rate",
@@ -151,6 +152,7 @@ pub fn tools(facts: &Facts) -> Table {
     table.field(ITEM, "tool.durability", "Durability", "uses");
     table.field(ITEM, "tool.durability.base", "Durability factor", "×");
     table.help(OWN_FACTOR);
+    table.always();
     table.field(ITEM, "tool.wear", "Wear per hit", "uses");
     table.worked(
         "=hits",
@@ -625,6 +627,7 @@ pub fn conduits(facts: &Facts) -> Table {
     table.field(KIND, "conduit.throughput", "Passes on", "");
     table.field(KIND, "conduit.throughput.base", "Passes on factor", "×");
     table.help(OWN_FACTOR);
+    table.always();
     table.field(KIND, "conduit.capacity", "Holds", "");
     table.field(KIND, "conduit.max_temperature", "Hottest fluid", "K");
     table.field(KIND, "hardness", "Hardness", "");

@@ -397,25 +397,30 @@ impl Known {
         }
     }
 
-    /// The range of what `values` says of each named state.
+    /// The range of what `values` says of each named state. States may share
+    /// a name, which then has a range of its own.
     fn over(values: impl Iterator<Item = (String, f64)>) -> Known {
         let mut range: Option<(f64, f64)> = None;
-        let mut named: Vec<String> = Vec::new();
+        let mut named: Vec<(String, (f64, f64))> = Vec::new();
+        let with = |(low, high): (f64, f64), value: f64| (low.min(value), high.max(value));
         for (name, value) in values {
-            range = Some(range.map_or((value, value), |(low, high)| {
-                (low.min(value), high.max(value))
-            }));
-            let line = format!("{name}: {}", tidy(value));
-            if !named.contains(&line) {
-                named.push(line);
+            range = Some(with(range.unwrap_or((value, value)), value));
+            match named.iter_mut().find(|(known, _)| *known == name) {
+                Some((_, range)) => *range = with(*range, value),
+                None => named.push((name, (value, value))),
             }
         }
         const SHOWN: usize = 12;
         let more = named.len().saturating_sub(SHOWN);
         let mut note = String::new();
         if range.is_some_and(|(low, high)| low != high) {
-            named.truncate(SHOWN);
-            note = named.join("\n");
+            note = (named.iter().take(SHOWN))
+                .map(|(name, (low, high))| match (tidy(*low), tidy(*high)) {
+                    (low, high) if low == high => format!("{name}: {low}"),
+                    (low, high) => format!("{name}: {low} – {high}"),
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
             if more > 0 {
                 note += &format!("\nand {more} more");
             }

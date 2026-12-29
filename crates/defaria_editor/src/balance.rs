@@ -85,6 +85,8 @@ struct Active {
     /// after not being drawn.
     keyboard: bool,
     refocus: bool,
+    /// Whether nothing else had it either, nor was a menu open.
+    alone: bool,
     /// Why what's typed wasn't taken.
     error: Option<String>,
     /// Set once the file's number isn't what it was when typing began.
@@ -334,6 +336,7 @@ impl Balance {
             focus: true,
             keyboard: false,
             refocus: false,
+            alone: false,
             error: None,
             changed: false,
             lost: false,

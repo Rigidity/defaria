@@ -5,8 +5,8 @@
 use std::collections::BTreeMap;
 
 use bevy_egui::egui::{
-    self, Align, Align2, Button, Color32, CursorIcon, FontId, Id, Key, Label, Layout, Pos2, Rect,
-    RichText, ScrollArea, Sense, Stroke, StrokeKind, TextEdit, Ui, UiBuilder,
+    self, Align, Align2, Button, Color32, CursorIcon, FontId, Id, Key, Label, Layout, Popup, Pos2,
+    Rect, RichText, ScrollArea, Sense, Stroke, StrokeKind, TextEdit, Ui, UiBuilder,
     scroll_area::ScrollBarVisibility,
     style::ScrollAnimation,
     text::{CCursor, LayoutJob, TextFormat},
@@ -782,10 +782,15 @@ fn typing(ui: &mut Ui, balance: &mut Balance, rect: Rect, cell: &Cell) -> Option
             _ => None,
         })
     });
+    // What Escape would be for is known only from the frame before: by now
+    // it has closed a menu, or left the search field.
+    let ctx = ui.ctx();
+    let alone = ctx.memory(|memory| memory.focused().is_none()) && !Popup::is_any_open(ctx);
+    let alone_before = std::mem::replace(&mut active.alone, alone);
     if !response.lost_focus() {
         // It's left as it was with Escape though a click took the keyboard.
         let escape = matches!(ended, Some((Key::Escape, _)));
-        return (escape && !response.has_focus()).then_some(Act::Cancel);
+        return (escape && alone_before && !response.has_focus()).then_some(Act::Cancel);
     }
     Some(match ended {
         Some((Key::Escape, _)) => Act::Cancel,
