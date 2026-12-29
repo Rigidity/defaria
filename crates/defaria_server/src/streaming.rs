@@ -411,6 +411,8 @@ pub struct Complete {
     pub all: f32,
     /// Its land alone.
     pub land: f32,
+    /// The entire window, including extra chunks behind lit cave mouths.
+    pub full: bool,
 }
 
 /// Whether `chunk` is within `reach` of a loader in chunk `center`,
@@ -464,12 +466,16 @@ fn window(reach: Reach, center: IVec3, bands: &Bands) -> Vec<IVec3> {
             chunks.extend((low..=high).map(|y| IVec3::new(column.x, y, column.y)));
         }
     }
-    if reach.surface > 0 {
-        chunks.extend(
-            (bands.caves.iter()).filter(|&cave| within(cave.xz() - center.xz(), reach.surface)),
-        );
-    }
+    chunks.extend(cave_chunks(reach, center, bands));
     chunks
+}
+
+fn cave_chunks(reach: Reach, center: IVec3, bands: &Bands) -> impl Iterator<Item = IVec3> + '_ {
+    (reach.surface > 0)
+        .then_some(&bands.caves)
+        .into_iter()
+        .flat_map(|caves| caves.iter())
+        .filter(move |cave| within(cave.xz() - center.xz(), reach.surface))
 }
 
 /// Each player loads the world around its eyes (not its feet, so the
@@ -586,6 +592,11 @@ impl Chunks {
         (self.centers.iter()).any(|c| c.drawn && c.chunk == center)
     }
 
+    /// A different view can still be loading while this one is ready.
+    pub(crate) fn plans_elsewhere(&self, center: IVec3) -> bool {
+        self.centers.iter().any(|c| c.drawn && c.chunk != center)
+    }
+
     /// Whether a player's loader in chunk `center` (with the settings'
     /// `reach`) loads `chunk`, `extra` chunks further out than it does:
     /// what the server sends its client.
@@ -647,6 +658,7 @@ impl Chunks {
                 return Complete {
                     all: all.unwrap_or(distance),
                     land: distance,
+                    full: false,
                 };
             }
             if box_missing {
@@ -657,6 +669,7 @@ impl Chunks {
         Complete {
             all: all.unwrap_or(past),
             land: past,
+            full: all.is_none() && cave_chunks(reach, center, &self.bands).all(has),
         }
     }
 
@@ -1538,6 +1551,30 @@ mod tests {
             ..reach
         };
         assert_eq!(complete(land, &|_| true), (0.0, 0.0));
+    }
+
+    #[test]
+    fn a_complete_window_includes_the_caves_beyond_the_box() {
+        let mut chunks = Chunks::default();
+        let reach = Reach {
+            radius: 1,
+            above: 1,
+            below: 1,
+            surface: 3,
+        };
+        for x in -4..=4 {
+            for z in -4..=4 {
+                chunks.bands.know(IVec2::new(x, z), Some((0, 0)));
+            }
+        }
+        let center = IVec3::ZERO;
+        let cave = IVec3::new(2, -2, 0);
+        let full = |chunks: &Chunks| chunks.player_complete(reach, center, |c| c != cave).full;
+        assert!(full(&chunks));
+        chunks.bands.light([(cave + IVec3::Y, true)]);
+        assert!(chunks.player_window(reach, center).contains(&cave));
+        assert!(!full(&chunks));
+        assert!(chunks.player_complete(reach, center, |_| true).full);
     }
 
     /// Sideways a circle, and up and down the set number of chunks, around

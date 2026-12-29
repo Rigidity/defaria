@@ -199,6 +199,18 @@ fn receive_lines(
     let now = time.elapsed_secs();
     for FromServer(message) in messages.read() {
         let line = match message {
+            // Keep refusals in history, but don't show a failed attempt
+            // over the shot of the ship leaving on its next try.
+            ServerMessage::LiftOff { .. } => {
+                for (line, at) in &mut log.lines {
+                    if line.kind == ChatKind::Refused
+                        && line.text.starts_with(defaria_core::ship::LAUNCH_REFUSAL)
+                    {
+                        *at = at.min(now - SHOW_SECONDS - FADE_SECONDS);
+                    }
+                }
+                continue;
+            }
             ServerMessage::Chat(line) => line.clone(),
             ServerMessage::CommandReply(reply) => {
                 if ids.quiet.remove(&reply.id) || reply.text.is_empty() {
@@ -415,6 +427,35 @@ fn hide_out_of_play(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lift_off_leaves_other_warnings_visible() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .add_message::<FromServer>()
+            .init_resource::<ChatLog>()
+            .init_resource::<CommandIds>()
+            .add_systems(Update, receive_lines);
+        for text in ["The world can't be saved", "Can't launch: no room"] {
+            app.world_mut()
+                .write_message(FromServer(ServerMessage::Chat(ChatLine {
+                    kind: ChatKind::Refused,
+                    from: None,
+                    text: text.into(),
+                })));
+        }
+        app.world_mut()
+            .write_message(FromServer(ServerMessage::LiftOff {
+                control: None,
+                seconds: 4.,
+                to: "example:port".into(),
+                visit: 1,
+            }));
+        app.update();
+        let log = app.world().resource::<ChatLog>();
+        assert_eq!(line_alpha(-log.lines[0].1), 1.);
+        assert_eq!(line_alpha(-log.lines[1].1), 0.);
+    }
 
     #[test]
     fn a_typed_line_is_chat_or_a_command() {

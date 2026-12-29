@@ -226,6 +226,12 @@ impl WorldStore {
         }
     }
 
+    /// A loaded region can be playable but impossible to save, for example
+    /// when it was written by a newer version of the game.
+    pub(crate) fn read_only(&self, coord: IVec3) -> bool {
+        self.region(coord).lock().unwrap().read_only
+    }
+
     /// The region with the given coordinate, read from disk the first time.
     fn region(&self, coord: IVec3) -> Arc<Mutex<Region>> {
         let region = self

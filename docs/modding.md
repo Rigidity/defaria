@@ -2034,7 +2034,7 @@ A shape can't be made of it.
 
 A ship is built of ordinary blocks on a launch pad. Three fields make the
 blocks it needs, and each planet says [where it is](#where-ships-go) for
-them. For now a pad only checks the ship on it: nothing launches yet.
+them. The pad and its controls stay behind when a ship leaves.
 
 **`launch_pad`** makes a block a pad. A level rectangle of it is one pad,
 and a ship is built in the space over it:
@@ -2088,9 +2088,9 @@ block with [shapes](#shapes) or shares its voxel with a slab.
   glass too, and only its flat side for a slab. The pad isn't part of the
   ship, so it isn't a floor.
 - **Weight** is each block's `weight`, what its machines' slots and tanks
-  hold, and what its travellers carry. The travellers are the pilot (for
-  now, whoever is looking at the screen) and every player in the cabin.
-  Items in tubes and fluid in pipes don't count yet.
+  hold, items put down aboard, items in tubes and fluid in pipes.
+  It also includes what the pilot and everyone standing in the cabin
+  carry or wear, including packed contents and unfinished crafts.
 - **Lift** is what its thrusters add up to, over the planet's `gravity`.
 - **Fuel** is what its tanks hold of any fluid its thrusters burn. With
   several kinds of thruster, it burns their average, by lift.
@@ -2098,6 +2098,21 @@ block with [shapes](#shapes) or shares its voxel with a slab.
 The ship's screen says what's wrong in plain words, what the ship adds up
 to, how to add fuel if it's short, and the fuel each planet takes. A ship
 that couldn't come straight back is only warned about.
+
+Use **Next planet** to choose a destination. Leave the landing field
+blank for that planet's suggested site, or enter three whole numbers
+(`x y z`, with spaces). Stay near the controls and press **Launch**.
+The server loads the area and looks for room, then checks the ship and
+its passengers again. Leave two empty blocks one above the other in the
+cabin for the pilot. Mount wires and other supported blocks on the ship
+itself so their supports travel with them. Items deliberately put down
+on the ship go with it. Loose drops stay behind. If the check fails,
+the ship and fuel stay put.
+
+During lift-off the ship is between planets. Its machines, scheduled
+ticks and shipments pause. The tanks pay for the trip once, rounded up
+to a litre, in proportion to the fuel in each. Passengers who leave the game rejoin aboard. The ship lands
+in the same orientation, machines resume and networks reconnect.
 
 The outline goes round the outside of the ship. What's in a cabin that's
 closed, or would be with the outlined gaps filled, lifts too but isn't
@@ -3595,7 +3610,7 @@ is under [Hazards](#hazards), and its **`music`** under
   grave: "gravestone",              // the block a dead player's things are left in
   gravity: 1,                       // optional: how hard it pulls, 1 being usual
   name: "Home",                     // optional: what players see it called
-  space: { orbit: 10, climb: 2 },   // optional: where it is for ships, below
+  space: { orbit: 10, climb: 2, landing: [64, 21, 92], radius: 16, flight_seconds: 4 },   // optional: where it is for ships, below
   sky: { ... },                     // its days and colours, below
   weather: { ... },                 // optional: how it rains, below
   ground: {
@@ -3646,12 +3661,27 @@ nearest land above `sea.level` instead.
 ### Where ships go
 
 A planet's **`space`** is where it is for [ships](#ships). Without one,
-ships neither leave it nor go there.
+ships neither leave it nor go there. A planet with one sets these
+landing and travel rules along with its position.
+
+- **`landing`** gives the suggested coordinates of the bottom centre
+  of an arriving ship. For even dimensions use the higher middle block.
+- **`radius`** (1–24) sets how many blocks either way on each axis
+  to search around the requested point. The closest fit wins. The
+  whole bounding box must be dry, empty and clear of bodies, with
+  solid support under at least one of the lowest occupied voxels.
+  A partial block such as an upper slab can leave a visible gap. This works
+  between decks or underground, without a view of the sky. Nothing
+  is excavated. If the site fills up during flight, the ship waits
+  for room and checks again. Anyone aboard can suggest a different
+  point on the same planet while waiting.
+- **`flight_seconds`** (2–60) sets how long the trip there takes,
+  apart from loading and waiting for room.
 
 - **`orbit`**: its place in the system, in steps from the middle.
 - **`climb`**: how many steps leaving it takes where its `gravity` is 1.
 
-Both are 0 to 10,000. A trip is as many steps long as
+`orbit` and `climb` are both 0 to 10,000. A trip is as many steps long as
 
 > `climb` × `gravity` of the planet it leaves + the difference between the
 > two planets' `orbit`s
@@ -5250,12 +5280,12 @@ items, though they're kept for when it's back.
 
 The trials there are now:
 
-- `ship`: the first ship (#489): a launch pad whose controller finds the
-  ship on it, checks its cabin and shows what it adds up to. Nothing launches yet.
-  `/planet ship:yard` goes to a flat field with a row of sample ships, one
-  ready to fly and four that aren't, and `/planet defaria:home` comes
-  back. `ship:near` and `ship:far` are only somewhere for the screen to
-  list. `scenarios/ship-pad.txt` shows it.
+- `ship`: [ships](#ships) on launch pads. In a fresh world use
+  `/planet ship:yard` to reach five sample ships. Use the controls
+  beside the westernmost pad, choose Near World and launch. Mine a
+  way out of the cabin after landing. Use `/planet defaria:home` to
+  go home. See `scenarios/ship-pad.txt` for the checks and
+  `scenarios/ship-flight.txt` for a trip from home.
 
 ## Multiplayer
 

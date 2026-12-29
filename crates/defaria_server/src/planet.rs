@@ -171,6 +171,17 @@ fn arrive(
 /// gone. Run between frames, after everything else of the last was sent,
 /// so it's the last the client hears of this planet.
 pub fn send_off(world: &mut World, entity: Entity, to: String) -> Option<Departure> {
+    depart(world, entity, to, None)
+}
+
+/// On a ship the passenger keeps the last view of the launch site
+/// through lift-off. Unload it just before the new visit starts.
+pub(crate) fn depart(
+    world: &mut World,
+    entity: Entity,
+    to: String,
+    mut later: Option<&mut Vec<ChunkCoord>>,
+) -> Option<Departure> {
     let mut saved = world.query::<Saved>();
     let player = saved.get(world, entity).ok()?;
     let id = *player.0;
@@ -186,7 +197,9 @@ pub fn send_off(world: &mut World, entity: Entity, to: String) -> Option<Departu
         }
     }
     file.planet = Some(to.clone());
-    file.position = None;
+    if later.is_none() {
+        file.position = None;
+    }
     let mut entity = world.entity_mut(entity);
     let in_process = entity.get::<PlayerInputs>()?.in_process();
     let connection = entity.get::<Connection>()?;
@@ -215,7 +228,11 @@ pub fn send_off(world: &mut World, entity: Entity, to: String) -> Option<Departu
     connection.close_screen();
     let chunks: Vec<IVec3> = connection.sent().collect();
     for coord in chunks {
-        connection.send(ServerMessage::Unload(ChunkCoord(coord)));
+        if let Some(later) = &mut later {
+            later.push(ChunkCoord(coord));
+        } else {
+            connection.send(ServerMessage::Unload(ChunkCoord(coord)));
+        }
     }
     for id in known {
         connection.send(ServerMessage::Despawn(id));
@@ -229,7 +246,9 @@ pub fn send_off(world: &mut World, entity: Entity, to: String) -> Option<Departu
     let keep_saved = entity.contains::<KeepSavedPlayer>();
     entity.insert(KeepSavedPlayer);
     entity.despawn();
-    if !keep_saved {
+    // A ship keeps the entire player file in the world's flight log
+    // until landing, including if they disconnect.
+    if !keep_saved && later.is_none() {
         world.resource_scope(|world, mut waiting: Mut<PlayersWaiting>| {
             let files = world.resource::<WorldFiles>();
             waiting.save(files, world.get_resource::<WorldFolder>(), id, &file);

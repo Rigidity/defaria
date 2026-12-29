@@ -327,7 +327,7 @@ fn spill_laid(
     mut laid: Query<&mut LaidItem>,
     mut commands: Commands,
 ) {
-    for change in changes.read() {
+    for change in changes.read().filter(|change| !change.moved) {
         if content.state(change.before).block == content.state(change.after).block {
             continue;
         }

@@ -3,7 +3,7 @@
 // masses and arches. See "The land's shape" in docs/modding.md.
 {
   // A long way for ships.
-  space: { orbit: 50, climb: 2 },
+  space: { orbit: 50, climb: 2, landing: [64, 50, 92], radius: 16, flight_seconds: 2 },
   kit: "kit",
   player: "human",
   // Where a survival player dies, holding what they carried.

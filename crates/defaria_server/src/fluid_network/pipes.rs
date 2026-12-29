@@ -119,7 +119,7 @@ impl BlockEntityPart for PipeFluid {
 /// Pipes loaded holding fluid, waiting for their network to be known to
 /// give it back.
 #[derive(Resource, Debug, Default)]
-pub struct Reclaim(pub(super) HashSet<Entity>);
+pub struct Reclaim(pub(crate) HashSet<Entity>);
 
 /// Notes a pipe that came with fluid in it, to give back to its network,
 /// unless the pipe is remembered on its network, which has its fluid

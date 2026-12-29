@@ -667,6 +667,8 @@ block or item names its scripts:
 
 | Hook | When |
 |---|---|
+| `on_ship_launched(here, to, x, y, z)` | A ship left this planet. Planet ids and the seat's old coordinates. |
+| `on_ship_landed(here, from, x, y, z)` | A ship landed here. Planet ids and the seat's new coordinates. |
 | `on_player_joined(player)` | A player joined. |
 | `on_player_left(player)` | A player left. Their table can be read, but they can't be acted on. |
 | `on_player_died(player)` | A player's health ran out (not for one who left dead and joins again). |

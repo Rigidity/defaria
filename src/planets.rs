@@ -32,6 +32,8 @@
 //! - **Pausing** (single player): a planet with no players pauses while
 //!   the players on the others are all paused.
 
+mod ships;
+use defaria_server::ship::flight::Flights;
 use std::{collections::BTreeMap, path::PathBuf, time::Duration};
 
 use bevy::{platform::collections::HashMap, prelude::*, time::TimeUpdateStrategy};
@@ -155,6 +157,7 @@ impl Distances {
 pub struct Planets {
     /// The planet the world starts on first.
     planets: Vec<Planet>,
+    checking: Vec<ships::Checking>,
     build: BuildPlanet,
     /// How far out the land is loaded and simulated, if that's changed since
     /// they were built to.
@@ -196,7 +199,27 @@ impl Planets {
             })
             .map(|(id, _)| id)
             .collect();
+        if let Some(content) = app.world().get_resource::<Content>() {
+            let registry = app
+                .world()
+                .get_resource::<defaria_server::block_entity::BlockEntityParts>();
+            match Flights::open(
+                folder.as_deref(),
+                content,
+                registry.unwrap_or(&Default::default()),
+            ) {
+                Ok(log) => {
+                    app.insert_resource(log);
+                }
+                Err(reason) => {
+                    app.world_mut().remove_resource::<WorldFolder>();
+                    app.insert_resource(WorldRefused(reason));
+                    app.world_mut().write_message(AppExit::error());
+                }
+            }
+        }
         Self {
+            checking: vec![],
             planets: vec![Planet::new(id, app)],
             build,
             distances: None,
@@ -344,6 +367,20 @@ impl Planets {
     /// on this run, or the one their file names, or the world's first
     /// (which they're told if theirs can't be opened).
     pub fn join(&mut self, joining: Joining) {
+        // An integrated server joins before its first update. Don't
+        // open a second planet (or write there) after refusing a log.
+        if self.refused().is_some() {
+            return;
+        }
+        let joining =
+            if let Some(mut log) = self.first_mut().world_mut().get_resource_mut::<Flights>() {
+                let Some(joining) = log.rejoin(joining) else {
+                    return;
+                };
+                joining
+            } else {
+                joining
+            };
         let planet = self.on.get(&joining.id).cloned().or_else(|| {
             let folder = self.folder.as_ref()?;
             let file = defaria_server::save::player::read(folder, joining.id).ok()??;
@@ -369,12 +406,14 @@ impl Planets {
         };
         let planet = &mut self.planets[index];
         self.on.insert(joining.id, planet.id.clone());
-        planet
-            .app
-            .world_mut()
-            .resource_mut::<Incoming>()
-            .0
-            .push(joining);
+        let world = planet.app.world_mut();
+        // A reconnect can beat the destination's first update after a
+        // transfer. The player file stays, but visit and hotbar sequence
+        // numbers belonged to the connection this new one replaces.
+        if let Some(mut arrivals) = world.get_resource_mut::<Arrivals>() {
+            arrivals.0.remove(&joining.id);
+        }
+        world.resource_mut::<Incoming>().0.push(joining);
     }
 
     /// Runs a frame of every planet's app, `delta` long (or as long as
@@ -419,6 +458,7 @@ impl Planets {
             }
         }
         self.move_players();
+        self.ships(seconds);
         self.keep_time();
         self.keep_storage();
         self.pass_chat();
@@ -604,7 +644,7 @@ impl Planets {
 
     /// Tells each planet whether the players on the others are all paused.
     fn pause(&mut self) {
-        let players: Vec<Option<bool>> = (self.planets.iter_mut())
+        let mut players: Vec<Option<bool>> = (self.planets.iter_mut())
             .map(|planet| {
                 let world = planet.app.world_mut();
                 let mut connections = world.query::<&Connection>();
@@ -617,6 +657,13 @@ impl Planets {
                 any.then_some(all)
             })
             .collect();
+        if let Some(log) = self
+            .first()
+            .world()
+            .get_resource::<defaria_server::ship::flight::Flights>()
+        {
+            players.extend(log.ships.iter().map(|ship| ship.paused()));
+        }
         for (index, planet) in self.planets.iter_mut().enumerate() {
             let others: Vec<bool> = (players.iter().enumerate())
                 .filter(|(other, _)| *other != index)
@@ -708,4 +755,35 @@ fn starting_planet(world: &World) -> Option<String> {
     saved
         .or(asked)
         .or_else(|| content.planets.first().map(|planet| planet.id.clone()))
+}
+
+#[test]
+fn reconnecting_between_landing_and_accept_starts_a_fresh_visit() {
+    use defaria_server::planet::Arrival;
+    let mut planets = Planets::start(Box::new(|app, _| {
+        app.init_resource::<Incoming>().init_resource::<Arrivals>();
+    }));
+    let id = PlayerId([1; 32]);
+    let joining = |link| Joining {
+        id,
+        name: "Crew".into(),
+        link,
+        in_process: false,
+    };
+    let (_old, first) = defaria_core::net::link();
+    let (_new, second) = defaria_core::net::link();
+    let world = planets.first_mut().world_mut();
+    world.resource_mut::<Incoming>().0.push(joining(first));
+    world.resource_mut::<Arrivals>().0.insert(
+        id,
+        Arrival {
+            visit: 1,
+            hand: 4,
+            ..default()
+        },
+    );
+    planets.join(joining(second));
+    let world = planets.first().world();
+    assert_eq!(world.resource::<Incoming>().0.len(), 2);
+    assert!(!world.resource::<Arrivals>().0.contains_key(&id));
 }

@@ -320,6 +320,16 @@ fn save_stack(content: &Content, stack: &ItemStack) -> Option<SavedStack> {
     })
 }
 
+/// Flight records must preserve each worn item, even if the destination
+/// puts it back in the pack because its slot is different.
+pub(crate) fn keeps_worn(saved: &PlayerFile, content: &Content) -> bool {
+    saved.worn.values().all(|stack| {
+        stack.count == 1
+            && save_stack(content, &load_stack(content, stack, "what a player wears")).as_ref()
+                == Some(stack)
+    })
+}
+
 /// What `saved` wears. What isn't worn there now (its mod, or the planet's
 /// player, has changed) goes in `inventory`, which has no limit yet.
 fn load_worn(saved: &PlayerFile, content: &Content, inventory: &mut Inventory) -> Worn {

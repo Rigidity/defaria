@@ -91,6 +91,15 @@ pub enum ClientMessage {
         pos: IVec3,
         change: Option<crate::machine::sides::Side>,
     },
+    /// Launch from the controller the player has open. Everything aboard and
+    /// the cost are decided on the server.
+    Launch {
+        control: IVec3,
+        to: String,
+        aim: IVec3,
+    },
+    /// If the landing area filled up in flight, try another point on the same planet.
+    LandNear(IVec3),
     /// The player paused (its pause menu is open), or stopped.
     Paused(bool),
     /// How many levels of distant land (`far`) the player wants drawn: 0
@@ -334,6 +343,19 @@ pub enum ServerMessage {
     /// What the ship on the pad whose screen is open adds up to, when it
     /// changes (see `ship`).
     Ship(crate::ship::ShipReport),
+    /// Hold the last view of the launch site until the next planet arrives.
+    LiftOff {
+        control: Option<IVec3>,
+        to: String,
+        seconds: f32,
+        visit: u32,
+    },
+    /// The destination no longer has room for this passenger's ship.
+    LandingBlocked {
+        visit: u32,
+        aim: IVec3,
+        suggested: IVec3,
+    },
     /// The machine's or ship's screen closed (what it's of went).
     CloseScreen,
     /// What the server knows of the block the player looks at, when it
@@ -984,8 +1006,9 @@ mod tests {
     #[test]
     fn messages_round_trip_through_bytes() {
         use crate::{
-            content::{block, fixture},
+            content::{Direction, PortRole, block, fixture},
             inventory::ItemStack,
+            machine::sides::{Side, Sides},
             tool_parts::PartsChange,
             world::{Chunk, ChunkCoord},
         };
@@ -1026,6 +1049,13 @@ mod tests {
         };
         let mut inventory = Inventory::new();
         inventory.add(fixture(), ItemStack::new(stone, 12));
+        let change = Side {
+            kind: fixture().network("fixture:item").unwrap(),
+            face: Direction::East,
+            source: Some((Direction::Up, PortRole::Input)),
+        };
+        let mut settings = Sides::default();
+        assert!(settings.set(fixture().machine(block("crate")).unwrap(), change));
         let server = [
             ServerMessage::Chunk {
                 coord: ChunkCoord(IVec3::new(-3, 2, 7)),
@@ -1068,7 +1098,27 @@ mod tests {
                 pos: IVec3::new(9, 8, 7),
                 state: block("stone"),
             },
+            ServerMessage::OpenScreen {
+                side: Some(Direction::East),
+                pos: IVec3::Y,
+                state: block("crate"),
+            },
+            ServerMessage::Sides {
+                state: block("crate"),
+                settings,
+            },
             ServerMessage::MachineContents(MachineContents::default()),
+            ServerMessage::LandingBlocked {
+                visit: 9,
+                aim: IVec3::Y,
+                suggested: IVec3::X,
+            },
+            ServerMessage::LiftOff {
+                control: Some(IVec3::Y),
+                to: "example:port".into(),
+                seconds: 4.,
+                visit: 9,
+            },
             ServerMessage::Ship(crate::ship::ShipReport {
                 problems: vec![
                     crate::ship::Problem::ManySeats(2),
@@ -1238,6 +1288,16 @@ mod tests {
                 value: None,
                 ..script_message()
             }),
+            ClientMessage::SetSide {
+                pos: IVec3::Y,
+                change: Some(change),
+            },
+            ClientMessage::LandNear(IVec3::NEG_Y),
+            ClientMessage::Launch {
+                control: IVec3::Y,
+                to: "example:port".into(),
+                aim: IVec3::new(-100, 5, 21),
+            },
             ClientMessage::CloseScreen(IVec3::new(1, -2, 3)),
             ClientMessage::Chat("hello there".into()),
             ClientMessage::Command {

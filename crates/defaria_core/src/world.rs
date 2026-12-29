@@ -146,6 +146,8 @@ pub enum TreeChange {
 /// A voxel was set to a different block through [`Voxels`].
 #[derive(Message, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct VoxelChanged {
+    /// Its block entity moved with it. No placing or breaking effects.
+    pub moved: bool,
     pub pos: IVec3,
     /// The block it was.
     pub before: BlockState,

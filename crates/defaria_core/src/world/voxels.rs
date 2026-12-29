@@ -316,7 +316,7 @@ impl Voxels<'_, '_> {
         if self.content.is_combined(state) {
             return false;
         }
-        self.put(pos, VoxelBlock::One(state), state)
+        self.put(pos, VoxelBlock::One(state), state, false)
     }
 
     /// [`Voxels::set`] for a block that may be two halves, which the voxel
@@ -328,14 +328,29 @@ impl Voxels<'_, '_> {
         match block {
             VoxelBlock::One(state) => self.set(pos, state),
             VoxelBlock::Halves(halves) => match self.content.combined_state(halves) {
-                Some(state) => self.put(pos, block, state),
+                Some(state) => self.put(pos, block, state, false),
                 None => false,
             },
         }
     }
 
+    /// Moves a solid block into or out of a voxel. The caller transfers
+    /// its entity and contents at the same time.
+    pub fn relocate(&mut self, pos: IVec3, block: VoxelBlock) -> bool {
+        let state = match block {
+            VoxelBlock::One(state) => state,
+            VoxelBlock::Halves(halves) => {
+                let Some(state) = self.content.combined_state(halves) else {
+                    return false;
+                };
+                state
+            }
+        };
+        self.put(pos, block, state, true)
+    }
+
     /// Puts `block`, whose voxel's state is `state`, at `pos`.
-    fn put(&mut self, pos: IVec3, block: VoxelBlock, state: BlockState) -> bool {
+    fn put(&mut self, pos: IVec3, block: VoxelBlock, state: BlockState, moved: bool) -> bool {
         // (How what's above lies now, to tell whether that changes.)
         let lay_above = self.lies_on_its_own(pos + IVec3::Y);
         let (coord, local) = ChunkCoord::split(pos);
@@ -378,6 +393,7 @@ impl Voxels<'_, '_> {
         }
         self.redraw_above(pos, lay_above, false);
         self.changes.write(VoxelChanged {
+            moved,
             pos,
             before,
             after: state,

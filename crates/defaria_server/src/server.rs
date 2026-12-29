@@ -195,6 +195,8 @@ pub struct Connection {
     /// seconds: kept as screens close and open, or a client that did so
     /// every frame would have one looked at every frame.
     pub(crate) ship_due: f64,
+    /// Limit how often a pilot can ask to load a new landing site.
+    pub(crate) launch_due: f64,
     /// What the client was last told of whether everything around it is
     /// loaded (see [`ServerMessage::Settled`]).
     settled: Option<Option<IVec3>>,
@@ -241,6 +243,7 @@ impl Connection {
             sides: None,
             ship: None,
             ship_due: 0.0,
+            launch_due: 0.0,
             settled: None,
             loaded: None,
             land_unknown: HashSet::new(),
@@ -1176,9 +1179,11 @@ pub(crate) fn send_status(
     settings: Res<StreamingSettings>,
     status: Res<StreamingStatus>,
     chunks: Res<Chunks>,
+    light: Option<Res<crate::light::LightQueue>>,
     mut connections: Query<(&mut Connection, Option<&crate::far::FarLand>)>,
 ) {
     for (mut connection, far) in &mut connections {
+        let previous = connection.loaded;
         // Distant land all sent around where the player is now, not
         // where it was: the frame it jumps, that's still to be planned.
         let far_done = connection
@@ -1221,9 +1226,26 @@ pub(crate) fn send_status(
         // (The same word on the distant land as `Loaded` gives, so the
         // client is never settled before the fog can open out to it.)
         let held_back = !connection.waiting.is_empty() || !far_done;
-        let around = connection
-            .center
-            .filter(|&center| status.settled && !held_back && chunks.plans_around(center));
+        // Another player can keep the planet busy indefinitely. In
+        // that case use this client's own complete window. Wait a frame
+        // after the last chunks arrived for light to cross their borders.
+        let locally_settled = |center| {
+            let (Some(loaded), Some(reach)) = (connection.loaded, connection.reach) else {
+                return false;
+            };
+            loaded.around == center
+                && previous == Some(loaded)
+                && loaded.complete.full
+                && chunks.plans_elsewhere(center)
+                && light.as_ref().is_none_or(|queue| {
+                    !queue
+                        .chunks()
+                        .any(|c| chunks.player_reaches(reach, center, c, 0))
+                })
+        };
+        let around = connection.center.filter(|&center| {
+            !held_back && chunks.plans_around(center) && (status.settled || locally_settled(center))
+        });
         if connection.settled != Some(around) {
             connection.settled = Some(around);
             connection.send(ServerMessage::Settled(around));
@@ -1388,6 +1410,31 @@ mod tests {
             matches!(message, ServerMessage::Settled(Some(_)))
         });
         (app, client, sent)
+    }
+
+    #[test]
+    fn another_loader_exploring_doesnt_hold_up_an_arrival() {
+        let (mut app, mut client, _) = server();
+        let player = the_player(&mut app);
+        let mut connection = app.world_mut().get_mut::<Connection>(player).unwrap();
+        let center = connection.center.unwrap();
+        // Ask again for the loading report while a distant player keeps
+        // opening up new terrain. The first player's view is complete.
+        connection.settled = None;
+        let other = app.world_mut().spawn(ChunkLoader::default()).id();
+        for step in 1..=5 {
+            app.world_mut()
+                .get_mut::<Transform>(other)
+                .unwrap()
+                .translation = Vec3::X * (step * 1000) as f32;
+            app.update();
+            client.receive();
+        }
+        assert!(!app.world().resource::<StreamingStatus>().settled);
+        assert_eq!(
+            app.world().get::<Connection>(player).unwrap().settled,
+            Some(Some(center))
+        );
     }
 
     /// Given its distances again, a server says what's loaded though it's

@@ -1227,7 +1227,11 @@ relative path.
   `crates/defaria_client/src/ship_screen.rs` is the screen (a
   `frame::panel` at the side, not the frame, so the ship can be seen), and
   `crates/defaria_client/src/ship_outline.rs` outlines the ship's
-  outside and, through walls, what's wrong with it. Nothing launches yet.
+  outside and, through walls, what's wrong with it. `src/planets/ships.rs`
+  coordinates launches and landings between updates, using the server's
+  `ship/landing.rs` (local voxel search) and `ship/flight.rs` (ship and
+  crew in transit). The client's `meshing/lift.rs` shows lift-off.
+  See `scenarios/ship-flight.txt` for a complete trip.
 - `crates/defaria_server/src/light.rs` (and `crates/defaria_server/src/light/`): block and sky light
   spreading; the levels (`Light`, `ChunkLight`) are
   `crates/defaria_core/src/light.rs`. `crates/defaria_server/src/light/sky.rs`

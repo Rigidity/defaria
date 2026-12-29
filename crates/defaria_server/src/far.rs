@@ -994,6 +994,7 @@ mod tests {
         chunk.set_at(at + IVec3::Y, planks);
         store.save(coord.0, chunk, 0);
         app.world_mut().write_message(VoxelChanged {
+            moved: false,
             pos: middle,
             before: BlockState::AIR,
             after: planks,

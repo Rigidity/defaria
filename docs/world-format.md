@@ -21,6 +21,7 @@ world/
   server.pem           a dedicated server's key (see "Identity" below)
   world.lock           empty: locked while the world is played (see below)
   ops.json5            the players allowed to run server commands
+  flights.json5        ships and passengers between planets, if any
   storage.json5        what mods' scripts keep (`storage`), if any
   players/
     3f9a…c2.json5      each player's things, and the planet they're on, by id
@@ -287,6 +288,22 @@ conduit its fluid is saved at, the fluid moves to the nearest left, or is lost w
 file the server can't read, or of a newer format, is ignored (the networks are built from the chunks as
 they load, as if it weren't there) and written over at the next save.
 The code is in `crates/defaria_server/src/network/remembered.rs`.
+
+## `flights.json5`
+
+Format 1. One list of ships for the whole world. Each has a source,
+destination, landing search box and aim, seconds left, and offsets
+from the ship's lowest corner. The blocks carry their states by name,
+damage, remaining time to a scheduled tick and saved block entity parts.
+Items in tubes keep their relative positions and find routes again.
+Each pipe network's pool travels once, in one pipe. Fuel has already
+been deducted from the tanks.
+
+While a player is aboard, their entry here (id, relative position and
+player file) takes precedence over their file on disk. A returning
+connection waits for landing too. Touchdown writes the player files
+at the new positions and takes the ship out of this list. Connections,
+temporary chunk loaders and checks before departure aren't saved.
 
 ## `players/<id>.json5`
 

@@ -30,7 +30,7 @@ pub struct BlockEntityData {
 }
 
 /// A part of a block entity, saved.
-#[derive(Reflect, Debug, Clone, PartialEq, Eq)]
+#[derive(Reflect, Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct SavedPart {
     /// The [`BlockEntityPart::VERSION`] that saved it.
     pub version: u32,
@@ -69,6 +69,12 @@ pub trait BlockEntityPart: Component + Sized {
     /// Its saved form. `content` names what needs naming (items, say),
     /// since indices into it aren't kept between runs.
     fn save(&self, content: &Content) -> Value;
+
+    /// Does this loaded part retain all the saved data? An expanded
+    /// storage part may have added empty slots without losing cargo.
+    fn preserves(&self, value: &Value, content: &Content) -> bool {
+        self.save(content) == *value
+    }
 
     /// Reads back what [`BlockEntityPart::save`] saved, at `version`, for a
     /// voxel of `state`. `None` if it can't, and the block entity gets a

@@ -2227,3 +2227,18 @@ fn changing_an_input_filter_by_wrench_rechecks_items_already_in_tubes() {
     run_ticks(&mut app, 80);
     assert_eq!(held(&app, &[line.to], planks()), 4);
 }
+
+#[test]
+fn a_waiting_item_stays_at_the_end_of_its_tube_in_json5() {
+    let item = transit::Carried {
+        stack: ItemStack::new(planks(), 1),
+        tube: IVec3::ZERO,
+        behind: IVec3::X,
+        along: 1.,
+        to: None,
+        ahead: vec![],
+    };
+    let text = json5::to_string(&transit::save(content(), &item).unwrap()).unwrap();
+    let data = json5::from_str(&text).unwrap();
+    assert_eq!(transit::load(content(), &data).unwrap().along, 1.);
+}

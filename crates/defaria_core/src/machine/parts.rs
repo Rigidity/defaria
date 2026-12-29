@@ -879,6 +879,27 @@ impl BlockEntityPart for Slots {
         )
     }
 
+    fn preserves(&self, value: &Value, content: &Content) -> bool {
+        let (Some(saved), Value::Table(restored)) = (value.as_table(), self.save(content)) else {
+            return false;
+        };
+        saved.iter().all(|(name, slots)| {
+            let (Value::List(before), Some(Value::List(after))) = (slots, restored.get(name))
+            else {
+                return false;
+            };
+            if self.group(name).is_some_and(|g| g.max_weight.is_some()) {
+                // Weight-limited groups compact the gaps left by withdrawals.
+                before
+                    .iter()
+                    .filter(|v| !matches!(v, Value::Table(t) if t.is_empty()))
+                    .eq(after)
+            } else {
+                after.starts_with(before)
+            }
+        })
+    }
+
     fn load(value: &Value, version: u32, state: BlockState, content: &Content) -> Option<Self> {
         if version != Self::VERSION {
             return None;
@@ -898,5 +919,33 @@ impl BlockEntityPart for Slots {
             group.restore(content, saved);
         }
         Some(slots)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_ship_can_restore_a_bin_with_gaps_but_not_missing_cargo() {
+        use crate::content::{block, fixture};
+        let content = fixture();
+        let state = block("bin");
+        let mut bin = Slots::new(state, content).unwrap();
+        let group = &mut bin.0[0];
+        for name in ["fixture:stone", "fixture:crate"] {
+            assert!(
+                group
+                    .insert(content, ItemStack::one(content.default_item(name).unwrap()))
+                    .is_none()
+            );
+        }
+        group.take(0, 1).unwrap();
+        assert!(group.slots[0].is_none());
+        let saved = bin.save(content);
+        let mut loaded = Slots::load(&saved, Slots::VERSION, state, content).unwrap();
+        assert!(loaded.preserves(&saved, content));
+        loaded.0[0].take(0, 1).unwrap();
+        assert!(!loaded.preserves(&saved, content));
     }
 }

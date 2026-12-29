@@ -33,7 +33,7 @@ use crate::{
     settings_screen::OpenSettings,
     star_chart::{StarChart, list_and_chart, list_title},
     ui::{
-        UiScreen, UiTheme, plain_button, playing,
+        UiScreen, UiTheme, plain_button,
         screen::{CloseOnEscapeSystems, StaysOnEscape},
         typing,
     },
@@ -57,7 +57,11 @@ impl Plugin for PausePlugin {
                     // point between, so the same Escape doesn't close it.
                     open_pause_menu
                         .run_if(in_state(GameState::Playing))
-                        .run_if(playing)
+                        .run_if(
+                            |screens: Query<(), (With<UiScreen>, Without<AllowsPause>)>| {
+                                screens.is_empty()
+                            },
+                        )
                         .run_if(not(typing))
                         .before_ignore_deferred(CloseOnEscapeSystems),
                     // Before opening, without a sync point, so the press
@@ -326,3 +330,7 @@ fn note_paused(
 fn stop_pausing(mut paused: ResMut<Paused>) {
     *paused = Paused(false);
 }
+
+/// A modal overlay that stops movement but should still allow leaving the game.
+#[derive(Component)]
+pub(crate) struct AllowsPause;

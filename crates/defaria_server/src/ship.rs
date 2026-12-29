@@ -4,15 +4,21 @@
 //!
 //! `defaria_core::ship` finds the ship; this weighs what's in it, which
 //! only the server knows: its machines' slots and tanks, the items put down
-//! in it, and what its travellers carry. Nothing launches yet.
-//!
-//! Not weighed: the items in tubes and the fluid in pipes.
+//! in it, and what its travellers carry. Launch and touchdown run between
+//! the planets’ frames.
 
-use bevy::prelude::*;
+pub mod flight;
+mod landing;
+pub use landing::Site;
+
+use bevy::{platform::collections::HashSet, prelude::*};
 
 use crate::{
     block_entity::BlockEntities,
+    crafting::CraftingQueue,
+    fluid_network::FluidNet,
     laid_item::LaidItem,
+    network::{Carried, NetworkMap, Networks},
     server::{Connection, SendSystems},
 };
 use defaria_core::{
@@ -35,6 +41,7 @@ pub struct ShipPlugin;
 
 impl Plugin for ShipPlugin {
     fn build(&self, app: &mut App) {
+        flight::plugin(app);
         app.add_systems(Update, open_ship_screens.in_set(UseStep::Screen))
             .add_systems(Last, send_ship_reports.before(SendSystems));
     }
@@ -125,8 +132,21 @@ pub struct Ships<'w, 's> {
             Option<&'static LaidItem>,
         ),
     >,
-    players:
-        Query<'w, 's, (Entity, &'static Body, &'static Inventory, &'static Worn), With<Player>>,
+    players: Query<
+        'w,
+        's,
+        (
+            Entity,
+            &'static Body,
+            &'static Inventory,
+            &'static Worn,
+            Option<&'static CraftingQueue>,
+        ),
+        With<Player>,
+    >,
+    carried: Query<'w, 's, &'static Carried>,
+    networks: Option<Res<'w, Networks>>,
+    pools: Option<Res<'w, NetworkMap<FluidNet>>>,
 }
 
 impl Ships<'_, '_> {
@@ -134,7 +154,16 @@ impl Ships<'_, '_> {
     /// and whoever is in its cabin flew it.
     pub fn report(&self, content: &Content, pos: IVec3, pilot: Entity) -> ShipReport {
         let layout = find(content, pos, |pos| self.voxels.get(pos));
-        let mut problems = layout.problems;
+        self.weigh(content, &layout, pilot)
+    }
+
+    fn weigh(
+        &self,
+        content: &Content,
+        layout: &defaria_core::ship::Layout,
+        pilot: Entity,
+    ) -> ShipReport {
+        let mut problems = layout.problems.clone();
         if layout.blocks.is_empty() {
             return ShipReport {
                 problems,
@@ -204,7 +233,26 @@ impl Ships<'_, '_> {
             false => fuels.first().map_or(0.0, |fuel| content.fluid_weight(fuel)),
         };
 
-        for (entity, body, inventory, worn) in &self.players {
+        let aboard: HashSet<_> = layout.blocks.iter().copied().collect();
+        for item in &self.carried {
+            if aboard.contains(&item.tube) {
+                stats.cargo += item.stack.weight(content);
+            }
+        }
+        if let (Some(networks), Some(pools)) = (&self.networks, &self.pools) {
+            let mut counted = HashSet::new();
+            for pos in &layout.blocks {
+                if let Some(id) = networks.at(*pos)
+                    && counted.insert(id)
+                    && let Some(pool) = pools.get(id)
+                {
+                    for held in &pool.held {
+                        stats.cargo += blocks(held.amount) * content.fluid_weight(&held.fluid);
+                    }
+                }
+            }
+        }
+        for (entity, body, inventory, worn, crafting) in &self.players {
             // A little up, so standing on a floor isn't being in it.
             let feet = (body.position + bevy::math::DVec3::Y * 0.01)
                 .floor()
@@ -212,6 +260,12 @@ impl Ships<'_, '_> {
             if entity == pilot || layout.cabin.contains(&feet) {
                 stats.travellers += 1;
                 stats.carried += inventory.weight(content) + worn.weight(content);
+                if let Some(queue) = crafting {
+                    for (item, count) in queue.refund() {
+                        stats.carried +=
+                            defaria_core::inventory::ItemStack::new(item, count).weight(content);
+                    }
+                }
             }
         }
 

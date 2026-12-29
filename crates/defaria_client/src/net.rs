@@ -481,7 +481,7 @@ fn send_messages(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use bevy::math::DVec3;
     use defaria_core::{
         content::{ItemState, fixture},
@@ -496,7 +496,7 @@ mod tests {
     use super::*;
 
     /// A client with a local player, connected to a server this test plays.
-    fn client() -> (App, ServerLink) {
+    pub(crate) fn client() -> (App, ServerLink) {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
             .insert_resource(fixture().clone())

@@ -160,7 +160,9 @@ pub fn spill_broken_machines(
     // A voxel changed twice in a frame spills once: its block entity is
     // gone after the first.
     let mut spilled = bevy::platform::collections::HashSet::new();
-    for change in changes.read() {
+    // A ship's machines arrive with their slots already full. Moving
+    // them doesn't break them or give their contents a second time.
+    for change in changes.read().filter(|change| !change.moved) {
         if content.state(change.before).block == content.state(change.after).block
             || !spilled.insert(change.pos)
         {
