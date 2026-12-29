@@ -277,6 +277,8 @@ fn see_through_faces_draw_on_their_own_parts_sorted() {
         .add_plugins((AssetPlugin::default(), WorldPlugin, MeshingPlugin))
         .init_asset::<Mesh>()
         .init_asset::<VoxelMaterial>();
+    // Which puts these meshes in order in the render world.
+    assert!(app.is_plugin_added::<draw_order::DrawOrderPlugin>());
     let reserve = || {
         app.world()
             .resource::<Assets<VoxelMaterial>>()

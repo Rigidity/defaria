@@ -2,14 +2,14 @@
 # on a grass platform in the air.
 #
 # A tank of red stained glass full of water straddles the corner where
-# four chunks meet (x 32, z 32), with a pillar of yellow glass standing
+# eight chunks meet (x 32, y 48, z 32), with a pillar of yellow glass standing
 # in the water across the border: seen at an angle, close up, from above
 # and from inside the water looking out, it must look the same as glass
 # and water inside one chunk, with no band along the borders.
 #
-# Farther north, a column of blue glass stands just in front of a column
+# Farther south, a column of blue glass stands just in front of a column
 # of red glass, the two on either side of the border at x 32. One more
-# block of each, at the far ends of their chunks, puts the middle of the
+# block of each, at opposite ends of their chunks, puts the middle of the
 # blue chunk's mesh farther from the camera than the red one's: sorted by
 # those, the red column would draw over the blue one in front of it.
 # Run: cargo headless scenarios/glass-tank.txt

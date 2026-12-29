@@ -1,11 +1,10 @@
 use bevy::{
     app::SubApp,
     asset::AssetId,
-    math::Affine3,
     mesh::{BaseMeshPipelineKey, MeshVertexBufferLayouts},
     pbr::{
-        MeshTransforms, RenderMeshInstanceCpu, RenderMeshInstanceSharedFlatBlob,
-        RenderMeshInstancesCpu,
+        MeshTransforms, RenderMeshInstanceCpu, RenderMeshInstanceGpu,
+        RenderMeshInstanceSharedFlatBlob, RenderMeshInstancesCpu, RenderMeshInstancesGpu,
     },
     render::{
         MainWorld,
@@ -164,12 +163,25 @@ fn drawn_order(eye: Vec3, meshes: &[(TransparentSortingInfo3d, Option<LandCube>)
 
 /// As [`drawn_order`], with some of `meshes`, by their places in it, on a
 /// side of the land, and some `moved` since Bevy first saw them, so that
-/// their middles are there now.
+/// their middles are there now. The same whichever way Bevy keeps where
+/// meshes are: for the GPU to work out what to draw from, or not.
 fn drawn_order_with(
     eye: Vec3,
     meshes: &[(TransparentSortingInfo3d, Option<LandCube>)],
     sides: &[(usize, LandSide)],
     moved: &[(usize, Vec3)],
+) -> Vec<usize> {
+    let [on_gpu, on_cpu] = [true, false].map(|gpu| draw(eye, meshes, sides, moved, gpu));
+    assert_eq!(on_gpu, on_cpu);
+    on_gpu
+}
+
+fn draw(
+    eye: Vec3,
+    meshes: &[(TransparentSortingInfo3d, Option<LandCube>)],
+    sides: &[(usize, LandSide)],
+    moved: &[(usize, Vec3)],
+    gpu: bool,
 ) -> Vec<usize> {
     let mut render = SubApp::new();
     render.add_schedule(Render::base_schedule()).add_systems(
@@ -225,9 +237,11 @@ fn drawn_order_with(
             indexed: true,
         });
     }
-    let (instances, assets) = moved_meshes(moved.iter().map(|&(i, to)| (entities[i], to)));
+    let moved = moved.iter().map(|&(i, to)| (entities[i], to));
+    let (instances, buffers, assets) = moved_meshes(moved, gpu);
     world.insert_resource(phases);
     world.insert_resource(instances);
+    world.insert_resource(buffers);
     world.insert_resource(assets);
     world.run_schedule(Render);
     let phases = world.resource::<ViewSortedRenderPhases<Transparent3d>>();
@@ -240,7 +254,12 @@ fn drawn_order_with(
 /// middle is now.
 fn moved_meshes(
     moved: impl Iterator<Item = (Entity, Vec3)>,
-) -> (RenderMeshInstances, RenderAssets<RenderMesh>) {
+    gpu: bool,
+) -> (
+    RenderMeshInstances,
+    BatchedInstanceBuffers<MeshUniform, MeshInputUniform>,
+    RenderAssets<RenderMesh>,
+) {
     // Off the mesh's own origin, as a mesh's middle can be.
     let middle = Vec3::new(0.0, 3.0, 0.0);
     let mesh = Mesh::from(Cuboid::default());
@@ -256,25 +275,45 @@ fn moved_meshes(
             layout: mesh.get_mesh_vertex_buffer_layout(&mut MeshVertexBufferLayouts::default()),
         },
     );
-    let mut instances = RenderMeshInstancesCpu::default();
+    let mut buffers = BatchedInstanceBuffers::<MeshUniform, MeshInputUniform>::default();
+    let mut on_cpu = RenderMeshInstancesCpu::default();
+    let mut on_gpu = RenderMeshInstancesGpu::default();
     for (entity, to) in moved {
         let shared = RenderMeshInstanceSharedFlatBlob::default();
         shared.set_mesh_asset_id(id);
         let place = Affine3::from(Transform::from_translation(to - middle).compute_affine());
-        instances.insert(
-            entity.into(),
-            RenderMeshInstanceCpu {
+        if gpu {
+            let instance = RenderMeshInstanceGpu {
                 shared,
-                transforms: MeshTransforms {
-                    world_from_local: place,
-                    previous_world_from_local: place,
-                    flags: 0,
-                },
+                gpu_specific: default(),
                 render_layers: None,
-            },
-        );
+            };
+            let index = buffers.current_input_buffer.add(MeshInputUniform {
+                world_from_local: place.to_transpose(),
+                ..default()
+            });
+            instance.gpu_specific.set_current_uniform_index(index);
+            on_gpu.insert(entity.into(), instance);
+        } else {
+            let transforms = MeshTransforms {
+                world_from_local: place,
+                previous_world_from_local: place,
+                flags: 0,
+            };
+            let instance = RenderMeshInstanceCpu {
+                shared,
+                transforms,
+                render_layers: None,
+            };
+            on_cpu.insert(entity.into(), instance);
+        }
     }
-    (RenderMeshInstances::CpuBuilding(instances), assets)
+    let instances = if gpu {
+        RenderMeshInstances::GpuBuilding(on_gpu)
+    } else {
+        RenderMeshInstances::CpuBuilding(on_cpu)
+    };
+    (instances, buffers, assets)
 }
 
 /// A mesh whose middle is at `middle`.
@@ -347,6 +386,8 @@ fn what_moves_is_drawn_where_it_has_got_to() {
     ];
     assert_eq!(drawn_order(eye, &meshes), [3, 4, 2, 1, 0]);
     let moved = [
+        // (Behind what's moved into its chunk, were it to move.)
+        (2, Vec3::new(8.0, 8.0, 12.0)),
         (0, Vec3::new(8.0, 8.0, 10.0)),
         (3, Vec3::new(8.0, 8.0, -7.0)),
         (4, Vec3::new(8.0, 8.0, -9.0)),

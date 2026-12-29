@@ -13,9 +13,10 @@
 //! behind comes back in from the opposite side ([`around`]). They're shown
 //! only while they're under open sky: full sky light, or a chunk that isn't
 //! loaded (the empty sky above the land). They face the camera, turning
-//! only about the vertical, and take the sky light's colour. In the
-//! open they're drawn over the water and glass around them, and from under
-//! a roof or water behind it ([`choose_side`]).
+//! only about the vertical, and take the sky light's colour. While
+//! the camera's in the open they're drawn over the water and glass in their
+//! chunks, and while it's under a roof or water, behind them
+//! ([`choose_side`]).
 
 use bevy::prelude::*;
 

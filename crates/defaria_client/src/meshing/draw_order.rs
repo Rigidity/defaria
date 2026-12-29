@@ -17,8 +17,9 @@
 //!
 //! What isn't land (raindrops, cracks, items) goes with the cube its
 //! middle is in, and everything in one cube is left in Bevy's order, by
-//! depth. Bevy only works a mesh's middle out when it's first seen,
-//! though, so what moves is followed here ([`follow_moving_meshes`]).
+//! depth. Bevy works a mesh's middle out when it's first seen or its mesh
+//! changes, but not when it moves, so what moves is followed here
+//! ([`follow_moving_meshes`]).
 //! Rain goes before or after the land in its cube instead ([`LandSide`]).
 //! What's in hand is still drawn last.
 //!
@@ -28,8 +29,8 @@
 use bevy::{
     core_pipeline::core_3d::{Transparent3d, TransparentSortingInfo3d},
     ecs::entity::EntityHashMap,
-    math::FloatOrd,
-    pbr::{MeshInputUniform, MeshUniform, RenderMeshInstances, get_mesh_instance_world_from_local},
+    math::{Affine3, Affine3Ext, FloatOrd},
+    pbr::{MeshInputUniform, MeshUniform, RenderMeshInstances},
     prelude::*,
     render::{
         Extract, ExtractSchedule, Render, RenderApp, RenderSystems,
@@ -37,6 +38,7 @@ use bevy::{
         mesh::RenderMesh,
         render_asset::RenderAssets,
         render_phase::{ViewSortedRenderPhases, sort_phase_system},
+        sync_world::MainEntity,
         view::ExtractedView,
     },
 };
@@ -183,7 +185,9 @@ impl Turn {
     }
 }
 
-/// Every `T` in the main world, by its entity there.
+/// Every `T` in the main world, by its entity there. (Bevy's
+/// `ExtractInstancesPlugin` does the same, but fills its map again every
+/// frame, and these rarely change.)
 #[derive(Resource)]
 struct Extracted<T>(EntityHashMap<T>);
 
@@ -204,9 +208,9 @@ fn extract<T: Component + Copy>(
     extracted.0.extend(changed.iter().map(|(e, it)| (e, *it)));
 }
 
-/// Puts the middle of every mesh but land's, which stays where it is,
-/// where it is this frame: Bevy keeps the one from when it was first seen,
-/// so a raindrop would be sorted from where it started falling.
+/// Updates the middle of every mesh that isn't land to where it is this
+/// frame. Bevy doesn't when it moves, so a raindrop would be sorted by
+/// where it started falling. Land doesn't move.
 fn follow_moving_meshes(
     mut phases: ResMut<ViewSortedRenderPhases<Transparent3d>>,
     cubes: Res<Extracted<LandCube>>,
@@ -219,16 +223,38 @@ fn follow_moving_meshes(
             continue;
         };
         if !cubes.0.contains_key(&*entity)
-            && let Some(instance) = instances.render_mesh_queue_data(entity)
-            && let Some(mesh) = meshes.get(instance.mesh_asset_id())
+            && let Some((mesh, place)) = mesh_now(entity, &instances, buffers.as_deref())
+            && let Some(mesh) = meshes.get(mesh)
         {
-            *mesh_center = get_mesh_instance_world_from_local(
-                entity,
-                instance.current_uniform_index,
-                &instances,
-                buffers.as_deref(),
-            )
-            .transform_point3(mesh.aabb_center);
+            *mesh_center = place.transform_point3(mesh.aabb_center);
+        }
+    }
+}
+
+/// The mesh `entity` is drawn with, and where it is this frame. As Bevy's
+/// `get_mesh_instance_world_from_local`, but that looks through every place
+/// in the buffer that's been freed, which can be thousands once a lot of
+/// land has unloaded, and this is for every raindrop.
+fn mesh_now(
+    entity: MainEntity,
+    instances: &RenderMeshInstances,
+    buffers: Option<&BatchedInstanceBuffers<MeshUniform, MeshInputUniform>>,
+) -> Option<(AssetId<Mesh>, Affine3)> {
+    match instances {
+        RenderMeshInstances::CpuBuilding(instances) => {
+            let instance = instances.get(&entity)?;
+            let place = instance.transforms.world_from_local;
+            Some((instance.mesh_asset_id(), place))
+        }
+        RenderMeshInstances::GpuBuilding(instances) => {
+            let instance = instances.get(&entity)?;
+            let index = instance.gpu_specific.current_uniform_index();
+            let inputs = &buffers?.current_input_buffer;
+            // (An entity that's still drawn has a place that isn't freed.)
+            ((index as usize) < inputs.len()).then(|| {
+                let place = inputs.get_unchecked(index).world_from_local;
+                (instance.mesh_asset_id(), Affine3::from_transpose(place))
+            })
         }
     }
 }
