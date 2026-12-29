@@ -103,8 +103,8 @@ pub struct CraftJob {
     pub made: Items,
     /// Network ticks of the first step that have run.
     pub ticks: u32,
-    /// Whether the first step is done and waits for room for its items.
-    pub blocked: bool,
+    /// Extra capacity needed if the first step is waiting for room.
+    pub weight_to_free: Option<f32>,
     /// Whether it's a repair, mending `item` rather than making it.
     pub repair: bool,
 }
@@ -162,7 +162,7 @@ impl CraftJob {
                 .map(|step| step.ticks)
                 .sum::<u32>()
                 .saturating_sub(self.ticks),
-            blocked: self.blocked,
+            weight_to_free: self.weight_to_free,
             repair: self.repair,
         }
     }
@@ -240,7 +240,7 @@ impl CraftingQueue {
             steps: plan.steps.into(),
             made: Items::new(),
             ticks: 0,
-            blocked: false,
+            weight_to_free: None,
             repair: recipe.repair.is_some(),
         });
         self.next_id = self.next_id.wrapping_add(1);
@@ -314,16 +314,12 @@ impl CraftingQueue {
                 take(&mut left, &step.from_job);
                 weight += weight_of(content, &left) + weight_of(content, &step.kept);
             }
-            if inventory
-                .spare_weight(content)
-                .is_some_and(|spare| weight > spare)
-            {
-                job.blocked = true;
+            job.weight_to_free = inventory.weight_to_free(content, weight);
+            if job.weight_to_free.is_some() {
                 return false;
             }
         }
         let outputs = recipe.roll_outputs(rng);
-        job.blocked = false;
         job.ticks = 0;
         let step = job.steps.pop_front().expect("checked");
         take(&mut job.made, &step.from_job);

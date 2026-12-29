@@ -50,7 +50,7 @@ fn view(
 ) -> PlayerView {
     PlayerView {
         id: id.copied(),
-        pos: using.eyes.translation,
+        pos: using.eyes.translation.as_vec3(),
         look: *using.eyes.forward(),
         mode: mode.copied().unwrap_or_default(),
         sneaking: walker.is_some_and(|walker| walker.sneaking),

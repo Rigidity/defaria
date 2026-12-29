@@ -262,6 +262,7 @@ fn receive_far_land(
                     let entity = commands
                         .spawn((
                             Name::new("Far tile"),
+                            crate::origin::Anchor(tile.origin().as_dvec3()),
                             Transform::from_translation(tile.origin().as_vec3())
                                 .with_scale(Vec3::splat(tile.cell() as f32)),
                             Visibility::Hidden,
@@ -453,6 +454,7 @@ fn show_far_meshes(
 
 /// Stop drawing dropped tiles before working out what they cover.
 fn expire_tiles(
+    origin: crate::origin::Origin,
     mut commands: Commands,
     mut retiring: ResMut<RetiringTiles>,
     mut changes: ResMut<CoverageChanges>,
@@ -476,7 +478,7 @@ fn expire_tiles(
     let view = fog
         .filter(|fog| !fog.far && fog.target > MIN_SCALE)
         .and_then(|fog| {
-            let eyes = camera.iter().next()?.translation().xz();
+            let eyes = origin.previous(camera.iter().next()?).xz();
             Some((eyes, fog.scale * fog.shape.sideways))
         });
     let now = time.elapsed_secs();
@@ -496,11 +498,11 @@ fn expire_tiles(
                     budget -= 1;
                     return true;
                 }
-                let min = tile.origin().xz().as_vec2();
-                let max = min + (tile.chunks() * CHUNK_SIZE as i32) as f32;
+                let min = tile.origin().xz().as_dvec2();
+                let max = min + (tile.chunks() * CHUNK_SIZE as i32) as f64;
                 // Only fades already underway at the drop can need
                 // this tile. New ones start over active tiles only.
-                eyes.distance_squared(eyes.clamp(min, max)) <= radius * radius
+                eyes.distance_squared(eyes.clamp(min, max)) <= f64::from(radius * radius)
                     && (waited >= fade::FADE_SECONDS
                         || !fading.iter().any(|(coord, fade)| {
                             fade.start < since && Tile::of_chunk(tile.level, coord.0) == *tile

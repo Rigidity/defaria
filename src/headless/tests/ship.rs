@@ -260,7 +260,7 @@ fn a_ships_screen_and_a_machines_replace_each_other() {
     let (controls, crate_) = (IVec3::new(64, 70, 93), IVec3::new(63, 73, 89));
     let use_block = |app: &mut App, block: IVec3| {
         let using = Use {
-            eyes: Transform::default(),
+            eyes: Transform::default().into(),
             target: Some(Hit {
                 block,
                 normal: IVec3::Y,

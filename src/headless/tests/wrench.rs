@@ -282,7 +282,7 @@ fn a_survival_player_needs_a_real_wrench_for_every_edit() {
             .looking_at(pos.as_vec3() + Vec3::splat(0.5), Vec3::Y);
         app.world_mut().write_message(ToServer(ClientMessage::Use {
             using: Use {
-                eyes,
+                eyes: eyes.into(),
                 target: Some(Hit {
                     block: pos,
                     normal: IVec3::Z,

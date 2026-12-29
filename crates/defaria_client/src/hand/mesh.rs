@@ -84,6 +84,16 @@ pub fn alpha_mode(content: &Content, item: ItemState) -> AlphaMode {
 /// one with neither, or whose tiles aren't there. (The same rule as item
 /// icons.)
 pub fn item(content: &Content, tiles: &[Vec<u8>], item: ItemState) -> Option<(Textured, bool)> {
+    item_with(content, tiles, item, extruded)
+}
+
+/// As [`item`], with the orientation of a textured item chosen by the caller.
+pub(crate) fn item_with(
+    content: &Content,
+    tiles: &[Vec<u8>],
+    item: ItemState,
+    extruded: impl FnOnce(&[u8]) -> Option<Textured>,
+) -> Option<(Textured, bool)> {
     if item == ItemState::MISSING {
         return Some((extruded(&placeholder())?, false));
     }
@@ -208,6 +218,8 @@ pub fn handle(tile: &[u8], upright: bool) -> Handle {
 /// Collects triangles' corners.
 #[derive(Default)]
 struct Builder {
+    /// A quarter turn about Y exchanges the two side shades.
+    sideways: bool,
     positions: Vec<[f32; 3]>,
     normals: Vec<[f32; 3]>,
     uvs: Vec<[f32; 2]>,
@@ -223,7 +235,7 @@ impl Builder {
             return;
         }
         let first = self.positions.len() as u32;
-        let brightness = shade(normal);
+        let brightness = shade(if self.sideways { normal.zyx() } else { normal });
         for &(pos, uv) in corners {
             self.positions.push(pos.to_array());
             self.normals.push(normal.to_array());
@@ -323,6 +335,16 @@ fn opaque(alpha: u8) -> bool {
 /// across, centred on the origin, facing +Z, its top up. `None` if no
 /// pixel of it is opaque.
 pub fn extruded(tile: &[u8]) -> Option<Textured> {
+    extrude(tile, |p| p, false)
+}
+
+/// Lay the tile face up before shading it. Swap axes exactly so the
+/// bottom rests on the floor. The entity supplies the actual yaw.
+pub(crate) fn lying(tile: &[u8], sideways: bool) -> Option<Textured> {
+    extrude(tile, |p| Vec3::new(p.x, p.z, -p.y), sideways)
+}
+
+fn extrude(tile: &[u8], orient: impl Fn(Vec3) -> Vec3, sideways: bool) -> Option<Textured> {
     let size = TILE_SIZE as i32;
     let alpha = |x: i32, y: i32| -> u8 {
         if x < 0 || y < 0 || x >= size || y >= size {
@@ -334,11 +356,14 @@ pub fn extruded(tile: &[u8]) -> Option<Textured> {
     };
     let pixel = 1.0 / size as f32;
     let half = pixel / 2.0;
-    let mut builder = Builder::default();
+    let mut builder = Builder {
+        sideways,
+        ..default()
+    };
     let mut any = false;
     // Texel (x, y) spans x/16 - 0.5 to (x+1)/16 - 0.5 across, and from
     // 0.5 - y/16 down to 0.5 - (y+1)/16 (rows go down).
-    let corner = |x: f32, y: f32, z: f32| Vec3::new(x * pixel - 0.5, 0.5 - y * pixel, z);
+    let corner = |x: f32, y: f32, z: f32| orient(Vec3::new(x * pixel - 0.5, 0.5 - y * pixel, z));
     let uv = |x: f32, y: f32| Vec2::new(x * pixel, y * pixel);
     for y in 0..size {
         for x in 0..size {
@@ -376,7 +401,7 @@ pub fn extruded(tile: &[u8]) -> Option<Textured> {
                         (corner(bx, by, -half), middle),
                         (corner(ax, ay, -half), middle),
                     ],
-                    normal,
+                    orient(normal),
                 );
             }
             // Its own square, front and back. One of the whole tile, its
@@ -389,7 +414,7 @@ pub fn extruded(tile: &[u8]) -> Option<Textured> {
                         (corner(fx + 1.0, fy + 1.0, z), middle),
                         (corner(fx, fy + 1.0, z), middle),
                     ],
-                    normal,
+                    orient(normal),
                 );
             }
         }

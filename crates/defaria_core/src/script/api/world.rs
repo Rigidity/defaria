@@ -763,9 +763,7 @@ pub(crate) fn world_table(lua: &Lua) -> mlua::Result<Table> {
         "drop",
         lua.create_function(
             |lua, (id, at, count, properties, data): (Value, Value, Value, Value, Value)| {
-                let at = super::block::place(at)?;
-                let voxel = at.floor().as_ivec3();
-                let at = mlua::Vector::new(at.x, at.y, at.z);
+                let (voxel, at) = super::block::place(at)?;
                 let args = (at, id, count, properties, data);
                 world_op(lua, current_serial(lua), Op::Drop, voxel, args)
             },
@@ -778,9 +776,8 @@ pub(crate) fn world_table(lua: &Lua) -> mlua::Result<Table> {
         table.raw_set(
             name,
             lua.create_function(move |lua, (id, at): (Value, Value)| {
-                let at = super::block::place(at)?;
-                let voxel = at.floor().as_ivec3();
-                let args = (mlua::Vector::new(at.x, at.y, at.z), id);
+                let (voxel, at) = super::block::place(at)?;
+                let args = (at, id);
                 world_op(lua, current_serial(lua), op, voxel, args)
             })?,
         )?;

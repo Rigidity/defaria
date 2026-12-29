@@ -7,5 +7,7 @@
   depth: [2, 5],
   lobes: [2, 4],
   gap: [0, 2],
+  // An eighth of a block short of its banks.
+  fill: 0.875,
   rim: { block: "stone" },
 }

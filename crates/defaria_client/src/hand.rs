@@ -615,6 +615,7 @@ fn hold_the_item(
 /// least what the item in hand gives off. A tool that's hot glows, if its
 /// look says so.
 fn light_the_hand(
+    origin: crate::origin::Origin,
     content: Res<Content>,
     sky: Option<Res<SkyLight>>,
     map: Option<Res<ChunkMap>>,
@@ -643,7 +644,7 @@ fn light_the_hand(
     let Some(eyes) = views.iter().next() else {
         return;
     };
-    let voxel = eyes.translation().floor().as_ivec3();
+    let voxel = origin.previous(eyes).floor().as_ivec3();
     let (coord, local) = ChunkCoord::split(voxel);
     let mut light = map
         .get(coord)

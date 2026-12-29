@@ -27,8 +27,8 @@ fn joined_pipe(sides: &[Direction]) -> BlockState {
     fixture().block_state("fixture:pipe", &values).unwrap()
 }
 
-fn ray(from: Vec3, to: Vec3) -> Ray3d {
-    Ray3d::new(from, Dir3::new(to - from).unwrap())
+fn ray(from: Vec3, to: Vec3) -> WorldRay {
+    WorldRay::new(from, Dir3::new(to - from).unwrap())
 }
 
 /// The side a wrench aimed from `from` at `to` works on, in the conduit
@@ -290,7 +290,7 @@ fn blocking_a_face_splits_the_network_and_opening_it_joins_it() {
 }
 
 /// What a wrench aimed along `ray` turns, in `app`'s world.
-fn target_of(app: &mut App, ray: Ray3d) -> Option<(IVec3, Direction)> {
+fn target_of(app: &mut App, ray: WorldRay) -> Option<(IVec3, Direction)> {
     app.world_mut()
         .run_system_once(
             move |content: Res<Content>, voxels: Voxels, blocked: Blocked| {

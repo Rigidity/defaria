@@ -220,7 +220,9 @@ impl BlockEntityPart for LoadsChunks {
 
 /// Spawns the loader of a loader block at `pos`.
 fn spawn_loader(commands: &mut Commands, pos: IVec3, reach: Reach) -> Entity {
-    let at = pos.as_vec3() + Vec3::splat(0.5);
+    // The voxel itself is exact throughout the world. Its centre can
+    // round up into the next chunk near the edge of the world.
+    let at = pos.as_vec3();
     commands
         .spawn((
             Name::new(format!("Loader block at ({}, {}, {})", pos.x, pos.y, pos.z)),

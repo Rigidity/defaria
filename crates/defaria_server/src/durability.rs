@@ -53,7 +53,7 @@ fn sound_broken_tools(
 ) {
     for broke in broke.read() {
         if let Ok(body) = players.get(broke.player) {
-            let at = body.position.as_vec3() + Vec3::Y;
+            let at = body.position + bevy::math::DVec3::Y;
             sounds.write_batch(SoundAt::item(
                 &content,
                 broke.item,
@@ -251,6 +251,12 @@ mod tests {
         let every = content.game_sound(GameSound::ToolBreak).unwrap();
         assert_ne!(own, every);
         let at = Vec3::new(1.0, 3.0, 3.0);
-        assert_eq!(heard, [own, every].map(|sound| SoundAt { at, sound }));
+        assert_eq!(
+            heard,
+            [own, every].map(|sound| SoundAt {
+                at: at.as_dvec3(),
+                sound
+            })
+        );
     }
 }
