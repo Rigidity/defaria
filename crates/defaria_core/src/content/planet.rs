@@ -318,9 +318,9 @@ pub struct Cover {
     /// range holds the pick of the [`Trees`] beside it; nothing where none
     /// does. Empty for one that's the same everywhere.
     pub kinds: Vec<CoverKind>,
-    /// The ground blocks it stands on, by its `support`: of the planet's
-    /// and its biomes' (a biome's own cover, only that biome's) tops,
-    /// shores and rock.
+    /// The ground blocks it stands on, by its `support`: of its biomes'
+    /// tops, shores and rock (a biome's own cover, only that biome's), or
+    /// the planet's where it has none.
     pub on: Vec<BlockState>,
     /// Whether it goes only on the ground's top, never its shore or rock:
     /// a block with no `support`, which would stand on anything.
@@ -839,31 +839,22 @@ fn bake_regions(
         .map(|biomes| planet_biomes(biomes, ground, namespace, content))
         .transpose()
         .map_err(|error| format!("`biomes`: {error}"))?;
-    let mut grounds = vec![ground];
-    grounds.extend(
-        biomes
-            .iter()
-            .flat_map(|b| &b.list)
-            .map(|biome| biome.ground),
-    );
-    // What the land's made of: with biomes, only theirs. (The planet's own
-    // is still that of worlds from before it had any.)
-    let made_of = &grounds[usize::from(biomes.is_some())..];
+    // What the land's made of: with biomes, only theirs.
+    let grounds: Vec<Ground> = (biomes.as_ref()).map_or(vec![ground], |biomes| {
+        biomes.list.iter().map(|biome| biome.ground).collect()
+    });
     let own = biomes.iter_mut().flat_map(|biomes| &mut biomes.list);
     for cover in
         (features.covers.iter_mut()).chain(own.flat_map(|biome| &mut biome.features.covers))
     {
-        let (all, used) = match cover.biome {
-            Some(biome) => (
-                &made_of[biome as usize..][..1],
-                &made_of[biome as usize..][..1],
-            ),
-            None => (&grounds[..], made_of),
+        let grounds = match cover.biome {
+            Some(biome) => &grounds[biome as usize..][..1],
+            None => &grounds,
         };
         cover.top_only =
             (cover.blocks.iter()).any(|&block| content.block_of(block).support.is_none());
-        cover.on = stood_on(cover, all, content);
-        if stood_on(cover, used, content).is_empty() {
+        cover.on = stood_on(cover, grounds, content);
+        if cover.on.is_empty() {
             let from = match cover.biome {
                 Some(biome) => format!("`biomes`: `list` {}: its `features`", biome + 1),
                 None => "`features`".to_owned(),
