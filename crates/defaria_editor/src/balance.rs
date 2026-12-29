@@ -475,7 +475,7 @@ impl Balance {
         }
         self.active = None;
         let from = if back { &mut self.undo } else { &mut self.redo };
-        let Some(edited) = from.pop() else {
+        let Some(mut edited) = from.pop() else {
             editor.status = Some(if back {
                 "Nothing to undo here. A file's own page has its history.".into()
             } else {
@@ -489,7 +489,7 @@ impl Balance {
             &edited.place.row.file,
             &edited.field.path,
             edited.field.guard(),
-            &edited.edit,
+            &mut edited.edit,
             back,
         ) {
             editor.status = Some(format!(

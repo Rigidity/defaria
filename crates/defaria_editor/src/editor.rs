@@ -315,8 +315,11 @@ impl Document {
         let Some(previous) = self.undo.pop() else {
             return false;
         };
-        self.redo
-            .push(std::mem::replace(&mut self.current, previous));
+        let undone = std::mem::replace(&mut self.current, previous);
+        if undone.balance_step.is_some() && self.current.balance == BalanceState::None {
+            self.current.balance = BalanceState::Edited;
+        }
+        self.redo.push(undone);
         self.value = Json::parse(&self.current.source);
         self.refresh_conflicts();
         self.last_edit = None;
@@ -609,7 +612,7 @@ impl Editor {
         file: &FileRef,
         path: &[Step],
         guard: &[Step],
-        edit: &BalanceEdit,
+        edit: &mut BalanceEdit,
         back: bool,
     ) -> bool {
         self.rescan();
@@ -632,7 +635,11 @@ impl Editor {
         if step.is_some_and(|s| s.balance_step == Some(edit.step))
             && (if back { doc.undo() } else { doc.redo() })
         {
-            if doc.current.balance == BalanceState::None {
+            // Undo may have restored a new disk value. Redo must guard
+            // that version, not the one from before the rescan.
+            if back {
+                edit.before = doc.value.as_ref().ok().and_then(|v| v.at(guard)).cloned();
+            } else if doc.current.balance == BalanceState::None {
                 doc.current.balance = BalanceState::Edited;
             }
             self.generation += 1;
@@ -832,11 +839,7 @@ impl Editor {
         } else {
             let text = fs::read_to_string(path).map_err(|e| format!("{file}: {e}"))?;
             if let Some(doc) = self.docs.get_mut(file) {
-                if doc.disk_text != text
-                    && (doc.current.balance != BalanceState::None
-                        || doc.undo.iter().any(|s| s.balance != BalanceState::None))
-                    && doc.reconcile(&text).is_none()
-                {
+                if doc.disk_text != text && doc.reconcile(&text).is_none() {
                     // Undo can still recover the exact text, but only an
                     // explicit whole-file decision can overwrite this version.
                     for step in doc.undo.iter_mut().chain([&mut doc.current]) {
