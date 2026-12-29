@@ -976,8 +976,20 @@ mod tests {
             else {
                 panic!()
             };
+            let Some(VertexAttributeValues::Float32x3(positions)) =
+                mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+            else {
+                panic!()
+            };
             let mut walls = 0;
-            for ((normal, color), &[u, v]) in normals.iter().zip(colors).zip(uvs) {
+            for (((normal, color), &[u, v]), &[x, y, z]) in
+                normals.iter().zip(colors).zip(uvs).zip(positions)
+            {
+                // Rows run south. Every corner belongs to the exact
+                // texel it samples, at floor level or one pixel up.
+                assert_eq!((x + 0.5 - u).abs(), 1. / 32.);
+                assert_eq!((z + 0.5 - v).abs(), 1. / 32.);
+                assert!(y == 0. || y == 1. / 16.);
                 let normal = rotation * Vec3::from(*normal);
                 if normal.y.abs() < 0.5 {
                     walls += 1;

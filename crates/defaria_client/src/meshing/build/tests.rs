@@ -2358,6 +2358,12 @@ fn solid_ground_models_follow_their_tiles() {
                 }
             }
         }
+        // Without merging, each column needs its top and one wall
+        // for each lower neighbour, regardless of how tall that wall is.
+        let unmerged = exposed
+            .keys()
+            .filter(|&&(at, n)| n != IVec3::NEG_Y && !solid.contains_key(&(at + IVec3::Y)))
+            .count();
         for face in &state.faces {
             let n = face.normal.round().as_ivec3();
             assert_eq!(face.cull, (n == IVec3::NEG_Y).then_some(Direction::Down));
@@ -2398,6 +2404,6 @@ fn solid_ground_models_follow_their_tiles() {
             visible,
             state.faces.iter().filter(|f| f.cull.is_none()).count()
         );
-        assert!(visible < solid.len() / 2, "merge neighbouring faces");
+        assert!(visible < unmerged, "merge neighbouring faces");
     }
 }
