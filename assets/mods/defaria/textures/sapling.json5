@@ -1,4 +1,8 @@
-// A sapling of any wood: the fern's fronds in the wood's leaves.
+// A sapling of any wood. This is Sailwood's: other woods can have one of the
+// shape their tree grows into (a material's `images`).
 {
-  layers: [{ image: "fern", material: "$wood", role: "leaves" }],
+  layers: [
+    { image: "sapling_bark", material: "#wood", role: "bark" },
+    { image: "sapling_leaves", material: "#wood", role: "leaves" },
+  ],
 }

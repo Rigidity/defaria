@@ -1,0 +1,12 @@
+{
+  "source": "drafts/lighting/woven-reed-lantern_2_top.png",
+  "layers": {
+    "wick_lantern_cap": {
+      "key": "c",
+      "levels": [
+        0,
+        7
+      ]
+    }
+  }
+}

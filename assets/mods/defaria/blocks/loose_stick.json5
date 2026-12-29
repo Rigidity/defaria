@@ -3,7 +3,16 @@
 // stick, so it has no item of its own.
 {
   name: "Loose {wood} Stick",
-  properties: { wood: { materials: "#wood", default: "oak" } },
+  properties: {
+    wood: { materials: "#wood", default: "oak" },
+    // Which way it lies: any way in the wild (`features/`).
+    facing: { values: ["north", "south", "east", "west"], place: "look" },
+  },
+  variants: [
+    { when: { facing: "south" }, rotate: [0, 180, 0] },
+    { when: { facing: "west" }, rotate: [0, 90, 0] },
+    { when: { facing: "east" }, rotate: [0, 270, 0] },
+  ],
   model: "loose_stick",
   render: "cutout",
   textures: { all: { texture: "stick", materials: { wood: "{wood}" } } },

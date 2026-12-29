@@ -1,0 +1,30 @@
+{
+  "source": "drafts/plants/airy-copper-sapling_6.png",
+  "layers": {
+    "spruce_sapling_leaves": {
+      "key": "l",
+      "colors": [
+        "#884925",
+        "#ae5b30",
+        "#c87443"
+      ],
+      "levels": [
+        3,
+        6
+      ]
+    },
+    "spruce_sapling_bark": {
+      "key": "b",
+      "colors": [
+        "#626265",
+        "#7d7e7e",
+        "#a1a2a2",
+        "#e9ebec"
+      ],
+      "levels": [
+        2,
+        6
+      ]
+    }
+  }
+}

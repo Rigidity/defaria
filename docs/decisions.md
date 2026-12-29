@@ -4995,25 +4995,25 @@ the averages that a surface's corners are at come out even in.
 **What should replace it.** The side a fall came over, kept with the fluid
 as it falls, if any of this shows in play.
 
-## Images are named after their materials (2026-11-25)
+## Materials override a texture's images (2026-12-28)
 
-**Context.** Each soil (dirt, sand, gravel) has its own image, not just its
-own colors, so the soil textures pick the image by material: `{soil}` in a
-layer's `image` is the soil material's name (see Textures in
-`docs/modding.md`).
+**Context.** Ores, bark, leaves and soils look better with a shape of
+their own than recoloured. They used to be found by name (`{soil}` in a
+layer's `image`), so a mod adding a wood or an ore had to draw every image
+of one, or it showed the placeholder: images for every material times
+every texture, which palettes are there to avoid.
 
-**Decision.** A material's image is found by name: a soil `clay` in mod
-`clay` is drawn with `clay:clay`, so a mod adding a soil names its image
-after the material.
+**Decision.** A texture's own images suit any material, and a material
+says which of its own replace them, by texture (`images` in a material
+file). Nothing requires them.
 
-**What's wrong with it.** It's a convention: nothing in the material file
-says which image is its own, and a material can have only one image per
-mod name.
+**What's wrong with it.** They're by texture, so a material with one image
+for several textures names it for each (sand's `soil` and `soil_turf`),
+and a new texture that shares an image shows its own until the materials
+name it too. A connected texture's `pieces` can't be replaced.
 
-**What should replace it.** If materials ever need several images, or
-images shared between them, let a material name its images by role, the
-way it names palettes (`images: { soil: "sand" }`), and have `{soil}` look
-there first.
+**What should replace it.** Nothing yet. If the repeating grows, a
+material could replace an image wherever it colors it.
 
 ## Light filters are per block and dim every colour alike (2026-11-26)
 

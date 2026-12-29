@@ -1,5 +1,4 @@
-// PLACEHOLDER: the head as it's drawn on the axe, until it has a picture of
-// its own.
+// The head as it's drawn on the axe.
 {
   layers: [{ image: "items/axe_head", material: "$material" }],
 }

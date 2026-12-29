@@ -1,0 +1,31 @@
+{
+  "source": "drafts/plants/mint-buds-on-stems_1.png",
+  "down": 1,
+  "layers": {
+    "wick_tip_bud": {
+      "key": "b",
+      "colors": [
+        "#148f8a",
+        "#34b1a5",
+        "#6dccb7",
+        "#adeac9"
+      ],
+      "levels": [
+        2,
+        7
+      ]
+    },
+    "wick_tip_stalk": {
+      "key": "s",
+      "colors": [
+        "#481860",
+        "#6f2b7e",
+        "#865aa5"
+      ],
+      "levels": [
+        2,
+        6
+      ]
+    }
+  }
+}

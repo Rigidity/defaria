@@ -1,0 +1,30 @@
+{
+  "source": "drafts/plants/violet-crown-flower_3.png",
+  "layers": {
+    "bluebell_stem": {
+      "key": "s",
+      "colors": [
+        "#226b5c",
+        "#428666",
+        "#69a26a",
+        "#83bb72"
+      ],
+      "levels": [
+        2,
+        6
+      ]
+    },
+    "bluebell_bloom": {
+      "key": "b",
+      "colors": [
+        "#6344c6",
+        "#8662dd",
+        "#b186f7"
+      ],
+      "levels": [
+        2,
+        6
+      ]
+    }
+  }
+}

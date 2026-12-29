@@ -2,7 +2,7 @@
 // soil's own image.
 {
   layers: [
-    { image: "{soil}", material: "#soil" },
+    { image: "dirt", material: "#soil" },
     { image: "grass_side", material: "#turf" },
   ],
 }

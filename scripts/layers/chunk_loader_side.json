@@ -1,0 +1,33 @@
+{
+  "source": "drafts/machines/ceramic-chunk-loader_3_side.png",
+  "layers": {
+    "chunk_loader_bolts": {
+      "key": "b",
+      "colors": [
+        "#784f37",
+        "#88573e",
+        "#8f644a",
+        "#a97453",
+        "#d1956e"
+      ],
+      "levels": [
+        1,
+        6
+      ]
+    },
+    "chunk_loader_side": {
+      "key": "c",
+      "colors": [
+        "#b5a9a0",
+        "#c9beb4",
+        "#ded3c8",
+        "#ede3d6",
+        "#fdf7ea"
+      ],
+      "levels": [
+        2,
+        7
+      ]
+    }
+  }
+}

@@ -1,0 +1,7 @@
+// A lit powered lamp of any color.
+{
+  layers: [
+    { image: "powered_lamp_frame", material: "iron" },
+    { image: "powered_lamp_panel", material: "$color", role: "glow" },
+  ],
+}

@@ -1,1 +1,1 @@
-{ type: "block", block: "mushroom" }
+{ type: "block", block: "mushroom", random: ["facing"] }

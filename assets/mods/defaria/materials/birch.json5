@@ -8,6 +8,12 @@
     bark: ["#44384a", "#998593", "#d7cab7", "#fff0c9"],
     heartwood: ["#94786a", "#c1a88b", "#e0cda6", "#f7edca"],
   },
+  images: {
+    leaves: "birch_leaves",
+    log_side: "birch_log_side",
+    log_top: { heartwood: "birch_log_top", bark: "birch_log_top_bark" },
+    sapling: { leaves: "birch_sapling_leaves", bark: "birch_sapling_bark" },
+  },
   hardness: 0.9,
   // What's made of it needs an axe.
   tool: { kind: "axe" },

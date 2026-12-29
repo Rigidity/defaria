@@ -179,10 +179,6 @@ fn the_base_game_supports_survival_starts_in_all_three_regions() {
         ore("defaria:copper"),
         ore("defaria:coal"),
     ];
-    let stone = base.default_state("defaria:loose_stone").unwrap();
-    let brush = base.default_state("defaria:dead_bush").unwrap();
-    let grass = base.default_state("defaria:tuft").unwrap();
-    let food = base.default_state("defaria:mushroom").unwrap();
     for seed in [TerrainSettings::default().seed, 0, 14, 99, 1001] {
         let t = Terrain::new(seed, base.planet().unwrap());
         let start = crate::spawn::Start::on(&t).feet.floor().as_ivec3().xz();
@@ -200,18 +196,18 @@ fn the_base_game_supports_survival_starts_in_all_three_regions() {
                     }
                     let pos = IVec3::new(x, col.top, z);
                     let block = at(pos);
+                    let is = |id| !block.is_air() && base.block_of(block).id == id;
                     if col.biome == 2 {
-                        assert!(block != food && block != grass, "{seed} {pos}");
+                        assert!(
+                            !is("defaria:mushroom") && !is("defaria:tuft"),
+                            "{seed} {pos}"
+                        );
                     }
-                    stones += usize::from(block == stone);
-                    handles += usize::from(
-                        block == brush
-                            || (!block.is_air()
-                                && base.block_of(block).id == "defaria:loose_stick"),
-                    );
+                    stones += usize::from(is("defaria:loose_stone"));
+                    handles += usize::from(is("defaria:dead_bush") || is("defaria:loose_stick"));
                     wood += usize::from(t.blocks.is_log(block));
-                    caps += usize::from(block == food);
-                    tufts += usize::from(block == grass);
+                    caps += usize::from(is("defaria:mushroom"));
+                    tufts += usize::from(is("defaria:tuft"));
                     for depth in 1..=30 {
                         let rock = at(pos - IVec3::Y * (1 + depth));
                         if let Some(i) = ores.iter().position(|&ore| ore == rock) {

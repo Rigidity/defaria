@@ -1,0 +1,12 @@
+{
+  "source": "drafts/decorations/star-gravestone_1.png",
+  "layers": {
+    "gravestone": {
+      "key": "s",
+      "levels": [
+        0,
+        7
+      ]
+    }
+  }
+}

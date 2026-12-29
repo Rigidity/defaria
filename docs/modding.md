@@ -203,6 +203,8 @@ log, and a mod adding a wood gets its logs, planks and tool handles too.
   palettes: {
     bark: ["#2e2014", "#483422", "#5e462e", "#74583a"],
   },
+  // Optional: images of its own for some textures (see below).
+  images: { log_side: "oak_bark" },
   hardness: 1,                     // required: how hard it is to break
   weight: 1,                       // required: what a block of it weighs
   // The tool that works it (see below).
@@ -222,6 +224,35 @@ Hardness has no unit: dirt is about 0.5, stone 1.5 and iron 3. Weight is
 what a whole block of the material weighs, on the game's
 [weight scale](#weight): wood 1, earth 1.5, stone 2, metal 3 or 4. Every
 material needs both.
+
+`images` gives a material a look of its own beyond its colors. A texture
+that takes any material (see [Textures](#textures)) has an image for every
+layer, which each material shows in its own palette, so a new wood or ore
+needs no images. For a texture named here, the layer the material colors
+shows the material's image instead:
+
+```json5
+// materials/birch.json5
+images: {
+  leaves: "birch_leaves",
+  // A texture it colors several layers of: which, by their `role`.
+  log_top: { heartwood: "birch_log_top", bark: "birch_log_top_bark" },
+},
+```
+
+- A texture of another mod's goes by its full id: `"defaria:ore": "tin_ore"`.
+  An image is the material's mod's, unless it names another.
+- A layer without a `role` goes by the name of its input: `head` for
+  `$head` or `#head`.
+- The texture's other layers, a layer you don't give an image for, and
+  textures you don't name stay as they are.
+- It's for the textures themselves: the `pieces` of a
+  [connected](#connected-textures) one stay the texture's.
+
+Make a texture's own images fit any material, and keep `images` for what
+players know by its shape: ores, bark, leaves. Tools, ingots and machines
+are better told apart by their colors alone, or each new material would
+need a picture for each of them.
 
 `tool` is the kind of tool that works it (`pickaxe`, `axe`, `shovel`, or
 any name a mod's items use), and with a `level`, the least level of tool
@@ -314,16 +345,15 @@ An input can instead be a **tag**, `#name`: an input called `name` that
 takes only materials with that tag. A texture whose inputs are all tags is
 made for every combination of tagged materials as the game loads, so every
 tile it could need exists, and a mod adding a material with the tag gets
-its tiles without writing a texture. And `{name}` in a layer's `image`
-(for a tag input) is the name of that input's material, so each material
-can bring its own image:
+its tiles without writing a texture:
 
 ```json5
-// textures/soil_turf.json5: the side of any soil under any turf. Sand's
-// is sand.png with grass_side.png over it, colored sand and grass.
+// textures/soil_turf.json5: the side of any soil under any turf. Every
+// soil is dirt.png in its own colors, but those with an image of their own
+// (sand's `images` has `soil_turf: "sand"`).
 {
   layers: [
-    { image: "{soil}", material: "#soil" },
+    { image: "dirt", material: "#soil" },
     { image: "grass_side", material: "#turf" },
   ],
 }
@@ -333,11 +363,10 @@ A layer's `material` can be a list of tags, `["#soil", "#mud"]`: one
 input, named after the first tag (`soil`), taking materials with any of
 them.
 
-`{name}` gives the material's id without its mod (`sand` for
-`defaria:sand`), and the image is looked up in that material's mod, unless
-the image names a mod of its own (`"defaria:{soil}"`). A missing image is
-reported, and the tiles that use it show the placeholder. A texture's
-inputs are all `$name`s or all `#tag`s, not a mix.
+A material can have [an image of its own](#materials) for a layer it
+colors. A missing image is reported, and the tiles that use it show the
+placeholder. A texture's inputs are all `$name`s or all `#tag`s, not a
+mix.
 
 All mods together have room for 2048 tiles, counting every combination a
 tagged texture makes and every animation frame after the first. A

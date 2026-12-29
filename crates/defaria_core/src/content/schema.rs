@@ -134,6 +134,13 @@ pub struct MaterialDef {
     /// one if it has none.
     #[serde(default)]
     pub palettes: BTreeMap<String, Vec<String>>,
+    /// Images of its own, by texture (`ore`, `defaria:log_top`): where the
+    /// texture is made with this material, the layer the material colors
+    /// shows this image instead of the texture's. A texture it isn't given
+    /// for shows the texture's own image in the material's palette.
+    #[serde(default)]
+    #[schemars(extend("x-ref-keys" = "textures"))]
+    pub images: BTreeMap<String, LayerImagesDef>,
     /// How hard it is to break, unitless: dirt is about 0.5, stone 1.5.
     pub hardness: f32,
     /// What a whole block of it weighs, on the game's weight scale: earth
@@ -154,6 +161,15 @@ pub struct MaterialDef {
     /// mined. Left out, they break by hand.
     #[serde(default)]
     pub tool: Option<MaterialToolDef>,
+}
+
+/// A material's own images for one texture: an image, for the one layer the
+/// material colors, or an image by layer, for a texture where it colors
+/// several. A layer goes by its `role`, or by its input's name without one.
+#[derive(Debug, Clone)]
+pub enum LayerImagesDef {
+    One(String),
+    Layers(BTreeMap<String, String>),
 }
 
 /// A material's `tool`, what mines the blocks made of it, or a drop's,
@@ -4600,7 +4616,8 @@ deserialize_forms!(
     FeatureChoiceDef,
     CountDef,
     SlotGroupDef,
-    TreeFormDef
+    TreeFormDef,
+    LayerImagesDef
 );
 
 /// The JSON Schema of a type read in several forms ([`Forms`]): any one of
@@ -4624,6 +4641,15 @@ macro_rules! schema_forms {
 }
 
 schema_forms! {
+    LayerImagesDef => "A material's own images for one texture: an image, for the one layer the material colors, or an image by layer, for a texture where it colors several. A layer goes by its `role`, or by its input's name without one.":
+        |_g| [
+            schemars::json_schema!({ "type": "string", "x-ref": "images" }),
+            schemars::json_schema!({
+                "type": "object",
+                "additionalProperties": { "type": "string" },
+                "x-ref": "images",
+            }),
+        ];
     TextureRef => "A texture as blocks and items name it: its id, or its id with materials for its `$inputs`.":
         |g| [schemars::json_schema!({ "type": "string", "x-ref": "textures" }), g.subschema_for::<BoundTexture>()];
     PropertyDef => "A block or item property: a list of values, or the materials or fluids it can be. Its default is `default`, or else its first value.":
@@ -4683,6 +4709,18 @@ impl Forms for TextureRef {
 
     fn from_map<'de, A: MapAccess<'de>>(m: A) -> Result<Self, A::Error> {
         map(m).map(TextureRef::Bound)
+    }
+}
+
+impl Forms for LayerImagesDef {
+    const EXPECTING: &'static str = "an image, or an image for each layer by its role";
+
+    fn from_str<E: de::Error>(value: &str) -> Result<Self, E> {
+        Ok(LayerImagesDef::One(value.into()))
+    }
+
+    fn from_map<'de, A: MapAccess<'de>>(m: A) -> Result<Self, A::Error> {
+        map(m).map(LayerImagesDef::Layers)
     }
 }
 

@@ -33,6 +33,9 @@ Settings:
 - `source`: the color image, in the art repo (~/Documents/defaria-art, or
   the folder in $DEFARIA_ART). 16 pixels wide, and 16 tall or a strip of
   16x16 frames.
+- `down`: optional, how many pixels to move the image down, so that a plant
+  drawn above the bottom edge stands on the ground. What it moves off must
+  be clear. `split` and `shades` are of the image once it's moved.
 - `layers`: each image to write, named as textures name it, under
   assets/mods/defaria/images. A pixel goes to the layer with the color
   nearest its own (in Oklab), so list a few from each material: a light, a
@@ -222,7 +225,7 @@ def check_layers(layers):
 def split(rows, settings):
     """Which layer each pixel is in and at what level: two grids, holding a
     layer's key or None, and a level or None."""
-    only_keys("the file", settings, ["source", "layers", "split", "shades", "note"])
+    only_keys("the file", settings, ["source", "down", "layers", "split", "shades", "note"])
     layers = settings.get("layers")
     check_layers(layers)
     height = len(rows)
@@ -287,6 +290,19 @@ def layer_images(rows, settings):
     }
 
 
+def lower(rows, down):
+    """The image moved down, over the clear pixels under it."""
+    if type(down) is not int or not 0 <= down < SIZE:
+        raise Problem(f"`down` needs a whole number from 0 to {SIZE - 1}")
+    if down == 0:
+        return rows
+    if len(rows) != SIZE:
+        raise Problem("`down` doesn't work on a strip of frames")
+    if any(pixel[3] for row in rows[-down:] for pixel in row):
+        raise Problem(f"`down` would move pixels off the image's bottom {down} rows")
+    return [[CLEAR] * len(rows[0]) for _ in range(down)] + rows[:-down]
+
+
 def load(name):
     path = SETTINGS / f"{name}.json"
     if not path.exists():
@@ -297,7 +313,7 @@ def load(name):
     source = ART / settings["source"]
     if not source.exists():
         raise Problem(f"there's no {source} (set DEFARIA_ART to the art repo's folder)")
-    return read_png(source), settings
+    return lower(read_png(source), settings.get("down", 0)), settings
 
 
 def show(rows, settings):

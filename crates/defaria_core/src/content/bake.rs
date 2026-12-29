@@ -491,28 +491,28 @@ pub fn bake(mods: Vec<LoadedMod>, errors: &mut Vec<String>) -> Content {
                 for problem in problems {
                     report(&def.file, Err(problem));
                 }
-                // Textures without inputs, and those with `#tag` inputs in
-                // every combination, are baked now, so every one is checked
-                // and has a tile, used or not.
                 textures.templates.insert(def.id.clone(), template);
-                match textures.bake_all(&def.id, &mut content) {
-                    Ok(missing) => {
-                        for image in missing {
-                            report(
-                                &def.file,
-                                Err(format!(
-                                    "there's no {image}; the tiles that use it show a placeholder"
-                                )),
-                            );
-                        }
-                    }
-                    Err(error) => {
-                        textures.templates.remove(&def.id);
-                        report(&def.file, Err(error));
-                    }
-                }
             }
             Err(error) => report(&def.file, Err(error)),
+        }
+    }
+    // Before any texture is baked with them.
+    for def in &defs.materials {
+        if content.materials.contains_key(&def.id) {
+            for problem in textures.add_own_images(def, &content) {
+                report(&def.file, Err(problem));
+            }
+        }
+    }
+    // Textures without inputs, and those with `#tag` inputs in every
+    // combination, are baked now, so every one is checked and has a tile,
+    // used or not.
+    for def in &defs.textures {
+        if textures.templates.contains_key(&def.id)
+            && let Err(error) = textures.bake_all(&def.id, &mut content)
+        {
+            textures.templates.remove(&def.id);
+            report(&def.file, Err(error));
         }
     }
     for def in &defs.models {

@@ -3,6 +3,16 @@
   description: "Press into Glow Paste for a Wick Lantern",
   tags: ["glow"],
   light: [4, 5, 5],
+  properties: {
+    // Which way it's turned: the way you look as you plant it, and any way
+    // in the wild (`features/`).
+    facing: { values: ["north", "south", "east", "west"], place: "look" },
+  },
+  variants: [
+    { when: { facing: "south" }, rotate: [0, 180, 0] },
+    { when: { facing: "west" }, rotate: [0, 90, 0] },
+    { when: { facing: "east" }, rotate: [0, 270, 0] },
+  ],
   model: "low_cross",
   render: "cutout",
   textures: { all: "mushroom" },

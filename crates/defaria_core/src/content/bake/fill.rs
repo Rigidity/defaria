@@ -4,10 +4,7 @@
 use crate::content::{Content, NONE, Property};
 
 /// Fills `{property}` in `text` with whatever `value` gives for it.
-pub(super) fn fill_with(
-    text: &str,
-    mut value: impl FnMut(&str) -> Option<String>,
-) -> Result<String, String> {
+fn fill_with(text: &str, mut value: impl FnMut(&str) -> Option<String>) -> Result<String, String> {
     let mut out = String::new();
     let mut rest = text;
     while let Some(start) = rest.find('{') {

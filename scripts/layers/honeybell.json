@@ -1,0 +1,33 @@
+{
+  "source": "drafts/plants/home-lantern-flower_2.png",
+  "layers": {
+    "honeybell_bloom": {
+      "key": "b",
+      "colors": [
+        "#48220d",
+        "#b4541f",
+        "#f79c4a",
+        "#f7f263",
+        "#ffffff"
+      ],
+      "levels": [
+        0,
+        7
+      ]
+    },
+    "honeybell_stem": {
+      "key": "s",
+      "colors": [
+        "#002f24",
+        "#01503e",
+        "#066f59",
+        "#118d6f",
+        "#9fecbf"
+      ],
+      "levels": [
+        0,
+        6
+      ]
+    }
+  }
+}

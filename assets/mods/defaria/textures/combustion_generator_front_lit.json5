@@ -1,7 +1,7 @@
 // The combustion generator's front while it burns fuel.
 {
   layers: [
-    { image: "furnace_front", material: "copper" },
-    { image: "furnace_fire", palette: ["#3c0a04", "#8a1e06", "#d0480a", "#f4901a", "#ffd25a", "#fff4b0"] },
+    { image: "combustion_generator_front", material: "copper" },
+    { image: "combustion_generator_fire", palette: ["#c9490c", "#e45809", "#ef7d22", "#fc9a0b", "#feba1b", "#fddc98"] },
   ],
 }

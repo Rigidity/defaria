@@ -1,1 +1,6 @@
-{ layers: [{ image: "oak_log_side", palette: ["#332c3d", "#554450", "#826e67", "#b69e89"] }] }
+// The bark of a trunk turned to stone.
+{
+  layers: [
+    { image: "petrified_wood_side", palette: ["#5c4e45", "#76675c", "#918376", "#b19d83", "#cfbd9b", "#e8d8b1"] },
+  ],
+}

@@ -1,5 +1,15 @@
 {
   name: "Ribbon Grass",
+  properties: {
+    // Which way it's turned: the way you look as you plant it, and any way
+    // in the wild (`features/`).
+    facing: { values: ["north", "south", "east", "west"], place: "look" },
+  },
+  variants: [
+    { when: { facing: "south" }, rotate: [0, 180, 0] },
+    { when: { facing: "west" }, rotate: [0, 90, 0] },
+    { when: { facing: "east" }, rotate: [0, 270, 0] },
+  ],
   model: "cross",
   render: "cutout",
   textures: { all: "tuft" },

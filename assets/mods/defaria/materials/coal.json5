@@ -3,6 +3,7 @@
   name: "Volcanite",
   tags: ["ore"],
   palette: ["#180f1a", "#351222", "#811f2b", "#fe5433"],
+  images: { ore: "coal_ore" },
   hardness: 1.2,
   // What's made of it needs a pickaxe.
   tool: { kind: "pickaxe" },

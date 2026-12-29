@@ -3,7 +3,17 @@
 {
   name: "Loose {rock}",
   description: "Enough of these make a tool's head",
-  properties: { rock: { materials: "#rock", default: "stone" } },
+  properties: {
+    rock: { materials: "#rock", default: "stone" },
+    // Which way they lie: the way you look as you put them down, and any way
+    // in the wild (`features/`).
+    facing: { values: ["north", "south", "east", "west"], place: "look" },
+  },
+  variants: [
+    { when: { facing: "south" }, rotate: [0, 180, 0] },
+    { when: { facing: "west" }, rotate: [0, 90, 0] },
+    { when: { facing: "east" }, rotate: [0, 270, 0] },
+  ],
   model: "loose_stones",
   textures: { all: { texture: "stone", materials: { rock: "{rock}" } } },
   // Broken by hand in one hit, whatever the rock: they're only picked up.

@@ -1,5 +1,4 @@
-// Sawn boards of any wood, three from its log. Placeholder art,
-// from the test mods.
+// Sawn boards of any wood, three from its log.
 {
   name: "{wood} Planks",
   properties: { wood: { materials: "#wood", default: "oak" } },

@@ -1,6 +1,7 @@
-// A bedroll of any color.
+// A bedroll with a blanket of any color.
 {
   layers: [
-    { image: "log_side", material: "$color" },
+    { image: "bedroll_pillow", palette: ["#f1eac9", "#f6f1d3", "#f6f1d3", "#fbfae8", "#fcfcec", "#ffffff"] },
+    { image: "bedroll_blanket", material: "$color" },
   ],
 }

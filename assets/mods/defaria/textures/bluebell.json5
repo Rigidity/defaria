@@ -1,6 +1,7 @@
+// A violet crown of petals that opens to the sky, on a thin stem.
 {
   layers: [
     { image: "bluebell_stem", material: "grass" },
-    { image: "bluebell_bloom", palette: ["#5035a6", "#8455dc", "#c89cff", "#f7e3ff"] },
+    { image: "bluebell_bloom", palette: ["#382078", "#5035a6", "#8455dc", "#c89cff", "#f7e3ff"] },
   ],
 }

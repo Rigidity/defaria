@@ -3,6 +3,7 @@
   name: "Veyrite",
   tags: ["metal", "ore"],
   palette: ["#3e153f", "#5e205f", "#822e82", "#a2439e", "#c260bd", "#e58cd5", "#ffb4e6", "#ffe0f6"],
+  images: { ore: "gold_ore" },
   hardness: 1.2,
   // What's made of it needs a pickaxe.
   tool: { kind: "pickaxe" },

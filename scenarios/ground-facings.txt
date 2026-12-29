@@ -1,0 +1,54 @@
+# What lies or grows on the ground faces any of four ways: a stick and a
+# loose stone put down by hand looking each way, which turns them as you
+# look, then the wild ones, turned at random.
+# Run: cargo headless scenarios/ground-facings.txt
+camera 24 104 27 0 -30
+settle
+time set 12:00
+fill 10 100 10 38 100 34 soil[turf=grass]
+wait 2
+hold MouseLeft 1                 # lock the cursor
+wait 2
+hotbar 1 stick
+camera 20.5 102.6 24.5 0 -50     # north
+wait 5
+hold MouseRight 2
+wait 10
+camera 24 102.6 22.5 90 -50      # west
+wait 5
+hold MouseRight 2
+wait 10
+camera 24.5 102.6 21.3 180 -50   # south
+wait 5
+hold MouseRight 2
+wait 10
+camera 25 102.6 22.5 270 -50     # east
+wait 5
+hold MouseRight 2
+wait 10
+hotbar 1 loose_stone
+camera 20.5 102.6 22 0 -50
+wait 5
+hold MouseRight 2
+wait 10
+camera 24 102.6 20 90 -50
+wait 5
+hold MouseRight 2
+wait 10
+camera 24.5 102.6 18.8 180 -50
+wait 5
+hold MouseRight 2
+wait 10
+camera 25 102.6 20 270 -50
+wait 5
+hold MouseRight 2
+wait 10
+hotbar 1 none
+camera 24 107 25.5 0 -60
+wait 20
+screenshot target/scenarios/ground-facings/placed.png
+wait 1
+camera 64.5 27 65.5 158 -35
+settle
+wait 20
+screenshot target/scenarios/ground-facings/wild.png

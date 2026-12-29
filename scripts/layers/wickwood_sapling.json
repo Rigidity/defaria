@@ -1,0 +1,30 @@
+{
+  "source": "drafts/plants/airy-mint-sapling_7.png",
+  "down": 1,
+  "layers": {
+    "wickwood_sapling_leaves": {
+      "key": "l",
+      "colors": [
+        "#107079",
+        "#21828c",
+        "#369ba2",
+        "#8ed7d0"
+      ],
+      "levels": [
+        3,
+        7
+      ]
+    },
+    "wickwood_sapling_bark": {
+      "key": "b",
+      "colors": [
+        "#4d245b",
+        "#713777"
+      ],
+      "levels": [
+        3,
+        6
+      ]
+    }
+  }
+}

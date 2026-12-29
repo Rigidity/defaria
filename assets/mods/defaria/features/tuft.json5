@@ -1,1 +1,1 @@
-{ type: "block", block: "tuft" }
+{ type: "block", block: "tuft", random: ["facing"] }
