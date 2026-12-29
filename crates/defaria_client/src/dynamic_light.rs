@@ -34,6 +34,7 @@ use std::sync::{Arc, OnceLock};
 
 use bevy::{
     asset::RenderAssetUsages,
+    math::I64Vec3,
     platform::collections::HashMap,
     prelude::*,
     render::storage::ShaderBuffer,
@@ -234,7 +235,7 @@ pub fn held_light(levels: Vec3) -> impl Bundle {
 #[derive(Debug, Clone, PartialEq)]
 struct Basis {
     /// Where it is, in parts of a block ([`in_parts`]).
-    at: IVec3,
+    at: I64Vec3,
     /// Its brightest channel's level, rounded up.
     levels: u8,
     covered: Covered,
@@ -308,8 +309,8 @@ impl Kept {
         self.chunks.retain(|&chunk, _| current(chunk));
         let mut wanted_now = Vec::new();
         for (entity, light, position) in drawn {
-            let at = in_parts(*position) + offset * PARTS;
-            let voxel = at.div_euclid(IVec3::splat(PARTS));
+            let at = in_parts(*position, offset);
+            let voxel = reach::voxel(at);
             let levels = light.levels.max_element().clamp(0.0, 255.0).ceil() as u8;
             let basis = Basis {
                 at,
@@ -432,7 +433,7 @@ impl Spreading {
     /// Spreads the light from `at` ([`in_parts`]): a flood from each voxel
     /// around it, but those it has in `floods`, each a task of its own, and
     /// the blend of them. Returned with the floods it's of.
-    async fn from(self, at: IVec3, floods: Vec<Arc<Flood>>) -> (Reach, Vec<Arc<Flood>>) {
+    async fn from(self, at: I64Vec3, floods: Vec<Arc<Flood>>) -> (Reach, Vec<Arc<Flood>>) {
         let starts = starts(at, |pos| self.snapshot.at(pos));
         let flood = |&(from, _): &(IVec3, f32)| {
             if let Some(flood) = floods.iter().find(|flood| flood.from == from) {

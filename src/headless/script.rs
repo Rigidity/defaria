@@ -4,6 +4,7 @@
 use std::path::PathBuf;
 
 use bevy::prelude::*;
+use defaria_core::player::{EYE_HEIGHT, feet_below, within_world};
 pub use defaria_server::command::ServerCommand;
 
 /// A parsed script. See the module docs for the format.
@@ -230,8 +231,15 @@ fn parse_line(line: &str, commands: &mut Vec<Command>) -> Result<(), String> {
         }
         "camera" => {
             expect(5)?;
+            let position = parse_place([&args[0], &args[1], &args[2]], line)?;
+            // The server checks the feet in the client's teleport.
+            if !within_world(feet_below(position, EYE_HEIGHT)) {
+                return Err(format!(
+                    "camera would put the player outside the world: {line}"
+                ));
+            }
             commands.push(Command::Camera {
-                position: parse_place([&args[0], &args[1], &args[2]], line)?,
+                position,
                 yaw: parse_number(args[3])?,
                 pitch: parse_number(args[4])?,
             });
@@ -356,7 +364,7 @@ fn parse_box(args: &[&str]) -> Result<(IVec3, IVec3), String> {
 /// before any system converts it to an integer coordinate.
 fn parse_place([x, y, z]: [&&str; 3], line: &str) -> Result<bevy::math::DVec3, String> {
     let at = bevy::math::DVec3::new(parse_number(x)?, parse_number(y)?, parse_number(z)?);
-    if !defaria_core::player::within_world(at) {
+    if !within_world(at) {
         return Err(format!("position outside the world: {line}"));
     }
     Ok(at)
@@ -587,6 +595,9 @@ mod tests {
             assert!(Script::parse(&format!("light {x} 205 0.5 1 2 3")).is_err());
         }
         assert!(Script::parse("camera -10000000 0 10000000 0 0").is_ok());
+        assert!(Script::parse("camera 0 -9999998.45 0 0 0").is_err());
+        assert!(Script::parse("camera 0 -9999998.44 0 0 0").is_ok());
+        assert!(Script::parse("light 0 -10000000 0 1 2 3").is_ok());
         assert!(Script::parse("timing now").is_err());
         assert!(Script::parse("settle 5").is_err());
         assert!(Script::parse("cursor 4").is_err());
