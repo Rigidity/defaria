@@ -22,9 +22,11 @@ use std::sync::{Arc, Mutex};
 
 use bevy::platform::collections::HashMap;
 use defaria_core::{
-    content::{self, Biomes, BlockState, Cover, Features, Planet, Sea, Shape, VEIN_REACH},
+    content::{
+        self, Biomes, BlockState, Cover, FULL_FLUID, Features, Planet, Sea, Shape, VEIN_REACH,
+    },
     perlin::splitmix64,
-    world::{CHUNK_SIZE, Chunk, ChunkCoord},
+    world::{CHUNK_SIZE, Chunk, ChunkCoord, VoxelFluid},
 };
 
 mod biome;
@@ -958,7 +960,11 @@ impl Terrain {
                 // The sea goes in the voxel's fluid, with air for its block.
                 if voxel == self.blocks.sea.fluid && !voxel.is_air() {
                     let pos = IVec3::new(x as i32, y as i32, z as i32);
-                    chunk.fill_fluid_at(pos, voxel);
+                    // All of it but the voxels at its surface full.
+                    let sea = &self.blocks.sea;
+                    let at_surface = y0 + pos.y == sea.level - 1;
+                    let amount = if at_surface { sea.fill } else { FULL_FLUID };
+                    chunk.start_fluid_at(pos, VoxelFluid::of(voxel, amount), FULL_FLUID);
                 } else {
                     chunk.set(x, y, z, voxel);
                 }
@@ -1085,7 +1091,9 @@ impl Terrain {
             for &pos in &pool.fluid {
                 if let Some(at) = local(pos) {
                     chunk.set_at(at, BlockState::AIR);
-                    chunk.fill_fluid_at(at, kind.fluid);
+                    let at_surface = pos.y == pool.surface;
+                    let amount = if at_surface { kind.fill } else { FULL_FLUID };
+                    chunk.start_fluid_at(at, VoxelFluid::of(kind.fluid, amount), FULL_FLUID);
                 }
             }
             for (&pos, is_fluid) in (pool.fluid.iter().map(|pos| (pos, true)))
@@ -2608,6 +2616,96 @@ mod tests {
             open >= 5 && pockets >= 20 && gaps >= 5 && split >= 5,
             "{counts:?}: open, pockets, pockets with air, split"
         );
+    }
+
+    /// The fluid the land is made with stops short of the brim where its
+    /// `fill` says so, at its surface alone and all the way across it,
+    /// chunk borders included: the sea's, and each pool's, sunk into the
+    /// top or a pocket. Full to the brim, the land and its fluids are where
+    /// they were.
+    #[test]
+    fn seas_and_pools_stop_short_of_the_brim() {
+        let base = defaria_core::content::Content::load(defaria_core::content::MODS_DIR);
+        let seed = TerrainSettings::default().seed;
+        for (content, id, reach) in [
+            (fixture(), "fixture:pools", 64),
+            (&base, "defaria:home", 192),
+        ] {
+            let planet = content.planets.iter().find(|p| p.id == id).unwrap();
+            let terrain = Terrain::new(seed, planet);
+            let mut brimful = planet.clone();
+            brimful.sea.fill = FULL_FLUID;
+            let biomes = brimful.biomes.iter_mut().flat_map(|b| &mut b.list);
+            for pools in
+                (biomes.flat_map(|biome| &mut biome.features.pools)).chain(&mut brimful.pools)
+            {
+                pools.pool.fill = FULL_FLUID;
+            }
+            let brimful = Terrain::new(seed, &brimful);
+            let sea = planet.sea;
+            // Where each pool's fluid tops out, by its voxels at its surface.
+            let pools = terrain.pools(IVec2::splat(-reach), IVec2::splat(reach - 1));
+            assert_eq!(
+                pools,
+                brimful.pools(IVec2::splat(-reach), IVec2::splat(reach - 1))
+            );
+            let fills: HashMap<IVec3, u16> = (pools.iter())
+                .flat_map(|pool| {
+                    let fill = terrain.ponds.pools()[pool.kind].pool.fill;
+                    assert!(fill < FULL_FLUID, "{id}'s pools have a `fill`");
+                    let amount = move |pos: &IVec3| match pos.y == pool.surface {
+                        true => fill,
+                        false => FULL_FLUID,
+                    };
+                    (pool.fluid.iter()).map(move |pos| (*pos, amount(pos)))
+                })
+                .collect();
+            let mut coords: HashSet<ChunkCoord> =
+                fills.keys().map(|&pos| ChunkCoord::split(pos).0).collect();
+            // And the shores: the chunks the sea's surface is in.
+            let y = (sea.level - 1).div_euclid(CHUNK_SIZE as i32);
+            let across = reach / CHUNK_SIZE as i32;
+            coords.extend(chunks_in(
+                IVec3::new(-across, y, -across),
+                IVec3::new(across - 1, y, across - 1),
+            ));
+            let (mut short, mut shore) = (0, 0);
+            for coord in coords {
+                let (chunk, before) = (terrain.chunk(coord), brimful.chunk(coord));
+                for index in 0..defaria_core::world::CHUNK_VOLUME {
+                    let local = Chunk::position_of(index);
+                    let pos = coord.origin() + local;
+                    assert_eq!(chunk.at(local), before.at(local), "{pos}");
+                    let expected = chunk.fluid_at(local).map(|fluid| {
+                        let of_the_sea = || match pos.y == sea.level - 1 {
+                            true => sea.fill,
+                            false => FULL_FLUID,
+                        };
+                        // (A pool beyond the reach has the rest of its kind's.)
+                        let near = pos.xz().abs().max_element() < reach - 16;
+                        let amount = match fills.get(&pos) {
+                            Some(&fill) => fill,
+                            None if fluid.kind == sea.fluid => of_the_sea(),
+                            None => {
+                                assert!(!near, "{pos}: no pool's");
+                                fluid.amount
+                            }
+                        };
+                        short += (fluid.amount < FULL_FLUID) as u32;
+                        shore += (fluid.kind == sea.fluid && pos.y == sea.level - 1) as u32;
+                        VoxelFluid { amount, ..fluid }
+                    });
+                    assert_eq!(chunk.fluid_at(local), expected, "{pos}");
+                    let full = expected.map(|fluid| VoxelFluid::full(fluid.kind));
+                    assert_eq!(before.fluid_at(local), full, "{pos}, brimful");
+                }
+            }
+            assert!(
+                short > shore && shore > 100,
+                "{id}: {short} short, {shore} the sea's"
+            );
+            assert_eq!(sea.fill, 875);
+        }
     }
 
     /// The base game's pools are closed, lava and oil both, as

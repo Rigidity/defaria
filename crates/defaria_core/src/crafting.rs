@@ -437,7 +437,7 @@ pub fn add(items: &mut Items, item: ItemState, count: u32) {
 }
 
 /// A job in the player's crafting queue, as their client shows it.
-#[derive(Reflect, Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Reflect, Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct CraftView {
     /// The job's number, to cancel it by.
     pub id: u32,
@@ -453,9 +453,8 @@ pub struct CraftView {
     pub total: u32,
     /// Network ticks the whole job has left.
     pub ticks_left: u32,
-    /// Whether the step is done but what it makes doesn't fit in the
-    /// inventory, so it waits.
-    pub blocked: bool,
+    /// Extra capacity needed for the waiting step's largest possible delivery.
+    pub weight_to_free: Option<f32>,
     /// Whether it's a repair (a recipe with `repair`), which makes nothing
     /// new: `item` is what it mends.
     pub repair: bool,

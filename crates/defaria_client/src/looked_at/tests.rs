@@ -34,7 +34,7 @@ fn seen_below(
                 assert!(voxels.set_fluid(at, fluid));
             }
             let eyes = Transform::from_xyz(4.5, 6.5, 4.5).looking_to(Vec3::NEG_Y, Vec3::Z);
-            seen(fixture(), &voxels, &eyes, held)
+            seen(fixture(), &voxels, &eyes.into(), held)
         })
         .unwrap()
 }

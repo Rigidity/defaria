@@ -20,10 +20,11 @@ of it.
 
 Clients are sent it as they are a dropped item (`replication`), under a kind
 of its own that's in no snapshot, as it never moves, and draw it with the
-dropped items' model, a block across.
+same extrusion as a held item, a block across. Its top faces up before
+shading, and opposite quarter turns share a mesh.
 
 **What's wrong with it.** Each is an entity and a material of its own on the
-client, however far off, where a loose stick is a few faces of its chunk's
+client, however far off, where a loose stick is part of its chunk's
 mesh. The server looks through all of them every frame for each player, as
 it does everything replicated. It isn't predicted, so on a slow connection
 it shows once the server has answered. It only lies flat on the ground, not
@@ -41,20 +42,27 @@ it's held.
 **When to revisit.** If players lay out hundreds in one place, or stands and
 wall racks are wanted.
 
-## Loose sticks and Velvet Moss are slices of an image (2026-12-28)
+## Loose sticks and Velvet Moss have solid edges (2026-12-28)
 
-**Context.** The designer picked art for both that's an image seen from
-above. A box a pixel, for both, took 32% more vertices over a forest.
+**Context.** The designer picked overhead images for both. Their first
+models stacked eight copies to a pixel high. Viewed along the ground,
+the space between them showed.
 
-**Decision.** Their models are the image stacked in 8 slices, a pixel high in
-all, written out by hand and drawn from below too. A forest takes 2% fewer
-vertices than with the few boxes they were before.
+**Decision.** Generate ordinary models from those images with
+`scripts/ground-models.py`. Each opaque pixel stands on the ground,
+up to the highest layer that includes it. Walls run from a lower
+neighbour to that height. Merge matching faces and cull the bottoms
+against solid ground. This keeps the existing block lighting, model
+face table and editor preview, with no image processing at mesh time.
 
-**What's wrong with it.** Seen edge-on from close up, the slices show.
+**What's wrong with it.** A moss patch on solid ground takes 212 quads,
+a stick 124, up from 16 each. A change to the image layers can require
+rerunning the generator. The test `solid_ground_models_follow_their_tiles`
+checks the resulting models against the coloured tiles.
 
-**What should replace it.** A model made from an image, as the hand and
-dropped items have (`hand::mesh::extruded`), once more items lie on the
-ground as blocks.
+**When to revisit.** If dense cover costs too much, draw repeated
+models as instances. If mods need to change their shape at image reload,
+build the models when the client makes its tiles.
 
 ## Gear changes the player's rules in one place (2026-12-27)
 
@@ -1418,7 +1426,9 @@ backtracking to the next when it can't; a request takes everything it
 needs at once and joins the player's queue (`defaria_server::crafting`),
 and cancelling gives it back. The screen shows one slot per recipe file,
 its combinations the player can make, so a pickaxe templated over every
-rock and wood doesn't fill the grid.
+rock and wood doesn't fill the grid. The queue's weight prompt, like
+its cancellation and time labels, lives in the client until the UI
+has a shared catalogue of translatable strings.
 
 **What's wrong with it.**
 - Which recipe makes a missing ingredient is load order, not the
@@ -5292,36 +5302,37 @@ into the player's rules too.
 low gaps matters, or when a planet should move the player in some way
 gravity alone doesn't.
 
-## Physics is precise far away, but drawing isn't (2026-11-24)
+## Keep world positions precise and draw around a nearby origin (2026-12-28)
 
-**Context.** The player is a box that collides with block shapes
-(`crates/defaria_core/src/physics.rs`, `crates/defaria_core/src/player.rs`). Its position is an `f64` and boxes are
-compared with a tolerance, so walking, standing and sliding work the same
-millions of blocks out. The camera's `Transform`, the chunk meshes'
-positions and the shaders are `f32`, as Bevy's are.
+**Context.** A single-precision position advances in steps of 1/128 block
+at 100,000 blocks, and 1/16 at a million. Physics already uses doubles.
+Converting the interpolated feet to a Bevy transform in world coordinates
+lost the fraction before the camera, outlines and aiming could use it.
 
-**Decision.** Keep drawing in `f32` world coordinates for now; only the
-physics is exact far out. The one exception is the hand in first person,
-a tenth of a block from the eyes, where it already jittered by pixels a few
-hundred blocks out (2026-12-26): it's drawn from the eyes, with no world
-position (`crates/defaria_client/src/hand/material.rs`).
+**Decision.** Keep the world grid integral and positions in doubles. Each
+client draws relative to its own whole-block origin (see
+`crates/defaria_client/src/origin.rs`). A shift moves the view and the
+scene together before transform propagation. Between shifts stationary
+chunks stay put. The camera's children and the meshes under a chunk
+inherit their parent's move once. In Update, read the previous origin
+with a GlobalTransform, and the current one with a Transform. After
+propagation both use the current origin.
 
-**What's wrong with it.** `f32` has about 7 significant digits. By our
-sums, a block two blocks away jumps by up to a pixel or two (of 1440 down
-the screen) as the view turns ten thousand blocks out, and by twenty a
-hundred thousand out, where the outline drifts off its block too; around
-16 million blocks out, a block is smaller than the gap between two `f32`
-values. The crosshair's raycast is `f32` too.
+Aiming starts at the absolute eyes, including interpolation and prediction
+smoothing on the client. Step the ray in doubles and only convert to floats
+inside each block for its model boxes. Clicks, particle effects and sounds
+carry absolute positions. Each server loader follows its own player.
 
-**What should replace it.** Camera-relative drawing: keep positions in
-`f64` (or chunk plus offset), and each frame move the world, not the
-camera, so the camera stays at the origin and nearby meshes are drawn with
-small coordinates. Bevy's big-space crate does this. The raycast should take
-the `f64` eye position and step in chunk-local coordinates.
+**Alternatives.** Doubles alone would still round at Bevy's transforms
+and the GPU. Shifting the simulation would make two distant players,
+persistent chunks and shared voxel lookups need different coordinate
+systems. Moving every mesh every frame would also make stationary
+terrain look changed to the renderer.
 
-**When to revisit.** When anyone plays thousands of blocks out, or before
-adding anything that sends the player a long way (teleports, long travel),
-or anything else that's drawn as close to the eyes as the hand.
+**Limits.** This keeps the existing ten-million-block teleport limit on
+each axis. Terrain noise and Luau vectors still use single precision.
+Revisit those separately if finer procedural detail or sub-block script
+coordinates are needed there.
 
 ## Sky light comes in where nothing above stops it, loaded or not (2026-11-24, 2026-12-01)
 
@@ -5564,6 +5575,45 @@ tuning a planet costs its worlds only seams.
 **What's wrong with it.** A bump ends every world made before it.
 
 **When to revisit.** When players have worlds they'd mind losing.
+
+## Seas and pools start short of the brim (2026-12-28)
+
+**Context.** Generated lakes and pools of lava and oil were full to the
+top of the ground around them, so they had no shore to speak of.
+
+**Decision.** A planet's `sea` and a `pool` feature have a `fill`: how much
+of the fluid each voxel at the surface is generated with. The base game's
+are 0.875, two pixels under the banks (the designer's choice). It's real
+fluid, not a way of drawing it, so buckets, pumps, swimming and flow
+treat it as any part-full voxel. Pools just hold less: nothing keeps
+them there, so one filled up stays full. The sea does have a level,
+which flow moves every lake and channel joined to it towards, so that
+level is where the generator puts the surface (`Sea::surface`), not the
+top of the voxel.
+
+It came with generator 8, so worlds made before it, whose seas are full,
+aren't opened.
+
+**What's wrong with it.** A scoop from a pool's surface takes the 0.875
+that's in that voxel, so a one-block bucket takes a second click to fill.
+Water a player adds to a lake goes into the sea, as it always has, so a
+lake can't be raised to its brim. Rain fills a shallow lake that's no
+deeper than a block and no bigger than a puddle. Distant land draws
+fluid at sixteenths of its cells, rounded down (`far::cell_fluid`) so no
+level's sea is above a finer one's, which would show as a line across it.
+So the sea is drawn a little low from the second level of detail out: an
+eighth of a block there, and nearly two blocks at the furthest (level 5).
+After a teleport, a finer tile kept from before can be further off than a
+coarser one, and then the line does show until the player moves on.
+
+`flow::might_move` tells a still surface by its neighbours only if it's
+full, so loading a sea short of its brim would look through a region of
+it for each chunk. `sea_at_rest` in the server's `fluid.rs` rules its
+surface out first. It's apart from the flow code because that was being
+changed at the time (#399); the check belongs in `might_move`.
+
+**When to revisit.** Once #399 is in, or if a bucket should
+draw its fill from the voxels around the one it's aimed at.
 
 ## Distant land: coarse tiles from the generator, drawn whole or by eighths (2026-12-01)
 

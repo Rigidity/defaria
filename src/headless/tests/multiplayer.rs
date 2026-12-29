@@ -460,3 +460,48 @@ fn the_light_in_another_players_hand_shows() {
     game.run(0, "wait 3");
     assert_eq!(other_players_light(&mut game, 1), None);
 }
+
+/// Each client has its own small render coordinates. Aim just to the
+/// left of a chunk boundary that would round up in world-space f32.
+#[test]
+fn distant_players_pick_the_right_voxel_and_see_one_another_on_return() {
+    use defaria_client::origin::Origin;
+    use defaria_core::player::Eyes;
+    let mut game = test_multiplayer(2);
+    game.settle();
+    for (client, x) in [(0, 999999.99), (1, -1000000.01)] {
+        game.run(client, &format!("camera {x} 205 0.5 0 0\nwait 3\nsettle"));
+    }
+    for (client, x) in [(0, 999999), (1, -1000001)] {
+        let wall = IVec3::new(x, 205, -4);
+        game.server
+            .world_mut()
+            .run_system_once(move |mut voxels: Voxels| {
+                voxels.set(wall, block("stone"));
+            })
+            .unwrap();
+        game.run(
+            client,
+            "wait 5\nhold MouseLeft 1\nwait 1\nhold MouseRight 1\nwait 8",
+        );
+        for app in [&mut game.server, &mut game.clients[client]] {
+            assert_eq!(voxel(app, wall + IVec3::Z), Some(block("stone")));
+        }
+    }
+    game.run(1, "camera 999998.125 205 0.5 0 0\nwait 5\nsettle\nwait 20");
+    for (client, other) in [(0, 999998.125), (1, 999999.99)] {
+        let world = game.clients[client].world_mut();
+        world
+            .run_system_once(
+                move |origin: Origin,
+                      replicas: Query<&GlobalTransform, With<Replica>>,
+                      eyes: Query<Eyes>| {
+                    let drawn = replicas.single().unwrap().translation();
+                    assert!(drawn.abs().max_element() < 128.0);
+                    assert!((origin.world(drawn).x - other).abs() < 1e-5);
+                    assert!((eyes.single().unwrap().transform().translation.x - other).abs() > 1.0);
+                },
+            )
+            .unwrap();
+    }
+}

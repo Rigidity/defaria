@@ -50,7 +50,7 @@ pub struct Marker;
 #[reflect(Component)]
 pub struct InWorld {
     /// Where it is: the middle of the top of its block.
-    pub at: Vec3,
+    pub at: bevy::math::DVec3,
     name: Entity,
     distance: Entity,
 }
@@ -163,8 +163,8 @@ struct Mark {
 
 impl Mark {
     /// The middle of the top of its block.
-    fn place(&self) -> Vec3 {
-        self.block.as_vec3() + Vec3::new(0.5, 1.0, 0.5)
+    fn place(&self) -> bevy::math::DVec3 {
+        self.block.as_dvec3() + bevy::math::DVec3::new(0.5, 1.0, 0.5)
     }
 }
 
@@ -240,7 +240,7 @@ fn on_the_minimap(commands: &mut Commands, map: Entity, mark: &Mark) {
         Marker,
         ChildOf(map),
         at_a_point(),
-        OnMap(mark.place().xz().as_dvec2()),
+        OnMap(mark.place().xz()),
         HeldAtEdge(SIZE),
         children![(
             around_the_middle(SIZE),
@@ -258,7 +258,7 @@ fn on_the_map(commands: &mut Commands, map: Entity, theme: &UiTheme, mark: &Mark
             Marker,
             ChildOf(map),
             at_a_point(),
-            OnMap(mark.place().xz().as_dvec2()),
+            OnMap(mark.place().xz()),
         ))
         .with_children(|marker| {
             let mut area = marker.spawn((
@@ -324,6 +324,7 @@ fn whole_pixels(at: Vec2, scale: f32) -> Vec2 {
 /// Puts the markers in the world over their places as the camera sees them
 /// this frame.
 pub fn place_in_the_world(
+    origin: crate::origin::Origin,
     cameras: Query<(Entity, &Camera), With<EyeView>>,
     transforms: TransformHelper,
     scale: Res<UiScale>,
@@ -345,9 +346,10 @@ pub fn place_in_the_world(
     let middle = camera.logical_viewport_size().unwrap_or_default() / scale.0 / 2.0;
     let screens = camera.target_scaling_factor().unwrap_or(1.0) * scale.0;
     for (marker, mut transform, mut visibility) in &mut markers {
-        let far = marker.at.distance(eye);
+        let at = origin.local(marker.at);
+        let far = at.distance(eye);
         let seen = (far >= NEAREST)
-            .then(|| camera.world_to_viewport(&view, marker.at).ok())
+            .then(|| camera.world_to_viewport(&view, at).ok())
             .flatten();
         let Some(at) = seen.map(|at| at / scale.0) else {
             visibility.set_if_neq(Visibility::Hidden);

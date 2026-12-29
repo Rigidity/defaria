@@ -148,7 +148,7 @@ static NEARBY: LazyLock<Vec<IVec3>> = LazyLock::new(|| {
 
 /// Every damaged block near `eyes`, by its position and which part of the
 /// voxel it is: its state and its damage.
-fn damaged(eyes: Vec3, voxels: &Voxels) -> HashMap<(IVec3, usize), (BlockState, u16)> {
+fn damaged(eyes: bevy::math::DVec3, voxels: &Voxels) -> HashMap<(IVec3, usize), (BlockState, u16)> {
     let center = ChunkCoord::split(eyes.floor().as_ivec3()).0.0;
     NEARBY
         .iter()
@@ -208,6 +208,7 @@ fn show_cracks(
                 drawn: Some(drawn),
             },
             MeshMaterial3d(stages.0[stage].clone()),
+            crate::origin::Anchor(pos.as_dvec3()),
             Transform::from_translation(pos.as_vec3()),
             Visibility::default(),
             NotShadowCaster,

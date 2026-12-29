@@ -102,6 +102,7 @@ pub fn playable(music: &Music, around: &Surroundings, biome: Option<&str>) -> Ve
 
 /// Ends a track that's done, and when a silence ends, plays one that may.
 fn play_music(
+    origin: crate::origin::Origin,
     time: Res<Time>,
     content: Res<Content>,
     settings: Res<PlayerSettings>,
@@ -143,7 +144,7 @@ fn play_music(
         None => {}
     }
     let Some(around) =
-        (eyes.single().ok()).and_then(|eyes| around.read(eyes.translation(), planet))
+        (eyes.single().ok()).and_then(|eyes| around.read(origin.previous(eyes), planet))
     else {
         return;
     };

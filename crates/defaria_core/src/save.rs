@@ -36,7 +36,7 @@ pub const WORLD_FORMAT: u32 = 8;
 /// land as it once did. Bump it when old worlds shouldn't go on with the
 /// new land; a change they can take, seams and all, leaves it as it is.
 /// See "The generator's version" in `docs/decisions.md`.
-pub const GENERATOR: u32 = 7;
+pub const GENERATOR: u32 = 8;
 /// The world's settings file, in its folder.
 pub const WORLD_FILE: &str = "world.json5";
 /// The folder of region files, in each planet's ([`planet_folder`]).

@@ -1,7 +1,7 @@
 //! The commands' one parser: a chat line's after its `/`, the console's,
 //! and a headless scenario's (whose script parser hands these lines on).
 
-use bevy::prelude::*;
+use bevy::{math::DVec3, prelude::*};
 
 /// A server command, parsed. See [`HELP`] for what each does.
 #[derive(Debug, Clone, PartialEq)]
@@ -48,12 +48,12 @@ pub enum ServerCommand {
     },
     /// Put items in the world as a dropped item, the middle of the bottom
     /// of its box here.
-    Drop { at: Vec3, item: String, count: u32 },
+    Drop { at: DVec3, item: String, count: u32 },
     /// Put the player's eyes here.
-    Teleport(Vec3),
+    Teleport(DVec3),
     /// Keep the chunks within `radius` chunks (every way) of a place
     /// loaded and running, undrawn, for as long as the server runs.
-    Loader { at: Vec3, radius: i32 },
+    Loader { at: DVec3, radius: i32 },
     /// Wear the tool in the player's hand by this many uses, or until it
     /// breaks.
     Wear(f32),
@@ -284,12 +284,12 @@ pub fn parse(line: &str) -> Result<ServerCommand, String> {
                     "`drop` takes a place, an item and maybe a count: {line}"
                 ));
             }
-            let at = Vec3::new(
+            let at = DVec3::new(
                 parse_number(args[0])?,
                 parse_number(args[1])?,
                 parse_number(args[2])?,
             );
-            if !defaria_core::player::within_world(at.as_dvec3()) {
+            if !defaria_core::player::within_world(at) {
                 return Err(format!(
                     "`drop` takes a place at most {} blocks from the middle of the world \
                      on each axis: {line}",
@@ -311,12 +311,12 @@ pub fn parse(line: &str) -> Result<ServerCommand, String> {
         }
         "tp" => {
             expect(3)?;
-            let at = Vec3::new(
+            let at = DVec3::new(
                 parse_number(args[0])?,
                 parse_number(args[1])?,
                 parse_number(args[2])?,
             );
-            if !defaria_core::player::within_world(at.as_dvec3()) {
+            if !defaria_core::player::within_world(at) {
                 return Err(format!(
                     "`tp` takes a place at most {} blocks from the middle of the world on \
                      each axis: {line}",
@@ -327,12 +327,12 @@ pub fn parse(line: &str) -> Result<ServerCommand, String> {
         }
         "loader" => {
             expect(4)?;
-            let at = Vec3::new(
+            let at = DVec3::new(
                 parse_number(args[0])?,
                 parse_number(args[1])?,
                 parse_number(args[2])?,
             );
-            if !defaria_core::player::within_world(at.as_dvec3()) {
+            if !defaria_core::player::within_world(at) {
                 return Err(format!(
                     "`loader` takes a place at most {} blocks from the middle of the world \
                      on each axis: {line}",
@@ -604,12 +604,12 @@ mod tests {
             ),
             (
                 "tp 1 2.5 -3",
-                ServerCommand::Teleport(Vec3::new(1.0, 2.5, -3.0)),
+                ServerCommand::Teleport(DVec3::new(1.0, 2.5, -3.0)),
             ),
             (
                 "loader 100 20.5 -40 2",
                 ServerCommand::Loader {
-                    at: Vec3::new(100.0, 20.5, -40.0),
+                    at: DVec3::new(100.0, 20.5, -40.0),
                     radius: 2,
                 },
             ),
@@ -625,7 +625,7 @@ mod tests {
             (
                 "drop 1 2.5 -3 lamp",
                 ServerCommand::Drop {
-                    at: Vec3::new(1.0, 2.5, -3.0),
+                    at: DVec3::new(1.0, 2.5, -3.0),
                     item: "lamp".into(),
                     count: 1,
                 },
@@ -633,7 +633,7 @@ mod tests {
             (
                 "drop 1 2 3 stone[ore=fixture:iron] 7",
                 ServerCommand::Drop {
-                    at: Vec3::new(1.0, 2.0, 3.0),
+                    at: DVec3::new(1.0, 2.0, 3.0),
                     item: "stone[ore=fixture:iron]".into(),
                     count: 7,
                 },

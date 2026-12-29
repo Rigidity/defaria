@@ -228,6 +228,56 @@ fn random_batch_shows_the_range_in_both_queue_rows() {
     assert_eq!(inventory(&mut app).count(stone), before - 1);
 }
 
+/// The first output might give nothing. Even then, the wait is for
+/// two glass and the stone together, and grows by each refunded lamp.
+#[test]
+fn a_waiting_batch_shows_the_next_delivery_shortfall() {
+    use defaria_client::{inventory_screen::crafting::TimeLeft, ui::Tooltip};
+
+    let content = test_content(&[(
+        "recipes/split.json5",
+        r#"{ tags: "hand", inputs: [{ item: "fixture:lamp" }],
+             outputs: [{ item: "fixture:glass", count: 2, chance: 0.5 },
+                       { item: "fixture:stone" }], time: 1 }"#,
+    )]);
+    let mut app = test_game(Script::parse("camera 64.5 70 92.5 0 0\nwait 2").unwrap());
+    app.insert_resource(content);
+    open_crafting(&mut app);
+    let at = recipe_at(&mut app, "test:split");
+    run_more(&mut app, &click("MouseRight", at));
+    run_more(&mut app, "give lamp 500\nwait 70");
+    let check = |app: &mut App, units: u32, weight: u32| {
+        let world = app.world_mut();
+        let status = format!("Free {weight} more weight");
+        let label = world
+            .query_filtered::<&Text, With<TimeLeft>>()
+            .single(world)
+            .unwrap();
+        assert_eq!(label.0, status);
+        let mut slots = world.query_filtered::<&Tooltip, With<QueueSlot>>();
+        assert_eq!(slots.iter(world).count(), 2);
+        for hint in slots.iter(world) {
+            assert!(
+                hint.0.starts_with(&format!(
+                    "0-{} Glass to come\n{status} for the next delivery",
+                    units * 2
+                )),
+                "{}",
+                hint.0
+            );
+            assert!(!hint.0.contains(" s left"));
+        }
+    };
+    check(&mut app, 5, 6);
+    let at = queue_slot_at(&mut app);
+    run_more(&mut app, &click("MouseLeft", at));
+    run_more(&mut app, "wait 6");
+    check(&mut app, 4, 7);
+    run_more(&mut app, &click("MouseRight", at));
+    run_more(&mut app, "wait 3");
+    assert!(app.world().resource::<CraftQueue>().0.is_empty());
+}
+
 /// Creative has no crafting: the server queues nothing a creative player
 /// asks for, and takes nothing.
 #[test]

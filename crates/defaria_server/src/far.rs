@@ -33,7 +33,7 @@ use crate::{
 pub use built::BuiltChunks;
 use defaria_core::{
     content::{BlockState, Content, Direction, FULL_FLUID},
-    far::{self, Tile, TileCells},
+    far::{self, Tile, TileCells, cell_fluid},
     net::{ClientMessage, ServerMessage},
     profile::{self, Area},
     save::WorldFiles,
@@ -230,7 +230,7 @@ fn full_blocks(content: &Content) -> Arc<Vec<bool>> {
 fn send_far_land(
     settings: Res<StreamingSettings>,
     source: Option<Res<WorldSource>>,
-    loaders: Query<(&GlobalTransform, &ChildOf), With<ChunkLoader>>,
+    loaders: Query<(&GlobalTransform, &ChildOf, &ChunkLoader)>,
     mut connections: Query<(&mut Connection, &mut FarLand)>,
     (map, data, content, time, built): (
         Res<ChunkMap>,
@@ -248,9 +248,9 @@ fn send_far_land(
     ) else {
         // No land to show from afar: there's none to make wherever the
         // players are, so it's all sent around each.
-        for (transform, parent) in &loaders {
+        for (transform, parent, loader) in &loaders {
             if let Ok((_, mut far)) = connections.get_mut(parent.parent()) {
-                far.center = Some(loader_chunk(transform).xz());
+                far.center = Some(loader_chunk(transform, loader).xz());
             }
         }
         return;
@@ -261,12 +261,12 @@ fn send_far_land(
     let full = full.get_or_insert_with(|| full_blocks(&content)).clone();
     let built = built.chunks();
     let now = time.elapsed_secs();
-    for (transform, parent) in &loaders {
+    for (transform, parent, loader) in &loaders {
         let Ok((mut connection, mut far)) = connections.get_mut(parent.parent()) else {
             continue;
         };
         let (connection, far) = (&mut *connection, &mut *far);
-        let center = loader_chunk(transform).xz();
+        let center = loader_chunk(transform, loader).xz();
         if far.center != Some(center) || settings.is_changed() {
             far.center = Some(center);
             let (surface, levels) = (settings.surface, far.levels());
@@ -495,7 +495,7 @@ fn from_chunks<'a>(
         }
         let fluid = kind.and_then(|kind| {
             let amount = (amount / read.max(1)).min(FULL_FLUID as u32) as u16;
-            VoxelFluid::of(kind, amount)
+            VoxelFluid::of(kind, cell_fluid(amount, cell))
         });
         tile.cells.start_fluid_at(local, fluid, FULL_FLUID);
     }
@@ -895,6 +895,50 @@ mod tests {
         let beside = IVec3::new(16, 0, 0);
         assert_eq!(generated.sides.solid(beside), Some(true));
         assert_eq!(cells.sides.solid(beside), Some(false));
+    }
+
+    /// The sea read from the world's chunks stands in each cell where the
+    /// generator's own far sea does, so land someone has built on by a far
+    /// lake leaves no step in it.
+    #[test]
+    fn the_sea_is_as_high_from_chunks_as_from_the_generator() {
+        let planet = (fixture().planets.iter())
+            .find(|planet| planet.id == "fixture:pools")
+            .unwrap();
+        let settings = crate::worldgen::TerrainSettings::default();
+        let terrain = crate::worldgen::Terrain::new(settings.seed, planet);
+        let sea = planet.sea;
+        // Chunks of nothing but the sea, by height.
+        let chunks: HashMap<i32, Chunk> = (-16..16)
+            .map(|height| {
+                let mut chunk = Chunk::default();
+                for (x, y, z) in Chunk::positions() {
+                    let pos = IVec3::new(x as i32, y as i32, z as i32);
+                    let under = i64::from(height * CHUNK_SIZE as i32 + pos.y);
+                    let amount = sea.surface() - under * i64::from(FULL_FLUID);
+                    let amount = amount.clamp(0, i64::from(FULL_FLUID)) as u16;
+                    chunk.start_fluid_at(pos, VoxelFluid::of(sea.fluid, amount), FULL_FLUID);
+                }
+                (height, chunk)
+            })
+            .collect();
+        let full = full_blocks(fixture());
+        for level in 1..=3 {
+            let mut surfaces = 0;
+            for (x, z) in (-2..2).flat_map(|x| (-2..2).map(move |z| (x, z))) {
+                let coord = IVec3::new(x, 0, z);
+                let generated = terrain.far_tile(Tile { level, coord });
+                let mut read = generated.clone();
+                from_chunks(&mut read, &full, |coord| chunks.get(&coord.y));
+                for (index, fluid) in generated.cells.fluids() {
+                    let local = Chunk::position_of(index);
+                    let same = read.cells.fluid_at(local);
+                    assert_eq!(same, Some(fluid), "level {level}, {local} of {coord}");
+                    surfaces += (fluid.amount < FULL_FLUID) as u32;
+                }
+            }
+            assert!(surfaces > 0, "level {level}");
+        }
     }
 
     /// A block changed in a column the client has makes it again, once

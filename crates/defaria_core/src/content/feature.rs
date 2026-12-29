@@ -8,7 +8,7 @@
 use bevy::math::IVec3;
 
 use super::{
-    BlockState, Content, block_state, matcher,
+    BlockState, Content, FULL_FLUID, block_state, matcher,
     schema::{
         CrownDef, FeatureDef, FelledLogsDef, FellingDef, PoolDef, RockDef, RockFormDef,
         SneakingCutDef, StateDef, StructureFormDef, TooWornDef, TopDef, TreeDef, TreeFormDef,
@@ -95,8 +95,22 @@ pub struct Pool {
     pub lobes: (i32, i32),
     /// The air a pocket keeps over its fluid: 0 to [`MAX_POOL_GAP`].
     pub gap: (i32, i32),
+    /// How much fluid each voxel at its surface starts with, in
+    /// [`FULL_FLUID`] units: 1 to all of it.
+    pub fill: u16,
     /// What closes it where the ground beside it isn't solid.
     pub rim: BlockState,
+}
+
+/// How full the voxels at a generated body of fluid's surface are, a
+/// `fill` in blocks, in [`FULL_FLUID`] units: full if it's left out.
+pub(super) fn bake_fill(fill: Option<f32>) -> Result<u16, String> {
+    let blocks = fill.unwrap_or(1.0);
+    let units = (blocks * FULL_FLUID as f32).round();
+    if !(1.0..=FULL_FLUID as f32).contains(&units) {
+        return Err(format!("`fill` of {blocks}: it's more than 0, up to 1"));
+    }
+    Ok(units as u16)
 }
 
 /// A vein feature: a cluster of one block, in place of what it replaces.
@@ -405,6 +419,7 @@ fn bake_pool(id: &str, def: &PoolDef, namespace: &str, content: &Content) -> Res
         depth,
         lobes,
         gap,
+        fill: bake_fill(def.fill)?,
         rim,
     })
 }

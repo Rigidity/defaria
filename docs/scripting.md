@@ -417,7 +417,7 @@ On the server, a hook can act on any player it's handed, or finds with
 | `player:items(what?, when?)` | What they carry (of what a matcher, or an item and `when`, matches; all of it without one), a list of `{ id, name, state, count, data }` (and `broken`, as `player.item` has it): `data` is a unique copy's own table, changed as a block's `data` is (kept if the hook succeeds). An item no loaded mod defines is listed with the `id` it had, the name `"Missing item"` and an empty `state`; no matcher matches it. |
 | `player:count(what, when?)` | How many they have of what the matcher (or the item and `when`) matches, that `player:take` could take: not those with something in them. |
 | `player:damage(amount, cause?)` | Hurts them (in survival), as a fall would; `cause` finishes the death message after their name (`"was zapped"`; `"died"` if left out). |
-| `player:teleport(pos)` | Puts their feet at `pos`, a vector. |
+| `player:teleport(pos)` | Puts their feet at `pos`, a vector within 10,000,000 blocks of the origin on each axis. |
 | `player:tell(text)` | Shows them a line in chat (at most 256 characters). |
 | `player:complete(quest, goal)` | Completes the `script` goal named `goal` of quest `quest` (an id: `"defaria:first_light"`), for what a quest's data can't say (see "Quests" in `modding.md`). Naming a quest or a goal that isn't there is an error; completing a goal of a quest that isn't open for them yet does nothing. |
 | `player:progress(quest, goal, count)` | Moves a `script` goal on by `count`, up to its own `count`, which completes it: `player:progress("defaria:first_light", "beacons", 1)`. `count` is a whole number, 0 or more. The same errors as `complete`, and does nothing for a quest that isn't open. |

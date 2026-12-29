@@ -125,8 +125,8 @@ pub(super) fn choose(
     let eyes = eyes.transform().translation;
     let mut near: Vec<(f32, (IVec3, BlockState))> = (emitters.chunks.values().flatten())
         .map(|&(pos, state)| {
-            let middle = pos.as_vec3() + Vec3::splat(0.5);
-            (middle.distance_squared(eyes), (pos, state))
+            let middle = pos.as_dvec3() + 0.5;
+            (middle.distance_squared(eyes) as f32, (pos, state))
         })
         .filter(|&(distance, _)| distance <= EMITTER_RANGE * EMITTER_RANGE)
         .collect();
@@ -168,6 +168,7 @@ fn given_off(content: &Content, state: BlockState) -> Option<(&ParticleEffect, G
 /// Each of the nearest gives off a burst every so often, not all at once.
 /// With other particles about, some may have to miss one.
 pub(super) fn give_off(
+    origin: crate::origin::Origin,
     time: Res<Time>,
     content: Res<Content>,
     tiles: Res<BlockTiles>,
@@ -192,7 +193,7 @@ pub(super) fn give_off(
             continue;
         };
         room = left;
-        let at = pos.as_vec3() + gives_off.at;
+        let at = (pos - origin.offset()).as_vec3() + gives_off.at;
         let burst = block_effect_burst(&content, &tiles.0, effect, state, at, &mut rng);
         bursts.write(Burst {
             kept_in: true,

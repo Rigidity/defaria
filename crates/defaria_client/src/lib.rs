@@ -38,6 +38,7 @@ pub mod music;
 pub mod net;
 pub mod noclip_hud;
 pub mod notice;
+pub mod origin;
 pub mod particles;
 pub mod pause;
 pub mod prediction;
