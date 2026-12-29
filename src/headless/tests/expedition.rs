@@ -50,6 +50,7 @@ fn manufactured_parts_and_a_full_tank_for_the_round_trip() {
         .unwrap();
 
     run_more(&mut app, launch);
+    wait_for_near_world(&mut app);
     let world = server(&mut app);
     assert_eq!(
         world.resource::<Content>().planet().unwrap().id,
@@ -178,8 +179,15 @@ fn two_presses_deliver_the_motors_for_two_thrusters() {
 #[test]
 fn observing_a_batch_needs_both_connections() {
     let scene = include_str!("../../../scenarios/field-notes.txt");
-    let (start, end) = scene.split_once("fill 48 82 44").unwrap();
+    let (start, _) = scene.split_once("put 48 85 44").unwrap();
     let mut app = workshop(start);
+    let batch = |app: &mut App| {
+        run_more(
+            app,
+            "put 48 83 44 input 3 wire[metal=luma]\nput 48 83 44 feed 1 alloy_plate\nwait 320",
+        );
+    };
+    batch(&mut app);
     let watching = |app: &mut App| {
         let world = server(app);
         world
@@ -197,14 +205,47 @@ fn observing_a_batch_needs_both_connections() {
         1,
     );
     assert!(!watching(&mut app));
-    run_more(&mut app, &format!("fill 48 82 44{end}"));
-    assert!(watching(&mut app));
+    // With only the output connected, the second motor still doesn't count.
+    run_more(
+        &mut app,
+        "fill 48 84 44 48 84 44 air\nfill 48 82 44 48 82 44 tube\nwait 5",
+    );
+    batch(&mut app);
     check_delivery(
         server(&mut app),
         IVec3::new(48, 81, 44),
         "items",
         "defaria:motor",
         2,
+    );
+    assert!(!watching(&mut app));
+
+    // A fully connected line outside the observer's range.
+    run_more(
+        &mut app,
+        "camera 48.5 82.6 55 0 -8\nfill 48 84 44 48 84 44 tube\nwait 5\n\
+         put 46 83 44 fuel 1 log\nput 48 85 44 items 6 wire[metal=luma]\n\
+         put 48 83 44 feed 1 alloy_plate\nwait 320",
+    );
+    check_delivery(
+        server(&mut app),
+        IVec3::new(48, 81, 44),
+        "items",
+        "defaria:motor",
+        3,
+    );
+    assert!(!watching(&mut app));
+    run_more(
+        &mut app,
+        "camera 48.5 82.6 49 0 -8\nput 48 83 44 feed 1 alloy_plate\nwait 320",
+    );
+    assert!(watching(&mut app));
+    check_delivery(
+        server(&mut app),
+        IVec3::new(48, 81, 44),
+        "items",
+        "defaria:motor",
+        4,
     );
 }
 
@@ -340,4 +381,58 @@ fn a_harvest_still_teaches_dye_and_paste_alongside_food() {
     assert!(!known.contains(circuit));
     let wire = content.default_item("defaria:wire").unwrap();
     assert!(known_recipes(content, &[wire, duskbell].into(), &default()).contains(circuit));
+}
+
+fn wait_for_near_world(app: &mut App) {
+    for _ in 0..1500 {
+        if app.world().resource::<Content>().planet().unwrap().id == "ship:near" {
+            run_more(app, "wait 10\nsettle");
+            return;
+        }
+        app.update();
+    }
+    panic!("did not reach Near World");
+}
+
+#[test]
+fn stalled_quarries_restart_even_when_the_planet_clock_skips_ticks() {
+    let mut app = workshop("wait 5");
+    run_more(&mut app, "command planet ship:near\nwait 3");
+    wait_for_near_world(&mut app);
+    // A second planet copies the clock once a frame. At 125 ms a
+    // frame it sees just two of the five possible tick residues.
+    app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+        std::time::Duration::from_millis(125),
+    ));
+    let mut setup = String::from(
+        "camera 48 86 51 0 -40\nsettle\nfill 37 78 41 58 85 47 air\nfill 37 78 41 58 78 47 planks\n",
+    );
+    let mut start = String::new();
+    let positions = [40, 44, 48, 52, 56];
+    for x in positions {
+        let wire = x - 1;
+        let generator = x - 2;
+        setup.push_str(&format!(
+            "fill {x} 79 44 {x} 80 44 stone\n\
+             fill {x} 81 44 {x} 81 44 quarry\n\
+             fill {generator} 81 44 {generator} 81 44 combustion_generator\n\
+             fill {wire} 81 44 {wire} 81 44 wire[on=east]\n"
+        ));
+        start.push_str(&format!("put {generator} 81 44 fuel 1 log\n"));
+    }
+    run_more(&mut app, &format!("{setup}wait 30"));
+    let remaining = |app: &mut App| {
+        server(app)
+            .run_system_once(move |voxels: Voxels| {
+                positions.map(|x| {
+                    (79..=80)
+                        .filter(|&y| !voxels.get(IVec3::new(x, y, 44)).unwrap().is_air())
+                        .count()
+                })
+            })
+            .unwrap()
+    };
+    assert_eq!(remaining(&mut app), [2; 5]);
+    run_more(&mut app, &format!("{start}wait 60"));
+    assert_eq!(remaining(&mut app), [0; 5]);
 }
