@@ -528,6 +528,26 @@ fn pumps_outlets_and_gauges_are_named() {
 fn behaviour_mistakes_are_reported() {
     for (machine, error) in [
         (
+            r#"{ drill: { blocks: "thing", radius: 3, depth: 10, energy: 1 } }"#,
+            "radius of 0 to 2",
+        ),
+        (
+            r#"{ drill: { blocks: "thing", radius: 1, depth: 33, energy: 1 } }"#,
+            "depth of 1 to 32",
+        ),
+        (
+            r#"{ drill: { blocks: "thing", radius: 0, depth: 2, energy: 0 } }"#,
+            "positive energy cost",
+        ),
+        (
+            r#"{ energy: { capacity: 2 }, slots: { a: 1 }, drill: { blocks: "thing", radius: 0, depth: 1, energy: 3 } }"#,
+            "`drill.energy` exceeds",
+        ),
+        (
+            r#"{ energy: { capacity: 2 }, slots: { a: 1 }, drill: { blocks: "thing", radius: 0, depth: 1, energy: 1, slots: "missing" } }"#,
+            "machine `drill`",
+        ),
+        (
             r#"{ tanks: { a: { capacity: 1 } }, pump: { rate: 1 } }"#,
             "needs its `facing`",
         ),

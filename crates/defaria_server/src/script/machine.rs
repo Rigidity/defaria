@@ -215,7 +215,7 @@ fn run_machine_ticks(
         {
             continue;
         }
-        let call = world.begin(Some(pos)).allow_generating(generate);
+        let call = world.begin(Some(pos)).machine_tick(generate);
         // Errors are logged, and disable the machine's script, in the
         // runtime.
         let _ = runtime.call_scoped(Caller::Block(pos), script, ON_TICK, |lua, scope, hook| {

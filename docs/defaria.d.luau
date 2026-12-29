@@ -105,6 +105,7 @@ export type Port = {
 
 -- A machine's own handle, in its own hooks: a block handle and more.
 declare class Machine extends Block
+	function drill(self): "mined" | "power" | "full" | "unloaded" | "blocked" | "empty"
 	energy: Energy?
 	tanks: { [string]: Tank }
 	slots: { [string]: Slots }

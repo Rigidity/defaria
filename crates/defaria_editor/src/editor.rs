@@ -437,6 +437,7 @@ pub fn script_template(name: &str) -> String {
          -- mod.json5) has the mod-wide hooks instead:\n\
          {main}\
          -- Machines can read m.ports and use m:set_port or m:reset_ports.\n\
+         -- A machine with a drill can call m:drill() once in on_tick(m, dt).\n\
          -- See docs/scripting.md.\n\
          \n\
          -- A player used it: right click on it, or with it in hand.\n\

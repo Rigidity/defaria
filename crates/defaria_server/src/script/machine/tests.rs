@@ -235,6 +235,12 @@ fn mods() -> Vec<ModFiles> {
         ], slots: { items: 1 }"#,
         "ticks: 0",
     );
+    let probe = machine_file(
+        "probe",
+        r#"slots: { items: 1 }, energy: { capacity: 100 },
+            drill: { blocks: "fixture:stone", radius: 0, depth: 2, energy: 10 }"#,
+        "",
+    );
     let counter = machine_file(
         "counter",
         &format!("{PORTS}, energy: {{ capacity: 100, max_in: 10 }}"),
@@ -283,6 +289,21 @@ fn mods() -> Vec<ModFiles> {
     let wrecker = machine_file("wrecker", "", "");
     let ghost = machine_file("ghost", "slots: { store: 1 }", "");
     test_mods(&[
+        ("blocks/probe.json5", &probe),
+        (
+            "scripts/probe.luau",
+            r#"
+function on_tick(m)
+    if m.energy.stored == 0 or m.data.done then return end
+    m.data.first = m:drill()
+    m.data.again = pcall(function() m:drill() end)
+    m.data.done = true
+end
+function on_use(m)
+    m.data.outside = pcall(function() m:drill() end)
+end
+"#,
+        ),
         ("blocks/router.json5", &router),
         (
             "scripts/router.luau",
@@ -1147,4 +1168,166 @@ fn a_script_reads_and_resets_its_own_machine_sides() {
         .unwrap();
     assert_eq!(ports.0.len(), 2);
     assert_eq!(ports.0[0].face, defaria_core::content::Direction::Up);
+}
+
+fn charge_borer(app: &mut App, at: IVec3, joules: u64) {
+    let e = entity(app, at);
+    let filled = app
+        .world_mut()
+        .get_mut::<EnergyBuffer>(e)
+        .unwrap()
+        .fill(joules);
+    assert_eq!(filled, joules);
+}
+
+fn bored_voxel(app: &mut App, pos: IVec3) -> BlockState {
+    app.world_mut()
+        .run_system_once(move |voxels: Voxels| voxels.get(pos).unwrap())
+        .unwrap()
+}
+
+fn borer_status(app: &App, pos: IVec3) -> &str {
+    &app.world()
+        .get::<MachineStatus>(entity(app, pos))
+        .unwrap()
+        .0
+}
+
+#[test]
+fn drilling_needs_room_and_power_and_takes_the_exact_block_once() {
+    let mut app = app();
+    let at = v(6, 8, 6);
+    let shallow = at + v(1, -1, 1);
+    let deep = at + v(-1, -3, -1);
+    let ore = content()
+        .block_state(
+            "fixture:stone",
+            &[("rock", "fixture:granite"), ("ore", "fixture:gold")],
+        )
+        .unwrap();
+    set(
+        &mut app,
+        &[
+            (at, block("fixture:borer")),
+            (shallow, ore),
+            (deep, block("fixture:stone")),
+        ],
+    );
+    let e = entity(&app, at);
+    charge_borer(&mut app, at, 99);
+    ticks(&mut app, 3);
+    assert_eq!(borer_status(&app, at), "power");
+    assert_eq!(bored_voxel(&mut app, shallow), ore);
+    assert_eq!(stored(&app, at), 99);
+
+    charge_borer(&mut app, at, 201);
+    ticks(&mut app, 4);
+    assert_eq!(borer_status(&app, at), "full");
+    assert_eq!(bored_voxel(&mut app, shallow), BlockState::AIR);
+    assert_eq!(bored_voxel(&mut app, deep), block("fixture:stone"));
+    assert_eq!(stored(&app, at), 200);
+    let take = |app: &mut App| app.world_mut().get_mut::<Slots>(e).unwrap().0[0].slots[0].take();
+    let item = defaria_core::game_mode::item_for_block(content(), ore).unwrap();
+    assert_eq!(take(&mut app), Some(ItemStack::one(item)));
+
+    ticks(&mut app, 3);
+    assert_eq!(bored_voxel(&mut app, deep), BlockState::AIR);
+    assert_eq!(take(&mut app), Some(ItemStack::one(stone())));
+    assert_eq!(borer_status(&app, at), "empty");
+    assert_eq!(stored(&app, at), 100);
+    assert_eq!(app.world().resource::<EnergyReport>().used, 200);
+}
+
+#[test]
+fn drilling_cannot_reach_through_obstacles_or_beyond_its_shaft() {
+    let mut app = app();
+    let at = v(6, 8, 6);
+    let rock = block("fixture:stone");
+    let below = at - IVec3::Y;
+    let wet = below + IVec3::X;
+    let wired = below + IVec3::Z;
+    let outside = below - IVec3::X * 2;
+    let too_deep = at + v(-1, -4, -1);
+    set(
+        &mut app,
+        &[
+            (at, block("fixture:borer")),
+            (below, block("fixture:crate")),
+            (below - IVec3::Y, rock),
+            (wet, block("fixture:water")),
+            (wet - IVec3::Y, rock),
+            (wired, rock),
+            (wired + IVec3::Y, block("fixture:wire")),
+            (outside, rock),
+            (too_deep, rock),
+        ],
+    );
+    charge_borer(&mut app, at, 400);
+    ticks(&mut app, 6);
+    assert_eq!(borer_status(&app, at), "blocked");
+    assert_eq!(stored(&app, at), 400);
+    assert_eq!(bored_voxel(&mut app, below), block("fixture:crate"));
+    assert_eq!(fluid_at(&mut app, wet), FULL_FLUID as u64);
+    for pos in [below - IVec3::Y, wet - IVec3::Y, wired, outside, too_deep] {
+        assert_eq!(bored_voxel(&mut app, pos), rock);
+    }
+}
+
+#[test]
+fn two_machines_overlapping_a_thawing_shaft_mine_and_pay_only_once() {
+    use crate::simulation::FrozenChunks;
+    let mut app = app();
+    let a = v(6, 1, 6);
+    let b = a + IVec3::X * 2;
+    let at = a + v(1, -2, 0);
+    set(
+        &mut app,
+        &[(a, block("fixture:borer")), (b, block("fixture:borer"))],
+    );
+    for machine in [a, b] {
+        charge_borer(&mut app, machine, 200);
+    }
+    ticks(&mut app, 2);
+    assert_eq!(borer_status(&app, a), "unloaded");
+    let coord = ChunkCoord::split(at).0.0;
+    spawn(&mut app, coord, Chunk::default());
+    app.insert_resource(FrozenChunks::of([coord]));
+    set(&mut app, &[(at, block("fixture:stone"))]);
+    ticks(&mut app, 2);
+    assert_eq!(bored_voxel(&mut app, at), block("fixture:stone"));
+    assert_eq!(stored(&app, a) + stored(&app, b), 400);
+    app.insert_resource(FrozenChunks::default());
+    ticks(&mut app, 4);
+    let count = |pos| app.world().get::<Slots>(entity(&app, pos)).unwrap().0[0].total();
+    assert_eq!(count(a) + count(b), 1);
+    assert_eq!(stored(&app, a) + stored(&app, b), 300);
+    assert_eq!(bored_voxel(&mut app, at), BlockState::AIR);
+}
+
+#[test]
+fn drilling_is_limited_to_one_cut_in_the_machines_own_tick() {
+    let mut app = app();
+    let at = v(4, 8, 4);
+    let rock = block("fixture:stone");
+    set(
+        &mut app,
+        &[
+            (at, block("test:probe")),
+            (at - IVec3::Y, rock),
+            (at - IVec3::Y * 2, rock),
+        ],
+    );
+    charge_borer(&mut app, at, 100);
+    ticks(&mut app, 2);
+    app.world_mut().write_message(BlockUsed {
+        pos: at,
+        player: None,
+    });
+    ticks(&mut app, 3);
+    let records = data(&app, at);
+    assert_eq!(records["first"], Value::Text("mined".into()));
+    assert_eq!(records["again"], Value::Bool(false));
+    assert_eq!(records["outside"], Value::Bool(false));
+    assert_eq!(bored_voxel(&mut app, at - IVec3::Y * 2), rock);
+    assert_eq!(stored(&app, at), 90);
 }
