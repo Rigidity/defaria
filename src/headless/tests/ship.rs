@@ -810,6 +810,15 @@ mod flight {
                 .entity_mut(crew)
                 .remove::<defaria_server::spawn::PlaceOnGround>()
                 .insert(facing);
+            for (entity, reason) in [
+                (crew, "A passenger isn't ready"),
+                (pilot, "Pilot unavailable"),
+            ] {
+                let before = *world.get::<Look>(entity).unwrap();
+                world.get_mut::<Look>(entity).unwrap().pitch = f32::NAN;
+                assert_eq!(check(world, &request).err(), Some(reason));
+                world.entity_mut(entity).insert(before);
+            }
         }
         let button = button_at(&mut app, "Launch");
         click(&mut app, button);

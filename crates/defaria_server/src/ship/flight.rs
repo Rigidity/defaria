@@ -14,7 +14,10 @@ use crate::{
     network::{NetworkId, NetworkMap, Networks, transit},
     planet::{Arrival, Arrivals, depart},
     respawn_point::CheckAir,
-    save::{chunk::StateNames, player::PlayerFile},
+    save::{
+        chunk::StateNames,
+        player::{PlayerFile, SavedLook},
+    },
     script::schedule::{ScheduleQueue, Scheduled, ScheduledTicks},
     server::{Connection, Incoming, Joining, PlayerInputs},
     spawn::PlaceOnGround,
@@ -91,7 +94,7 @@ pub fn check(world: &mut World, request: &Request) -> Result<Ready, &'static str
              ships: Ships,
              content: Res<Content>,
              players: Query<
-                (&Connection, &PlayerInputs, Saved),
+                (&Connection, &PlayerInputs, Saved, &Look),
                 // A player still waiting for a spawn has no saved position
                 // or view to carry to the other planet.
                 (
@@ -99,7 +102,6 @@ pub fn check(world: &mut World, request: &Request) -> Result<Ready, &'static str
                     Without<KeepSavedPlayer>,
                     Without<PlaceOnGround>,
                     Without<CheckAir>,
-                    With<Look>,
                 ),
             >| {
                 let Request {
@@ -108,7 +110,13 @@ pub fn check(world: &mut World, request: &Request) -> Result<Ready, &'static str
                     to,
                     aim,
                 } = request;
-                let (connection, _, _) = players.get(pilot).map_err(|_| "Pilot unavailable")?;
+                let boarding = |entity| {
+                    let (connection, _, _, look) = players.get(entity).ok()?;
+                    // The flight log must be readable even if we save in transit.
+                    SavedLook::from(*look).look()?;
+                    Some(connection)
+                };
+                let connection = boarding(pilot).ok_or("Pilot unavailable")?;
                 let (_, body, ..) = ships.players.get(pilot).map_err(|_| "Pilot unavailable")?;
                 let panel = Aabb::new(control.as_dvec3(), control.as_dvec3() + 1.);
                 if connection
@@ -150,7 +158,7 @@ pub fn check(world: &mut World, request: &Request) -> Result<Ready, &'static str
                     if entity == pilot || !layout.cabin.contains(&feet) {
                         continue;
                     }
-                    players.get(entity).map_err(|_| "A passenger isn't ready")?;
+                    boarding(entity).ok_or("A passenger isn't ready")?;
                     taken.push(Aabb::standing(body.position, SIZE));
                     aboard.push((entity, body.position - origin.as_dvec3()));
                 }
