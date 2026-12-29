@@ -135,6 +135,8 @@ pub struct Lighting {
     /// How many of `dynamic` are in use.
     pub dynamic_count: u32,
     pub dynamic: [GpuDynamicLight; MAX_DYNAMIC_LIGHTS],
+    /// Linear tints and their individual ranges, grouped by light position.
+    pub sources: [[Vec4; defaria_core::light::MAX_LIGHT as usize]; MAX_DYNAMIC_LIGHTS],
 }
 
 impl Default for Lighting {
@@ -143,6 +145,7 @@ impl Default for Lighting {
             sky: Vec4::ONE,
             dynamic_count: 0,
             dynamic: [GpuDynamicLight::default(); MAX_DYNAMIC_LIGHTS],
+            sources: [[Vec4::ZERO; defaria_core::light::MAX_LIGHT as usize]; MAX_DYNAMIC_LIGHTS],
         }
     }
 }
@@ -159,12 +162,10 @@ impl Lighting {
 /// A dynamic light as the shader sees it.
 #[derive(ShaderType, Debug, Clone, Copy, PartialEq, Default)]
 pub struct GpuDynamicLight {
-    /// World position; `w` is unused.
+    /// World position and the longest reach at this position.
     pub position: Vec4,
-    /// Red, green and blue light levels, as for block light; `w` is unused.
-    pub levels: Vec4,
     /// The voxel at the corner of its box in the material's `reach`, the
-    /// box after the one before it; `w` is unused.
+    /// box after the one before it. `w` counts its sources.
     pub origin: IVec4,
 }
 
@@ -662,7 +663,8 @@ mod tests {
             "let lift = (peak + 2.0 * block) * gain;",
             "let lit = block + lift * (1.0 - sky);",
             "return max(max(sky, lit), vec3<f32>(AMBIENT));",
-            "let light = select(surface_light(sky, brightness(block)), vec3<f32>(AMBIENT), submerged);",
+            "let block = max(brightness(baked.yzw), dynamic_light(",
+            "let light = select(surface_light(sky, block), vec3<f32>(AMBIENT), submerged);",
             // Backs and fluids a hair farther than they are, so what's in
             // the same plane wins. (Reversed depth: smaller is farther.)
             "const BACK_DEPTH_BIAS: f32 = 2e-5;",
@@ -741,7 +743,14 @@ mod tests {
             format!("const REACH_SIZE: i32 = {REACH_SIZE};"),
             format!("const UNREACHED: f32 = {UNREACHED}.0;"),
             format!("const REACH_PARTS: f32 = {PARTS}.0;"),
-            "let reach = light.levels.xyz - away - around / REACH_PARTS;".into(),
+            format!(
+                "sources: array<array<vec4<f32>, {}>, MAX_DYNAMIC_LIGHTS>,",
+                defaria_core::light::MAX_LIGHT
+            ),
+            "let cost = away + around / REACH_PARTS;".into(),
+            "let source = lighting.sources[i][j];".into(),
+            "let level = max(source.w - cost, 0.0) * facing;".into(),
+            "result = max(result, source.rgb * brightness(vec3<f32>(level)));".into(),
             "origin: vec4<i32>,".into(),
         ] {
             assert!(shader.contains(&line), "the shader doesn't say {line}");

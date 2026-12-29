@@ -35,9 +35,7 @@ pub(super) fn light_the_hands(
 ) {
     for (hotbar, active, inventory, mode, worn, mut hand) in &mut players {
         let mode = mode.copied().unwrap_or_default();
-        hand.set_if_neq(HandLight(light(
-            &content, hotbar, *active, inventory, mode, worn,
-        )));
+        hand.set_if_neq(light(&content, hotbar, *active, inventory, mode, worn));
     }
 }
 
@@ -147,7 +145,7 @@ pub(super) fn send_entities(
             if tell {
                 connection.send(ServerMessage::HandLight {
                     id: shown.id,
-                    light: shown.hand.0,
+                    light: shown.hand,
                 });
             }
         }
@@ -202,7 +200,7 @@ mod tests {
             .receive()
             .into_iter()
             .filter_map(|message| match message {
-                ServerMessage::HandLight { light, .. } => Some(light),
+                ServerMessage::HandLight { light, .. } => Some(light.emission()),
                 _ => None,
             })
             .collect()
@@ -223,7 +221,7 @@ mod tests {
             .world_mut()
             .spawn((
                 Replicated(defaria_core::replication::Kind::Player),
-                HandLight(hand),
+                HandLight::Single(hand),
                 Transform::from_xyz(1.0, 1.0, 1.0),
             ))
             .id();
@@ -286,7 +284,7 @@ mod tests {
         assert_eq!(hand_lights(&mut client), [[14, 12, 8]], "told as it comes");
         app.update();
         assert!(hand_lights(&mut client).is_empty(), "not again");
-        app.world_mut().get_mut::<HandLight>(player).unwrap().0 = [0; 3];
+        *app.world_mut().get_mut::<HandLight>(player).unwrap() = HandLight::default();
         app.update();
         assert_eq!(hand_lights(&mut client), [[0; 3]], "told it went out");
     }

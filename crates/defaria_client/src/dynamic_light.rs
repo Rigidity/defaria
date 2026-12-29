@@ -3,9 +3,9 @@
 //! Dynamic lights aren't baked into the chunks' light like block light
 //! (that would remesh the chunks around a light every time it crossed a
 //! block). The shader lights each pixel from them directly, with the same
-//! falloff as block light: a light's level minus the distance to it, per
-//! colour channel, combined with block light by taking the brighter, so
-//! they move smoothly. Each is also spread through the voxels around it
+//! falloff as block light. Distance takes levels from the peak, keeping
+//! the tint. The brighter contribution wins per channel after falloff.
+//! Each is also spread through the voxels around it
 //! by block light's rules, a box of [`Reach`] the shader reads, so it
 //! stops at walls (and the covered sides of blocks that aren't whole, such
 //! as slabs), is dimmed by water and goes around corners. That's spread
@@ -71,7 +71,7 @@ impl Plugin for DynamicLightPlugin {
                 Update,
                 (
                     (light_the_held_item, hold_lights_at_the_eyes).chain(),
-                    light_the_replicas_hands,
+                    light_the_replicas_hands.after(crate::replication::TakeEntities),
                 ),
             )
             .add_systems(
@@ -87,8 +87,8 @@ impl Plugin for DynamicLightPlugin {
 #[derive(Component, Reflect, Debug, Clone, Copy, PartialEq)]
 #[reflect(Component)]
 pub struct DynamicLight {
-    /// Red, green and blue levels, 0 to 15, as for a block's `light`: each
-    /// channel reaches that many blocks, fading as it goes.
+    /// Red, green and blue levels, 0 to 15, as for a block's `light`: the
+    /// brightest gives the reach. Equipment carries its sources separately.
     pub levels: Vec3,
     pub on: bool,
 }
@@ -124,32 +124,33 @@ fn light_the_held_item(
             With<LocalPlayer>,
         >,
     >,
-    mut lights: Query<(Entity, &mut DynamicLight), With<HeldItemLight>>,
+    mut lights: Query<(Entity, &mut DynamicLight, &mut HandLight), With<HeldItemLight>>,
 ) {
     let levels = player.as_ref().and_then(|player| {
         let (_, hotbar, active, inventory, mode, worn) = **player;
         let mode = mode.copied().unwrap_or_default();
         let light = worn::light(&content, hotbar, *active, inventory, mode, worn);
-        (light != [0; 3]).then(|| Vec3::from_array(light.map(f32::from)))
+        (light != HandLight::default())
+            .then(|| (Vec3::from_array(light.emission().map(f32::from)), light))
     });
     let mut current = lights.iter_mut();
     match (levels, current.next()) {
-        (Some(levels), Some((_, mut light))) => {
-            if light.levels != levels {
-                light.levels = levels;
-            }
+        (Some((levels, hand)), Some((_, mut light, mut sources))) => {
+            light.set_if_neq(DynamicLight { levels, on: true });
+            sources.set_if_neq(hand);
         }
-        (Some(levels), None) => {
+        (Some((levels, hand)), None) => {
             let (player, ..) = **player.as_ref().expect("a light needs a player");
             commands.spawn((
                 Name::new("Held Item Light"),
                 HeldItemLight,
+                hand,
                 DynamicLight { levels, on: true },
                 Transform::from_xyz(0.0, EYE_HEIGHT as f32, 0.0),
                 ChildOf(player),
             ));
         }
-        (None, Some((entity, _))) => commands.entity(entity).despawn(),
+        (None, Some((entity, ..))) => commands.entity(entity).despawn(),
         (None, None) => {}
     }
 }
@@ -184,7 +185,10 @@ pub struct ReplicaHandLight;
 fn light_the_replicas_hands(
     mut commands: Commands,
     hands: Query<(Entity, &Replica, &HandLight, Option<&Children>), Changed<HandLight>>,
-    mut lights: Query<&mut DynamicLight, With<ReplicaHandLight>>,
+    mut lights: Query<
+        (&mut DynamicLight, &mut HandLight),
+        (With<ReplicaHandLight>, Without<Replica>),
+    >,
 ) {
     for (replica, shown, hand, children) in &hands {
         let current = children
@@ -192,10 +196,11 @@ fn light_the_replicas_hands(
             .flatten()
             .copied()
             .find(|child| lights.contains(*child));
-        let levels = Vec3::from_array(hand.0.map(f32::from));
-        match (hand.0 != [0; 3], current) {
+        let levels = Vec3::from_array(hand.emission().map(f32::from));
+        match (levels != Vec3::ZERO, current) {
             (true, Some(light)) => {
-                if let Ok(mut light) = lights.get_mut(light) {
+                if let Ok((mut light, mut sources)) = lights.get_mut(light) {
+                    *sources = *hand;
                     light.levels = levels;
                 }
             }
@@ -209,6 +214,7 @@ fn light_the_replicas_hands(
                 commands.spawn((
                     Name::new("Replica Hand Light"),
                     ReplicaHandLight,
+                    *hand,
                     DynamicLight { levels, on: true },
                     Transform::from_xyz(0.0, height, 0.0),
                     ChildOf(replica),
@@ -480,6 +486,7 @@ fn update_lighting(
     sky: Res<SkyLight>,
     content: Res<Content>,
     lights: Query<(Entity, &DynamicLight, &GlobalTransform)>,
+    hands: Query<&HandLight>,
     camera: Query<&GlobalTransform, With<EyeView>>,
     map: Res<ChunkMap>,
     chunks: Query<Ref<Chunk>>,
@@ -506,8 +513,13 @@ fn update_lighting(
         drawn
             .iter()
             .zip(&spreads)
-            .map(|((_, light, position), spread)| {
-                (*light, *position, spread.reach.origin - origin.offset())
+            .map(|((entity, light, position), spread)| {
+                (
+                    *light,
+                    *position,
+                    spread.reach.origin - origin.offset(),
+                    hands.get(*entity).ok(),
+                )
             }),
     );
     // Where the loaded land ends: distant land's water turns opaque past
@@ -689,21 +701,33 @@ fn nearest<K>(
 
 /// The lighting the shader gets: the sky colour, and the lights drawn,
 /// each with the corner of its box of detours.
-fn lighting_of(sky: Color, lights: impl Iterator<Item = (DynamicLight, Vec3, IVec3)>) -> Lighting {
+fn lighting_of<'a>(
+    sky: Color,
+    lights: impl Iterator<Item = (DynamicLight, Vec3, IVec3, Option<&'a HandLight>)>,
+) -> Lighting {
     let mut lighting = Lighting {
         sky: Vec4::from_array(sky.to_linear().to_f32_array()).with_w(0.0),
         ..default()
     };
-    let mut count = 0;
-    for (slot, (light, position, origin)) in lighting.dynamic.iter_mut().zip(lights) {
-        *slot = GpuDynamicLight {
-            position: position.extend(0.0),
-            levels: light.levels.extend(0.0),
-            origin: origin.extend(0),
+    for (index, (light, position, origin, hand)) in lights.take(MAX_DYNAMIC_LIGHTS).enumerate() {
+        let sources = &mut lighting.sources[index];
+        let n = if let Some(hand) = hand {
+            let mut n = 0;
+            for rgb in hand.sources() {
+                sources[n] = crate::lighting::tint(Vec3::from_array(rgb.map(f32::from)));
+                n += 1;
+            }
+            n
+        } else {
+            sources[0] = crate::lighting::tint(light.levels);
+            1
         };
-        count += 1;
+        lighting.dynamic[index] = GpuDynamicLight {
+            position: position.extend(light.levels.max_element()),
+            origin: origin.extend(n as i32),
+        };
+        lighting.dynamic_count += 1;
     }
-    lighting.dynamic_count = count;
     lighting
 }
 
@@ -746,6 +770,27 @@ mod tests {
     }
 
     #[test]
+    fn equipment_has_one_shadow_field_but_separate_ranges() {
+        let mut by_reach = [[0; 3]; 15];
+        by_reach[7] = [0, 0, 8];
+        by_reach[14] = [15, 0, 0];
+        let hand = HandLight::ByReach(by_reach);
+        let lamp = DynamicLight {
+            levels: Vec3::new(15., 0., 8.),
+            on: true,
+        };
+        let lit = lighting_of(
+            Color::BLACK,
+            [(lamp, Vec3::ZERO, IVec3::ZERO, Some(&hand))].into_iter(),
+        );
+        assert_eq!(lit.dynamic_count, 1);
+        assert_eq!(lit.dynamic[0].origin.w, 2);
+        assert_eq!(lit.dynamic[0].position.w, 15.);
+        assert_eq!(lit.sources[0][0], Vec4::new(0., 0., 1., 8.));
+        assert_eq!(lit.sources[0][1], Vec4::new(1., 0., 0., 15.));
+    }
+
+    #[test]
     fn the_lighting_holds_the_sky_and_the_lights_that_are_on() {
         let off = DynamicLight {
             on: false,
@@ -761,13 +806,13 @@ mod tests {
             Color::WHITE,
             drawn
                 .into_iter()
-                .map(|(_, light, at)| (light, at, IVec3::new(-16, -16, -16))),
+                .map(|(_, light, at)| (light, at, IVec3::new(-16, -16, -16), None)),
         );
         assert_eq!(lighting.sky, Vec4::new(1.0, 1.0, 1.0, 0.0));
         assert_eq!(lighting.dynamic_count, 1);
-        assert_eq!(lighting.dynamic[0].position, Vec4::new(1.0, 0.0, 0.0, 0.0));
-        assert_eq!(lighting.dynamic[0].levels, Vec4::new(10.0, 10.0, 10.0, 0.0));
-        assert_eq!(lighting.dynamic[0].origin, IVec4::new(-16, -16, -16, 0));
+        assert_eq!(lighting.dynamic[0].position, Vec4::new(1.0, 0.0, 0.0, 10.0));
+        assert_eq!(lighting.sources[0][0], Vec4::new(1.0, 1.0, 1.0, 10.0));
+        assert_eq!(lighting.dynamic[0].origin, IVec4::new(-16, -16, -16, 1));
     }
 
     /// With more lights than the shader draws, it gets the ones whose reach
@@ -783,7 +828,7 @@ mod tests {
             Color::WHITE,
             drawn
                 .into_iter()
-                .map(|(_, light, at)| (light, at, IVec3::ZERO)),
+                .map(|(_, light, at)| (light, at, IVec3::ZERO, None)),
         );
         assert_eq!(lighting.dynamic_count, MAX_DYNAMIC_LIGHTS as u32);
         // The near light's reach covers the camera by 3, the bright one's
@@ -913,8 +958,8 @@ mod tests {
         let lit = lighting(&app);
         assert_eq!(lit.dynamic_count, 1);
         let position = lit.dynamic[0].position;
-        assert!(position.distance(at.extend(0.0)) < 1e-4, "{position}");
-        assert_eq!(lit.dynamic[0].levels, levels.extend(0.0));
+        assert!(position.distance(at.extend(15.0)) < 1e-4, "{position}");
+        assert_eq!(lit.sources[0][0], crate::lighting::tint(levels));
         app.world_mut().despawn(light);
         app.update();
         assert_eq!(lighting(&app).dynamic_count, 0);
@@ -1093,7 +1138,7 @@ mod tests {
         put(&mut app, light, step);
         app.update();
         let drawn = lighting(&app).dynamic[0].position;
-        assert_eq!(drawn, step.extend(0.0), "drawn where it is");
+        assert_eq!(drawn.truncate(), step, "drawn where it is");
         assert_eq!(first_reach(&app).at(behind), 4 * PARTS as u8, "as it was");
         app.update();
         // A quarter nearer the wall's end, and as much farther from what's
@@ -1315,7 +1360,7 @@ mod tests {
                     id: 7,
                     kind: defaria_core::replication::Kind::Player,
                 },
-                HandLight([15, 14, 12]),
+                HandLight::Single([15, 14, 12]),
                 Transform::default(),
             ))
             .id();
@@ -1332,10 +1377,20 @@ mod tests {
             lights(&mut app),
             [(Vec3::new(15.0, 14.0, 12.0), replica, eyes)]
         );
-        app.world_mut().get_mut::<HandLight>(replica).unwrap().0 = [8, 8, 8];
+        // Replica updates insert the new equipment through Commands.
+        app.add_systems(
+            Update,
+            (move |mut commands: Commands| {
+                commands
+                    .entity(replica)
+                    .insert(HandLight::Single([8, 8, 8]));
+            })
+            .in_set(crate::replication::TakeEntities)
+            .run_if(bevy::ecs::schedule::common_conditions::run_once),
+        );
         app.update();
         assert_eq!(lights(&mut app), [(Vec3::splat(8.0), replica, eyes)]);
-        app.world_mut().get_mut::<HandLight>(replica).unwrap().0 = [0; 3];
+        *app.world_mut().get_mut::<HandLight>(replica).unwrap() = HandLight::Single([0; 3]);
         app.update();
         assert_eq!(lights(&mut app), []);
     }

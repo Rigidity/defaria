@@ -369,7 +369,10 @@ pub enum ServerMessage {
     /// The light a replicated entity's hand gives off
     /// ([`HandLight`](crate::replication::HandLight)): sent after its
     /// [`ServerMessage::Spawn`] if it has any, and when it changes.
-    HandLight { id: u64, light: [u8; 3] },
+    HandLight {
+        id: u64,
+        light: crate::replication::HandLight,
+    },
     /// Where the replicated entities in the client's range were at `time`
     /// (seconds of the server's clock), on the planet of `visit` (see
     /// [`ServerMessage::Planet`]). Not reliable: another follows soon, and
@@ -1189,7 +1192,7 @@ mod tests {
             ServerMessage::Despawn(42),
             ServerMessage::HandLight {
                 id: 42,
-                light: [14, 12, 8],
+                light: crate::replication::HandLight::Single([14, 12, 8]),
             },
             ServerMessage::Script(script_message()),
             ServerMessage::Dropped("why".into()),

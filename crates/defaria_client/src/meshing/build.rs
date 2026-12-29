@@ -53,6 +53,7 @@ use bevy::{
     shape::Aabb3d,
 };
 
+use crate::lighting::placed::{Colors, Sample};
 use crate::meshing::{
     connect,
     model_faces::FaceIndex,
@@ -64,7 +65,7 @@ use defaria_core::{
         Around, BakedFace, BlockState, Content, Direction, FULL_FLUID, Fluid, MAX_LIGHT, Render,
         SideTexture, Vertex,
     },
-    light::{CHANNELS, ChunkLight, Light, part_full_dim},
+    light::{ChunkLight, Light, part_full_dim},
     world::{
         CHUNK_SIZE, Chunk, ChunkCoord, FLUID_STEPS, FluidTop, VoxelFluid, axis_of,
         fluid_fall::{self, Fall, FallCell, Falls, SIDES, Shape},
@@ -118,7 +119,7 @@ const PADDED: usize = CHUNK_SIZE + 2 * MARGIN as usize;
 #[derive(Debug, Clone)]
 pub(super) struct Neighborhood {
     blocks: Vec<BlockState>,
-    light: Vec<Light>,
+    light: Vec<Sample>,
     /// Each voxel's fluid, and the height it's drawn at (see
     /// [`Chunk::fluid_step_at`]).
     fluids: Vec<(Option<VoxelFluid>, u16)>,
@@ -135,41 +136,49 @@ pub(super) struct Neighborhood {
     falls: HashMap<IVec3, Fall>,
     /// Thin opaque falls two cells out, seen only by walls facing a pool.
     /// Their light can come from beyond the copied neighbourhood.
-    outer_thin: Vec<(IVec3, Light)>,
+    outer_thin: Vec<(IVec3, Sample)>,
 }
 
 /// A thin fall leaves its voxel open to light from beside it.
-fn fall_light(pos: IVec3, read: impl Fn(IVec3) -> Light) -> Light {
-    let mut light = read(pos);
-    for side in SIDES {
-        let beside = read(pos + side);
-        for channel in 0..CHANNELS {
-            light.set(channel, light.get(channel).max(beside.get(channel)));
-        }
-    }
-    light
+fn fall_light(pos: IVec3, dim: u8, read: impl Fn(IVec3) -> Sample) -> Sample {
+    SIDES.into_iter().fold(read(pos), |light, side| {
+        light.max(read(pos + side).borrowed(dim))
+    })
 }
 
 impl Neighborhood {
     /// Copies the chunk at offset zero from `chunk` and the edges of the
     /// chunks around it, by their offset (each coordinate -1, 0 or 1). A
     /// chunk that isn't there reads as open sky.
+    #[cfg(test)]
     pub fn gather<'a>(chunk: impl Fn(IVec3) -> Option<(&'a Chunk, &'a ChunkLight)>) -> Self {
+        Self::gather_tinted(chunk, |_| None)
+    }
+
+    pub fn gather_tinted<'a>(
+        chunk: impl Fn(IVec3) -> Option<(&'a Chunk, &'a ChunkLight)>,
+        colors: impl Fn(IVec3) -> Option<&'a Colors>,
+    ) -> Self {
         let chunks: [_; 27] = std::array::from_fn(|i| {
             let i = i as i32;
-            chunk(IVec3::new(i % 3, i / 3 % 3, i / 9) - IVec3::ONE)
+            let offset = IVec3::new(i % 3, i / 3 % 3, i / 9) - IVec3::ONE;
+            chunk(offset).map(|(c, l)| (c, l, colors(offset)))
         });
         let size = IVec3::splat(CHUNK_SIZE as i32);
-        let middle = chunks[13].map(|(chunk, _)| chunk);
+        let middle = chunks[13].map(|(chunk, ..)| chunk);
         let mut neighborhood = Self::with_steps(|pos| {
             let offset = pos.div_euclid(size) + IVec3::ONE;
             match chunks[(offset.x + offset.y * 3 + offset.z * 9) as usize] {
-                Some((chunk, light)) => {
+                Some((chunk, light, extra)) => {
                     let local = pos.rem_euclid(size);
                     let fluid = (chunk.fluid_at(local), chunk.fluid_step_at(local));
-                    (chunk.at(local), light.at(local), fluid)
+                    (
+                        chunk.at(local),
+                        Sample::at(light.at(local), extra, local),
+                        fluid,
+                    )
                 }
-                None => (BlockState::AIR, OPEN_SKY, (None, 0)),
+                None => (BlockState::AIR, OPEN_SKY.into(), (None, 0)),
             }
         });
         if let Some(chunk) = middle {
@@ -184,10 +193,20 @@ impl Neighborhood {
     /// Finds the falls coming into the chunk from above, which are followed
     /// up to where they begin, in the chunks that `chunk` gives by their
     /// offset, however far up.
+    #[cfg(test)]
     pub fn gather_falls<'a>(
         &mut self,
         content: &Content,
         chunk: impl Fn(IVec3) -> Option<(&'a Chunk, &'a ChunkLight)>,
+    ) {
+        self.gather_tinted_falls(content, chunk, |_| None)
+    }
+
+    pub fn gather_tinted_falls<'a>(
+        &mut self,
+        content: &Content,
+        chunk: impl Fn(IVec3) -> Option<(&'a Chunk, &'a ChunkLight)>,
+        colors: impl Fn(IVec3) -> Option<&'a Colors>,
     ) {
         // The chunk last read: a fall is a run of voxels.
         let last = Cell::new((IVec3::ZERO, chunk(IVec3::ZERO)));
@@ -236,9 +255,11 @@ impl Neighborhood {
                             .find_within(pos, size)
                             .is_some_and(|fall| fall.is_thin())
                     {
-                        let light = fall_light(pos, |p| {
+                        let light = fall_light(pos, self.face_dim(content, pos), |p| {
                             let (coord, local) = ChunkCoord::split(p);
-                            chunk(coord.0).map_or(OPEN_SKY, |(_, light)| light.at(local))
+                            chunk(coord.0).map_or(OPEN_SKY.into(), |(_, light)| {
+                                Sample::at(light.at(local), colors(coord.0), local)
+                            })
                         });
                         self.outer_thin.push((pos, light));
                     }
@@ -282,7 +303,12 @@ impl Neighborhood {
                 let fluid = self.fluid(pos);
                 fluid.is_some_and(|fluid| content.state(fluid).is_opaque())
             })
-            .map(|(&pos, _)| (pos, fall_light(pos, |p| self.light(p))))
+            .map(|(&pos, _)| {
+                (
+                    pos,
+                    fall_light(pos, self.face_dim(content, pos), |p| self.light(p)),
+                )
+            })
             .collect();
         for (pos, light) in lit {
             self.light[Self::index(pos)] = light;
@@ -498,7 +524,9 @@ impl Neighborhood {
 
     /// Fills every position from `voxel`: its block, light, and its fluid
     /// with the height it's drawn at.
-    fn with_steps(voxel: impl Fn(IVec3) -> (BlockState, Light, (Option<VoxelFluid>, u16))) -> Self {
+    fn with_steps<L: Into<Sample>>(
+        voxel: impl Fn(IVec3) -> (BlockState, L, (Option<VoxelFluid>, u16)),
+    ) -> Self {
         let mut blocks = Vec::with_capacity(PADDED.pow(3));
         let mut light = Vec::with_capacity(PADDED.pow(3));
         let mut fluids = Vec::with_capacity(PADDED.pow(3));
@@ -508,7 +536,7 @@ impl Neighborhood {
                 for x in range.clone() {
                     let (block, level, fluid) = voxel(IVec3::new(x, y, z));
                     blocks.push(block);
-                    light.push(level);
+                    light.push(level.into());
                     fluids.push(fluid);
                 }
             }
@@ -537,7 +565,7 @@ impl Neighborhood {
         self.blocks[Self::index(pos)]
     }
 
-    pub fn light(&self, pos: IVec3) -> Light {
+    pub fn light(&self, pos: IVec3) -> Sample {
         self.light[Self::index(pos)]
     }
 
@@ -547,21 +575,18 @@ impl Neighborhood {
     /// light alone, so what sticks out of the fluid is lit as the air, but
     /// a face under it is under that much fluid; and it's as dim under a
     /// voxel nearly full as under a full one.
-    fn face_light(&self, content: &Content, pos: IVec3) -> Light {
-        let mut light = self.light(pos);
+    fn face_light(&self, content: &Content, pos: IVec3) -> [u8; 4] {
+        self.light(pos).levels(self.face_dim(content, pos))
+    }
+
+    fn face_dim(&self, content: &Content, pos: IVec3) -> u8 {
         let (Some(fluid), step) = self.fluids[Self::index(pos)] else {
-            return light;
+            return 0;
         };
-        let room = content.state(self.block(pos)).fluid_room;
-        if fluid.amount >= room {
-            return light;
+        if fluid.amount >= content.state(self.block(pos)).fluid_room {
+            return 0;
         }
-        let filter = content.state(fluid.kind).light_filter;
-        let dim = part_full_dim(filter, step, FLUID_STEPS);
-        for channel in 0..CHANNELS {
-            light.set(channel, light.get(channel).saturating_sub(dim));
-        }
-        light
+        part_full_dim(content.state(fluid.kind).light_filter, step, FLUID_STEPS)
     }
 
     /// Which fluid is at `pos`, if any.
@@ -1103,8 +1128,12 @@ impl Neighborhood {
                     .into_iter()
                     .flatten()
                 {
-                    for (level, emitted) in light.emission.iter_mut().zip(source.light) {
-                        *level = (*level).max(emitted.saturating_sub(1));
+                    for (level, emitted) in light
+                        .emission
+                        .iter_mut()
+                        .zip(crate::lighting::placed::one_step(source.light))
+                    {
+                        *level = (*level).max(emitted);
                     }
                 }
             }
@@ -1157,7 +1186,8 @@ impl Neighborhood {
                 let mut lit = if exposure.light.openings != 0 && exposure.light.emission == [0; 3] {
                     CornerShading::default()
                 } else {
-                    CornerShading::from_light(Light::new(0, exposure.light.emission), 1, OPEN)
+                    let [r, g, b] = exposure.light.emission;
+                    CornerShading::from_light([0, r, g, b], OPEN)
                 };
                 for (i, side) in SIDES.into_iter().chain([IVec3::Y]).enumerate() {
                     if exposure.light.openings & (1 << i) != 0 {
@@ -1174,7 +1204,7 @@ impl Neighborhood {
             } else {
                 // Inside its voxel at an angle, as a plant's quads are: lit
                 // as the voxel, even where fluid stands part way up it.
-                CornerShading::from_light(self.light(pos), 1, OPEN)
+                CornerShading::from_light(self.light(pos).levels(0), OPEN)
             };
         }
         // A triangle has no fourth corner: it's blended flat (see
@@ -1235,13 +1265,13 @@ impl Neighborhood {
         for (voxel, _) in lit.iter().filter(|(_, open)| *open) {
             let light = self.face_light(content, *voxel);
             for (channel, total) in sum.iter_mut().enumerate() {
-                *total += light.get(channel) as u32;
+                *total += light[channel] as u32;
             }
             count += 1;
         }
         if count == 0 {
             // Every voxel around the corner is opaque: use the one in front.
-            return CornerShading::from_light(self.face_light(content, front), 1, occlusion);
+            return CornerShading::from_light(self.face_light(content, front), occlusion);
         }
         CornerShading::from_sum(sum, count, occlusion)
     }
@@ -1577,18 +1607,14 @@ struct CornerShading {
 }
 
 impl CornerShading {
-    fn from_light(light: Light, count: u32, occlusion: u8) -> Self {
-        Self::from_sum(
-            std::array::from_fn(|channel| light.get(channel) as u32),
-            count,
-            occlusion,
-        )
+    fn from_light(light: [u8; 4], occlusion: u8) -> Self {
+        Self { light, occlusion }
     }
 
     /// The average of `count` voxels' light, from each channel's total.
     fn from_sum(sum: [u32; 4], count: u32, occlusion: u8) -> Self {
         Self {
-            light: sum.map(|total| (total as f32 / count as f32 * LEVEL_STEP).round() as u8),
+            light: sum.map(|total| (total as f32 / count as f32).round() as u8),
             occlusion,
         }
     }

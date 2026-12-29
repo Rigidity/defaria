@@ -28,6 +28,7 @@ use crate::{
     hotbar::{ActiveSlot, Hotbar, item_light},
     inventory::{Inventory, ItemStack},
     net::Bind,
+    replication::HandLight,
 };
 
 /// What a player wears, by the slot it's in: one of each. One whose item no
@@ -144,7 +145,7 @@ pub fn max_weight(content: &Content, worn: &Worn) -> f32 {
     content.player_rules().max_weight + more.sum::<f32>()
 }
 
-/// The light a player gives off: the brightest of each colour, of what's in
+/// The light a player gives off, grouped by reach, from what's in
 /// their hand ([`item_light`]) and what they wear. The same on their client
 /// and the server, for what other players see.
 pub fn light(
@@ -154,15 +155,13 @@ pub fn light(
     inventory: Option<&Inventory>,
     mode: GameMode,
     worn: Option<&Worn>,
-) -> [u8; 3] {
-    let mut light = item_light(content, hotbar, active, inventory, mode);
+) -> HandLight {
+    let held = item_light(content, hotbar, active, inventory, mode);
     let stacks = worn.iter().flat_map(|worn| worn.0.values());
-    for wear in stacks.filter_map(|stack| content.wear(stack.item)) {
-        for (level, more) in light.iter_mut().zip(wear.light) {
-            *level = (*level).max(more);
-        }
-    }
-    light
+    HandLight::combine(
+        std::iter::once(held)
+            .chain(stacks.filter_map(|stack| Some(content.wear(stack.item)?.light))),
+    )
 }
 
 /// The slot `item` would be put in, over `worn`: the first it goes in

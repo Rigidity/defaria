@@ -197,7 +197,7 @@ fn a_worn_lamp_shines_with_whats_in_hand() {
         let mut bar = Hotbar::default();
         bar.0[0] = Some(item(id));
         let by = |worn| light(content, &bar, ActiveSlot(0), None, GameMode::Creative, worn);
-        (by(None), by(Some(&worn)))
+        (by(None).emission(), by(Some(&worn)).emission())
     };
     assert_eq!(held("fixture:pickaxe"), ([0; 3], cap));
     let (alone, both) = held("fixture:red_lamp");
@@ -215,7 +215,7 @@ fn a_worn_lamp_shines_with_whats_in_hand() {
         GameMode::Survival,
         Some(&bare),
     );
-    assert_eq!(none, [0; 3]);
+    assert_eq!(none, HandLight::default());
 }
 
 /// On another planet's player, or once a mod's changed, what isn't worn

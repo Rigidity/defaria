@@ -2,6 +2,7 @@
 //! worked out on the CPU as `assets/shaders/voxel.wesl` works it out for
 //! blocks, so they match what they're next to.
 
+pub(crate) mod placed;
 use bevy::prelude::*;
 use defaria_core::light::{Light, MAX_LIGHT};
 
@@ -12,9 +13,21 @@ const AMBIENT: f32 = 0.025;
 
 /// How bright a light level looks: 0 at level 0, 1 at level 15.
 fn brightness(level: u8) -> f32 {
+    power(f32::from(level))
+}
+
+fn power(level: f32) -> f32 {
     let darkest = LEVEL_FALLOFF.powf(MAX_LIGHT as f32);
-    let scaled = LEVEL_FALLOFF.powf((MAX_LIGHT - level.min(MAX_LIGHT)) as f32);
+    let scaled = LEVEL_FALLOFF.powf(MAX_LIGHT as f32 - level.clamp(0., MAX_LIGHT as f32));
     (scaled - darkest) / (1.0 - darkest)
+}
+
+/// The source's linear color at unit peak and the number of levels it
+/// reaches. Fade the peak alone, so the weaker channels don't die first.
+pub(crate) fn tint(levels: Vec3) -> Vec4 {
+    let reach = levels.max_element();
+    let rgb = Vec3::from_array(levels.to_array().map(power));
+    (rgb / rgb.max_element().max(f32::EPSILON)).extend(reach)
 }
 
 /// The same mix as `surface_light` in voxel.wesl. Work in linear RGB after
@@ -23,9 +36,13 @@ fn brightness(level: u8) -> f32 {
 /// one part neutral light to two parts of its own color. The neutral part
 /// keeps detail visible even on surfaces that absorb the dominant color.
 pub fn lit_color(sky: LinearRgba, light: Light) -> Color {
-    let sky_level = brightness(light.get(0));
-    let sky = sky.to_vec4().truncate() * sky_level;
-    let block = Vec3::from_array([1, 2, 3].map(|channel| brightness(light.get(channel))));
+    sampled_color(sky, light.into())
+}
+
+pub(crate) fn sampled_color(sky: LinearRgba, light: placed::Sample) -> Color {
+    let [s, r, g, b] = light.levels(0).map(|v| power(f32::from(v) / 17.));
+    let sky = sky.to_vec4().truncate() * s;
+    let block = Vec3::new(r, g, b);
     let peak = block.max_element();
     let y = block.dot(Vec3::new(0.2126, 0.7152, 0.0722));
     // Bound the divisor by the same expression at ambient grey, so

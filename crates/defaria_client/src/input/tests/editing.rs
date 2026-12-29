@@ -98,6 +98,7 @@ fn app_with(content: Content, hotbar: Hotbar) -> (App, Entity, Entity) {
     ))
     .init_asset::<Mesh>()
     .init_resource::<ModelFaces>()
+    .init_resource::<crate::lighting::placed::Tints>()
     .insert_resource(BlockMaterial::unloaded(Handle::default()))
     .init_resource::<ButtonInput<KeyCode>>()
     .init_resource::<ButtonInput<MouseButton>>()

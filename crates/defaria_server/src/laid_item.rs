@@ -385,7 +385,7 @@ fn show_laid(
         let light = (content.item_of(stack.item)).and_then(|item| item.light);
         entity.try_insert((
             Replicated(Kind::Laid(stack.item)),
-            HandLight(light.unwrap_or_default()),
+            HandLight::Single(light.unwrap_or_default()),
             Look {
                 yaw: f32::from(laid.turn) * FRAC_PI_2,
                 pitch: 0.0,

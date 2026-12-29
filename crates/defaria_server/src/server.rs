@@ -922,8 +922,12 @@ fn send_chunks(
             }
             // A relit border must reach both sides together. The light
             // already triggers a remesh, so include any pending change
-            // to which voxels block it, without speeding up clear water.
-            if chunk.is_changed() || redraws.as_ref().is_some_and(|r| r.opaque.contains(coord)) {
+            // to occlusion or a filter step within a drawn height.
+            if chunk.is_changed()
+                || redraws
+                    .as_ref()
+                    .is_some_and(|r| r.with_light.contains(coord))
+            {
                 send(
                     connection,
                     ServerMessage::ChunkChanged {
@@ -2127,6 +2131,40 @@ mod tests {
             unreachable!();
         };
         assert_eq!(chunk.at(local), block("stone"));
+    }
+
+    #[test]
+    fn a_filter_change_reaches_clients_at_the_same_drawn_height() {
+        use defaria_core::world::VoxelFluid;
+        let (mut app, mut client, _) = server();
+        app.init_resource::<FlowRedraws>();
+        let pos = START_POSITION.floor().as_ivec3() + IVec3::Y;
+        let (here, local) = ChunkCoord::split(pos);
+        let water = |amount| VoxelFluid::of(block("water"), amount);
+        app.world_mut()
+            .run_system_once(move |mut voxels: Voxels| {
+                assert!(voxels.set_fluid(pos, water(249)));
+            })
+            .unwrap();
+        app.update();
+        client.receive();
+        app.world_mut()
+            .run_system_once(move |mut voxels: Voxels| {
+                assert!(voxels.flow_fluid(pos, water(250)));
+            })
+            .unwrap();
+        // No flow budget has been granted yet. A relight is already
+        // due, so its message must include the new filter.
+        let entity = app.world().resource::<ChunkMap>().get(here).unwrap();
+        app.world_mut()
+            .get_mut::<ChunkLight>(entity)
+            .unwrap()
+            .set_changed();
+        app.update();
+        assert!(app.world().resource::<FlowRedraws>().chunks.contains(&here));
+        assert!(client.receive().iter().any(|message| matches!(message,
+            ServerMessage::ChunkChanged { coord, chunk, light: Some(_) } if *coord == here && chunk.fluid_at(local) == water(250)
+        )));
     }
 
     /// A relit border is sampled on both sides. While one chunk waits
