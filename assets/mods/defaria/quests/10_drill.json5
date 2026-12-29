@@ -1,0 +1,6 @@
+{
+  line: "Further afield",
+  title: "Follow the vein",
+  text: "Try a metal pick head from three ingots. For mixed rock and dirt, fit a drill bit to a drill body. A motor and one Brindle ingot in the press can replace five ingots by hand. The drill cuts faster when hot. Ease off at the warning to avoid a forced stop.",
+  goals: [{ have: "drill", text: "Carry a hand drill" }],
+}

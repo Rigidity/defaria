@@ -1,0 +1,6 @@
+{
+  thread: "Workshop notes",
+  title: "From rock to motors",
+  analyse: ["alloy_plate", "circuit", "motor"],
+  text: "A separator frees the metal and returns the rock. Empty both outputs. Feed four chunks into a crusher for five dust. Two Brindle dust and one Veyrite dust in a wet press give four plates without smelting.\n\nTry two presses on one combustion generator. Feed plates from the first press into the back of the second. Send Luma wire in through the top. Each motor takes one plate and three wires. Collect below. Balance the batches so a spare ingredient cannot block the next job.",
+}

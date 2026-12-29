@@ -1,0 +1,10 @@
+{
+  line: "Workshop",
+  title: "First power",
+  text: "Find turquoise Luma under meadows or forests. Burn logs in a combustion generator, or use deep valley Veyrite for solar power. Join a source to a press with wire on solid ground. Supply water by bucket or pipe from a pump facing into a pond. Press two Brindle ingots with one Volcanite.",
+  goals: [
+    { place: ["combustion_generator", "solar_panel"], text: "Set up a power source" },
+    { place: "wire", text: "Lay wire" },
+    { have: "alloy_plate", text: "Collect an alloy plate" },
+  ],
+}

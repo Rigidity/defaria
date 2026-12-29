@@ -1,0 +1,57 @@
+# Separate checks for the HUD, analysing an ingot and observing a
+# powered batch. The first motor finishes without an output tube and
+# should not count. The second finishes after that tube is added.
+camera 48.5 82.6 49 0 -8
+settle
+fill 42 80 40 54 80 52 stone
+fill 42 81 40 54 88 52 air
+fill 48 81 44 48 81 44 crate
+fill 48 83 44 48 83 44 press
+fill 48 84 44 48 84 44 tube
+fill 48 85 44 48 85 44 crate
+fill 46 83 44 46 83 44 combustion_generator
+fill 47 83 44 47 83 44 wire[on=east]
+wait 5
+hold MouseLeft 1
+wait 2
+hold KeyC 1
+wait 20
+quests
+hold KeyJ 1
+wait 10
+screenshot target/scenarios/field-notes/open.png
+wait 1
+hold KeyJ 1
+wait 5
+hold MouseLeft 1
+wait 2
+camera 48.5 82.6 49 180 30
+wait 3
+give ingot 1
+hotbar 1 ingot
+wait 4
+hold MouseRight 2
+wait 8
+clues
+hold KeyL 1
+wait 8
+screenshot target/scenarios/field-notes/notes.png
+wait 1
+hold KeyL 1
+wait 5
+hold MouseLeft 1
+wait 2
+camera 48.5 82.6 49 0 -8
+wait 3
+put 46 83 44 fuel 1 log
+put 48 85 44 items 6 wire[metal=luma]
+put 48 83 44 feed 2 alloy_plate
+wait 315
+quests
+inspect Slots
+fill 48 82 44 48 82 44 tube
+wait 240
+quests
+inspect Slots
+screenshot target/scenarios/field-notes/line.png
+wait 1
