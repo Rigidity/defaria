@@ -2066,8 +2066,8 @@ fn the_list_scrolls_to_what_is_being_made() {
     assert!(shows(&again), "{again:?}");
 }
 
-/// With two ways to make a thing, a click puts in more of what's in the
-/// machine, and the row says so.
+/// Equal yields share a row that continues with what's in the machine.
+/// The larger batch keeps its own row and quantity throughout.
 #[test]
 fn a_row_goes_on_with_what_is_in_the_machine() {
     let content = test_content(&[
@@ -2084,6 +2084,11 @@ fn a_row_goes_on_with_what_is_in_the_machine() {
         (
             "recipes/b.json5",
             r#"{ tags: "testing", inputs: [{ item: "fixture:lamp", count: 2 }],
+                 outputs: [{ item: "fixture:glass" }], time: 1 }"#,
+        ),
+        (
+            "recipes/c.json5",
+            r#"{ tags: "testing", inputs: [{ item: "fixture:log" }],
                  outputs: [{ item: "fixture:glass", count: 3 }], time: 1 }"#,
         ),
     ]);
@@ -2102,26 +2107,38 @@ fn a_row_goes_on_with_what_is_in_the_machine() {
     open(&mut app);
     let row = |app: &mut App| {
         let world = app.world_mut();
-        let mut rows = world.query::<(&MakesRow, &Tooltip, &UiGlobalTransform)>();
-        let (row, tip, at) = rows.single(world).unwrap();
+        let mut rows = world.query::<(Entity, &MakesRow, &Tooltip, &UiGlobalTransform)>();
+        let mut children = world.query::<&Children>();
+        let (rows, children) = (rows.query(world), children.query(world));
+        let shows = |entity, label: &str| {
+            children
+                .iter_descendants(entity)
+                .any(|child| world.get::<Text>(child).is_some_and(|text| text.0 == label))
+        };
+        assert_eq!(rows.iter().count(), 2);
+        let find = |id: &str| {
+            rows.iter()
+                .find(|(_, row, ..)| row.recipes().any(|r| r == id))
+                .unwrap()
+        };
+        let (single, row, tip, at) = find("test:a");
         assert_eq!(row.ways.len(), 2);
+        assert!(row.recipes().any(|r| r == "test:b"));
+        assert!(shows(single, "Glass"));
+        let (batch, row, ..) = find("test:c");
+        assert_eq!(row.ways.len(), 1);
+        assert!(shows(batch, "3 Glass"));
         (tip.0.clone(), at.translation)
     };
     let stone = stone(&app);
     let (lamps, stones) = (carried(&mut app, lamp), carried(&mut app, stone));
     assert!(stones > lamps / 2, "{stones} and {lamps}");
-    let gives_three = |app: &mut App| {
-        let mut texts = app.world_mut().query::<&Text>();
-        texts.iter(app.world()).any(|text| text.0 == "3 Glass")
-    };
     let (tip, _) = row(&mut app);
     assert!(tip.contains("Stone"), "what there's most of: {tip}");
-    assert!(!gives_three(&mut app));
     // Enough for one, and one that's left in the slot after.
     run_more(&mut app, "put 64 70 89 input 3 lamp\nwait 5");
     let (tip, at) = row(&mut app);
     assert!(tip.contains("Lamp"), "{tip}");
-    assert!(gives_three(&mut app), "how many this way gives");
     run_more(&mut app, &click("MouseLeft", at));
     assert_eq!(carried(&mut app, lamp), lamps - 2);
     assert_eq!(carried(&mut app, stone), stones);
