@@ -26,7 +26,6 @@ use defaria_core::{
         self, Biomes, BlockState, Cover, FULL_FLUID, Features, Planet, Sea, Shape, VEIN_REACH,
     },
     perlin::splitmix64,
-    save::GENERATOR,
     world::{CHUNK_SIZE, Chunk, ChunkCoord, VoxelFluid},
 };
 
@@ -60,17 +59,11 @@ use veins::{Lodes, PlacedVein};
 #[reflect(Resource)]
 pub struct TerrainSettings {
     pub seed: u64,
-    /// The version of the generator that made the world (`GENERATOR`, in
-    /// `defaria_core::save`), which it keeps generating with.
-    pub generator: u32,
 }
 
 impl Default for TerrainSettings {
     fn default() -> Self {
-        Self {
-            seed: 0x0DEF_A41A,
-            generator: GENERATOR,
-        }
+        Self { seed: 0x0DEF_A41A }
     }
 }
 
@@ -95,7 +88,7 @@ struct TerrainBlocks {
 }
 
 impl TerrainBlocks {
-    fn new(planet: &Planet, sea: Sea, biomes: Option<&Biomes>, features: &[&Features]) -> Self {
+    fn new(planet: &Planet, biomes: Option<&Biomes>, features: &[&Features]) -> Self {
         let grow = features
             .iter()
             .flat_map(|features| &features.trees)
@@ -107,7 +100,7 @@ impl TerrainBlocks {
             ground: planet.ground,
             deepest: grounds.iter().map(|g| g.depth).max().unwrap_or(0),
             grounds,
-            sea,
+            sea: planet.sea,
             covers: (features.iter())
                 .flat_map(|features| features.covers.iter().enumerate())
                 .map(|(nth, cover)| {
@@ -175,21 +168,17 @@ pub struct Terrain {
     seed: u64,
     blocks: TerrainBlocks,
     density: Density,
-    /// The caves, if the planet has them and the world's generator makes
-    /// them.
+    /// The caves, if the planet has them.
     carver: Option<Carver>,
     /// Ground whose top is at this height or higher is bare rock.
     rock_line: i32,
-    /// The biomes of a `masses` planet in its climate, if it has them
-    /// and the world's generator makes them. A `land` planet's shape
-    /// picks its columns' biomes itself.
+    /// The biomes of a `masses` planet in its climate, if it has them. A
+    /// `land` planet's shape picks its columns' biomes itself.
     climate: Option<Climate>,
     /// The planet's forests, then its biomes', each with the biome it's
     /// in (none for the planet's) and its first tree's kind.
     forests: Vec<(Forests, Option<u8>, usize)>,
     settlements: Vec<Settlements>,
-    /// Apply regional placement, spawn protection and formation priority together.
-    regional_landmarks: bool,
     pub(crate) start: std::sync::OnceLock<crate::spawn::Start>,
     lodes: Lodes,
     ponds: Ponds,
@@ -200,14 +189,6 @@ pub struct Terrain {
     plans: Cache<Plan>,
 }
 
-/// The first generator version with caves.
-pub(crate) const CAVES_SINCE: u32 = 2;
-/// The first generator version with rivers and plateaus.
-const RIVERS_SINCE: u32 = 4;
-/// The first generator version whose biomes place features.
-const BIOME_FEATURES_SINCE: u32 = 5;
-/// Regional landmarks and pool and rock clearings around the player start.
-const LANDMARKS_SINCE: u32 = 6;
 /// Mixed into the seed for each biome's cover, so each rolls its own
 /// chance.
 const COVER_SALT: u64 = 0xC0BE_7A11_5A17_0001;
@@ -218,50 +199,27 @@ const NTH_COVER_SALT: u64 = 0xC0BE_7A11_5A17_0003;
 const FLOODED_UNDER: i32 = 3;
 
 impl Terrain {
-    /// The terrain of `planet` from `seed`, as this build's generator
-    /// ([`GENERATOR`]) makes it.
+    /// The terrain of `planet` from `seed`.
     pub fn new(seed: u64, planet: &Planet) -> Self {
-        Self::with_generator(seed, GENERATOR, planet)
-    }
-
-    /// The terrain of `planet` from `seed`, as version `generator` of the
-    /// generator made it: what's been added since is left out.
-    pub fn with_generator(seed: u64, generator: u32, planet: &Planet) -> Self {
         let carver = (planet.shape.land())
             .and_then(|land| land.caves)
-            .filter(|_| generator >= CAVES_SINCE)
             .map(|caves| Carver::new(seed, caves));
-        let earlier = planet.earlier_regions_for(generator);
-        let biomes = planet.biomes_for(generator);
+        let biomes = planet.biomes.as_ref();
         let climate = || biomes.map(|biomes| Climate::new(seed, biomes));
         // The planet's features everywhere, then each biome's in it.
-        let planet_features = earlier.map_or_else(
-            || Features {
-                covers: planet.covers.clone(),
-                trees: planet.trees.clone(),
-                structures: planet.structures.clone(),
-                veins: planet.veins.clone(),
-                pools: planet.pools.clone(),
-                rocks: planet.rocks.clone(),
-            },
-            |entry| entry.features.clone(),
-        );
-        let mut features = vec![&planet_features];
-        if generator >= BIOME_FEATURES_SINCE {
-            features.extend(biomes.iter().flat_map(|b| &b.list).map(|b| &b.features));
-        }
-        let landmarks = if generator >= LANDMARKS_SINCE {
-            &features[..]
-        } else {
-            &features[..1]
+        let planet_features = Features {
+            covers: planet.covers.clone(),
+            trees: planet.trees.clone(),
+            structures: planet.structures.clone(),
+            veins: planet.veins.clone(),
+            pools: planet.pools.clone(),
+            rocks: planet.rocks.clone(),
         };
+        let mut features = vec![&planet_features];
+        features.extend(biomes.iter().flat_map(|b| &b.list).map(|b| &b.features));
         let (density, rock_line) = match &planet.shape {
             Shape::Land(land) => {
-                let mut land = land.clone();
-                if generator < RIVERS_SINCE {
-                    (land.rivers, land.plateaus) = (None, None);
-                }
-                let shape = TerrainShape::new(seed, &land, climate());
+                let shape = TerrainShape::new(seed, land, climate());
                 let rock_line = shape.rock_line();
                 (Density::land(seed, shape, land.overhangs), rock_line)
             }
@@ -270,12 +228,11 @@ impl Terrain {
         Self {
             seed,
             forests: forests(seed, planet.shape.height(), &features),
-            settlements: landmarks
+            settlements: features
                 .iter()
                 .filter_map(|f| f.structures.clone())
                 .map(|structures| Settlements::new(seed, structures))
                 .collect(),
-            regional_landmarks: generator >= LANDMARKS_SINCE,
             start: std::sync::OnceLock::new(),
             lodes: Lodes::new(
                 seed,
@@ -286,20 +243,14 @@ impl Terrain {
             ),
             ponds: Ponds::new(
                 seed,
-                landmarks
+                features
                     .iter()
                     .flat_map(|f| f.pools.iter().cloned())
-                    .map(|mut pools| {
-                        if generator < Planet::FILL_SINCE {
-                            pools.pool.fill = FULL_FLUID;
-                        }
-                        pools
-                    })
                     .collect(),
             ),
             outcrops: Outcrops::new(
                 seed,
-                landmarks
+                features
                     .iter()
                     .flat_map(|f| f.rocks.iter().cloned())
                     .collect(),
@@ -310,7 +261,7 @@ impl Terrain {
             climate: matches!(planet.shape, Shape::Masses(_))
                 .then(climate)
                 .flatten(),
-            blocks: TerrainBlocks::new(planet, planet.sea_for(generator), biomes, &features),
+            blocks: TerrainBlocks::new(planet, biomes, &features),
             grounds: Cache::new(GROUNDS_KEPT),
             plans: Cache::new(PLANS_KEPT),
         }
@@ -430,13 +381,9 @@ impl Terrain {
         best.map(|(_, column)| column)
     }
 
-    /// Older worlds only cleared around the origin.
+    /// The column players start at, which pools and rocks keep clear of.
     fn clearing_center(&self) -> IVec2 {
-        if self.regional_landmarks {
-            crate::spawn::Start::on(self).feet.floor().as_ivec3().xz()
-        } else {
-            IVec2::ZERO
-        }
+        crate::spawn::Start::on(self).feet.floor().as_ivec3().xz()
     }
 
     /// Same sample as the ground and regional features, including negative columns.
@@ -1042,7 +989,7 @@ impl Terrain {
                     && chunk.fluid_at(local).is_none()
                     // A mod can also scatter this formation's block as
                     // replaceable cover. Its position decides which it is.
-                    && (!self.regional_landmarks || !plan.rocks.iter().any(|rock| rock.blocks.contains(&pos)))
+                    && !plan.rocks.iter().any(|rock| rock.blocks.contains(&pos))
                 {
                     let there = chunk.at(local);
                     if let Some(state) = self.blocks.planted(tree.kind, part, there) {
@@ -2056,10 +2003,9 @@ mod tests {
         );
     }
 
-    /// Caves are the same whichever chunk asks, their spans bound them,
-    /// and a world made by the generator before caves has none.
+    /// Caves are the same whichever chunk asks, and their spans bound them.
     #[test]
-    fn caves_are_whole_and_only_from_their_version() {
+    fn caves_are_whole() {
         let planet = caved();
         let seed = TerrainSettings::default().seed;
         let caves = Terrain::new(seed, &planet);
@@ -2081,12 +2027,6 @@ mod tests {
         let span = caves.span(IVec2::ZERO);
         assert!(span.full_below < span.surface_below, "{span:?}");
         assert_eq!(span.surface_below, terrain().span(IVec2::ZERO).full_below);
-        let old = Terrain::with_generator(seed, 1, &planet);
-        let plain = terrain();
-        for coord in chunks_in(IVec3::new(0, -3, 0), IVec3::new(1, 1, 1)) {
-            assert_eq!(old.chunk(coord), plain.chunk(coord), "{coord:?}");
-        }
-        assert_eq!(old.span(IVec2::ZERO), plain.span(IVec2::ZERO));
     }
 
     /// The rugged planet's mountains have overhangs, solid ground over
@@ -2218,17 +2158,14 @@ mod tests {
         };
         assert!(dirt(soil.default_state()));
         let planet = content.planet().unwrap();
-        let blocks = TerrainBlocks::new(planet, planet.sea, None, &[]);
+        let blocks = TerrainBlocks::new(planet, None, &[]);
         assert!(dirt(blocks.ground.soil) && dirt(blocks.ground.top));
     }
 
     #[test]
     fn different_seeds_make_different_terrain() {
         let a = terrain();
-        let b = terrain_with(TerrainSettings {
-            seed: 1,
-            ..default()
-        });
+        let b = terrain_with(TerrainSettings { seed: 1 });
         assert!(columns().any(|(x, z)| a.height(x, z) != b.height(x, z)));
     }
 
@@ -2407,55 +2344,6 @@ mod tests {
         }
     }
 
-    /// Fixed samples of the old forest, meadow, valley and shoreline.
-    #[test]
-    fn the_base_game_keeps_the_generator_six_harvest() {
-        let base = defaria_core::content::Content::load(defaria_core::content::MODS_DIR);
-        assert!(base.errors.is_empty(), "{:#?}", base.errors);
-        let terrain =
-            Terrain::with_generator(TerrainSettings::default().seed, 6, base.planet().unwrap());
-        let mut at = generated(&terrain);
-        for (x, y, z, id) in [
-            (61, 20, 96, "defaria:dead_bush"),
-            (68, 19, 88, "defaria:mushroom"),
-            (62, 16, 82, "defaria:loose_stone"),
-            (74, 16, 83, "defaria:loose_stone"),
-            (72, 16, 79, "defaria:loose_stone"),
-            (72, 17, 70, "defaria:loose_stone"),
-            (62, 23, 18, "defaria:wick_tip"),
-            (63, 22, 19, "defaria:tuft"),
-            (64, 22, 18, "defaria:tuft"),
-            // The flowers on and just above the meadow shore.
-            (90, 12, 25, "defaria:daisy"),
-            (80, 13, 33, "defaria:bluebell"),
-            (86, 12, 28, "defaria:wick_tip"),
-        ] {
-            assert_eq!(
-                at(IVec3::new(x, y, z)),
-                base.default_state(id).unwrap(),
-                "{id}"
-            );
-        }
-        let sand = at(IVec3::new(86, 11, 28));
-        assert_eq!(sand, base.planet().unwrap().ground.shore);
-        for id in ["defaria:daisy", "defaria:bluebell", "defaria:wick_tip"] {
-            assert!(base.supports(base.default_state(id).unwrap(), sand), "{id}");
-        }
-        // Loose handles use the local timber in each region.
-        for (x, y, z, wood) in [
-            (69, 18, 94, "defaria:oak"),
-            (71, 21, 13, "defaria:wickwood"),
-            (63, 19, -63, "defaria:spruce"),
-        ] {
-            assert_eq!(
-                at(IVec3::new(x, y, z)),
-                base.block_state("defaria:loose_stick", &[("wood", wood)])
-                    .unwrap(),
-                "{wood}"
-            );
-        }
-    }
-
     /// Even where a tree's crown reaches into a formation, only loose
     /// pieces scattered on the ground are replaceable by tree parts.
     #[test]
@@ -2473,30 +2361,26 @@ mod tests {
         }
         let terrain = Terrain::new(TerrainSettings::default().seed, &planet);
         let mut at = generated(&terrain);
-        let old = Terrain::with_generator(
-            TerrainSettings::default().seed,
-            LANDMARKS_SINCE - 1,
-            &planet,
-        );
-        let mut old_at = generated(&old);
-        let mut replaced_before = false;
+        let mut overlaps = 0;
         for x in -8..8 {
             for z in -8..8 {
                 let column = IVec2::new(x, z);
                 let plan = terrain.plan(column);
                 for tree in &plan.trees {
-                    for &(pos, _) in &tree.parts {
+                    for &(pos, part) in &tree.parts {
                         if pos.xz().div_euclid(IVec2::splat(CHUNK_SIZE as i32)) == column
                             && plan.rocks.iter().any(|rock| rock.blocks.contains(&pos))
                         {
                             assert_eq!(at(pos), stone, "{pos}");
-                            replaced_before |= is_tree(&old.blocks, old_at(pos));
+                            // Loose, the same block would have given way.
+                            let given_way = terrain.blocks.planted(tree.kind, part, stone);
+                            overlaps += usize::from(given_way.is_some());
                         }
                     }
                 }
             }
         }
-        assert!(replaced_before, "no overlapping tree won under generator 5");
+        assert!(overlaps > 0, "no tree reaches into a formation");
     }
 
     #[test]
@@ -2515,8 +2399,6 @@ mod tests {
         assert_ne!(dry, initial);
         assert_ne!(dry, IVec2::ZERO);
         assert_eq!(terrain.clearing_center(), dry);
-        let old = Terrain::with_generator(seed, LANDMARKS_SINCE - 1, planet);
-        assert_eq!(old.clearing_center(), IVec2::ZERO);
     }
 
     #[test]
@@ -2636,7 +2518,7 @@ mod tests {
     /// A structure's biome is checked once at its rotated center. A
     /// competing planet placement wins even in a one-column query.
     #[test]
-    fn regional_structures_keep_whole_footprints_and_respect_older_worlds() {
+    fn regional_structures_keep_whole_footprints() {
         let mut planet = fixture()
             .planets
             .iter()
@@ -2644,9 +2526,6 @@ mod tests {
             .unwrap()
             .clone();
         let seed = TerrainSettings::default().seed;
-        let old = Terrain::with_generator(seed, LANDMARKS_SINCE - 1, &planet);
-        assert!(old.settlements.is_empty() && old.ponds.is_empty() && old.outcrops.is_empty());
-        assert_eq!(old.clearing_center(), IVec2::ZERO);
         // Turning this rectangular box moves the center two blocks along
         // each axis. On alternating two-block strips it changes sides.
         let regional = planet.biomes.as_mut().unwrap().list[DESERT as usize]
@@ -2742,8 +2621,8 @@ mod tests {
     /// The fluid the land is made with stops short of the brim where its
     /// `fill` says so, at its surface alone and all the way across it,
     /// chunk borders included: the sea's, and each pool's, sunk into the
-    /// top or a pocket. A world an older generator made has the same land
-    /// and fluids, full to the brim.
+    /// top or a pocket. Full to the brim, the land and its fluids are where
+    /// they were.
     #[test]
     fn seas_and_pools_stop_short_of_the_brim() {
         let base = defaria_core::content::Content::load(defaria_core::content::MODS_DIR);
@@ -2754,13 +2633,21 @@ mod tests {
         ] {
             let planet = content.planets.iter().find(|p| p.id == id).unwrap();
             let terrain = Terrain::new(seed, planet);
-            let older = Terrain::with_generator(seed, Planet::FILL_SINCE - 1, planet);
+            let mut brimful = planet.clone();
+            brimful.sea.fill = FULL_FLUID;
+            let biomes = brimful.biomes.iter_mut().flat_map(|b| &mut b.list);
+            for pools in
+                (biomes.flat_map(|biome| &mut biome.features.pools)).chain(&mut brimful.pools)
+            {
+                pools.pool.fill = FULL_FLUID;
+            }
+            let brimful = Terrain::new(seed, &brimful);
             let sea = planet.sea;
             // Where each pool's fluid tops out, by its voxels at its surface.
             let pools = terrain.pools(IVec2::splat(-reach), IVec2::splat(reach - 1));
             assert_eq!(
                 pools,
-                older.pools(IVec2::splat(-reach), IVec2::splat(reach - 1))
+                brimful.pools(IVec2::splat(-reach), IVec2::splat(reach - 1))
             );
             let fills: HashMap<IVec3, u16> = (pools.iter())
                 .flat_map(|pool| {
@@ -2784,7 +2671,7 @@ mod tests {
             ));
             let (mut short, mut shore) = (0, 0);
             for coord in coords {
-                let (chunk, before) = (terrain.chunk(coord), older.chunk(coord));
+                let (chunk, before) = (terrain.chunk(coord), brimful.chunk(coord));
                 for index in 0..defaria_core::world::CHUNK_VOLUME {
                     let local = Chunk::position_of(index);
                     let pos = coord.origin() + local;
@@ -2810,15 +2697,14 @@ mod tests {
                     });
                     assert_eq!(chunk.fluid_at(local), expected, "{pos}");
                     let full = expected.map(|fluid| VoxelFluid::full(fluid.kind));
-                    assert_eq!(before.fluid_at(local), full, "{pos}, before");
+                    assert_eq!(before.fluid_at(local), full, "{pos}, brimful");
                 }
             }
             assert!(
                 short > shore && shore > 100,
                 "{id}: {short} short, {shore} the sea's"
             );
-            assert_eq!((sea.fill, planet.sea_for(7).fill), (875, FULL_FLUID));
-            assert_eq!(planet.sea_for(GENERATOR), sea);
+            assert_eq!(sea.fill, 875);
         }
     }
 
@@ -3160,7 +3046,7 @@ mod tests {
     #[test]
     fn veins_come_from_the_seed() {
         let (min, max) = (IVec2::splat(-32), IVec2::splat(31));
-        let veins = |seed| terrain_with(TerrainSettings { seed, ..default() }).veins(min, max);
+        let veins = |seed| terrain_with(TerrainSettings { seed }).veins(min, max);
         assert_eq!(veins(7), veins(7));
         assert_ne!(veins(7), veins(8));
         assert!(!veins(7).is_empty());

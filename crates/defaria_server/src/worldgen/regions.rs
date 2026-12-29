@@ -9,8 +9,8 @@ struct Survey {
     runs: [usize; 3],
 }
 
-fn survey(planet: &Planet, generator: u32, seed: u64) -> Survey {
-    let climate = Climate::new(seed, planet.biomes_for(generator).unwrap());
+fn survey(planet: &Planet, seed: u64) -> Survey {
+    let climate = Climate::new(seed, planet.biomes.as_ref().unwrap());
     let shape = TerrainShape::new(seed, planet.shape.land().unwrap(), Some(climate));
     let mut stats = Survey::default();
     let mut above = [None; 256];
@@ -39,154 +39,51 @@ fn survey(planet: &Planet, generator: u32, seed: u64) -> Survey {
             println!("{line}");
         }
     }
-    println!("{seed} generator {generator}: {stats:?}");
+    println!("{seed}: {stats:?}");
     stats
 }
 
 #[test]
-fn broader_regions_can_all_meet_without_a_strip_in_between() {
+fn broad_regions_can_all_meet_without_a_strip_in_between() {
     let content = content::Content::load(content::MODS_DIR);
     let planet = content.planet().unwrap();
-    let mut old = Survey::default();
-    let mut new = Survey::default();
     for seed in [TerrainSettings::default().seed, 0, 14, 99, 1001] {
-        for (version, total) in [(6, &mut old), (GENERATOR, &mut new)] {
-            let stats = survey(planet, version, seed);
-            if version == GENERATOR {
-                assert!(stats.borders.iter().all(|&n| n > 0), "{seed}: {stats:?}");
-                assert!(
-                    stats.area.iter().all(|&n| n > 65536 / 6),
-                    "{seed}: {stats:?}"
-                );
-            }
-            for i in 0..3 {
-                total.area[i] += stats.area[i];
-                total.runs[i] += stats.runs[i];
-            }
-        }
-    }
-    // Mean contiguous run along both axes, counting partial runs at
-    // the edges. Even the narrowest region should get much wider.
-    let widths = |s: &Survey| -> [usize; 3] { std::array::from_fn(|i| 32 * s.area[i] / s.runs[i]) };
-    let (before, after) = (widths(&old), widths(&new));
-    println!(
-        "mean widths {before:?} -> {after:?}, areas {:?} -> {:?}",
-        old.area, new.area
-    );
-    for i in 0..3 {
-        assert!(after[i] * 4 > before[i] * 5, "{before:?} -> {after:?}");
-    }
-    let spread = |a: [usize; 3]| a.iter().max().unwrap() - a.iter().min().unwrap();
-    assert!(spread(new.area) < spread(old.area), "{old:?} -> {new:?}");
-}
-
-/// Compare both sides of a saved chunk boundary against the former
-/// layout, including the switches for each pre-regional generator.
-#[test]
-fn earlier_worlds_keep_their_region_lists_and_chunks() {
-    let content = content::Content::load(content::MODS_DIR);
-    let planet = content.planet().unwrap();
-    let mut former = planet.clone();
-    let old = former.earlier_regions.remove(0);
-    assert_eq!(old.through, 6);
-    former.biomes = old.biomes;
-    former.trees = old.features.trees;
-    former.covers = old.features.covers;
-    former.structures = old.features.structures;
-    former.pools = old.features.pools;
-    former.rocks = old.features.rocks;
-    former.veins = old.features.veins;
-    let seed = TerrainSettings::default().seed;
-    for version in 1..=6 {
-        assert_eq!(planet.biomes_for(version).is_some(), version >= 3);
-        let expected = Terrain::with_generator(seed, version, &former);
-        let actual = Terrain::with_generator(seed, version, planet);
-        for x in [3, 4] {
-            for y in [-2, 0, 1] {
-                let coord = ChunkCoord(IVec3::new(x, y, 1));
-                let a = actual.chunk(coord);
-                let b = expected.chunk(coord);
-                let size = CHUNK_SIZE as i32;
-                for i in 0..size.pow(3) {
-                    let at = IVec3::new(i % size, i / size % size, i / size / size);
-                    assert_eq!(a.at(at), b.at(at), "{version} {coord:?} {at}");
-                    assert_eq!(a.fluid_at(at), b.fluid_at(at), "{version} {coord:?} {at}");
-                }
-            }
-        }
-    }
-}
-
-/// Independent landmarks from the last generator-six build on the
-/// original tour seed. Catch accidental edits to the retained lists
-/// themselves, including the stump's bulk and the old shared mines.
-#[test]
-fn the_original_mines_and_fossil_survive_in_generator_six() {
-    let base = content::Content::load(content::MODS_DIR);
-    let t = Terrain::with_generator(233_808_922, 6, base.planet().unwrap());
-    let mut at = super::tests::generated(&t);
-    for (x, y, z, id) in [
-        (64, 14, 92, "defaria:coal"),
-        (79, 14, 98, "defaria:iron"),
-        (55, 12, 73, "defaria:copper"),
-        (53, -11, 98, "defaria:gold"),
-    ] {
-        let pos = IVec3::new(x, y, z);
-        assert_eq!(
-            at(pos),
-            base.block_state("defaria:stone", &[("rock", "defaria:stone"), ("ore", id)])
-                .unwrap(),
-            "{pos}"
+        let stats = survey(planet, seed);
+        assert!(stats.borders.iter().all(|&n| n > 0), "{seed}: {stats:?}");
+        assert!(
+            stats.area.iter().all(|&n| n > 65536 / 6),
+            "{seed}: {stats:?}"
         );
+        // Mean contiguous run along both axes, in blocks, counting partial
+        // runs at the edges.
+        let widths: [usize; 3] = std::array::from_fn(|i| 32 * stats.area[i] / stats.runs[i]);
+        println!("{seed} mean widths {widths:?}");
     }
-    assert_eq!(
-        at(IVec3::new(67, 12, 94)),
-        base.default_state("defaria:sunstone").unwrap()
-    );
-    let trunk = IVec3::new(-35, 41, -157);
-    let old = t
-        .rocks(trunk.xz(), trunk.xz())
-        .into_iter()
-        .find(|r| r.base == trunk)
-        .unwrap();
-    assert_eq!(old.blocks.len(), 965);
-    let wood = base.default_state("defaria:petrified_wood").unwrap();
-    assert_eq!(at(trunk + IVec3::Y * 7), wood);
 }
 
 #[test]
-fn forest_and_meadow_milkcaps_are_scarcer_than_before() {
+fn milkcaps_are_scarce_and_none_grow_in_the_valleys() {
     let base = content::Content::load(content::MODS_DIR);
     let planet = base.planet().unwrap();
     let cap = base.default_state("defaria:mushroom").unwrap();
-    let rates = |version| {
-        let covers = planet
-            .earlier_regions_for(version)
-            .map_or(&planet.covers, |e| &e.features.covers);
-        planet
-            .biomes_for(version)
-            .unwrap()
-            .list
-            .iter()
-            .map(|region| {
-                covers
-                    .iter()
-                    .chain(&region.features.covers)
-                    .filter(|c| c.block == cap)
-                    .map(|c| c.per_thousand)
-                    .sum::<u64>()
-            })
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(rates(6), [5, 8, 5]);
-    assert_eq!(rates(GENERATOR), [2, 3, 0]);
+    let regions = &planet.biomes.as_ref().unwrap().list;
+    let rates: Vec<u64> = (regions.iter())
+        .map(|region| {
+            (planet.covers.iter())
+                .chain(&region.features.covers)
+                .filter(|c| c.block == cap)
+                .map(|c| c.per_thousand)
+                .sum()
+        })
+        .collect();
+    assert_eq!(rates, [2, 3, 0]);
 }
 
-/// Compare the same nine 48-square digs before and after. Count distinct
+/// What nine 48-square digs yield, three in each biome. Count distinct
 /// blocks recovered from chunks, so caves and overlapping deposits matter.
 /// Assign an ore block to the first matching vein only.
 #[test]
-fn the_base_game_has_fewer_smaller_regional_deposits() {
+fn the_base_game_has_regional_deposits() {
     let base = content::Content::load(content::MODS_DIR);
     let planet = base.planet().unwrap();
     let ore = |id| {
@@ -201,10 +98,9 @@ fn the_base_game_has_fewer_smaller_regional_deposits() {
         base.default_state("defaria:sunstone").unwrap(),
     ];
     let mut deposits = [[0usize; 5]; 3];
-    let mut totals = [(0usize, 0usize); 2];
     for seed in [TerrainSettings::default().seed, 14, 99] {
         let climate = Climate::new(seed, planet.biomes.as_ref().unwrap());
-        // Pick one square wholly in each new biome, nearest the origin
+        // Pick one square wholly in each biome, nearest the origin
         // first, without favouring land over sea or avoiding caves.
         let mut sites = [None; 3];
         let mut candidates = Vec::new();
@@ -227,49 +123,33 @@ fn the_base_game_has_fewer_smaller_regional_deposits() {
                 break;
             }
         }
-        for (index, version) in [6, GENERATOR].into_iter().enumerate() {
-            let terrain = Terrain::with_generator(seed, version, planet);
-            for (region, site) in sites.iter().enumerate() {
-                let min = site.unwrap();
-                let max = min + 47;
-                let mut seen = std::collections::HashSet::new();
-                let mut at = super::tests::generated(&terrain);
-                for vein in terrain.veins(min, max) {
-                    if vein.start.xz().cmplt(min).any() || vein.start.xz().cmpgt(max).any() {
+        let terrain = Terrain::new(seed, planet);
+        for (region, site) in sites.iter().enumerate() {
+            let min = site.unwrap();
+            let max = min + 47;
+            let mut seen = std::collections::HashSet::new();
+            let mut at = super::tests::generated(&terrain);
+            for vein in terrain.veins(min, max) {
+                if vein.start.xz().cmplt(min).any() || vein.start.xz().cmpgt(max).any() {
+                    continue;
+                }
+                let block = terrain.lodes.veins()[vein.kind].vein.block;
+                let kind = ores.iter().position(|&b| b == block).unwrap();
+                for pos in vein.blocks {
+                    if at(pos) != block || !seen.insert(pos) {
                         continue;
                     }
-                    let block = terrain.lodes.veins()[vein.kind].vein.block;
-                    let kind = ores.iter().position(|&b| b == block).unwrap();
-                    let before = seen.len();
-                    for pos in vein.blocks {
-                        if at(pos) != block || !seen.insert(pos) {
-                            continue;
-                        }
-                        if version == GENERATOR {
-                            let col = terrain.column_at(pos.x, pos.z);
-                            assert_eq!(col.biome as usize, region);
-                            if kind == 2 {
-                                assert!(col.top - 1 - pos.y >= 54);
-                            }
-                            deposits[region][kind] += 1;
-                        }
+                    let col = terrain.column_at(pos.x, pos.z);
+                    assert_eq!(col.biome as usize, region);
+                    if kind == 2 {
+                        assert!(col.top - 1 - pos.y >= 54);
                     }
-                    if seen.len() > before {
-                        totals[index].0 += 1;
-                    }
+                    deposits[region][kind] += 1;
                 }
-                totals[index].1 += seen.len();
             }
         }
     }
-    let [(old, old_blocks), (new, new_blocks)] = totals;
-    let count_ratio = new as f32 / old as f32;
-    let size_ratio = (new_blocks as f32 / old_blocks as f32) / count_ratio;
-    println!(
-        "Deposits and blocks {totals:?}, ratios {count_ratio:.3} and {size_ratio:.3}. Regional yields {deposits:?}"
-    );
-    assert!((0.60..0.70).contains(&count_ratio));
-    assert!((0.67..0.83).contains(&size_ratio));
+    println!("Regional yields {deposits:?}");
     let [forest, meadow, valleys] = deposits;
     assert!(forest[0] > meadow[0] && forest[0] > valleys[0]);
     assert!(meadow[1] > forest[1] && forest[1] > 0 && valleys[1] == 0);

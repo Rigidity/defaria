@@ -513,27 +513,25 @@ mod tests {
             .unwrap();
         let seed = TerrainSettings::default().seed;
         let steps = i64::from(FLUID_STEPS);
-        for generator in [7, defaria_core::save::GENERATOR] {
-            let terrain = Terrain::with_generator(seed, generator, planet);
-            // In sixteenths of a block, as fluid is drawn.
-            let surface = planet.sea_for(generator).surface() * steps / i64::from(FULL_FLUID);
-            for level in 1..=3 {
-                let mut tops = 0;
-                for (tile, cells) in cells_around(&terrain, level) {
-                    for (index, fluid) in cells.fluids() {
-                        let cell = i64::from(tile.cell());
-                        let bottom = tile.origin().y + Chunk::position_of(index).y * tile.cell();
-                        let bottom = i64::from(bottom) * steps;
-                        let top = bottom + i64::from(fluid_step(fluid.amount)) * cell;
-                        assert!(top <= surface, "level {level}: {top} over {surface}");
-                        if bottom + steps * cell >= surface {
-                            assert!(top > surface - cell, "level {level}: {top} of {surface}");
-                            tops += 1;
-                        }
+        let terrain = Terrain::new(seed, planet);
+        // In sixteenths of a block, as fluid is drawn.
+        let surface = planet.sea.surface() * steps / i64::from(FULL_FLUID);
+        for level in 1..=3 {
+            let mut tops = 0;
+            for (tile, cells) in cells_around(&terrain, level) {
+                for (index, fluid) in cells.fluids() {
+                    let cell = i64::from(tile.cell());
+                    let bottom = tile.origin().y + Chunk::position_of(index).y * tile.cell();
+                    let bottom = i64::from(bottom) * steps;
+                    let top = bottom + i64::from(fluid_step(fluid.amount)) * cell;
+                    assert!(top <= surface, "level {level}: {top} over {surface}");
+                    if bottom + steps * cell >= surface {
+                        assert!(top > surface - cell, "level {level}: {top} of {surface}");
+                        tops += 1;
                     }
                 }
-                assert!(tops > 0, "level {level}");
             }
+            assert!(tops > 0, "level {level}");
         }
     }
 

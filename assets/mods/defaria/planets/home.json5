@@ -176,59 +176,16 @@
     blend: 0.2,
     list: ["cool_upland", "meadow", "ancient_valleys"],
   },
-  // Worlds through generator 6 keep their original landscape and scatter.
-  earlier_regions: [{
-    through: 6,
-    features: [
-      // Shallow fuel, glass stone and tool metals. Deeper Veyrite for cells.
-      // Keep material IDs for existing recipes and machines.
-      { feature: "v6/coal_ore", placement: { type: "depth", depth: [3, 36], cell: 16, count: 5 } },
-      { feature: "v6/copper_ore", placement: { type: "depth", depth: [5, 65], cell: 16, count: 4 } },
-      { feature: "v6/iron_ore", placement: { type: "depth", depth: [6, 90], cell: 16, count: 9 } },
-      { feature: "v6/gold_ore", placement: { type: "depth", depth: [26, 120], cell: 16, count: 5 } },
-      { feature: "v6/sunstone", placement: { type: "depth", depth: [4, 28], cell: 16, count: 3 } },
-      // Shared pools, none within 96 blocks of
-      // the start: pockets of lava deep down, about one in each 96-block
-      // square, and now and then a small pool of it on the surface, about
-      // one in each 384-block square; pockets of oil nearer the top, and
-      // seeps of it on the surface a little more often than lava.
-      { feature: "lava_pocket", placement: { type: "pools", depth: [50, 150], cell: 96, count: 1, clearing: 96 } },
-      { feature: "lava_pool", placement: { type: "pools", cell: 384, count: 1, clearing: 96 } },
-      { feature: "oil_pocket", placement: { type: "pools", depth: [16, 80], cell: 96, count: 1.5, clearing: 96 } },
-      { feature: "oil_seep", placement: { type: "pools", cell: 256, count: 1, clearing: 96 } },
-      // Shared rock formations, none within 48
-      // blocks of the start: a boulder or two in each 64-block square,
-      // outcrops about one in each 128-block square, spires one in each
-      // 256 and arches one in each 512.
-      { feature: "rock_boulder", placement: { type: "rocks", cell: 64, count: 1.5, clearing: 48 } },
-      { feature: "rock_outcrop", placement: { type: "rocks", cell: 128, count: 1, clearing: 48 } },
-      { feature: "rock_spire", placement: { type: "rocks", cell: 256, count: 1, clearing: 48 } },
-      { feature: "rock_arch", placement: { type: "rocks", cell: 512, count: 1, clearing: 48 } },
-      // A meal, lamp fibre and the parts for first tools in every region.
-      { feature: "mushroom", placement: { type: "surface", chance: 0.005 } },
-      { feature: "tuft", placement: { type: "surface", chance: 0.06 } },
-      // Each biome scatters as many loose sticks of its own wood.
-      { feature: "loose_stone", placement: { type: "surface", chance: 0.01 } },
-      { feature: "dead_bush", placement: { type: "surface", chance: 0.009 } },
-    ],
-    // A continuous band of meadows between the wet and dry extremes.
-    biomes: {
-      climate: { humidity: { scale: 340, octaves: 2 } },
-      blend: 0.27,
-      list: ["v6/cool_upland", "v6/meadow", "v6/ancient_valleys"],
-    },
-  }],
-  // The v6 biomes belong to worlds made before generator 7.
   // Pick once at the end of a quiet spell. Dawn opens the day, sunset the night.
   music: {
     silence: [120, 360],
     tracks: [
-      { sound: "music/lush_forest_day", biomes: ["cool_upland", "v6/cool_upland"], when: { time: [0.25, 0.75] } },
-      { sound: "music/lush_forest_night", biomes: ["cool_upland", "v6/cool_upland"], when: { time: [0.75, 0.25] } },
-      { sound: "music/glowing_meadow_day", biomes: ["meadow", "v6/meadow"], when: { time: [0.25, 0.75] } },
-      { sound: "music/glowing_meadow_night", biomes: ["meadow", "v6/meadow"], when: { time: [0.75, 0.25] } },
-      { sound: "music/ancient_valleys_day", biomes: ["ancient_valleys", "v6/ancient_valleys"], when: { time: [0.25, 0.75] } },
-      { sound: "music/ancient_valleys_night", biomes: ["ancient_valleys", "v6/ancient_valleys"], when: { time: [0.75, 0.25] } },
+      { sound: "music/lush_forest_day", biomes: ["cool_upland"], when: { time: [0.25, 0.75] } },
+      { sound: "music/lush_forest_night", biomes: ["cool_upland"], when: { time: [0.75, 0.25] } },
+      { sound: "music/glowing_meadow_day", biomes: ["meadow"], when: { time: [0.25, 0.75] } },
+      { sound: "music/glowing_meadow_night", biomes: ["meadow"], when: { time: [0.75, 0.25] } },
+      { sound: "music/ancient_valleys_day", biomes: ["ancient_valleys"], when: { time: [0.25, 0.75] } },
+      { sound: "music/ancient_valleys_night", biomes: ["ancient_valleys"], when: { time: [0.75, 0.25] } },
     ],
   },
   // Wind in the open up high, well above the sea, and a hush deep under

@@ -907,7 +907,7 @@ mod tests {
             .unwrap();
         let settings = crate::worldgen::TerrainSettings::default();
         let terrain = crate::worldgen::Terrain::new(settings.seed, planet);
-        let sea = planet.sea_for(settings.generator);
+        let sea = planet.sea;
         // Chunks of nothing but the sea, by height.
         let chunks: HashMap<i32, Chunk> = (-16..16)
             .map(|height| {

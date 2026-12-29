@@ -59,7 +59,6 @@ use defaria_core::fluid::{FluidReader, FluidView};
 use defaria_core::{
     content::{BlockState, Content, FULL_FLUID, Fluid},
     effect::ParticlesAt,
-    save::GENERATOR,
     weather::Soaked,
     world::{
         CHUNK_SIZE, Chunk, ChunkCoord, FluidCause, FluidChanged, KeptVoxel, PropertiesUpdated,
@@ -67,8 +66,6 @@ use defaria_core::{
     },
 };
 use flow::{Cell, CellView, Cells, Simulation};
-
-use crate::worldgen::TerrainSettings;
 
 pub struct FluidPlugin;
 
@@ -346,17 +343,11 @@ pub fn cell_of(content: &Content, state: BlockState, fluid: Option<VoxelFluid>) 
 pub struct SeaBalance(pub i64);
 
 /// The world's sea, from its planet and what it holds: its fluid, the
-/// height its surface is generated at (by the version of the generator in
-/// `terrain`, the world's; this build's without it), and the height its
-/// surface is at now, moved by its balance spread over its area.
-fn sea_level(
-    content: &Content,
-    terrain: Option<&TerrainSettings>,
-    balance: SeaBalance,
-) -> Option<flow::pool::SeaLevel> {
-    let generator = terrain.map_or(GENERATOR, |terrain| terrain.generator);
+/// height its surface is generated at, and the height it's at now, moved by
+/// its balance spread over its area.
+fn sea_level(content: &Content, balance: SeaBalance) -> Option<flow::pool::SeaLevel> {
     content.planet().map(|planet| {
-        let sea = planet.sea_for(generator);
+        let sea = planet.sea;
         let base = sea.surface();
         flow::pool::SeaLevel {
             fluid: sea.fluid,
@@ -373,11 +364,10 @@ pub fn run_flow(
     mut sim: ResMut<FluidSim>,
     mut stats: ResMut<FluidStats>,
     mut balance: ResMut<SeaBalance>,
-    terrain: Option<Res<TerrainSettings>>,
     content: Res<Content>,
     mut cells: WorldCells,
 ) {
-    sim.sim.sea = sea_level(&content, terrain.as_deref(), *balance);
+    sim.sim.sea = sea_level(&content, *balance);
     let start = std::time::Instant::now();
     let report = sim.sim.tick(
         &mut cells,
@@ -652,7 +642,6 @@ fn wake_loaded_chunks(
     settings: Res<FluidSettings>,
     mut sim: ResMut<FluidSim>,
     balance: Res<SeaBalance>,
-    terrain: Option<Res<TerrainSettings>>,
     frozen: Option<Res<crate::simulation::FrozenChunks>>,
     cells: FluidView,
 ) {
@@ -660,7 +649,7 @@ fn wake_loaded_chunks(
         return;
     }
     let content = &cells.content;
-    let sea = sea_level(content, terrain.as_deref(), *balance);
+    let sea = sea_level(content, *balance);
     // Furthest first, so the nearest are taken off the end.
     let size = CHUNK_SIZE as f32;
     let distance = |coord: &ChunkCoord| {
@@ -1091,42 +1080,25 @@ mod tests {
             surface: base,
         };
         assert_eq!(app.world().resource::<FluidSim>().sim.sea, Some(expected));
-        assert_eq!(sea_level(fixture(), None, SeaBalance(0)), Some(expected));
+        assert_eq!(sea_level(fixture(), SeaBalance(0)), Some(expected));
         // What the sea has given lowers it, spread over its area; what it
         // has taken in raises it.
         let area = planet.sea.area as i64;
-        let level = |balance| {
-            sea_level(fixture(), None, SeaBalance(balance))
-                .unwrap()
-                .surface
-        };
+        let level = |balance| sea_level(fixture(), SeaBalance(balance)).unwrap().surface;
         assert_eq!(level(-3 * area), base - 3);
         assert_eq!(level(-1), base - 1);
         assert_eq!(level(5 * area + 1), base + 5);
     }
 
     /// A planet whose seas stop short of the brim has them kept there,
-    /// where they're generated, but in a world made by a generator that
-    /// filled them: that one's stay at the brim.
+    /// where they're generated.
     #[test]
-    fn the_sea_stands_where_its_generator_put_it() {
+    fn the_sea_stands_where_the_generator_puts_it() {
         let mut content = fixture().clone();
         content.set_planet("fixture:pools").unwrap();
         let brim = content.planet().unwrap().sea.level as i64 * FULL_FLUID as i64;
-        let base = |generator| {
-            let terrain = TerrainSettings {
-                generator,
-                ..default()
-            };
-            sea_level(&content, Some(&terrain), SeaBalance(0))
-                .unwrap()
-                .base
-        };
-        assert_eq!((base(7), base(GENERATOR)), (brim, brim - 125));
-        assert_eq!(
-            sea_level(&content, None, SeaBalance(0)).unwrap().base,
-            brim - 125
-        );
+        let sea = sea_level(&content, SeaBalance(0)).unwrap();
+        assert_eq!((sea.base, sea.surface), (brim - 125, brim - 125));
     }
 
     /// A sliver on a chunk's bottom layer, lying on a pond's surface at the
@@ -1434,23 +1406,16 @@ mod tests {
     /// it no further than it stands itself.
     #[test]
     fn the_sea_keeps_what_a_cut_draws_from_it() {
-        a_cut_draws_from_the_sea_of("fixture:home", GENERATOR);
-        a_cut_draws_from_the_sea_of("fixture:pools", GENERATOR);
-        // A world from before seas had a `fill` has a full one, which stays
-        // at the brim.
-        a_cut_draws_from_the_sea_of("fixture:pools", 7);
+        a_cut_draws_from_the_sea_of("fixture:home");
+        a_cut_draws_from_the_sea_of("fixture:pools");
     }
 
-    fn a_cut_draws_from_the_sea_of(planet: &str, generator: u32) {
+    fn a_cut_draws_from_the_sea_of(planet: &str) {
         let mut app = app();
         let mut content = fixture().clone();
         content.set_planet(planet).unwrap();
-        let fill = content.planet().unwrap().sea_for(generator).fill;
+        let fill = content.planet().unwrap().sea.fill;
         app.insert_resource(content);
-        app.insert_resource(TerrainSettings {
-            generator,
-            ..default()
-        });
         // The fixture's sea stands at y 12: a sea 130 across and 2 deep on
         // a stone bed at y 9, and east of it a dry cut 10 by 10, breached.
         let water = |p: IVec3| p.y >= 10 && p.y <= 11 && p.x < 130 && p.z < 130;
@@ -1513,21 +1478,19 @@ mod tests {
     }
 
     /// A still sea loads with nothing woken, and in as few frames short of
-    /// its brim as full: how full it is, its world's generator says. A dip in
-    /// it wakes as little of either.
+    /// its brim as full. A dip in it wakes as little of either.
     #[test]
     fn a_still_sea_loads_asleep_however_full() {
         let across = 9;
-        let load = |generator: u32, dip: bool| {
+        let load = |fill: Option<u16>, dip: bool| {
             let mut app = app();
             let mut content = fixture().clone();
             content.set_planet("fixture:pools").unwrap();
-            let sea = content.planet().unwrap().sea_for(generator);
+            for planet in &mut content.planets {
+                planet.sea.fill = fill.unwrap_or(planet.sea.fill);
+            }
+            let sea = content.planet().unwrap().sea;
             app.insert_resource(content);
-            app.insert_resource(TerrainSettings {
-                generator,
-                ..default()
-            });
             for cx in 0..across {
                 for cz in 0..across {
                     let mut chunk = Chunk::filled(block("stone"));
@@ -1554,10 +1517,10 @@ mod tests {
             let active = app.world().resource::<FluidSim>().sim.active();
             (frames, active)
         };
-        let full = load(7, false);
+        let full = load(Some(FULL_FLUID), false);
         assert_eq!(full.1, 0);
-        assert_eq!(load(GENERATOR, false), full, "frames, and cells awake");
-        let (full, short) = (load(7, true).1, load(GENERATOR, true).1);
+        assert_eq!(load(None, false), full, "frames, and cells awake");
+        let (full, short) = (load(Some(FULL_FLUID), true).1, load(None, true).1);
         assert!(full < 10 && short < 10, "{full} and {short} cells awake");
     }
 
