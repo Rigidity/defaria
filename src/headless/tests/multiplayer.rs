@@ -410,7 +410,7 @@ fn other_players_light(game: &mut crate::headless::Multiplayer, watcher: usize) 
 
 /// Puts `item` in the first player's active hotbar slot, on the server,
 /// in creative, where there's always one to use.
-fn first_player_holds(game: &mut crate::headless::Multiplayer, item: &str) {
+pub(super) fn first_player_holds(game: &mut crate::headless::Multiplayer, item: &str) {
     use defaria_core::{
         content::Content,
         game_mode::GameMode,

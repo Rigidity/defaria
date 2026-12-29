@@ -1,0 +1,447 @@
+//! Color correction for placed lights. The server's block levels are
+//! still authoritative for gameplay, sky, reach and pure primaries. But
+//! subtracting distance separately from a weaker channel loses the tint.
+//! Carry that channel along the same paths at the peak's strength here.
+//!
+//! For source levels c <= p and cost d, B(c-d) <= B(c)*B(p-d)/B(p)
+//! for our zero-based exponential B. So the corrected values only ever
+//! add to the old ones. We need no second flood for white or primaries.
+//! Only chunks reached by a mixed source keep the extra three bytes per
+//! voxel, regardless of how many tints overlap.
+
+use super::{brightness, tint};
+use bevy::{
+    platform::collections::{HashMap, HashSet},
+    prelude::*,
+};
+use defaria_core::light::Light;
+use defaria_core::{
+    content::Content,
+    light::{DIRECTIONS, LightTable, Lit, MAX_LIGHT, opposite, part_full_dim},
+    world::{CHUNK_SIZE, CHUNK_VOLUME, Chunk, ChunkCoord, FLUID_STEPS, MARGIN},
+};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Sample {
+    base: Light,
+    extra: Extra,
+}
+
+impl From<Light> for Sample {
+    fn from(base: Light) -> Self {
+        Self {
+            base,
+            extra: default(),
+        }
+    }
+}
+
+impl Sample {
+    pub fn at(base: Light, colors: Option<&Colors>, pos: IVec3) -> Self {
+        let extra = colors.map_or_else(Extra::default, |c| c.at(Chunk::index_of(pos)));
+        Self { base, extra }
+    }
+
+    pub fn max(mut self, other: Self) -> Self {
+        for c in 0..4 {
+            self.base.set(c, self.base.get(c).max(other.base.get(c)));
+        }
+        raise(&mut self.extra.air, other.extra.air);
+        raise(&mut self.extra.under, other.extra.under);
+        self
+    }
+
+    pub fn levels(self, dim: u8) -> [u8; 4] {
+        let mut result = std::array::from_fn(|i| self.base.get(i).saturating_sub(dim) * 17);
+        let extra = if dim > 0 {
+            self.extra.under
+        } else {
+            self.extra.air
+        };
+        for i in 0..3 {
+            result[i + 1] = result[i + 1].max(extra[i]);
+        }
+        result
+    }
+}
+
+type Rgb = [u8; 3];
+
+const _: () = assert!((MAX_LIGHT as usize) <= CHUNK_SIZE);
+
+/// Supplement to the original levels, in the same fractional levels
+/// already used by vertices (17 steps per level).
+#[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
+struct Extra {
+    pub air: Rgb,
+    pub under: Rgb,
+}
+
+/// Most chunks only catch the edge of a pool. Allocate a row of
+/// CHUNK_SIZE voxels at a time, with zero denoting an untouched row.
+#[derive(PartialEq, Eq)]
+pub(crate) struct Colors {
+    rows: [u16; CHUNK_VOLUME / CHUNK_SIZE],
+    values: Vec<[Rgb; CHUNK_SIZE]>,
+    under: HashMap<u16, Rgb>,
+}
+
+impl Colors {
+    fn new() -> Self {
+        Self {
+            rows: [0; CHUNK_VOLUME / CHUNK_SIZE],
+            values: Vec::new(),
+            under: default(),
+        }
+    }
+
+    fn put(&mut self, index: usize, color: Rgb, level: u8, dim: u8) {
+        let row = &mut self.rows[index / CHUNK_SIZE];
+        if *row == 0 {
+            self.values.push([[0; 3]; CHUNK_SIZE]);
+            *row = self.values.len() as u16;
+        }
+        let entry = &mut self.values[*row as usize - 1][index % CHUNK_SIZE];
+        raise(entry, faded(color, level));
+        if dim != 0 {
+            raise(
+                self.under.entry(index as u16).or_default(),
+                faded(color, level.saturating_sub(dim)),
+            );
+        }
+    }
+
+    fn at(&self, index: usize) -> Extra {
+        let row = self.rows[index / CHUNK_SIZE];
+        if row == 0 {
+            return Extra::default();
+        }
+        let air = self.values[row as usize - 1][index % CHUNK_SIZE];
+        Extra {
+            air,
+            under: self.under.get(&(index as u16)).copied().unwrap_or(air),
+        }
+    }
+
+    fn changed(
+        before: Option<&Self>,
+        after: Option<&Self>,
+        coord: ChunkCoord,
+        dirty: &mut HashSet<ChunkCoord>,
+    ) {
+        let mut seen = 0u32;
+        for row in 0..CHUNK_VOLUME / CHUNK_SIZE {
+            let values = |c: &Self| c.rows[row] as usize;
+            if before.is_none_or(|c| values(c) == 0) && after.is_none_or(|c| values(c) == 0) {
+                continue;
+            }
+            for i in row * CHUNK_SIZE..(row + 1) * CHUNK_SIZE {
+                if before.map_or_else(Extra::default, |c| c.at(i))
+                    == after.map_or_else(Extra::default, |c| c.at(i))
+                {
+                    continue;
+                }
+                let p = Chunk::position_of(i);
+                // The normal margin and one more sample for a thin fall.
+                let edge = p.map(|v| {
+                    if v <= MARGIN {
+                        0
+                    } else if v >= CHUNK_SIZE as i32 - 1 - MARGIN {
+                        2
+                    } else {
+                        1
+                    }
+                });
+                let bit = 1 << (edge.x + 3 * edge.y + 9 * edge.z);
+                if seen & bit == 0 {
+                    seen |= bit;
+                    dirty.extend(ChunkCoord::within(coord.origin() + p, MARGIN + 1));
+                }
+            }
+        }
+    }
+}
+
+#[derive(Resource, Default)]
+pub(crate) struct Tints {
+    sources: HashMap<ChunkCoord, Vec<Ray>>,
+    field: HashMap<ChunkCoord, Colors>,
+    flood: Flood,
+    table: Option<LightTable>,
+}
+
+impl Tints {
+    pub fn get(&self, coord: ChunkCoord) -> Option<&Colors> {
+        self.field.get(&coord)
+    }
+
+    /// An edit (including closing a path, losing a chunk or removing a
+    /// source) can only affect its own chunk and the 26 around it. A
+    /// weaker channel changing needn't change any of the server's levels.
+    pub fn refresh<'a>(
+        &mut self,
+        content: &Content,
+        reset: bool,
+        mut changed: HashSet<ChunkCoord>,
+        read: impl Fn(ChunkCoord) -> Option<&'a Chunk>,
+        dirty: &mut HashSet<ChunkCoord>,
+    ) {
+        if reset {
+            *self = default();
+        }
+        self.field.retain(|&coord, _| {
+            let loaded = read(coord).is_some();
+            if !loaded {
+                changed.insert(coord);
+            }
+            loaded
+        });
+        if changed.is_empty() {
+            return;
+        }
+        for &coord in &changed {
+            self.sources.remove(&coord);
+            if let Some(chunk) = read(coord) {
+                let lamps = emitters(content, chunk);
+                if !lamps.is_empty() {
+                    self.sources.insert(coord, lamps);
+                }
+            }
+        }
+        if self.sources.is_empty() && self.field.is_empty() {
+            return;
+        }
+
+        let mut affected = HashSet::new();
+        for coord in changed {
+            if coord
+                .around(1)
+                .any(|c| self.sources.contains_key(&c) || self.field.contains_key(&c))
+            {
+                affected.extend(coord.around(1));
+            }
+        }
+        let mut groups = HashSet::new();
+        for &target in &affected {
+            groups.extend(target.around(1).filter(|c| self.sources.contains_key(c)));
+        }
+        let table = self.table.get_or_insert_with(|| LightTable::new(content));
+        let mut next = HashMap::new();
+        for center in groups {
+            let chunks: [_; 27] = std::array::from_fn(|i| {
+                let i = i as i32;
+                let coord = ChunkCoord(center.0 + IVec3::new(i % 3, i / 3 % 3, i / 9) - IVec3::ONE);
+                Some((coord, read(coord)?, affected.contains(&coord)))
+            });
+            self.flood
+                .spread(&self.sources[&center], table, content, &chunks, &mut next);
+        }
+        for coord in affected {
+            let before = self.field.remove(&coord);
+            let after = next.remove(&coord);
+            Colors::changed(before.as_ref(), after.as_ref(), coord, dirty);
+            if let Some(colors) = after {
+                self.field.insert(coord, colors);
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Ray {
+    address: u32,
+    color: Rgb,
+    strength: u8,
+}
+
+fn emitters(content: &Content, chunk: &Chunk) -> Vec<Ray> {
+    let mut rays = Vec::new();
+    if let defaria_core::world::ChunkArray::Uniform(block) = chunk.voxels()
+        && let defaria_core::world::ChunkArray::Uniform((fluid, _)) = chunk.fluid_layer()
+        && content.state(*block).light == [0; 3]
+        && content.state(*fluid).light == [0; 3]
+    {
+        return rays;
+    }
+    for (index, (block, (fluid, _))) in chunk
+        .voxels()
+        .iter()
+        .zip(chunk.fluid_layer().iter())
+        .enumerate()
+    {
+        for state in [block, fluid] {
+            let rgb = content.state(*state).light;
+            let peak = rgb[0].max(rgb[1]).max(rgb[2]);
+            if rgb.iter().any(|&c| c > 0 && c < peak) {
+                let unit = tint(Vec3::from_array(rgb.map(f32::from)));
+                rays.push(Ray {
+                    address: (13 * CHUNK_VOLUME + index) as u32,
+                    color: unit.truncate().to_array().map(|v| (v * 255.).round() as u8),
+                    strength: peak,
+                });
+            }
+        }
+    }
+    rays
+}
+
+/// Brightest first. Once an equal or stronger ray has carried as much
+/// of a color here, no downstream filter can make this one win. A
+/// weaker, more saturated ray can still win, so don't discard it just
+/// because a stronger light passed through.
+#[derive(Default)]
+struct Flood {
+    buckets: [Vec<Ray>; MAX_LIGHT as usize + 1],
+    best: Vec<Rgb>,
+}
+
+fn raise(dest: &mut Rgb, other: Rgb) -> bool {
+    let old = *dest;
+    for i in 0..3 {
+        dest[i] = dest[i].max(other[i]);
+    }
+    *dest != old
+}
+
+/// The 27 chunks are consecutive, the source chunk in the middle.
+/// One step from each local index, including strides across a chunk
+/// boundary. A level-15 lamp dies before it can step out of this box.
+fn strides() -> &'static [[i32; 6]] {
+    use std::sync::LazyLock;
+    static STEPS: LazyLock<Vec<[i32; 6]>> = LazyLock::new(|| {
+        (0..CHUNK_VOLUME)
+            .map(|index| {
+                DIRECTIONS.map(|delta| {
+                    let (offset, local) = ChunkCoord::split(Chunk::position_of(index) + delta);
+                    let c = offset.0;
+                    (c.x + 3 * c.y + 9 * c.z) * CHUNK_VOLUME as i32 + Chunk::index_of(local) as i32
+                        - index as i32
+                })
+            })
+            .collect()
+    });
+    &STEPS
+}
+
+fn faded(color: Rgb, level: u8) -> Rgb {
+    use std::sync::LazyLock;
+    static LEVELS: LazyLock<[[u8; 256]; MAX_LIGHT as usize + 1]> = LazyLock::new(|| {
+        std::array::from_fn(|level| {
+            std::array::from_fn(|t| {
+                let power = brightness(level as u8) * t as f32 / 255.;
+                let black = super::LEVEL_FALLOFF.powi(MAX_LIGHT as i32);
+                let value =
+                    MAX_LIGHT as f32 - (power * (1. - black) + black).log(super::LEVEL_FALLOFF);
+                (value * 17.).round() as u8
+            })
+        })
+    });
+    color.map(|v| LEVELS[level as usize][v as usize])
+}
+
+impl Flood {
+    fn spread(
+        &mut self,
+        lamps: &[Ray],
+        table: &LightTable,
+        content: &Content,
+        chunks: &[Option<(ChunkCoord, &Chunk, bool)>; 27],
+        out: &mut HashMap<ChunkCoord, Colors>,
+    ) {
+        let offsets = strides();
+        let mut result: [_; 27] = std::array::from_fn(|i| {
+            let (coord, _, write) = chunks[i]?;
+            if write { out.remove(&coord) } else { None }
+        });
+        self.best.resize(27 * CHUNK_VOLUME, [0; 3]);
+        self.best.fill([0; 3]);
+        // Process by the level offered to neighbours, after the cost
+        // of leaving. All offers to a given cell then encounter the
+        // same entry filter, so they also arrive brightest first.
+        let mut enter = |ray: Ray, voxel: Lit, level: u8, buckets: &mut [Vec<Ray>]| {
+            let addr = ray.address as usize;
+            let slot = addr / CHUNK_VOLUME;
+            let index = addr % CHUNK_VOLUME;
+            let Some((_, chunk, write)) = chunks[slot] else {
+                return;
+            };
+            if write {
+                let dim = if !voxel.fluid.is_air()
+                    && voxel.amount < content.state(voxel.block).fluid_room
+                {
+                    part_full_dim(
+                        content.state(voxel.fluid).light_filter,
+                        chunk.fluid_step_at(Chunk::position_of(index)),
+                        FLUID_STEPS,
+                    )
+                } else {
+                    0
+                };
+                result[slot]
+                    .get_or_insert_with(Colors::new)
+                    .put(index, ray.color, level, dim);
+            }
+            let offer = table.offered(voxel, level, 1, 0);
+            if offer > 0 {
+                buckets[offer as usize].push(ray);
+            }
+        };
+        let Some((_, center, _)) = chunks[13] else {
+            return;
+        };
+        for &lamp in lamps {
+            let voxel = Lit::at(center, lamp.address as usize % CHUNK_VOLUME);
+            enter(lamp, voxel, lamp.strength, &mut self.buckets);
+        }
+        for offer in (1..MAX_LIGHT).rev() {
+            while let Some(ray) = self.buckets[offer as usize].pop() {
+                let addr = ray.address as usize;
+                let index = addr % CHUNK_VOLUME;
+                let Some((_, from, _)) = chunks[addr / CHUNK_VOLUME] else {
+                    continue;
+                };
+                let source = ray.strength != 0;
+                let voxel = Lit::at(from, index);
+                for (direction, delta) in offsets[index].into_iter().enumerate() {
+                    let next = addr.wrapping_add_signed(delta as isize);
+                    let best = &mut self.best[next];
+                    if (0..3).all(|i| best[i] >= ray.color[i]) {
+                        continue;
+                    }
+                    let Some((_, to, _)) = chunks[next / CHUNK_VOLUME] else {
+                        continue;
+                    };
+                    if !source && table.closed(voxel, direction) {
+                        continue;
+                    }
+                    let dest = Lit::at(to, next % CHUNK_VOLUME);
+                    if table.closed(dest, opposite(direction)) {
+                        continue;
+                    }
+                    let level = table.entering(dest, offer);
+                    if level != 0 {
+                        raise(best, ray.color);
+                        enter(
+                            Ray {
+                                address: next as u32,
+                                color: ray.color,
+                                strength: 0,
+                            },
+                            dest,
+                            level,
+                            &mut self.buckets,
+                        );
+                    }
+                }
+            }
+        }
+        for (chunk, colors) in chunks.iter().zip(result) {
+            if let (Some((coord, _, _)), Some(colors)) = (chunk, colors) {
+                out.insert(*coord, colors);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

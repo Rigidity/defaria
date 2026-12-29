@@ -398,7 +398,21 @@ fn another_player_sees_the_light_worn() {
         // The kit's own lamp may be the brighter in hand.
         assert!(lights[0].cmpge(CAP_LIGHT).all(), "slot {key}: {lights:?}");
     }
+    // The observer needs both ranges even when one lamp is brighter
+    // in every channel. Taking the cap off changes no channel maximum.
+    let sources = |game: &mut Multiplayer| {
+        let world = game.clients[1].world_mut();
+        let mut lights =
+            world.query_filtered::<&defaria_core::replication::HandLight, With<ReplicaHandLight>>();
+        lights.single(world).unwrap().sources().collect::<Vec<_>>()
+    };
+    super::multiplayer::first_player_holds(&mut game, "fixture:lamp");
+    game.run(0, "wait 5");
+    assert_eq!(sources(&mut game), [[4, 9, 6], [15, 14, 12]]);
     wear(&mut game, false);
+    super::multiplayer::first_player_holds(&mut game, "fixture:lamp");
+    game.run(0, "wait 5");
+    assert_eq!(sources(&mut game), [[15, 14, 12]]);
     let world = game.server.world_mut();
     for mut hotbar in world.query::<&mut Hotbar>().iter_mut(world) {
         *hotbar = Hotbar::default();

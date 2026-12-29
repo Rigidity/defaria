@@ -135,6 +135,8 @@ pub struct Lighting {
     /// How many of `dynamic` are in use.
     pub dynamic_count: u32,
     pub dynamic: [GpuDynamicLight; MAX_DYNAMIC_LIGHTS],
+    /// Linear tints and their individual ranges, grouped by light position.
+    pub sources: [[Vec4; defaria_core::light::MAX_LIGHT as usize]; MAX_DYNAMIC_LIGHTS],
 }
 
 impl Default for Lighting {
@@ -143,6 +145,7 @@ impl Default for Lighting {
             sky: Vec4::ONE,
             dynamic_count: 0,
             dynamic: [GpuDynamicLight::default(); MAX_DYNAMIC_LIGHTS],
+            sources: [[Vec4::ZERO; defaria_core::light::MAX_LIGHT as usize]; MAX_DYNAMIC_LIGHTS],
         }
     }
 }
@@ -159,12 +162,10 @@ impl Lighting {
 /// A dynamic light as the shader sees it.
 #[derive(ShaderType, Debug, Clone, Copy, PartialEq, Default)]
 pub struct GpuDynamicLight {
-    /// World position; `w` is unused.
+    /// World position and the longest reach at this position.
     pub position: Vec4,
-    /// Red, green and blue light levels, as for block light; `w` is unused.
-    pub levels: Vec4,
     /// The voxel at the corner of its box in the material's `reach`, the
-    /// box after the one before it; `w` is unused.
+    /// box after the one before it. `w` counts its sources.
     pub origin: IVec4,
 }
 

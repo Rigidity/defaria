@@ -20,7 +20,15 @@ use std::collections::VecDeque;
 
 use bevy::{platform::collections::HashMap, prelude::*};
 
-use crate::{lighting::lit_color, net::FromServer, session::GameState, voxel_material::BlockTiles};
+use crate::{
+    lighting::{
+        placed::{Sample, Tints},
+        sampled_color,
+    },
+    net::FromServer,
+    session::GameState,
+    voxel_material::BlockTiles,
+};
 use emitters::Emitters;
 
 use defaria_core::{
@@ -360,6 +368,7 @@ fn spawn_bursts(
     content: Res<Content>,
     map: Res<ChunkMap>,
     lights: Query<&ChunkLight>,
+    tints: Option<Res<Tints>>,
     blocks: Query<&Chunk>,
     particles: Query<(), With<Particle>>,
     mut rng: Local<Dice>,
@@ -382,7 +391,10 @@ fn spawn_bursts(
         let opaque = blocks
             .get(chunk)
             .is_ok_and(|blocks| content.state(blocks.at(local)).is_opaque());
-        Some((light, opaque))
+        Some((
+            Sample::at(light, tints.as_ref().and_then(|t| t.get(coord)), local),
+            opaque,
+        ))
     };
     for burst in bursts.read() {
         for _ in 0..burst.count {
@@ -420,7 +432,7 @@ fn spawn_bursts(
                 kept_in: burst.kept_in,
             };
             let start = burst.at + offset;
-            let lit = lit_color(sky, light_near(origin.voxel(start), light_at)).to_linear();
+            let lit = sampled_color(sky, light_near(origin.voxel(start), light_at)).to_linear();
             let mut entity = commands.spawn((
                 Name::new("Particle"),
                 particle,
@@ -446,14 +458,14 @@ fn spawn_bursts(
 /// in an opaque block (which holds none: the block just placed, a face
 /// it's on) the brightest of the voxels beside it, channel by channel.
 /// Full sky light where nothing's loaded.
-fn light_near(voxel: IVec3, light_at: impl Fn(IVec3) -> Option<(Light, bool)>) -> Light {
+fn light_near(voxel: IVec3, light_at: impl Fn(IVec3) -> Option<(Sample, bool)>) -> Sample {
     let Some((light, opaque)) = light_at(voxel) else {
-        return Light::new(15, [0; 3]);
+        return Light::new(15, [0; 3]).into();
     };
     if !opaque {
         return light;
     }
-    let mut brightest = Light::DARK;
+    let mut brightest = Sample::from(Light::DARK);
     for side in [
         IVec3::X,
         IVec3::NEG_X,
@@ -463,11 +475,7 @@ fn light_near(voxel: IVec3, light_at: impl Fn(IVec3) -> Option<(Light, bool)>) -
         IVec3::NEG_Z,
     ] {
         if let Some((near, false)) = light_at(voxel + side) {
-            for channel in 0..4 {
-                if near.get(channel) > brightest.get(channel) {
-                    brightest.set(channel, near.get(channel));
-                }
-            }
+            brightest = brightest.max(near);
         }
     }
     brightest

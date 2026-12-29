@@ -604,11 +604,13 @@ none of the block's models has is an error.
 ```
 
 `light` makes the block give off light: a level from 0 to 15 for each of
-red, green and blue. Each colour spreads on its own and drops one level per
-block, so a level-15 colour reaches 14 blocks and colours shift as they
-fade. The strongest level sets the reach. To keep saturated lights useful,
-the renderer brightens colors with low luminance and mixes in some neutral
-light where the sky is dim. This leaves the levels scripts read alone.
+red, green and blue. The highest level sets the reach. A level-15 lamp
+lights up to 14 blocks away, losing one level per step before filters.
+For drawing, the three levels give its colour at the source. The whole
+colour fades with the strongest level. Where pools overlap, the brighter
+contribution wins in each channel after fading. In dim light the renderer
+brightens colours with low luminance and mixes in some neutral light.
+Scripts still read the integer levels, which fall separately per channel.
 A block that gives off light is drawn fully lit, unless its `glows`
 says otherwise. Variants can set `light` too; a later one replaces an
 earlier one's.
@@ -2833,7 +2835,8 @@ wear: { slots: ["head"], light: [8, 12, 11] },
   everything else they wear adds: `max_weight` is how much more they carry.
 - **`light`** is the light it gives off while it's worn, as an item's
   [`light`](#items) is in the hand. With several, and one in the hand, the
-  brightest of each colour shows: they don't add up. For it to give light in
+  lights fade over their own ranges before the brightest of each colour
+  shows. For it to give light in
   the hand too, give the item a `light` as well.
 
 An item that places a block, or a `fluid_container`, can't be worn yet.

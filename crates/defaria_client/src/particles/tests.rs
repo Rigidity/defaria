@@ -192,23 +192,27 @@ fn breaking_and_placing_show_bursts() {
 #[test]
 fn particles_in_a_block_are_lit_from_beside_it() {
     let stone = IVec3::new(4, 4, 4);
-    let light_at = |voxel: IVec3| -> Option<(Light, bool)> {
-        Some(match voxel - stone {
+    let light_at = |voxel: IVec3| -> Option<(Sample, bool)> {
+        let (level, opaque) = match voxel - stone {
             IVec3::ZERO => (Light::DARK, true),
             IVec3::Y => (Light::new(15, [0; 3]), false),
             IVec3::X => (Light::new(3, [9, 0, 0]), false),
             IVec3::NEG_X => (Light::new(15, [0; 3]), true),
             _ => (Light::new(1, [0; 3]), false),
-        })
+        };
+        Some((level.into(), opaque))
     };
-    assert_eq!(light_near(stone, light_at), Light::new(15, [9, 0, 0]));
+    assert_eq!(
+        light_near(stone, light_at),
+        Light::new(15, [9, 0, 0]).into()
+    );
     assert_eq!(
         light_near(stone + IVec3::X, light_at),
-        Light::new(3, [9, 0, 0])
+        Light::new(3, [9, 0, 0]).into()
     );
     assert_eq!(
         light_near(stone, |_| None),
-        Light::new(15, [0; 3]),
+        Light::new(15, [0; 3]).into(),
         "unloaded"
     );
 }

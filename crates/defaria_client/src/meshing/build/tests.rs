@@ -206,12 +206,15 @@ fn gather_copies_the_edges_of_the_chunks_around() {
         _ => None,
     });
     assert_eq!(n.block(IVec3::ZERO), block("soil"));
-    assert_eq!(n.light(IVec3::ZERO), Light::DARK);
+    assert_eq!(n.light(IVec3::ZERO), Light::DARK.into());
     assert_eq!(n.block(IVec3::new(-1, 0, 0)), block("stone"));
-    assert_eq!(n.light(IVec3::new(-1, 0, 0)), Light::new(3, [4, 5, 6]));
+    assert_eq!(
+        n.light(IVec3::new(-1, 0, 0)),
+        Light::new(3, [4, 5, 6]).into()
+    );
     assert_eq!(n.block(IVec3::new(16, -1, -1)), sand());
     assert_eq!(n.block(IVec3::new(16, 16, 16)), BlockState::AIR);
-    assert_eq!(n.light(IVec3::new(16, 16, 16)), OPEN_SKY);
+    assert_eq!(n.light(IVec3::new(16, 16, 16)), OPEN_SKY.into());
 }
 
 /// The neighbourhood a chunk is meshed from copies its voxels' halves,

@@ -3,6 +3,27 @@
 Choices made deliberately simple for now, with what's wrong with them and
 what should replace them. Newest first.
 
+## Fade a whole tint over the lamp's reach (2026-12-29)
+
+**Context.** Subtracting one from each level turns amber red and a
+blue mix pure blue some distance from a lamp. Giving every tint a
+propagation layer would make storage depend on the number of colours.
+
+**Decision.** Keep the authored triple and use its brightest level for
+reach. The renderer takes the ratio of the channels in linear light at
+the source. Placed lights with weaker channels get a client flood using
+the same sides, filters and step costs. It keeps a single colour per
+reached cell, and another sample under part-full fluid when necessary.
+The server still computes gameplay levels and sky. One shadow map at
+a player's eyes serves the lamp and all worn lights, with the server
+sending their colours grouped by range. Each range fades independently.
+
+**Limits.** This costs extra client work on edits near coloured lights.
+The lighting on a surface also depends on its texture, ambient light
+and sky. Scripts still see the original per-channel levels. If gameplay
+needs the displayed colour, revisit how that field is computed and
+shared before exposing it through the script API.
+
 ## Each block lists the light of every color it comes in (2026-12-28)
 
 **Context.** Lamps, powered lamps, torches and light tiles come in every

@@ -57,6 +57,7 @@ struct Lift {
 }
 
 fn lift(
+    tints: Option<Res<crate::lighting::placed::Tints>>,
     mut commands: Commands,
     mut messages: MessageReader<FromServer>,
     mut received: MessageReader<ChunkReceived>,
@@ -205,7 +206,10 @@ fn lift(
             let coord = ChunkCoord(coord.0 + step);
             Some((pieces.get(&coord)?, lights.get(map.get(coord)?).ok()?))
         };
-        let built = Neighborhood::gather(around).build(&content, &faces.index);
+        let built = Neighborhood::gather_tinted(around, |step| {
+            tints.as_ref()?.get(ChunkCoord(coord.0 + step))
+        })
+        .build(&content, &faces.index);
         let entity = commands
             .spawn((
                 Transform::from_translation((coord.origin() - min).as_vec3()),

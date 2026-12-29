@@ -53,8 +53,6 @@ const MAX_DYNAMIC_LIGHTS: u32 = 16u;
 
 struct DynamicLight {
     position: vec4<f32>,
-    // Red, green and blue levels, 0 to 15.
-    levels: vec4<f32>,
     // The voxel at the corner of its box in `reach`.
     origin: vec4<i32>,
 };
@@ -65,6 +63,9 @@ struct Lighting {
     sky: vec4<f32>,
     dynamic_count: u32,
     dynamic: array<DynamicLight, MAX_DYNAMIC_LIGHTS>,
+    // One linear tint per distinct reach at a position. position.w is
+    // the longest reach, origin.w the number of sources at that point.
+    sources: array<array<vec4<f32>, 15>, MAX_DYNAMIC_LIGHTS>,
 };
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var blocks: texture_2d_array<f32>;
@@ -437,17 +438,15 @@ fn detour(light: u32, origin: vec3<i32>, voxel: vec3<i32>, front: vec3<f32>, nor
     return total / weight;
 }
 
-// Red, green and blue levels from the dynamic lights, measured like block
-// light: each light's level minus its distance to the middle of the voxel in
-// front of the face, less its detour (see the top). Surfaces facing away
-// from a light don't get it.
+// One shadow field per location. Attenuate each source independently
+// before combining the linear colors, including a cap and lamp at the eyes.
 fn dynamic_light(position: vec3<f32>, normal: vec3<f32>, voxel: vec3<i32>, sides: u32) -> vec3<f32> {
-    var levels = vec3<f32>(0.0);
+    var result = vec3<f32>(0.0);
     let front = position + normal * 0.5;
     for (var i = 0u; i < min(lighting.dynamic_count, MAX_DYNAMIC_LIGHTS); i = i + 1u) {
         let light = lighting.dynamic[i];
         let away = distance(light.position.xyz, front);
-        let brightest = max(light.levels.x, max(light.levels.y, light.levels.z));
+        let brightest = light.position.w;
         if away >= brightest {
             continue;
         }
@@ -469,10 +468,14 @@ fn dynamic_light(position: vec3<f32>, normal: vec3<f32>, voxel: vec3<i32>, sides
         }
         let to_light = light.position.xyz - position;
         let facing = saturate(1.0 + 2.0 * dot(normal, to_light) / max(length(to_light), 1e-4));
-        let reach = light.levels.xyz - away - around / REACH_PARTS;
-        levels = max(levels, max(reach, vec3<f32>(0.0)) * facing);
+        let cost = away + around / REACH_PARTS;
+        for (var j = 0; j < light.origin.w; j = j + 1) {
+            let source = lighting.sources[i][j];
+            let level = max(source.w - cost, 0.0) * facing;
+            result = max(result, source.rgb * brightness(vec3<f32>(level)));
+        }
     }
-    return levels;
+    return result;
 }
 
 // Crisp pixels from a linear-filtering sampler. Close up, each screen pixel
@@ -623,7 +626,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let normal = normalize(in.world_normal);
     // Block and dynamic light combine like two block lights: the brighter
     // wins, per channel. Then the brighter of that and the sky.
-    let block = max(baked.yzw, dynamic_light(in.world_position, normal, in.lit_voxel, in.face.y >> SIDES_SHIFT));
+    let block = max(brightness(baked.yzw), dynamic_light(in.world_position, normal, in.lit_voxel, in.face.y >> SIDES_SHIFT));
     let sky = lighting.sky.rgb * brightness(vec3<f32>(baked.x));
     // On a block crossing an opaque surface, only the part at or
     // above it gets the light of the air, including held lights.
@@ -637,7 +640,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let bias = FLUID_DEPTH_GAP + FLUID_DEPTH_BIAS / in.position.w;
     let cutoff = select(0.0, width + bias, below && normal.y == 0.0 && width > 0.0);
     let submerged = (in.face.y & WRAPS) == 0u && gap < cutoff;
-    let light = select(surface_light(sky, brightness(block)), vec3<f32>(AMBIENT), submerged);
+    let light = select(surface_light(sky, block), vec3<f32>(AMBIENT), submerged);
     let occlusion = untwist(vec4<f32>(in.occlusion), vec4<f32>(in.occlusion_twist), in.corner).x;
     let ao = mix(OCCLUDED, 1.0, occlusion / 3.0);
     var alpha = cut_out(texel.a);

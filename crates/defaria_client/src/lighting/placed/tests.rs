@@ -1,0 +1,122 @@
+use super::*;
+use defaria_core::{
+    content::{BlockState, FULL_FLUID, block, fixture},
+    world::VoxelFluid,
+};
+
+const HERE: ChunkCoord = ChunkCoord(IVec3::ZERO);
+const NEXT: ChunkCoord = ChunkCoord(IVec3::X);
+const AT: IVec3 = IVec3::new(8, 8, 8);
+
+fn refresh(
+    tints: &mut Tints,
+    content: &Content,
+    here: &Chunk,
+    next: Option<&Chunk>,
+    changed: ChunkCoord,
+) -> HashSet<ChunkCoord> {
+    let mut dirty = HashSet::new();
+    tints.refresh(
+        content,
+        false,
+        [changed].into_iter().collect(),
+        |coord| match coord {
+            HERE => Some(here),
+            NEXT => next,
+            _ => None,
+        },
+        &mut dirty,
+    );
+    dirty
+}
+
+fn read(tints: &Tints, pos: IVec3) -> Sample {
+    let (coord, local) = ChunkCoord::split(pos);
+    Sample::at(Light::new(15, [0; 3]), tints.get(coord), local)
+}
+
+#[test]
+fn hue_follows_peak_across_a_chunk_border_without_extending_reach() {
+    let mut chunk = Chunk::default();
+    let mut content = fixture().clone();
+    let lamp = block("lamp");
+    chunk.put(AT, lamp);
+    for rgb in [[3, 7, 15], [15, 11, 5], [6, 4, 2]] {
+        content.states[lamp.0 as usize].light = rgb;
+        let mut tints = Tints::default();
+        refresh(&mut tints, &content, &chunk, Some(&Chunk::default()), HERE);
+        let peak = *rgb.iter().max().unwrap();
+        for d in 0..=15 {
+            let levels = read(&tints, AT + IVec3::X * d).levels(0);
+            assert_eq!(levels[0], 255);
+            let remaining = peak.saturating_sub(d as u8);
+            assert_eq!(*levels[1..].iter().max().unwrap(), remaining * 17);
+            for (channel, value) in rgb.into_iter().enumerate() {
+                let measured = super::super::power(f32::from(levels[channel + 1]) / 17.);
+                let expected = brightness(remaining) * brightness(value) / brightness(peak);
+                assert!(
+                    (measured - expected).abs() < 0.007,
+                    "{rgb:?} at {d}, {measured} vs {expected}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn removing_a_lamp_restores_the_other_color_even_across_chunks() {
+    let mut here = Chunk::default();
+    let mut next = Chunk::default();
+    let mut tints = Tints::default();
+    here.put(AT, block("red_lamp"));
+    refresh(&mut tints, fixture(), &here, Some(&next), HERE);
+    let p = AT + 7 * IVec3::X;
+    let red = read(&tints, p);
+    let other = AT - 2 * IVec3::X;
+    next.put(other, block("blue_lamp"));
+    let dirty = refresh(&mut tints, fixture(), &here, Some(&next), NEXT);
+    assert!(dirty.contains(&HERE));
+    let mix = read(&tints, p).levels(0);
+    assert_eq!(mix[1], mix[3]);
+    assert!(mix[3] > red.levels(0)[3]);
+    next.put(other, BlockState::AIR);
+    refresh(&mut tints, fixture(), &here, Some(&next), NEXT);
+    assert_eq!(read(&tints, p), red);
+    next.put(other, block("blue_lamp"));
+    refresh(&mut tints, fixture(), &here, Some(&next), NEXT);
+    refresh(&mut tints, fixture(), &here, None, NEXT);
+    assert_eq!(read(&tints, p), red);
+    here.put(AT, BlockState::AIR);
+    refresh(&mut tints, fixture(), &here, None, HERE);
+    assert!(tints.field.is_empty());
+}
+
+#[test]
+fn a_covered_tunnel_stops_color_and_partial_water_filters_before_mixing() {
+    let mut here = Chunk::filled(block("stone"));
+    for dx in -4..=4 {
+        here.put(AT + dx * IVec3::X, BlockState::AIR);
+    }
+    here.put(AT - 4 * IVec3::X, block("red_lamp"));
+    here.put(AT + 4 * IVec3::X, block("blue_lamp"));
+    let mut tints = Tints::default();
+    here.set_fluid_at(
+        AT,
+        VoxelFluid::of(block("water"), FULL_FLUID / 2),
+        FULL_FLUID,
+    );
+    refresh(&mut tints, fixture(), &here, None, HERE);
+    let light = read(&tints, AT);
+    assert_eq!(light.levels(0), [255, 187, light.levels(0)[2], 187]);
+    assert_eq!(light.levels(1), [238, 170, light.levels(1)[2], 170]);
+    assert_eq!(read(&tints, AT + IVec3::X).levels(0)[1], 9 * 17);
+    here.fill_fluid_at(AT, block("water"));
+    refresh(&mut tints, fixture(), &here, None, HERE);
+    assert_eq!(read(&tints, AT).levels(0)[1], 9 * 17);
+    here.set_fluid_at(AT, None, FULL_FLUID);
+    here.put(AT, block("stone"));
+    refresh(&mut tints, fixture(), &here, None, HERE);
+    assert_eq!(read(&tints, AT).levels(0), [255, 0, 0, 0]);
+    assert!(read(&tints, AT + IVec3::X).levels(0)[1] < 2 * 17);
+    assert_eq!(read(&tints, AT + IVec3::Y).levels(0), [255, 0, 0, 0]);
+}

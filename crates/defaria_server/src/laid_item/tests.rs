@@ -677,7 +677,7 @@ fn clients_are_shown_it() {
         let shown = shown.iter(app.world());
         shown
             .filter(|(shown, _)| shown.0.is_still())
-            .map(|(shown, light)| (shown.0, light.0))
+            .map(|(shown, light)| (shown.0, light.emission()))
             .collect::<Vec<_>>()
     };
     assert_eq!(all(&app, &mut shown), [(Kind::Laid(lamp), light)]);

@@ -16,7 +16,7 @@
 
 use bevy::{math::DVec3, prelude::*};
 
-use crate::player::Look;
+use crate::{light::MAX_LIGHT, player::Look};
 
 /// How often the server sends snapshots: twenty a second. A client draws
 /// entities a couple of these behind.
@@ -37,9 +37,84 @@ pub struct Replicated(pub Kind);
 /// it comes into range and when it changes; a client puts it on the
 /// entity's replica, which lights the world around it from its eyes
 /// (`defaria_client::dynamic_light`).
-#[derive(Component, Reflect, Debug, Clone, Copy, Default, PartialEq, Eq)]
+///
+/// Lights at the same point with the same reach fade together and can be
+/// merged at the source. Keep different reaches separate until shading.
+/// A single light (or none) takes just four bytes on the wire.
+#[derive(
+    Component, Reflect, Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize,
+)]
 #[reflect(Component)]
-pub struct HandLight(pub [u8; 3]);
+pub enum HandLight {
+    Single([u8; 3]),
+    ByReach([[u8; 3]; MAX_LIGHT as usize]),
+}
+
+impl Default for HandLight {
+    fn default() -> Self {
+        Self::Single([0; 3])
+    }
+}
+
+impl HandLight {
+    /// Each distinct reach, with the brightest emission at it per channel.
+    pub fn sources(&self) -> impl Iterator<Item = [u8; 3]> + '_ {
+        let all: &[[u8; 3]] = match self {
+            Self::Single(rgb) => std::slice::from_ref(rgb),
+            Self::ByReach(by_reach) => by_reach,
+        };
+        all.iter()
+            .copied()
+            .filter(|rgb| *rgb != [0; 3])
+            .map(|rgb| rgb.map(|level| level.min(MAX_LIGHT)))
+    }
+
+    /// At the eyes, before any distance or filters.
+    pub fn emission(&self) -> [u8; 3] {
+        self.sources()
+            .fold([0; 3], |a, b| std::array::from_fn(|i| a[i].max(b[i])))
+    }
+
+    pub(crate) fn combine(lights: impl Iterator<Item = [u8; 3]>) -> Self {
+        let mut by_reach = [[0; 3]; MAX_LIGHT as usize];
+        let mut count = 0;
+        let mut last = 0;
+        for rgb in lights {
+            let reach = rgb.into_iter().max().unwrap().min(MAX_LIGHT);
+            if reach == 0 {
+                continue;
+            }
+            last = usize::from(reach - 1);
+            let row = &mut by_reach[last];
+            if *row == [0; 3] {
+                count += 1;
+            }
+            for i in 0..3 {
+                row[i] = row[i].max(rgb[i]);
+            }
+        }
+        if count <= 1 {
+            Self::Single(by_reach[last])
+        } else {
+            Self::ByReach(by_reach)
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn equipment_only_combines_equal_reaches_and_bounds_the_wire_size() {
+    use crate::net::{decode, encode};
+    let same = HandLight::combine([[15, 2, 0], [1, 15, 0]].into_iter());
+    assert_eq!(same, HandLight::Single([15, 15, 0]));
+    assert_eq!(encode(&same).len(), 4);
+    let both = HandLight::combine([[15, 0, 0], [0, 0, 8], [0; 3]].into_iter());
+    assert_eq!(both.emission(), [15, 0, 8]);
+    assert_eq!(both.sources().collect::<Vec<_>>(), [[0, 0, 8], [15, 0, 0]]);
+    assert_eq!(encode(&both).len(), 46);
+    assert_eq!(decode::<HandLight>(&encode(&both)).unwrap(), both);
+    assert_eq!(HandLight::Single([255, 0, 0]).emission(), [15, 0, 0]);
+}
 
 /// What kind of entity a replicated one is: what a client draws.
 #[derive(

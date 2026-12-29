@@ -17,7 +17,7 @@
 //! draw it in. (Flying through blocks, it's inside them anyway.) What's
 //! behind the eyes, the end of the arm, may be further: it's never seen.
 //!
-//! It's lit as other things that aren't chunks are ([`lit_color`]): by
+//! It's lit as other things that aren't chunks are ([`sampled_color`]): by
 //! the light where the eyes are, and at least by the light the held item
 //! gives off, so a torch in hand lights the hand in a cave.
 //!
@@ -42,7 +42,14 @@ use bevy::{
 use material::HandMaterial;
 use mesh::Handle;
 
-use crate::{fly_camera::EyeView, lighting::lit_color, voxel_material::BlockTiles};
+use crate::{
+    fly_camera::EyeView,
+    lighting::{
+        placed::{Sample, Tints},
+        sampled_color,
+    },
+    voxel_material::BlockTiles,
+};
 use defaria_core::{
     content::{Content, ItemState},
     game_mode::GameMode,
@@ -615,6 +622,7 @@ fn hold_the_item(
 /// least what the item in hand gives off. A tool that's hot glows, if its
 /// look says so.
 fn light_the_hand(
+    tints: Option<Res<Tints>>,
     origin: crate::origin::Origin,
     content: Res<Content>,
     sky: Option<Res<SkyLight>>,
@@ -666,10 +674,13 @@ fn light_the_hand(
             mode.copied().unwrap_or_default(),
             worn,
         );
-        light = light.at_least(held);
+        light = light.at_least(held.emission());
     }
     let sky = sky.map_or(Color::WHITE, |sky| sky.0).to_linear();
-    let lit = lit_color(sky, light);
+    let lit = sampled_color(
+        sky,
+        Sample::at(light, tints.as_ref().and_then(|t| t.get(coord)), local),
+    );
     let glowing = glow.map_or(lit, |(color, share)| lit.mix(&color, share));
     for (material, held) in &parts {
         let color = if held { glowing } else { lit }.to_linear();

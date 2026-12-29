@@ -38,7 +38,14 @@ use defaria_core::{
 };
 
 use crate::{
-    hand::mesh, lighting::lit_color, net::FromServer, session::GameState, ui::icon::ItemIcons,
+    hand::mesh,
+    lighting::{
+        placed::{Sample, Tints},
+        sampled_color,
+    },
+    net::FromServer,
+    session::GameState,
+    ui::icon::ItemIcons,
     voxel_material::BlockTiles,
 };
 
@@ -389,7 +396,7 @@ fn take_entities(
             }
             ServerMessage::HandLight { id, light } => {
                 if let Some(&entity) = ids.0.get(id) {
-                    commands.entity(entity).insert(HandLight(*light));
+                    commands.entity(entity).insert(*light);
                 }
             }
             ServerMessage::Planet { visit, .. } if *visit != playback.visit => {
@@ -622,6 +629,7 @@ pub struct ItemModel {
 /// time of day, and the block light, per channel, never quite black. One
 /// that gives off light is lit at least by that, as it is in hand.
 fn light_items(
+    tints: Option<Res<Tints>>,
     origin: crate::origin::Origin,
     sky: Option<Res<defaria_core::light::SkyLight>>,
     map: Option<Res<defaria_core::world::ChunkMap>>,
@@ -648,7 +656,14 @@ fn light_items(
             .get(coord)
             .and_then(|chunk| chunks.get(chunk).ok())
             .map_or(Light::DARK, |light| light.at(local));
-        let color = lit_color(sky, light.at_least(own.map_or([0; 3], |own| own.0)));
+        let color = sampled_color(
+            sky,
+            Sample::at(
+                light.at_least(own.map_or([0; 3], |own| own.emission())),
+                tints.as_ref().and_then(|t| t.get(coord)),
+                local,
+            ),
+        );
         let handle = &material.0;
         if materials.get(handle).is_some_and(|m| m.base_color != color)
             && let Some(mut material) = materials.get_mut(handle)
@@ -1100,14 +1115,23 @@ mod tests {
                 kind,
                 pose: pose(0.0),
             };
-            send(&mut app, [spawn, ServerMessage::HandLight { id, light }]);
+            send(
+                &mut app,
+                [
+                    spawn,
+                    ServerMessage::HandLight {
+                        id,
+                        light: HandLight::Single(light),
+                    },
+                ],
+            );
             send(&mut app, []);
             let mut replicas =
                 (app.world_mut()).query::<(&Replica, &MeshMaterial3d<StandardMaterial>)>();
             let drawn = replicas.iter(app.world()).find(|(r, _)| r.id == id);
             let materials = app.world().resource::<Assets<StandardMaterial>>();
             let color = materials.get(&drawn.unwrap().1.0).unwrap().base_color;
-            let lit = lit_color(LinearRgba::WHITE, Light::new(0, light));
+            let lit = crate::lighting::lit_color(LinearRgba::WHITE, Light::new(0, light));
             assert_eq!(color, lit, "{item}");
         }
     }

@@ -36,6 +36,7 @@ use bevy::{
     tasks::{AsyncComputeTaskPool, ComputeTaskPool, Task, futures::check_ready},
 };
 
+use crate::lighting::placed::Tints;
 use crate::voxel_material::{BlockMaterial, VoxelMaterial};
 use defaria_core::{
     content::Content,
@@ -68,6 +69,7 @@ impl Plugin for MeshingPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins(draw_order::DrawOrderPlugin)
             .init_resource::<ModelFaces>()
+            .init_resource::<Tints>()
             .add_systems(
                 PostUpdate,
                 unsettle_while_meshing.after(StreamingStatusSystems),
@@ -155,7 +157,8 @@ fn lights_pool_wall(content: &Content, pool: &Chunk, wall: &Chunk, side: IVec3) 
 /// (or its first since its neighbours came back) is built on the async task
 /// pool instead, so loading a lot of chunks doesn't hold up the frame;
 /// [`apply_finished_meshes`] picks the results up.
-pub fn remesh_changed_chunks(
+pub(crate) fn remesh_changed_chunks(
+    mut tints: ResMut<Tints>,
     mut commands: Commands,
     chunks: Query<(
         Entity,
@@ -187,7 +190,11 @@ pub fn remesh_changed_chunks(
             background.insert(*coord);
         }
     }
+    let mut changed = HashSet::new();
     for (_, coord, chunk, light, ..) in &chunks {
+        if content.is_changed() || chunk.is_changed() {
+            changed.insert(*coord);
+        }
         if chunk.is_changed() || light.is_changed() {
             dirty.insert(*coord);
         }
@@ -223,6 +230,15 @@ pub fn remesh_changed_chunks(
             }
         }
     }
+    if !changed.is_empty() || map.is_changed() {
+        tints.refresh(
+            &content,
+            content.is_changed(),
+            changed,
+            |coord| Some(chunks.get(map.get(coord)?).ok()?.2.into_inner()),
+            &mut dirty,
+        );
+    }
     if dirty.is_empty() {
         return;
     }
@@ -243,8 +259,9 @@ pub fn remesh_changed_chunks(
                 chunks.get(map.get(ChunkCoord(coord.0 + offset))?).ok()?;
             Some((chunk.into_inner(), light.into_inner()))
         };
-        let mut neighborhood = Neighborhood::gather(around);
-        neighborhood.gather_falls(&content, around);
+        let colors = |offset| tints.get(ChunkCoord(coord.0 + offset));
+        let mut neighborhood = Neighborhood::gather_tinted(around, colors);
+        neighborhood.gather_tinted_falls(&content, around, colors);
         if meshed && !background.contains(&coord) {
             now.push((entity, coord, neighborhood));
         } else {
