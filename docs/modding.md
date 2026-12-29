@@ -3235,8 +3235,9 @@ combinations work is an error.
   dye, anything with `keep`, energy, the time, and blocks not cut into the
   shape.
 - It takes as many pieces as the shape's own `recipe` cuts the blocks into,
-  rounded down (at least 1, and at most 100): four blocks are eight slabs,
-  or five stairs. What it gives keeps the recipe's proportions. A shape with
+  rounded down (at least 1): four blocks are eight slabs, or five stairs.
+  What it gives keeps the recipe's proportions. Where either would be over
+  100, which is all a slot holds, it takes and gives fewer. A shape with
   no `recipe` is left out, as is one that too few blocks are given for.
 - Each shape's is a recipe of its own, with the shape in its id:
   `defaria:dye_wool(defaria:slab)[color=defaria:red]`. An item that
@@ -3631,7 +3632,6 @@ with `sea.fluid`, which must be a fluid (`fluid` in its block).
 surface are, in blocks: `0.875` leaves its shores standing an eighth of a
 block (two pixels) out of it, and left out it's full to the brim. The sea
 stands at that height ever after: a channel dug from it fills no higher.
-Worlds made before generator 8 keep theirs full.
 `sea.area` (at least 1) is how many columns of sea the world is taken to
 have: what the sea gives (to a cut breached from it, a pump) and takes
 in moves its level by that much spread over them (4096 by 4096 columns:
@@ -4616,8 +4616,7 @@ places them with a `pools` placement in its `features`:
 
 `fill` leaves the pool's surface under its banks, by as much all the way
 across it: `0.875`, an eighth of a block. It's only how the pool starts:
-filled up by a player, it stays full. Worlds made before generator 8 have
-full ones.
+filled up by a player, it stays full.
 
 Wherever a pool's fluid would get out (beside it or under it the
 ground isn't solid: a cave, air down a slope, a plant; or over it, below

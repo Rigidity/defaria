@@ -96,6 +96,9 @@ fn pieces_are_counted_as_their_blocks_are_cut() {
         shapes(100, "50"),
         [Some((100, 50, 50)), Some((100, 50, 50))]
     );
+    // Nor to give: 2 blocks for 60 are 3 slabs for 90, not 4 for 120.
+    assert_eq!(shapes(2, "60"), [Some((3, 90, 90)), Some((2, 60, 60))]);
+    assert_eq!(shapes(1, "[1, 60]"), [Some((1, 1, 60)), Some((1, 1, 60))]);
 }
 
 /// What isn't cut stays as it is, and so does what's kept.

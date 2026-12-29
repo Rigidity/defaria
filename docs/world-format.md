@@ -163,8 +163,9 @@ what it's given (to a cut breached from it, a pump), in thousandths of
 a block (`fluid::SeaBalance`): it moves the sea's level, spread over
 the planet's `sea.area`. A planet with none (one not yet played) has
 its sea where the planet puts it. `weather` is how hard it's raining,
-`rain`, and the world's time that changes next, `until` (see format 7
-of `world.json5`); a planet without it starts dry. `soaked`
+`rain` (0 for not at all, up to 1), and the world's time that changes
+next, `until`, if that's been decided (`weather::Weather`); a planet
+without it starts dry. `soaked`
 (`weather::Soaked`, new in format 2; without it, none) is what of the
 rain lies on the land: how much has ever `fallen`, and how much of it is
 `wet` still, in blocks deep. A folder whose file

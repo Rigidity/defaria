@@ -90,7 +90,11 @@ impl Shape<'_> {
         // Pieces per block: as cut, or fewer where that's more than a slot's
         // worth.
         let (mut per, mut of) = (self.makes, self.takes);
-        for &(_, blocks) in &taken {
+        let given = (recipe.outputs.iter()).filter_map(|output| match output {
+            RecipeOutput::Item(output) => self.piece(output.item).map(|_| output.max),
+            _ => None,
+        });
+        for blocks in taken.iter().map(|&(_, blocks)| blocks).chain(given) {
             if blocks * per > SLOT_SIZE * of {
                 (per, of) = (SLOT_SIZE, blocks);
             }
