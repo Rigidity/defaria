@@ -5209,8 +5209,10 @@ pool in the same chunk isn't tinted by it, and from under a roof or a
 tree, a drop in front of a pond is drawn as if behind it. A ship lifting
 off is drawn after the see-through land in the chunk its middle is in
 (`MovingCube`), since what's there is mostly behind it or below: a low
-pane in front of it in that chunk looks to be behind it until it has
-risen into the next.
+pane in front of it in that chunk looks to be behind it until all of it
+has risen out of the chunk. Where it reaches into another chunk, it can
+be on the wrong side of the glass or water there: one crossing a chunk
+border can have a wall behind it drawn over part of it.
 
 **What should replace it.** Order-independent transparency (Bevy has an
 OIT pass), or sorting only the index buffer on the GPU. For water, add an
