@@ -766,7 +766,10 @@ fn show_details(
     player: Option<Single<Ref<Inventory>, With<LocalPlayer>>>,
     mut bodies: Query<(Entity, &mut DetailsBody)>,
     mut scroll: Query<&mut ScrollPosition, With<DetailsScroll>>,
-    pressed: Query<Entity, (With<VariantButton>, With<Pressed>)>,
+    pressed: Query<
+        (Entity, Has<VariantButton>),
+        (With<Pressed>, Or<(With<VariantButton>, With<WayButton>)>),
+    >,
     pointers: Option<Res<PointerState>>,
     mut pending: Local<bool>,
     mut rows: Query<&mut Visibility, With<MakeRow>>,
@@ -777,17 +780,17 @@ fn show_details(
     let Some(inventory) = player else {
         return;
     };
-    // Scrolling a swatch away without moving the pointer can leave its
+    // Scrolling a choice away without moving the pointer can leave its
     // Pressed marker behind. The pointer itself always ends the press.
     let mut held = false;
-    for entity in &pressed {
+    for (entity, variant) in &pressed {
         if pointers.as_ref().is_some_and(|state| {
             state
                 .pointer_buttons
                 .values()
                 .any(|button| button.pressing.contains_key(&entity))
         }) {
-            held = true;
+            held |= variant;
         } else {
             commands.entity(entity).remove::<Pressed>();
         }
@@ -1456,13 +1459,15 @@ mod tests {
         world.init_resource::<PointerState>();
         let mut variants = world.query_filtered::<Entity, With<VariantButton>>();
         let choice = variants.iter(world).next().unwrap();
-        world.entity_mut(choice).insert(bevy::ui::Pressed);
+        world.entity_mut(choice).insert(Pressed);
+        let way = world.spawn((WayButton(PICKAXE.into()), Pressed)).id();
         let mut scroll = world.query_filtered::<&mut ScrollPosition, With<DetailsScroll>>();
         scroll.single_mut(world).unwrap().0.y = 32.0;
         world.resource_mut::<PickedRecipe>().current = None;
         app.update();
         assert_eq!(row(&mut app), Visibility::Hidden);
         assert_eq!(scroll.single(app.world()).unwrap().0.y, 0.0);
+        assert!(app.world().get::<Pressed>(way).is_none());
     }
 
     /// The screen can close in the frame the pick or what's carried
