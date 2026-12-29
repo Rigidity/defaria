@@ -34,17 +34,17 @@ wait 1
 group tools
 filter pickaxe
 wait 3
-cell defaria/items/pickaxe.json5[head=defaria:iron] tool.damage
+cell defaria/items/pickaxe.json5[head=defaria:brindle] tool.damage
 wait 5
 screenshot target/scenarios/editor/balance/source.png
 wait 1
-cell defaria/materials/iron.json5 stats.tool_damage
+cell defaria/materials/brindle.json5 stats.tool_damage
 type 41.5
 screenshot target/scenarios/editor/balance/typing.png
 wait 1
 key Enter
 wait 2
-expect-cell defaria/materials/iron.json5 stats.tool_damage 41.5
+expect-cell defaria/materials/brindle.json5 stats.tool_damage 41.5
 key Escape
 unsaved 1
 settle
@@ -53,7 +53,7 @@ screenshot target/scenarios/editor/balance/unsaved.png
 wait 1
 group tools
 wait 2
-expect-cell defaria/items/pickaxe.json5[head=defaria:iron] tool.damage 41.5
+expect-cell defaria/items/pickaxe.json5[head=defaria:brindle] tool.damage 41.5
 undo
 unsaved 0
 redo
@@ -69,7 +69,7 @@ wait 2
 
 # Tab and Shift+Tab take it and go on to the next cell that way, and
 # typing goes there.
-cell defaria/materials/gold.json5 weight
+cell defaria/materials/veyrite.json5 weight
 type 22
 key shift+Tab
 wait 2
@@ -80,22 +80,22 @@ type 23
 key Enter
 wait 2
 key Escape
-expect-cell defaria/materials/gold.json5 hardness 21
-expect-cell defaria/materials/gold.json5 weight 23
+expect-cell defaria/materials/veyrite.json5 hardness 21
+expect-cell defaria/materials/veyrite.json5 weight 23
 undo
 undo
 undo
 unsaved 0
 
 # What isn't a number isn't taken, and says why.
-cell defaria/materials/iron.json5 hardness
+cell defaria/materials/brindle.json5 hardness
 type heavy
 key Enter
 wait 3
 screenshot target/scenarios/editor/balance/refused.png
 wait 1
 # What's typed after clicking another cell doesn't go in the refused one.
-cell defaria/materials/gold.json5 weight
+cell defaria/materials/veyrite.json5 weight
 type 7
 wait 2
 key Enter
@@ -103,11 +103,11 @@ wait 2
 unsaved 0
 key Escape
 unsaved 0
-cell defaria/materials/iron.json5 hardness
+cell defaria/materials/brindle.json5 hardness
 type 900
 key Enter
 wait 2
 key Escape
 # It stays where it was until it's sorted again.
 sort hardness down
-expect-rows defaria/materials/iron.json5
+expect-rows defaria/materials/brindle.json5
