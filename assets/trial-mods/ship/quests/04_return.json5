@@ -2,10 +2,10 @@
   line: "First expedition",
   after: ["01_pad"],
   title: "The way back",
-  text: "Recheck your pack before leaving, even if these boxes are ticked. For a four by four hull take sixteen spare pad blocks, a controller, food, an axe for the cabin, a pick and a shovel. Take a full tank and check the return warning for Near World. At landing, dig under the hull and lay the new pad there. Close the cabin after getting out.",
+  text: "Recheck your pack before leaving, even if these boxes are ticked. For a four by four hull take sixteen spare pad blocks, a controller, food, an axe for the cabin, a pick and a shovel. Take a full tank and check for a return warning for Near World. At landing, dig under the hull and lay the new pad there. Close the cabin after getting out.",
   goals: [
     { have: "launch_pad", count: 16, text: "Carry pad blocks" },
     { have: "launch_controller", text: "Carry a controller" },
-    { have: "defaria:roasted_blooms", text: "Pack a meal" },
+    { have: "defaria:roasted_blooms", text: "Pack Roasted Blooms" },
   ],
 }
