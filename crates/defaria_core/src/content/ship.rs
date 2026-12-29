@@ -301,4 +301,85 @@ mod tests {
         assert!(base.planets.iter().all(|planet| planet.space.is_none()));
         assert!(base.states.iter().all(|state| state.ship.is_none()));
     }
+    /// The stocked scene places a cabin and pad. A survival player also
+    /// needs to discover and make both sets of hardware from the workshop.
+    #[test]
+    fn hand_recipes_cover_both_launch_sites_and_the_cabin() {
+        use crate::{
+            crafting::plan_known,
+            recipe_knowledge::{Known, known_recipes},
+        };
+        use std::collections::BTreeMap;
+
+        let content = &Content::load(crate::content::TRIAL_MODS_DIR);
+        let item = |id| content.default_item(id).unwrap();
+        let mut stock = BTreeMap::from([
+            (item("defaria:alloy_plate"), 22),
+            (item("defaria:smooth_stone"), 8),
+            (item("defaria:planks"), 3),
+            (item("defaria:machine_casing"), 1),
+            (item("defaria:motor"), 1),
+            (item("defaria:pipe"), 2),
+            (item("defaria:circuit"), 1),
+            (item("defaria:glass"), 2),
+            (item("defaria:ribbon_grass"), 4),
+        ]);
+        let known = known_recipes(content, &stock.keys().copied().collect(), &default());
+        for (id, batches, per_batch) in [
+            ("ship:launch_pad", 8, 4),
+            ("ship:ship_seat", 1, 1),
+            ("ship:life_support", 1, 1),
+            ("ship:fuel_mixer", 1, 1),
+        ] {
+            let plan = plan_known(
+                content,
+                &stock,
+                content.recipe(id).unwrap(),
+                batches,
+                Known::Only(&known),
+            );
+            assert_eq!(plan.units, batches, "{id}");
+            let outputs: Vec<_> = plan
+                .steps
+                .iter()
+                .filter(|s| s.last)
+                .flat_map(|s| s.outputs.iter().copied())
+                .collect();
+            assert_eq!(
+                outputs,
+                vec![(item(id), per_batch); batches as usize],
+                "{id}"
+            );
+            for (ingredient, n) in plan.taken() {
+                *stock.get_mut(&ingredient).unwrap() -= n;
+            }
+        }
+        assert!(stock.values().all(|&left| left == 0));
+    }
+
+    #[test]
+    fn a_harvest_still_teaches_dye_and_paste_alongside_food() {
+        use crate::recipe_knowledge::known_recipes;
+        let content = &Content::load(crate::content::TRIAL_MODS_DIR);
+        let flower = content
+            .item("defaria:cinderbloom")
+            .unwrap()
+            .state(&[("color", "defaria:colors/yellow")])
+            .unwrap();
+        let duskbell = content.default_item("defaria:duskbell").unwrap();
+        let known = known_recipes(content, &[flower, duskbell].into(), &default());
+        for id in [
+            "defaria:dye/bloom[color=defaria:colors/yellow]",
+            "defaria:dye/duskbell",
+            "defaria:glow_paste",
+            "defaria:roasted_blooms",
+        ] {
+            assert!(known.contains(id), "{id}");
+        }
+        // The press also needs Luma wire.
+        let circuit = "defaria:press_glow_circuit";
+        assert!(!known.contains(circuit));
+        let wire = content.default_item("defaria:wire").unwrap();
+        assert!(known_recipes(content, &[wire, duskbell].into(), &default()).contains(circuit));
+    }
 }

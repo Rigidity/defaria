@@ -299,90 +299,6 @@ fn a_watered_bed_replaces_the_harvest_and_supplies_the_workshop() {
     );
 }
 
-/// The stocked scene places a cabin and pad. A survival player also
-/// needs to discover and make both sets of hardware from the workshop.
-#[test]
-fn hand_recipes_cover_both_launch_sites_and_the_cabin() {
-    use defaria_core::{
-        crafting::plan_known,
-        recipe_knowledge::{Known, known_recipes},
-    };
-    use std::collections::BTreeMap;
-
-    let mut app = workshop("wait 2");
-    let content = server(&mut app).resource::<Content>();
-    let item = |id| content.default_item(id).unwrap();
-    let mut stock = BTreeMap::from([
-        (item("defaria:alloy_plate"), 22),
-        (item("defaria:smooth_stone"), 8),
-        (item("defaria:planks"), 3),
-        (item("defaria:machine_casing"), 1),
-        (item("defaria:motor"), 1),
-        (item("defaria:pipe"), 2),
-        (item("defaria:circuit"), 1),
-        (item("defaria:glass"), 2),
-        (item("defaria:ribbon_grass"), 4),
-    ]);
-    let known = known_recipes(content, &stock.keys().copied().collect(), &default());
-    for (id, batches, per_batch) in [
-        ("ship:launch_pad", 8, 4),
-        ("ship:ship_seat", 1, 1),
-        ("ship:life_support", 1, 1),
-        ("ship:fuel_mixer", 1, 1),
-    ] {
-        let plan = plan_known(
-            content,
-            &stock,
-            content.recipe(id).unwrap(),
-            batches,
-            Known::Only(&known),
-        );
-        assert_eq!(plan.units, batches, "{id}");
-        let outputs: Vec<_> = plan
-            .steps
-            .iter()
-            .filter(|s| s.last)
-            .flat_map(|s| s.outputs.iter().copied())
-            .collect();
-        assert_eq!(
-            outputs,
-            vec![(item(id), per_batch); batches as usize],
-            "{id}"
-        );
-        for (ingredient, n) in plan.taken() {
-            *stock.get_mut(&ingredient).unwrap() -= n;
-        }
-    }
-    assert!(stock.values().all(|&left| left == 0));
-}
-
-#[test]
-fn a_harvest_still_teaches_dye_and_paste_alongside_food() {
-    use defaria_core::recipe_knowledge::known_recipes;
-    let mut app = workshop("wait 2");
-    let content = server(&mut app).resource::<Content>();
-    let flower = content
-        .item("defaria:cinderbloom")
-        .unwrap()
-        .state(&[("color", "defaria:colors/yellow")])
-        .unwrap();
-    let duskbell = content.default_item("defaria:duskbell").unwrap();
-    let known = known_recipes(content, &[flower, duskbell].into(), &default());
-    for id in [
-        "defaria:dye/bloom[color=defaria:colors/yellow]",
-        "defaria:dye/duskbell",
-        "defaria:glow_paste",
-        "defaria:roasted_blooms",
-    ] {
-        assert!(known.contains(id), "{id}");
-    }
-    // The press also needs Luma wire.
-    let circuit = "defaria:press_glow_circuit";
-    assert!(!known.contains(circuit));
-    let wire = content.default_item("defaria:wire").unwrap();
-    assert!(known_recipes(content, &[wire, duskbell].into(), &default()).contains(circuit));
-}
-
 fn wait_for_near_world(app: &mut App) {
     for _ in 0..1500 {
         if app.world().resource::<Content>().planet().unwrap().id == "ship:near" {
@@ -405,7 +321,7 @@ fn stalled_quarries_restart_even_when_the_planet_clock_skips_ticks() {
         std::time::Duration::from_millis(125),
     ));
     let mut setup = String::from(
-        "camera 48 86 51 0 -40\nsettle\nfill 37 78 41 58 85 47 air\nfill 37 78 41 58 78 47 planks\n",
+        "camera 48 86 51 0 -40\nsettle\nfill 37 56 41 58 85 47 air\nfill 37 56 41 58 56 47 planks\n",
     );
     let mut start = String::new();
     let positions = [40, 44, 48, 52, 56];
@@ -413,7 +329,7 @@ fn stalled_quarries_restart_even_when_the_planet_clock_skips_ticks() {
         let wire = x - 1;
         let generator = x - 2;
         setup.push_str(&format!(
-            "fill {x} 79 44 {x} 80 44 stone\n\
+            "fill {x} 57 44 {x} 80 44 stone\n\
              fill {x} 81 44 {x} 81 44 quarry\n\
              fill {generator} 81 44 {generator} 81 44 combustion_generator\n\
              fill {wire} 81 44 {wire} 81 44 wire[on=east]\n"
@@ -425,14 +341,28 @@ fn stalled_quarries_restart_even_when_the_planet_clock_skips_ticks() {
         server(app)
             .run_system_once(move |voxels: Voxels| {
                 positions.map(|x| {
-                    (79..=80)
+                    (57..=80)
                         .filter(|&y| !voxels.get(IVec3::new(x, y, 44)).unwrap().is_air())
                         .count()
                 })
             })
             .unwrap()
     };
-    assert_eq!(remaining(&mut app), [2; 5]);
-    run_more(&mut app, &format!("{start}wait 60"));
-    assert_eq!(remaining(&mut app), [0; 5]);
+    assert_eq!(remaining(&mut app), [24; 5]);
+    run_more(&mut app, &format!("{start}wait 24"));
+    let mut before = remaining(&mut app);
+    assert!(before.iter().all(|&n| n < 24), "{before:?}");
+    // Nine seconds at each frame rate. Neither a late sample nor a
+    // frame containing several network ticks should cost a cut.
+    for (micros, frames) in [(125_000, 72), (187_500, 48)] {
+        app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+            std::time::Duration::from_micros(micros),
+        ));
+        for _ in 0..frames {
+            app.update();
+        }
+        let after = remaining(&mut app);
+        assert_eq!(after, before.map(|n| n - 9), "{micros} us frames");
+        before = after;
+    }
 }
