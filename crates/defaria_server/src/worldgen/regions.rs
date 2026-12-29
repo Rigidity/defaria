@@ -295,3 +295,48 @@ fn the_base_game_walk_reaches_the_lantern_and_early_machines() {
         );
     }
 }
+
+/// The Lush Forest's loose sticks are of the woods that grow around them:
+/// of each wood's, most have more of its trees near than of the others',
+/// the rest being where two stands meet or by a stray.
+#[test]
+fn the_base_games_loose_sticks_lie_among_their_trees() {
+    let base = content::Content::load(content::MODS_DIR);
+    let t = Terrain::new(TerrainSettings::default().seed, base.planet().unwrap());
+    let mut at = super::tests::generated(&t);
+    let wood = |state| {
+        let values = &base.state(state).values;
+        let (_, wood) = values.iter().find(|(name, _)| name == "wood").unwrap();
+        wood.clone()
+    };
+    let (min, max) = (IVec2::splat(-256), IVec2::splat(256));
+    let trees: Vec<(IVec2, String)> = (t.trees(min, max).iter())
+        .map(|tree| {
+            let log = t.blocks.tree_part(tree.kind, Part::Log);
+            (tree.root.xz(), wood(log))
+        })
+        .collect();
+    let mut seen = std::collections::BTreeMap::<String, [usize; 2]>::new();
+    for (x, z) in (min.x..max.x).flat_map(|x| (min.y..max.y).map(move |z| (x, z))) {
+        let column = t.column_at(x, z);
+        let block = at(IVec3::new(x, column.top, z));
+        if column.biome != 0 || base.block_of(block).id != "defaria:loose_stick" {
+            continue;
+        }
+        let near: Vec<&String> = (trees.iter())
+            .filter(|(root, _)| root.distance_squared(IVec2::new(x, z)) <= 12 * 12)
+            .map(|(_, wood)| wood)
+            .collect();
+        if near.is_empty() {
+            continue;
+        }
+        let stick = wood(block);
+        let own = near.iter().filter(|&&wood| *wood == stick).count();
+        seen.entry(stick).or_default()[usize::from(own * 2 > near.len())] += 1;
+    }
+    println!("sticks by wood, [among others, among their own]: {seen:?}");
+    assert_eq!(seen.len(), 2, "{seen:?}");
+    for (wood, [others, own]) in seen {
+        assert!(own >= 20 && own > others * 2, "{wood}: {own} to {others}");
+    }
+}

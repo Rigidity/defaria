@@ -8,7 +8,11 @@
     { feature: "foldleaf", placement: { type: "surface", chance: 0.068 } },
     { feature: "velvet_moss", placement: { type: "surface", chance: 0.048 } },
     { feature: "honeybell", placement: { type: "surface", chance: 0.018 } },
-    { feature: "loose_sailwood_stick", placement: { type: "surface", chance: 0.01 } },
+    {
+      // Of the wood that grows there, by the same ranges as the trees'.
+      feature: [{ feature: "loose_hushwood_stick", to: -0.07 }, { feature: "loose_sailwood_stick", from: -0.07 }],
+      placement: { type: "surface", chance: 0.01 },
+    },
     { feature: "milkcap", placement: { type: "surface", chance: 0.002 } },
     { feature: "ribbon_grass", placement: { type: "surface", chance: 0.06 } },
     {

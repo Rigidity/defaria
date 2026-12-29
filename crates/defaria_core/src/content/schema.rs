@@ -2130,15 +2130,15 @@ pub struct AtmosphereWhenDef {
 #[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct PlacedFeatureDef {
-    /// A feature's id (`features/`), or for a `cells` placement a list of
-    /// features to choose among.
+    /// A feature's id (`features/`), or for a `cells` or `surface` placement
+    /// a list of features to choose among, by which trees grow there.
     #[schemars(extend("x-ref" = "features"))]
     pub feature: FeatureChoiceDef,
     pub placement: PlacementDef,
 }
 
 /// What a placement places: one feature, or one of several, each where
-/// a `cells` placement's kinds noise is within its range.
+/// the pick of a `cells` placement's trees is within its range.
 #[derive(Debug, Clone, PartialEq)]
 pub enum FeatureChoiceDef {
     One(String),
@@ -2150,7 +2150,8 @@ pub enum FeatureChoiceDef {
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum PlacementDef {
     /// On top of the ground, in a share of its columns: a `block`
-    /// feature (the cover of tufts on grass).
+    /// feature (the cover of tufts on grass), or one of a list by the
+    /// trees that grow there.
     Surface(SurfaceDef),
     /// One in each cell of a grid, where noise says so: trees.
     Cells(CellsDef),
@@ -3022,11 +3023,12 @@ pub struct KindsDef {
     pub altitude: f32,
 }
 
-/// A tree that grows where the pick is from `from` (included) to `to`.
+/// A feature that goes where the trees' pick is from `from` (included) to
+/// `to`: one of the trees, or of what lies on the ground among them.
 #[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct GrowDef {
-    /// A tree feature.
+    /// A tree feature in a `cells` placement, a `block` one in a `surface`.
     #[schemars(extend("x-ref" = "features"))]
     pub feature: String,
     #[serde(default)]
@@ -4672,7 +4674,7 @@ schema_forms! {
         ];
     SupportsDef => "What a block stands on: a matcher of blocks, or a rule `{ side, blocks, solid }`.":
         |g| [g.subschema_for::<MatcherDef>(), g.subschema_for::<SupportMap>()];
-    FeatureChoiceDef => "What a placement places: a feature's id, or for `cells` a list of features each with the range of the kinds noise it grows in.":
+    FeatureChoiceDef => "What a placement places: a feature's id, or for `cells` and `surface` a list of features, each with the range of the trees' pick it goes in.":
         |g| [g.subschema_for::<String>(), g.subschema_for::<Vec<GrowDef>>()];
     CountDef => "How many: a number, or `[min, max]` for one picked between them.":
         |g| [g.subschema_for::<u32>(), g.subschema_for::<(u32, u32)>()];

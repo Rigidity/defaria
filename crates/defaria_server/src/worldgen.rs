@@ -23,7 +23,8 @@ use std::sync::{Arc, Mutex};
 use bevy::platform::collections::HashMap;
 use defaria_core::{
     content::{
-        self, Biomes, BlockState, Cover, FULL_FLUID, Features, Planet, Sea, Shape, VEIN_REACH,
+        self, Biomes, BlockState, Cover, CoverKind, FULL_FLUID, Features, Planet, Sea, Shape,
+        VEIN_REACH,
     },
     perlin::splitmix64,
     world::{CHUNK_SIZE, Chunk, ChunkCoord, VoxelFluid},
@@ -500,13 +501,28 @@ impl Terrain {
             .get_or_make(column, || self.make_ground(column))
     }
 
+    /// Which of what `cover` chooses among goes at `(x, z)`, on ground
+    /// `height` high: by the pick of the trees it's beside.
+    fn cover_kind<'a>(
+        &self,
+        cover: &'a Cover,
+        x: i32,
+        z: i32,
+        height: i32,
+    ) -> Option<&'a CoverKind> {
+        let (forests, ..) = (self.forests.iter()).find(|(_, biome, _)| *biome == cover.biome)?;
+        let pick = forests.pick(x, z, height);
+        (cover.kinds.iter()).find(|kind| (kind.from..kind.to).contains(&pick))
+    }
+
     fn make_ground(&self, column: IVec2) -> Ground {
         let size = CHUNK_SIZE as i32;
         let origin = column * size;
         // A biome's own covers first, then the planet's: on each kind of
         // ground, the first standing on it whose chance comes up, each by
-        // its own roll.
-        let cover = |x: i32, z: i32, biome: u8| {
+        // its own roll. `height` is the ground's, which with where it is
+        // says which trees grow there.
+        let cover = |x: i32, z: i32, biome: u8, height: i32| {
             let covers = &self.blocks.covers;
             let own = covers.iter().filter(|(c, _)| c.biome == Some(biome));
             let planets = covers.iter().filter(|(c, _)| c.biome.is_none());
@@ -517,9 +533,16 @@ impl Terrain {
                 if roll % 1000 >= c.per_thousand {
                     continue;
                 }
+                let blocks = match c.kinds.is_empty() {
+                    true => &c.blocks[..],
+                    false => match self.cover_kind(c, x, z, height) {
+                        Some(kind) => &c.blocks[kind.blocks.clone()],
+                        None => continue,
+                    },
+                };
                 // Mixed again, as only a few rolls get here.
-                let pick = splitmix64(&mut roll) % c.blocks.len() as u64;
-                let block = c.blocks[pick as usize];
+                let pick = splitmix64(&mut roll) % blocks.len() as u64;
+                let block = blocks[pick as usize];
                 for (on, found, allowed) in [
                     (ground.top, &mut found.top, true),
                     (ground.shore, &mut found.shore, !c.top_only),
@@ -578,7 +601,7 @@ impl Terrain {
                                 NEIGHBOURS.map(|(dx, dz)| sample(x + dx, z + dz).surface),
                             ),
                             biome: here.biome,
-                            cover: cover(x, z, here.biome),
+                            cover: Covers::default(),
                             top: height,
                         }
                     })
@@ -594,7 +617,7 @@ impl Terrain {
                             ceiling: *ceiling,
                         },
                         steep: false,
-                        cover: cover(x, z, biome),
+                        cover: Covers::default(),
                         top: *ceiling,
                         caves: None,
                         biome,
@@ -617,6 +640,10 @@ impl Terrain {
                     .unwrap_or(band.floor())
                     + 1;
             }
+        }
+        for (i, column) in columns.iter_mut().enumerate() {
+            let (x, z) = (origin.x + i as i32 % size, origin.y + i as i32 / size);
+            column.cover = cover(x, z, column.biome, column.top);
         }
         // Where a cave opens at the top, nothing grows.
         let tops = columns.iter().map(|c| c.top - 1);
@@ -3586,6 +3613,7 @@ mod tests {
         let ground = planet.ground;
         planet.covers.push(Cover {
             blocks: vec![block("mushroom")],
+            kinds: Vec::new(),
             on: vec![ground.top, ground.shore, ground.rock],
             top_only: false,
             per_thousand: 100,
@@ -3616,6 +3644,46 @@ mod tests {
         // About a tenth of the columns that are neither sea, cliff nor tuft.
         assert!((2000..3000).contains(&mushrooms[0]), "{mushrooms:?}");
         assert!(mushrooms[1] > 5 && mushrooms[2] > 5, "{mushrooms:?}");
+    }
+
+    /// What's scattered by the trees goes by the same pick as they do, each
+    /// kind only in its range, as often as if it were one thing; and
+    /// nothing goes where no range holds the pick.
+    #[test]
+    fn covers_follow_the_trees_they_lie_among() {
+        let content = fixture();
+        let planet = content.planets.iter().find(|p| p.id == "fixture:trees");
+        let mut planet = planet.unwrap().clone();
+        let seed = TerrainSettings::default().seed;
+        let both = Terrain::new(seed, &planet);
+        let single = {
+            let mut planet = planet.clone();
+            planet.covers[0].kinds.clear();
+            planet.covers[0].blocks = vec![block("tuft")];
+            Terrain::new(seed, &planet)
+        };
+        planet.covers[0].kinds.truncate(1);
+        let tufts = Terrain::new(seed, &planet);
+        let (forests, ..) = &both.forests[0];
+        let mut seen = [0; 2];
+        for (x, z) in (0..200).flat_map(|x| (0..200).map(move |z| (x * 7, z * 7))) {
+            let top = both.column_at(x, z).top;
+            let pos = IVec3::new(x, top, z);
+            let is = both.ground_voxel(pos);
+            let covered = single.ground_voxel(pos) == block("tuft");
+            // Ferns face any way.
+            let is_fern = !is.is_air() && content.block_of(is).id == "fixture:fern";
+            assert_eq!(is == block("tuft") || is_fern, covered, "{pos}");
+            if !covered {
+                continue;
+            }
+            let fern = forests.pick(x, z, top) >= 0.0;
+            assert_eq!(is_fern, fern, "{pos}");
+            seen[usize::from(fern)] += 1;
+            let alone = if fern { BlockState::AIR } else { block("tuft") };
+            assert_eq!(tufts.ground_voxel(pos), alone, "{pos}");
+        }
+        assert!(seen.iter().all(|&n| n > 200), "{seen:?}");
     }
 
     /// A planet without trees, cover or a calm middle generates, with

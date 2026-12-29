@@ -3688,6 +3688,21 @@ saying where, by its `type`:
 - **`cells`**: trees, one to a cell of a grid where noise says so (see
   [Trees](#trees)). Its `feature` is a list of trees to choose among,
   each `{ feature, from, to }`.
+
+  Its `feature` can also be a list of `{ feature, from, to }`, to put
+  different things among different [trees](#trees): the base game's Lush
+  Forest has Hushwood sticks where its Hushwood grows and Sailwood sticks
+  among its Sailwood. Each spot takes the first whose range holds the pick
+  the trees there grow by, and nothing if none does, all with the one
+  `chance`. That needs a `cells` placement in the same `features`, and
+  each feature goes only on ground they can all stand on:
+
+  ```json5
+  {
+    feature: [{ feature: "birch_stick", to: -0.25 }, { feature: "oak_stick", from: -0.25 }],
+    placement: { type: "surface", chance: 0.01 },
+  }
+  ```
 - **`structures`**: `structure` features, at most one to a cell of a
   grid, standing on the ground (see [Structures](#structures)).
 - **`depth`**: a `vein` feature, a number to a cell of a grid, within a
