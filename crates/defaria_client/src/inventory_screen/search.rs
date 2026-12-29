@@ -152,7 +152,7 @@ impl ItemQuery {
     }
 }
 
-/// An id's part after its mod: `defaria:sailwood` is `oak`.
+/// An id's part after its mod: `defaria:sailwood` is `sailwood`.
 fn local_name(id: &str) -> String {
     id.split_once(':')
         .map_or(id, |(_, name)| name)

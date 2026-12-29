@@ -1,4 +1,4 @@
-// A 5 by 5 pad takes 39 iron ingots and 13 smooth stone.
+// A 5 by 5 pad takes 39 Brindle ingots and 13 smooth stone.
 {
   tags: ["hand"],
   inputs: [

@@ -1,5 +1,4 @@
-// Metal freed from its rock. Keep its id, properties and smelt
-// recipe so saved stacks and running furnaces still work.
+// Metal freed from its rock, to smelt.
 {
   name: "{metal} Chunk",
   description: "Smelt directly or crush four into five dust",
