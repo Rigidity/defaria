@@ -790,10 +790,10 @@ pub mod tests {
 
     use super::*;
     use crate::{
-        content::{BlockState, Content, JumpRules, block, fixture},
+        content::{BlockState, Content, FULL_FLUID, JumpRules, block, fixture},
         physics::{PhysicsPlugin, STEP},
         testing::insert_chunk,
-        world::{CHUNK_VOLUME, Chunk, ChunkCoord, ChunkMap},
+        world::{CHUNK_VOLUME, Chunk, ChunkCoord, ChunkMap, VoxelFluid},
     };
 
     /// The player and its systems in a world of the chunks around
@@ -1772,6 +1772,36 @@ pub mod tests {
             let got_out = feet.z > 12.3 && feet.y >= f64::from(12 + blocks);
             assert_eq!(got_out, out, "{blocks} blocks, jumping {height}: {feet}");
         }
+    }
+
+    /// Water short of its bank by an eighth of a block, as the land's is
+    /// made, is swum out of the same.
+    #[test]
+    fn swimming_climbs_out_of_water_below_its_bank() {
+        let mut app = app(IVec3::new(8, 8, 8), FRAME, |pos: IVec3| {
+            if pos.y < 0 || (pos.z >= 12 && pos.y < 12) {
+                block("stone")
+            } else if pos.y < 12 {
+                block("water")
+            } else {
+                BlockState::AIR
+            }
+        });
+        let mut chunks = app.world_mut().query::<(&ChunkCoord, &mut Chunk)>();
+        for (coord, mut chunk) in chunks.iter_mut(app.world_mut()) {
+            for index in 0..CHUNK_VOLUME {
+                let local = Chunk::position_of(index);
+                if (coord.origin() + local).y == 11 && chunk.fluid_at(local).is_some() {
+                    chunk.set_fluid_at(local, VoxelFluid::of(block("water"), 875), FULL_FLUID);
+                }
+            }
+        }
+        let player = spawn(&mut app, DVec3::new(8.5, 1.0, 8.5));
+        app.world_mut().get_mut::<Look>(player).unwrap().yaw = std::f32::consts::PI;
+        hold(&mut app, &[KeyCode::Space, KeyCode::KeyW]);
+        run(&mut app, 7.0);
+        let feet = body(&app, player).position;
+        assert!(feet.z > 12.3 && feet.y >= 12.0, "{feet}");
     }
 
     /// A long fall into deep water slows to a sink rather than hitting the

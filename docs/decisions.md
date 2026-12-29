@@ -5578,6 +5578,47 @@ versions pile up, drop the oldest and say so when such a world opens.
 
 **When to revisit.** When a generator change can't be a switch.
 
+## Seas and pools start short of the brim (2026-12-28)
+
+**Context.** Generated lakes and pools of lava and oil were full to the
+top of the ground around them, so they had no shore to speak of.
+
+**Decision.** A planet's `sea` and a `pool` feature have a `fill`: how much
+of the fluid each voxel at the surface is generated with. The base game's
+are 0.875, two pixels under the banks (the designer's choice). It's real
+fluid, not a way of drawing it, so buckets, pumps, swimming and flow
+treat it as any part-full voxel. Pools just hold less: nothing keeps
+them there, so one filled up stays full. The sea does have a level,
+which flow moves every lake and channel joined to it towards, so that
+level is where the generator puts the surface (`Sea::surface`), not the
+top of the voxel.
+
+It came with generator 8. A world made by an older one generates full
+seas and pools still, and its sea is kept at the brim
+(`Planet::sea_for`), so it has no seams and nothing in it moves. Its
+saved chunks aren't touched.
+
+**What's wrong with it.** A scoop from a pool's surface takes the 0.875
+that's in that voxel, so a one-block bucket takes a second click to fill.
+Water a player adds to a lake goes into the sea, as it always has, so a
+lake can't be raised to its brim. Rain fills a shallow lake that's no
+deeper than a block and no bigger than a puddle. Distant land draws
+fluid at sixteenths of its cells, rounded down (`far::cell_fluid`) so no
+level's sea is above a finer one's, which would show as a line across it.
+So the sea is drawn a little low from the second level of detail out: an
+eighth of a block there, and nearly two blocks at the furthest (level 5).
+After a teleport, a finer tile kept from before can be further off than a
+coarser one, and then the line does show until the player moves on.
+
+`flow::might_move` tells a still surface by its neighbours only if it's
+full, so loading a sea short of its brim would look through a region of
+it for each chunk. `sea_at_rest` in the server's `fluid.rs` rules its
+surface out first. It's apart from the flow code because that was being
+changed at the time (#399); the check belongs in `might_move`.
+
+**When to revisit.** Once #399 is in, or if a bucket should
+draw its fill from the voxels around the one it's aimed at.
+
 ## Distant land: coarse tiles from the generator, drawn whole or by eighths (2026-12-01)
 
 **Context.** Beyond the loaded chunks there was only fog (#326). The

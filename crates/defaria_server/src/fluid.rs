@@ -27,8 +27,8 @@
 //!   loads many sea chunks doesn't look at all of them at once. Fluid never flows into or out of a
 //!   chunk that isn't loaded; it waits at the edge.
 //!
-//! Generated seas and ponds are full voxels on solid ground, so they load
-//! settled and stay put until something disturbs them.
+//! Generated seas and ponds are level, on solid ground and full below their
+//! surface, so they load settled and stay put until something disturbs them.
 //!
 //! With the eyes inside a fluid, the fog is the fluid's color and short,
 //! as the fluid's `view` says (see `docs/modding.md`).
@@ -57,8 +57,9 @@ use bevy::{ecs::system::SystemParam, prelude::*};
 
 use defaria_core::fluid::{FluidReader, FluidView};
 use defaria_core::{
-    content::{BlockState, Content, FULL_FLUID},
+    content::{BlockState, Content, FULL_FLUID, Fluid},
     effect::ParticlesAt,
+    save::GENERATOR,
     weather::Soaked,
     world::{
         CHUNK_SIZE, Chunk, ChunkCoord, FluidCause, FluidChanged, KeptVoxel, PropertiesUpdated,
@@ -66,6 +67,8 @@ use defaria_core::{
     },
 };
 use flow::{Cell, CellView, Cells, Simulation};
+
+use crate::worldgen::TerrainSettings;
 
 pub struct FluidPlugin;
 
@@ -339,16 +342,22 @@ pub fn cell_of(content: &Content, state: BlockState, fluid: Option<VoxelFluid>) 
 pub struct SeaBalance(pub i64);
 
 /// The world's sea, from its planet and what it holds: its fluid, the
-/// height its planet puts its surface at (air below the planet's sea level
-/// is the sea), and the height its surface is at now, moved by its
-/// balance spread over its area.
-fn sea_level(content: &Content, balance: SeaBalance) -> Option<flow::pool::SeaLevel> {
+/// height its surface is generated at (by the version of the generator in
+/// `terrain`, the world's; this build's without it), and the height its
+/// surface is at now, moved by its balance spread over its area.
+fn sea_level(
+    content: &Content,
+    terrain: Option<&TerrainSettings>,
+    balance: SeaBalance,
+) -> Option<flow::pool::SeaLevel> {
+    let generator = terrain.map_or(GENERATOR, |terrain| terrain.generator);
     content.planet().map(|planet| {
-        let base = planet.sea.level as i64 * FULL_FLUID as i64;
+        let sea = planet.sea_for(generator);
+        let base = sea.surface();
         flow::pool::SeaLevel {
-            fluid: planet.sea.fluid,
+            fluid: sea.fluid,
             base,
-            surface: base + balance.0.div_euclid(planet.sea.area as i64),
+            surface: base + balance.0.div_euclid(sea.area as i64),
         }
     })
 }
@@ -360,10 +369,11 @@ pub fn run_flow(
     mut sim: ResMut<FluidSim>,
     mut stats: ResMut<FluidStats>,
     mut balance: ResMut<SeaBalance>,
+    terrain: Option<Res<TerrainSettings>>,
     content: Res<Content>,
     mut cells: WorldCells,
 ) {
-    sim.sim.sea = sea_level(&content, *balance);
+    sim.sim.sea = sea_level(&content, terrain.as_deref(), *balance);
     let start = std::time::Instant::now();
     let report = sim.sim.tick(
         &mut cells,
@@ -638,6 +648,7 @@ fn wake_loaded_chunks(
     settings: Res<FluidSettings>,
     mut sim: ResMut<FluidSim>,
     balance: Res<SeaBalance>,
+    terrain: Option<Res<TerrainSettings>>,
     frozen: Option<Res<crate::simulation::FrozenChunks>>,
     cells: FluidView,
 ) {
@@ -645,7 +656,7 @@ fn wake_loaded_chunks(
         return;
     }
     let content = &cells.content;
-    let sea = sea_level(content, *balance);
+    let sea = sea_level(content, terrain.as_deref(), *balance);
     // Furthest first, so the nearest are taken off the end.
     let size = CHUNK_SIZE as f32;
     let distance = |coord: &ChunkCoord| {
@@ -692,6 +703,9 @@ fn wake_loaded_chunks(
                 return;
             };
             let pos = origin + local;
+            if sea_at_rest(&counted, sea, fluid, pos) {
+                return;
+            }
             let plan = plans
                 .entry(kind)
                 .or_insert_with(|| flow::Plan::with_sea(sea));
@@ -740,6 +754,43 @@ fn wake_loaded_chunks(
         }
         looked += counted.looked.get();
     }
+}
+
+/// Whether the fluid at `pos` is in the still surface of the sea, where the
+/// land is made with it, between more of it or walls. Its neighbours say so
+/// alone: [`flow::might_move`] would too, but it knows only a full surface
+/// by them, and looks through a region of the sea for one short of its brim
+/// (a `fill`), for each chunk of it that loads. Where the sea's surface
+/// isn't at one height, the cells beside the difference are asked themselves.
+fn sea_at_rest(
+    cells: &impl CellView,
+    sea: Option<flow::pool::SeaLevel>,
+    fluid: &Fluid,
+    pos: IVec3,
+) -> bool {
+    let Some(sea) = sea else {
+        return false;
+    };
+    let amount = sea.base - pos.y as i64 * FULL_FLUID as i64;
+    // (A film runs off edges further away than its neighbours.)
+    if !(fluid.film as i64..=FULL_FLUID as i64).contains(&amount) {
+        return false;
+    }
+    let is_surface = |at: IVec3| {
+        cells.cell(at) == Some(Cell::Fluid(sea.fluid, amount as u16, FULL_FLUID))
+            && matches!(
+                cells.cell(at + IVec3::Y),
+                Some(Cell::Open(_) | Cell::Closed) | None
+            )
+    };
+    let wall = |at: IVec3| matches!(cells.cell(at), Some(Cell::Closed) | None);
+    let below = pos - IVec3::Y;
+    is_surface(pos)
+        && (wall(below)
+            || cells.cell(below) == Some(Cell::Fluid(sea.fluid, FULL_FLUID, FULL_FLUID)))
+        && [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z]
+            .into_iter()
+            .all(|side| wall(pos + side) || is_surface(pos + side))
 }
 
 /// The world's cells as flow sees them, read straight from the 27 chunks
@@ -1021,14 +1072,42 @@ mod tests {
             surface: base,
         };
         assert_eq!(app.world().resource::<FluidSim>().sim.sea, Some(expected));
-        assert_eq!(sea_level(fixture(), SeaBalance(0)), Some(expected));
+        assert_eq!(sea_level(fixture(), None, SeaBalance(0)), Some(expected));
         // What the sea has given lowers it, spread over its area; what it
         // has taken in raises it.
         let area = planet.sea.area as i64;
-        let level = |balance| sea_level(fixture(), SeaBalance(balance)).unwrap().surface;
+        let level = |balance| {
+            sea_level(fixture(), None, SeaBalance(balance))
+                .unwrap()
+                .surface
+        };
         assert_eq!(level(-3 * area), base - 3);
         assert_eq!(level(-1), base - 1);
         assert_eq!(level(5 * area + 1), base + 5);
+    }
+
+    /// A planet whose seas stop short of the brim has them kept there,
+    /// where they're generated, but in a world made by a generator that
+    /// filled them: that one's stay at the brim.
+    #[test]
+    fn the_sea_stands_where_its_generator_put_it() {
+        let mut content = fixture().clone();
+        content.set_planet("fixture:pools").unwrap();
+        let brim = content.planet().unwrap().sea.level as i64 * FULL_FLUID as i64;
+        let base = |generator| {
+            let terrain = TerrainSettings {
+                generator,
+                ..default()
+            };
+            sea_level(&content, Some(&terrain), SeaBalance(0))
+                .unwrap()
+                .base
+        };
+        assert_eq!((base(7), base(GENERATOR)), (brim, brim - 125));
+        assert_eq!(
+            sea_level(&content, None, SeaBalance(0)).unwrap().base,
+            brim - 125
+        );
     }
 
     /// A sliver on a chunk's bottom layer, lying on a pond's surface at the
@@ -1332,10 +1411,27 @@ mod tests {
 
     /// A cut breached from a sea bigger than a region fills from it, and
     /// the sea keeps what it gave: the water in the world and the sea's
-    /// balance together never change.
+    /// balance together never change. A sea made short of its brim fills
+    /// it no further than it stands itself.
     #[test]
     fn the_sea_keeps_what_a_cut_draws_from_it() {
+        a_cut_draws_from_the_sea_of("fixture:home", GENERATOR);
+        a_cut_draws_from_the_sea_of("fixture:pools", GENERATOR);
+        // A world from before seas had a `fill` has a full one, which stays
+        // at the brim.
+        a_cut_draws_from_the_sea_of("fixture:pools", 7);
+    }
+
+    fn a_cut_draws_from_the_sea_of(planet: &str, generator: u32) {
         let mut app = app();
+        let mut content = fixture().clone();
+        content.set_planet(planet).unwrap();
+        let fill = content.planet().unwrap().sea_for(generator).fill;
+        app.insert_resource(content);
+        app.insert_resource(TerrainSettings {
+            generator,
+            ..default()
+        });
         // The fixture's sea stands at y 12: a sea 130 across and 2 deep on
         // a stone bed at y 9, and east of it a dry cut 10 by 10, breached.
         let water = |p: IVec3| p.y >= 10 && p.y <= 11 && p.x < 130 && p.z < 130;
@@ -1354,6 +1450,10 @@ mod tests {
                             let (local, pos) = (IVec3::new(x, y, z), origin + IVec3::new(x, y, z));
                             if water(pos) {
                                 chunk.set_to_fluid(local, block("water"));
+                                if pos.y == 11 {
+                                    let water = VoxelFluid::of(block("water"), fill);
+                                    chunk.start_fluid_at(local, water, FULL_FLUID);
+                                }
                             } else if air(pos) {
                                 chunk.set_at(local, BlockState::AIR);
                             }
@@ -1378,8 +1478,140 @@ mod tests {
             .flat_map(|x| (60..70).flat_map(move |z| [IVec3::new(x, 10, z), IVec3::new(x, 11, z)]))
             .map(|pos| amount(&app, pos) as u32)
             .sum();
-        assert!(cut > 180 * FULL_FLUID as u32, "the cut fills: {cut}");
+        let full = 100 * (FULL_FLUID + fill) as u32;
+        assert!(
+            (full * 9 / 10..=full).contains(&cut),
+            "the cut fills: {cut}"
+        );
+        for z in (5..125).step_by(10) {
+            let level = amount(&app, IVec3::new(20, 11, z));
+            assert!(
+                level.abs_diff(fill) <= 5,
+                "the sea at {z}: {level} of {fill}"
+            );
+        }
         assert!(balance < 0, "the sea gave: {balance}");
+    }
+
+    /// A still sea loads with nothing woken, and in as few frames short of
+    /// its brim as full: how full it is, its world's generator says. A dip in
+    /// it wakes as little of either.
+    #[test]
+    fn a_still_sea_loads_asleep_however_full() {
+        let across = 9;
+        let load = |generator: u32, dip: bool| {
+            let mut app = app();
+            let mut content = fixture().clone();
+            content.set_planet("fixture:pools").unwrap();
+            let sea = content.planet().unwrap().sea_for(generator);
+            app.insert_resource(content);
+            app.insert_resource(TerrainSettings {
+                generator,
+                ..default()
+            });
+            for cx in 0..across {
+                for cz in 0..across {
+                    let mut chunk = Chunk::filled(block("stone"));
+                    for x in 0..16 {
+                        for z in 0..16 {
+                            for y in 10..16 {
+                                chunk.set_at(IVec3::new(x, y, z), BlockState::AIR);
+                            }
+                            chunk.fill_fluid_at(IVec3::new(x, 10, z), sea.fluid);
+                            let middle = (cx, cz, x, z) == (4, 4, 8, 8);
+                            let amount = sea.fill - (dip && middle) as u16;
+                            let water = VoxelFluid::of(sea.fluid, amount);
+                            chunk.start_fluid_at(IVec3::new(x, 11, z), water, FULL_FLUID);
+                        }
+                    }
+                    insert_chunk(&mut app, IVec3::new(cx, 0, cz), chunk);
+                }
+            }
+            let mut frames = 0;
+            while frames == 0 || !app.world().resource::<LoadedToWake>().0.is_empty() {
+                app.update();
+                frames += 1;
+            }
+            let active = app.world().resource::<FluidSim>().sim.active();
+            (frames, active)
+        };
+        let full = load(7, false);
+        assert_eq!(full.1, 0);
+        assert_eq!(load(GENERATOR, false), full, "frames, and cells awake");
+        let (full, short) = (load(7, true).1, load(GENERATOR, true).1);
+        assert!(full < 10 && short < 10, "{full} and {short} cells awake");
+    }
+
+    /// Only the still surface of the sea, at the height it's made at, is
+    /// told by its neighbours: not beside a lower or higher cell of it, a
+    /// drop or open air, on or under anything it may fall or flow into, nor
+    /// at another height. What it says is still, flow says so too.
+    #[test]
+    fn the_sea_is_at_rest_only_between_more_of_it() {
+        use flow::tests::{Grid, LAVA, WATER, fluids};
+        let sea = Some(flow::pool::SeaLevel {
+            fluid: WATER,
+            base: 1875,
+            surface: 1875,
+        });
+        let at = IVec3::new(4, 1, 4);
+        let water = |amount| Cell::Fluid(WATER, amount, FULL_FLUID);
+        let lake = || {
+            let mut grid = Grid::default();
+            grid.open(IVec3::ZERO, IVec3::new(8, 2, 8));
+            for x in 0..9 {
+                for z in 0..9 {
+                    grid.set(IVec3::new(x, 0, z), water(FULL_FLUID));
+                    grid.set(IVec3::new(x, 1, z), water(875));
+                }
+            }
+            grid
+        };
+        let fluid = fluids(WATER).unwrap();
+        let rests = |grid: &Grid, pos| {
+            let rests = sea_at_rest(grid, sea, fluid, pos);
+            let mut plan = flow::Plan::with_sea(sea);
+            assert!(
+                !rests || !flow::might_move(grid, fluid, pos, &mut plan),
+                "{pos}"
+            );
+            rests
+        };
+        let still = lake();
+        assert!(rests(&still, at) && rests(&still, IVec3::new(0, 1, 0)));
+        assert!(!rests(&still, at - IVec3::Y), "not under its surface");
+        assert!(!sea_at_rest(&still, None, fluid, at));
+        for (offset, cell) in [
+            (IVec3::X, water(870)),
+            (IVec3::NEG_X, water(FULL_FLUID)),
+            (IVec3::Z, Cell::OPEN),
+            (IVec3::NEG_Z, Cell::Fluid(LAVA, 875, FULL_FLUID)),
+            (IVec3::NEG_Z, Cell::Fluid(WATER, 875, 900)),
+            (IVec3::NEG_Y, water(900)),
+            (IVec3::NEG_Y, Cell::OPEN),
+            (IVec3::Y, water(10)),
+            (IVec3::new(1, 1, 0), water(10)),
+            (IVec3::ZERO, water(874)),
+        ] {
+            let mut grid = lake();
+            grid.set(at + offset, cell);
+            assert!(!rests(&grid, at), "{cell:?} at {offset}");
+        }
+        // Nor in a sea whose surface is a film, which looks further.
+        let film = fluid.film - 1;
+        let level = (FULL_FLUID + film) as i64;
+        let mut shallow = lake();
+        for x in 0..9 {
+            for z in 0..9 {
+                shallow.set(IVec3::new(x, 1, z), water(film));
+            }
+        }
+        let sea = Some(flow::pool::SeaLevel {
+            fluid: WATER,
+            base: level,
+            surface: level,
+        });
+        assert!(!sea_at_rest(&shallow, sea, fluid, at));
     }
 
     /// Places `state` at each of `at` in one frame, as an edit.
@@ -2355,16 +2587,18 @@ mod tests {
     /// Generated pools sit still: the pools planet's chunks around lava
     /// pools sunk into the top and the pockets under them, loaded
     /// together, leave nothing to flow, and hold as much lava, every voxel
-    /// of it full, for seconds after they load.
+    /// as full as it was made, for seconds after they load. One filled up
+    /// to its brim stays so.
     #[test]
     fn generated_pools_sit_still() {
-        let planet = (fixture().planets.iter())
-            .find(|planet| planet.id == "fixture:pools")
-            .unwrap();
+        let mut content = fixture().clone();
+        content.set_planet("fixture:pools").unwrap();
+        let planet = content.planet().unwrap();
         let terrain = crate::worldgen::Terrain::new(0x0DEF_A41A, planet);
         let pools = terrain.pools(IVec2::new(-16, -16), IVec2::new(63, 63));
         assert!(pools.iter().any(|pool| pool.open) && pools.iter().any(|pool| !pool.open));
         let mut app = app();
+        app.insert_resource(content.clone());
         let mut coords = Vec::new();
         for x in -1..4 {
             for y in -3..2 {
@@ -2375,7 +2609,8 @@ mod tests {
                 }
             }
         }
-        // How much lava, and in how many voxels that aren't full.
+        // How much lava, and in how many voxels that aren't full: those at
+        // the pools' surfaces.
         let lava = |app: &App| -> (u64, usize) {
             let map = app.world().resource::<ChunkMap>();
             let mut found = (0, 0);
@@ -2394,7 +2629,7 @@ mod tests {
         };
         let before = lava(&app);
         assert!(before.0 > 50 * FULL_FLUID as u64, "{before:?}");
-        assert_eq!(before.1, 0);
+        assert!(before.1 > 20, "{before:?}");
         // A leak can start slowly, a pocket levelling into a cave over its
         // edge: none, all the while.
         for second in 1..=6 {
@@ -2402,5 +2637,30 @@ mod tests {
             let active = app.world().resource::<FluidStats>().active;
             assert_eq!((active, lava(&app)), (0, before), "after {second} s");
         }
+        // A whole pool sunk into the top, filled to its brim by hand.
+        let inside = |pos: &IVec3| coords.contains(&ChunkCoord::split(*pos).0.0);
+        let pool = (pools.iter())
+            .find(|pool| pool.open && pool.fluid.iter().all(inside))
+            .unwrap();
+        let surface: Vec<IVec3> = (pool.fluid.iter().copied())
+            .filter(|pos| pos.y == pool.surface)
+            .collect();
+        let brim = surface.clone();
+        app.world_mut()
+            .run_system_once(move |mut voxels: Voxels| {
+                for &pos in &brim {
+                    voxels.pour(pos, block("lava"), FULL_FLUID);
+                }
+            })
+            .unwrap();
+        run(&mut app, 3.0);
+        for &pos in &surface {
+            assert_eq!(amount(&app, pos), FULL_FLUID, "{pos}");
+        }
+        let added = surface.len() * 125;
+        assert_eq!(
+            lava(&app),
+            (before.0 + added as u64, before.1 - surface.len())
+        );
     }
 }
