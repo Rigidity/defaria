@@ -1,11 +1,11 @@
 {
-  "source": "drafts/terrain/home-cloudy-stone_2.png",
+  "source": "drafts/building/polished-stone-slab_1.png",
   "layers": {
     "smooth_stone": {
       "key": "s",
       "levels": [
         3,
-        5
+        6
       ]
     }
   }
