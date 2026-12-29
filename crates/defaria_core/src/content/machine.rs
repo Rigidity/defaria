@@ -1125,7 +1125,8 @@ pub(super) fn bake_machine_items(
         let matched = block_states(&drill.blocks, namespace, content)
             .map_err(|error| format!("machine `drill.blocks`: {error}"))?;
         // One inverse lookup per definition, shared across all its states.
-        // A different item that happens to place this block isn't its drop.
+        // Break ties like item_for_block: the first exact match wins.
+        // Don't substitute a later variant if that drop has another id.
         for (i, item) in content.item_states.iter().enumerate() {
             let Some(state) = item.block else { continue };
             if matched.binary_search(&state).is_err() {
@@ -1136,11 +1137,13 @@ pub(super) fn bake_machine_items(
                 && !block.has_block_entity()
                 && block.script.is_none()
                 && content.state(state).drops.is_none()
-                && content.items[item.item].id == block.id
             {
-                targets.insert(state, ItemState(i as u32));
+                targets.entry(state).or_insert(ItemState(i as u32));
             }
         }
+        targets.retain(|&state, item| {
+            content.item_of(*item).unwrap().id == content.block_of(state).id
+        });
         if targets.is_empty() {
             return Err("machine `drill.blocks` matches no mineable, unscripted plain block that drops itself".into());
         }

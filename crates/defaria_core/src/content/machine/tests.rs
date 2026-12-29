@@ -818,3 +818,67 @@ fn a_burning_machine_names_its_fuel_and_power() {
         );
     }
 }
+
+#[test]
+fn drilling_only_collects_plain_blocks_and_uses_the_hand_mined_variant() {
+    let load = |extra: &str| {
+        let rig = format!(
+            r#"{{
+            model: "quad", textures: {{ all: "a" }},
+            machine: {{
+                energy: {{ capacity: 10 }}, slots: {{ output: 1 }},
+                drill: {{ blocks: ["sealed", "scripted", "chest", "custom"{extra}],
+                          radius: 0, depth: 1, energy: 1 }}
+            }}
+        }}"#
+        );
+        test_mod(&[
+            ("blocks/rig.json5", &rig),
+            (
+                "blocks/sealed.json5",
+                r#"{ model: "quad", textures: { all: "a" }, mineable: false }"#,
+            ),
+            (
+                "blocks/scripted.json5",
+                r#"{ model: "quad", textures: { all: "a" }, script: "s" }"#,
+            ),
+            ("scripts/s.luau", "return {}"),
+            (
+                "blocks/chest.json5",
+                r#"{ model: "quad", textures: { all: "a" }, machine: { slots: { items: 1 } } }"#,
+            ),
+            (
+                "blocks/custom.json5",
+                r#"{ model: "quad", textures: { all: "a" }, drops: [] }"#,
+            ),
+            (
+                "blocks/plain.json5",
+                r#"{ model: "quad", textures: { all: "a" }, item: false }"#,
+            ),
+            (
+                "items/plain.json5",
+                r#"{ texture: "a", block: "plain", properties: { grade: ["raw", "refined"] } }"#,
+            ),
+        ])
+    };
+    let content = load(r#", "plain""#);
+    assert!(content.errors.is_empty(), "{:#?}", content.errors);
+    let rig = content.default_state("test:rig").unwrap();
+    let plain = content.default_state("test:plain").unwrap();
+    let drill = content.machine(rig).unwrap().drill.as_ref().unwrap();
+    assert_eq!(drill.targets.len(), 1);
+    assert_eq!(
+        drill.targets[&plain],
+        crate::game_mode::item_for_block(&content, plain).unwrap()
+    );
+
+    let invalid = load("");
+    assert!(
+        invalid
+            .errors
+            .iter()
+            .any(|error| error.contains("matches no mineable")),
+        "{:#?}",
+        invalid.errors
+    );
+}
