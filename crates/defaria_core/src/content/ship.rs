@@ -372,9 +372,28 @@ mod tests {
             "defaria:dye/bloom[color=defaria:colors/yellow]",
             "defaria:dye/duskbell",
             "defaria:glow_paste",
-            "defaria:roasted_blooms",
+            "defaria:roasted_blooms[color=defaria:colors/yellow]",
+            "defaria:roasted_duskbells",
         ] {
             assert!(known.contains(id), "{id}");
+        }
+        // Each way to cook a pair must fit in the one furnace input.
+        // Two different flowers cannot share that slot.
+        let red = content.default_item("defaria:cinderbloom").unwrap();
+        for (id, expected) in [
+            (
+                "defaria:roasted_blooms[color=defaria:colors/yellow]",
+                flower,
+            ),
+            ("defaria:roasted_duskbells", duskbell),
+        ] {
+            let recipe = content.recipe(id).unwrap();
+            for item in [flower, duskbell, red] {
+                assert_eq!(
+                    recipe.inputs.iter().any(|input| input.takes(item)),
+                    item == expected
+                );
+            }
         }
         // The press also needs Luma wire.
         let circuit = "defaria:press_glow_circuit";
