@@ -2309,3 +2309,101 @@ fn a_lamp_directly_over_a_film_lights_exposed_stones() {
     }
     assert_eq!(tops, 16);
 }
+
+/// The baked ground models must match the image layers, even after an art
+/// edit. Compare every exposed patch (a pixel across, an eighth high)
+/// with the drawn faces, including the colour, winding and hidden bottoms.
+#[test]
+fn solid_ground_models_follow_their_tiles() {
+    use crate::block_texture::tests::tiles_on_disk;
+    use defaria_core::content::MODS_DIR;
+    let content = Content::load(MODS_DIR);
+    let tiles = tiles_on_disk(&content);
+    let moss = content.default_state("defaria:velvet_moss").unwrap();
+    let stick = content.default_state("defaria:loose_stick").unwrap();
+    let layers = |name| content.texture(name).unwrap();
+    let moss_layers = [
+        (layers("defaria:velvet_moss_low"), 3),
+        (layers("defaria:velvet_moss_mid"), 6),
+        (layers("defaria:velvet_moss_top"), 8),
+    ];
+    let item = content.default_item("defaria:stick").unwrap();
+    let stick_layer = [(content.item_state(item).unwrap().texture.unwrap(), 8)];
+    for (block, layers) in [(moss, &moss_layers[..]), (stick, &stick_layer[..])] {
+        let state = content.state(block);
+        assert!(!state.double_sided);
+        let pixel = |layer: u32, x: i32, z: i32| {
+            let index = (z * 16 + x) as usize * 4;
+            &tiles[layer as usize][index..index + 4]
+        };
+        let mut solid = HashMap::new();
+        for &(layer, height) in layers {
+            for z in 0..16 {
+                for x in 0..16 {
+                    let color = pixel(layer, x, z);
+                    if color[3] >= 128 {
+                        for y in 0..height {
+                            solid.insert(IVec3::new(x, y, z), color);
+                        }
+                    }
+                }
+            }
+        }
+        let mut exposed = HashMap::new();
+        for (&at, &color) in &solid {
+            for side in Direction::ALL {
+                let n = side.normal();
+                if !solid.contains_key(&(at + n)) {
+                    exposed.insert((at, n), color);
+                }
+            }
+        }
+        // Without merging, each column needs its top and one wall
+        // for each lower neighbour, regardless of how tall that wall is.
+        let unmerged = exposed
+            .keys()
+            .filter(|&&(at, n)| n != IVec3::NEG_Y && !solid.contains_key(&(at + IVec3::Y)))
+            .count();
+        for face in &state.faces {
+            let n = face.normal.round().as_ivec3();
+            assert_eq!(face.cull, (n == IVec3::NEG_Y).then_some(Direction::Down));
+            let uv = face.vertices[0].uv * 16.;
+            let color = pixel(face.layer, uv.x as i32, uv.y as i32);
+            let mut lo = IVec3::MAX;
+            let mut hi = IVec3::MIN;
+            for v in &face.vertices {
+                assert_eq!(v.uv * 16., uv);
+                let p = v.pos * Vec3::new(16., 128., 16.);
+                assert_eq!(p, p.round());
+                lo = lo.min(p.as_ivec3());
+                hi = hi.max(p.as_ivec3());
+            }
+            lo -= n.max(IVec3::ZERO);
+            hi -= n.min(IVec3::ZERO);
+            for x in lo.x..hi.x {
+                for y in lo.y..hi.y {
+                    for z in lo.z..hi.z {
+                        let patch = (IVec3::new(x, y, z), n);
+                        assert_eq!(exposed.remove(&patch), Some(color), "{patch:?}");
+                    }
+                }
+            }
+        }
+        assert!(exposed.is_empty(), "missing {} patches", exposed.len());
+        let floor = content.default_state("defaria:stone").unwrap();
+        let ground = Neighborhood::with_steps(|pos| {
+            let at = match pos {
+                IVec3::ZERO => block,
+                IVec3::NEG_Y => floor,
+                _ => BlockState::AIR,
+            };
+            (at, OPEN_SKY, (None, 0))
+        });
+        let visible = faces(&ground.meshes(&content).cutout);
+        assert_eq!(
+            visible,
+            state.faces.iter().filter(|f| f.cull.is_none()).count()
+        );
+        assert!(visible < unmerged, "merge neighbouring faces");
+    }
+}

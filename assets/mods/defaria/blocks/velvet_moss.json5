@@ -3,8 +3,6 @@
   description: "Harvest a clump to spread on stone",
   model: "moss_cushions",
   render: "cutout",
-  // Its slices all face up, and it's seen from below on a ledge.
-  double_sided: true,
   textures: { low: "velvet_moss_low", mid: "velvet_moss_mid", top: "velvet_moss_top" },
   hardness: 0.05,
   weight: 0.1,

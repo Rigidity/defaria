@@ -439,8 +439,6 @@ struct Looks {
     /// The square a dropped item's icon lies on, until it has a model
     /// ([`shape_items`]).
     flat: Option<Handle<Mesh>>,
-    /// The same for an item put down.
-    laid: Option<Handle<Mesh>>,
     /// Each dropped item's icon, as a material, by item state.
     items: HashMap<ItemState, Handle<StandardMaterial>>,
 }
@@ -467,21 +465,21 @@ impl Looks {
                     })
                     .clone(),
             ),
-            Kind::Item(item) | Kind::Carried(item) | Kind::Laid(item) => {
+            // A placed item goes straight to its solid model in shape_items.
+            Kind::Laid(_) => None,
+            Kind::Item(item) | Kind::Carried(item) => {
                 let icon = icons?.get(item)?.clone();
                 let alpha_mode = content.map_or(AlphaMode::Mask(0.5), |content| {
                     mesh::alpha_mode(content, item)
                 });
-                let mut flat = |size: f32| {
-                    meshes.add(
-                        Mesh::from(Rectangle::new(size, size))
-                            .rotated_by(Quat::from_rotation_x(-FRAC_PI_2))
-                            .translated_by(Vec3::Y * 0.01),
-                    )
-                };
                 let mesh = match kind {
-                    Kind::Item(_) => self.flat.get_or_insert_with(|| flat(DROPPED_SIZE)),
-                    Kind::Laid(_) => self.laid.get_or_insert_with(|| flat(LAID_SIZE)),
+                    Kind::Item(_) => self.flat.get_or_insert_with(|| {
+                        meshes.add(
+                            Mesh::from(Rectangle::new(DROPPED_SIZE, DROPPED_SIZE))
+                                .rotated_by(Quat::from_rotation_x(-FRAC_PI_2))
+                                .translated_by(Vec3::Y * 0.01),
+                        )
+                    }),
                     _ => (self.item)
                         .get_or_insert_with(|| meshes.add(Rectangle::new(ITEM_SIZE, ITEM_SIZE))),
                 }
@@ -519,8 +517,12 @@ fn lying_model(
     tiles: &[Vec<u8>],
     item: ItemState,
     across: f32,
+    placed_sideways: Option<bool>,
 ) -> Option<(Mesh, Image, bool)> {
-    let (built, is_block) = mesh::item(content, tiles, item)?;
+    let (built, is_block) = match placed_sideways {
+        Some(sideways) => mesh::item_with(content, tiles, item, |tile| mesh::lying(tile, sideways)),
+        None => mesh::item(content, tiles, item),
+    }?;
     let image = built.image();
     let mesh = if is_block {
         built
@@ -529,11 +531,12 @@ fn lying_model(
             .translated_by(Vec3::Y * DROPPED_BLOCK_SIZE / 2.0)
     } else {
         // Its face up, a pixel thick, resting on the ground.
-        built
-            .mesh
-            .rotated_by(Quat::from_rotation_x(-FRAC_PI_2))
-            .scaled_by(Vec3::splat(across))
-            .translated_by(Vec3::Y * across / 32.0)
+        let flat = match placed_sideways {
+            Some(_) => built.mesh,
+            None => built.mesh.rotated_by(Quat::from_rotation_x(-FRAC_PI_2)),
+        };
+        flat.scaled_by(Vec3::splat(across))
+            .translated_by(Vec3::Y * across / (2.0 * crate::block_texture::TILE_SIZE as f32))
     };
     Some((mesh, image, !is_block))
 }
@@ -541,15 +544,15 @@ fn lying_model(
 /// Gives each replica of an item lying in the world its model
 /// ([`lying_model`]) once
 /// the block texture's tiles are built, and again when they're built
-/// anew (other content, or images reloaded). One with no model keeps its
-/// icon, lying flat. Each gets a material of its own, which
+/// anew (other content, or images reloaded). A dropped item without a
+/// model keeps its flat icon. Each gets a material of its own, which
 /// [`light_items`] tints.
 fn shape_items(
     mut commands: Commands,
     content: Option<Res<Content>>,
     tiles: Option<Res<BlockTiles>>,
-    items: Query<(Entity, &Replica, Has<ItemModel>)>,
-    mut models: Local<HashMap<Kind, Option<(Handle<Mesh>, Handle<Image>, bool)>>>,
+    items: Query<(Entity, &Replica, &Transform, Has<ItemModel>)>,
+    mut models: Local<HashMap<(Kind, bool), Option<(Handle<Mesh>, Handle<Image>, bool)>>>,
     mut meshes: Option<ResMut<Assets<Mesh>>>,
     mut materials: Option<ResMut<Assets<StandardMaterial>>>,
     mut images: Option<ResMut<Assets<Image>>>,
@@ -565,7 +568,7 @@ fn shape_items(
     else {
         return;
     };
-    for (entity, replica, shaped) in &items {
+    for (entity, replica, transform, shaped) in &items {
         let (item, across) = match replica.kind {
             Kind::Item(item) => (item, DROPPED_SIZE),
             Kind::Laid(item) => (item, LAID_SIZE),
@@ -574,12 +577,19 @@ fn shape_items(
         if shaped && !anew {
             continue;
         }
-        let model = models.entry(replica.kind).or_insert_with(|| {
-            lying_model(&content, &tiles.0, item, across)
+        // Opposite turns have identical shading. The transform already
+        // carries the quarter turn from the spawn, fixed for its lifetime.
+        let laid = matches!(replica.kind, Kind::Laid(_));
+        let sideways = laid && (transform.rotation * Vec3::X).z.abs() > 0.5;
+        let model = models.entry((replica.kind, sideways)).or_insert_with(|| {
+            lying_model(&content, &tiles.0, item, across, laid.then_some(sideways))
                 .map(|(mesh, image, flat)| (meshes.add(mesh), images.add(image), flat))
         });
         let mut replica = commands.entity(entity);
-        // With no model, its icon lies flat.
+        // A fully clear replacement tile has no geometry left.
+        if laid && model.is_none() {
+            replica.remove::<(Mesh3d, MeshMaterial3d<StandardMaterial>)>();
+        }
         let flat = model.as_ref().is_none_or(|(.., flat)| *flat);
         replica.insert(ItemModel { flat });
         if let Some((mesh, image, _)) = model {
@@ -900,6 +910,113 @@ mod tests {
         }
     }
 
+    /// No sheet while waiting for a texture. Once loaded, opposite
+    /// turns share one model and keep it until the tile changes.
+    #[test]
+    fn placed_models_follow_the_tiles_and_share_their_mesh() {
+        let content = defaria_core::content::fixture();
+        let item = content.default_item("fixture:pickaxe").unwrap();
+        let mut app = app();
+        app.init_resource::<Assets<Mesh>>()
+            .init_resource::<Assets<StandardMaterial>>()
+            .init_resource::<Assets<Image>>()
+            .insert_resource(content.clone())
+            .init_resource::<BlockTiles>()
+            .init_resource::<ItemIcons>();
+        send(
+            &mut app,
+            (0..4).map(|id| {
+                let mut at = pose(id as f64);
+                at.look.yaw = id as f32 * FRAC_PI_2;
+                ServerMessage::Spawn {
+                    id,
+                    kind: Kind::Laid(item),
+                    pose: at,
+                }
+            }),
+        );
+        let models = |app: &mut App| {
+            let mut handles = [None; 4];
+            let mut query = app.world_mut().query::<(&Replica, &Mesh3d)>();
+            for (replica, mesh) in query.iter(app.world()) {
+                handles[replica.id as usize] = Some(mesh.0.id());
+            }
+            handles
+        };
+        assert_eq!(models(&mut app), [None; 4]);
+        let tiles = |alpha| BlockTiles(vec![[0, 0, 0, alpha].repeat(256); content.textures.len()]);
+        app.insert_resource(tiles(255));
+        send(&mut app, []);
+        let first = models(&mut app);
+        assert!(first.iter().all(Option::is_some));
+        assert_eq!(first[0], first[2]);
+        assert_eq!(first[1], first[3]);
+        assert_ne!(first[0], first[1]);
+        send(&mut app, []);
+        assert_eq!(models(&mut app), first);
+        app.insert_resource(tiles(0));
+        send(&mut app, []);
+        assert_eq!(models(&mut app), [None; 4]);
+    }
+
+    /// A ring seen from each side. Every wall, even in the hole, uses
+    /// its solid pixel and the brightness of its direction in the world.
+    #[test]
+    fn placed_item_walls_are_shaded_after_laying_and_turning() {
+        use bevy::mesh::VertexAttributeValues;
+        use defaria_core::content::fixture;
+        let content = fixture();
+        let item = content.default_item("fixture:pickaxe").unwrap();
+        let mut tile = vec![0; 16 * 16 * 4];
+        for i in [0, 1, 2, 16, 18, 32, 33, 34] {
+            tile[i * 4 + 3] = 255;
+        }
+        let tiles = vec![tile; content.textures.len()];
+        for turn in 0..4 {
+            let rotation = Quat::from_rotation_y(turn as f32 * FRAC_PI_2);
+            let (mesh, _, _) =
+                lying_model(content, &tiles, item, LAID_SIZE, Some(turn % 2 == 1)).unwrap();
+            let Some(VertexAttributeValues::Float32x3(normals)) =
+                mesh.attribute(Mesh::ATTRIBUTE_NORMAL)
+            else {
+                panic!()
+            };
+            let Some(VertexAttributeValues::Float32x4(colors)) =
+                mesh.attribute(Mesh::ATTRIBUTE_COLOR)
+            else {
+                panic!()
+            };
+            let Some(VertexAttributeValues::Float32x2(uvs)) = mesh.attribute(Mesh::ATTRIBUTE_UV_0)
+            else {
+                panic!()
+            };
+            let Some(VertexAttributeValues::Float32x3(positions)) =
+                mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+            else {
+                panic!()
+            };
+            let mut walls = 0;
+            for (((normal, color), &[u, v]), &[x, y, z]) in
+                normals.iter().zip(colors).zip(uvs).zip(positions)
+            {
+                // Rows run south. Every corner belongs to the exact
+                // texel it samples, at floor level or one pixel up.
+                assert_eq!((x + 0.5 - u).abs(), 1. / 32.);
+                assert_eq!((z + 0.5 - v).abs(), 1. / 32.);
+                assert!(y == 0. || y == 1. / 16.);
+                let normal = rotation * Vec3::from(*normal);
+                if normal.y.abs() < 0.5 {
+                    walls += 1;
+                }
+                let expected = crate::ui::icon::raster::shade(normal);
+                assert!((color[0] - expected).abs() < 1e-5, "{normal} {color:?}");
+                let pixel = (v * 16.) as usize * 16 + (u * 16.) as usize;
+                assert_eq!(tiles[0][pixel * 4 + 3], 255);
+            }
+            assert_eq!(walls, (12 + 4) * 4);
+        }
+    }
+
     /// An item put down lies on the ground a block across, its top the way
     /// its look has it, and stays there with no snapshots, whatever others
     /// come.
@@ -911,7 +1028,8 @@ mod tests {
         let tile = [200u8, 100, 50, 255].repeat(256);
         let tiles = vec![tile; content.textures.len()];
         let pickaxe = content.default_item("fixture:pickaxe").unwrap();
-        let (mesh, _, flat) = lying_model(&content, &tiles, pickaxe, LAID_SIZE).unwrap();
+        let (mesh, _, flat) =
+            lying_model(&content, &tiles, pickaxe, LAID_SIZE, Some(false)).unwrap();
         assert!(flat);
         let bounds = mesh.get_aabb().unwrap();
         let (min, max) = (Vec3::from(bounds.min()), Vec3::from(bounds.max()));

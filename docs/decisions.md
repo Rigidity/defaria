@@ -20,10 +20,11 @@ of it.
 
 Clients are sent it as they are a dropped item (`replication`), under a kind
 of its own that's in no snapshot, as it never moves, and draw it with the
-dropped items' model, a block across.
+same extrusion as a held item, a block across. Its top faces up before
+shading, and opposite quarter turns share a mesh.
 
 **What's wrong with it.** Each is an entity and a material of its own on the
-client, however far off, where a loose stick is a few faces of its chunk's
+client, however far off, where a loose stick is part of its chunk's
 mesh. The server looks through all of them every frame for each player, as
 it does everything replicated. It isn't predicted, so on a slow connection
 it shows once the server has answered. It only lies flat on the ground, not
@@ -41,20 +42,27 @@ it's held.
 **When to revisit.** If players lay out hundreds in one place, or stands and
 wall racks are wanted.
 
-## Loose sticks and Velvet Moss are slices of an image (2026-12-28)
+## Loose sticks and Velvet Moss have solid edges (2026-12-28)
 
-**Context.** The designer picked art for both that's an image seen from
-above. A box a pixel, for both, took 32% more vertices over a forest.
+**Context.** The designer picked overhead images for both. Their first
+models stacked eight copies to a pixel high. Viewed along the ground,
+the space between them showed.
 
-**Decision.** Their models are the image stacked in 8 slices, a pixel high in
-all, written out by hand and drawn from below too. A forest takes 2% fewer
-vertices than with the few boxes they were before.
+**Decision.** Generate ordinary models from those images with
+`scripts/ground-models.py`. Each opaque pixel stands on the ground,
+up to the highest layer that includes it. Walls run from a lower
+neighbour to that height. Merge matching faces and cull the bottoms
+against solid ground. This keeps the existing block lighting, model
+face table and editor preview, with no image processing at mesh time.
 
-**What's wrong with it.** Seen edge-on from close up, the slices show.
+**What's wrong with it.** A moss patch on solid ground takes 212 quads,
+a stick 124, up from 16 each. A change to the image layers can require
+rerunning the generator. The test `solid_ground_models_follow_their_tiles`
+checks the resulting models against the coloured tiles.
 
-**What should replace it.** A model made from an image, as the hand and
-dropped items have (`hand::mesh::extruded`), once more items lie on the
-ground as blocks.
+**When to revisit.** If dense cover costs too much, draw repeated
+models as instances. If mods need to change their shape at image reload,
+build the models when the client makes its tiles.
 
 ## Gear changes the player's rules in one place (2026-12-27)
 
