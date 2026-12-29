@@ -1187,6 +1187,45 @@ fn table_redo_after_undoing_a_conflict_guards_the_reloaded_value() {
 }
 
 #[test]
+fn table_redo_cannot_replay_a_pending_choice_after_a_file_page_edit() {
+    let mut bench = Bench::demo("redo-file");
+    let gold = row(GOLD);
+    bench.show(Group::Materials);
+    assert!(bench.set(&gold, "hardness", "3"));
+    bench.outside(&gold, "1.50", "7");
+    assert!(bench.balance.undo(&mut bench.editor));
+    bench.editor.open(&gold.file).unwrap();
+    bench
+        .editor
+        .set(
+            &crate::value::parse_path("weight"),
+            Json::parse("6").unwrap(),
+        )
+        .unwrap();
+    assert!(!bench.balance.redo(&mut bench.editor));
+    bench.editor.save_all().unwrap();
+    assert!(bench.on_disk(&gold).contains("hardness: 7"));
+    assert!(bench.on_disk(&gold).contains("weight: 6"));
+}
+
+#[test]
+fn file_redo_of_a_saved_balance_step_still_accepts_independent_disk_edits() {
+    let mut bench = Bench::demo("saved-redo");
+    let gold = row(GOLD);
+    bench.show(Group::Materials);
+    assert!(bench.set(&gold, "hardness", "3"));
+    bench.editor.save_all().unwrap();
+    bench.editor.open(&gold.file).unwrap();
+    assert!(bench.editor.undo());
+    bench.editor.save_all().unwrap();
+    assert!(bench.editor.redo());
+    bench.outside(&gold, "weight: 5", "weight: 9");
+    bench.editor.save_all().unwrap();
+    assert!(bench.on_disk(&gold).contains("weight: 9"));
+    assert!(bench.on_disk(&gold).contains("hardness: 3"));
+}
+
+#[test]
 fn undo_of_a_saved_table_edit_survives_revert_over_new_disk_changes() {
     let mut bench = Bench::demo("saved-revert");
     let gold = row(GOLD);

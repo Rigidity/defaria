@@ -331,6 +331,9 @@ impl Document {
             return false;
         };
         self.undo.push(std::mem::replace(&mut self.current, next));
+        if self.current.balance_step.is_some() && self.current.balance == BalanceState::None {
+            self.current.balance = BalanceState::Edited;
+        }
         self.value = Json::parse(&self.current.source);
         self.refresh_conflicts();
         self.last_edit = None;
@@ -465,7 +468,7 @@ pub struct BalanceEdit {
     step: u64,
     before: Option<Json>,
     after: Option<Json>,
-    resolved: bool,
+    needs_history: bool,
 }
 
 /// The editor.
@@ -601,7 +604,7 @@ impl Editor {
             step: self.generation,
             before: expected.cloned(),
             after: doc.value.as_ref().ok().and_then(|v| v.at(guard)).cloned(),
-            resolved,
+            needs_history: resolved,
         }))
     }
 
@@ -632,6 +635,9 @@ impl Editor {
         {
             return false;
         }
+        // If either side of this step has a pending choice, replaying
+        // just the number after losing the history would skip that choice.
+        edit.needs_history |= doc.current.number_conflicts.iter().any(|c| c.path == path);
         if step.is_some_and(|s| s.balance_step == Some(edit.step))
             && (if back { doc.undo() } else { doc.redo() })
         {
@@ -639,15 +645,14 @@ impl Editor {
             // that version, not the one from before the rescan.
             if back {
                 edit.before = doc.value.as_ref().ok().and_then(|v| v.at(guard)).cloned();
-            } else if doc.current.balance == BalanceState::None {
-                doc.current.balance = BalanceState::Edited;
             }
+            edit.needs_history |= doc.current.number_conflicts.iter().any(|c| c.path == path);
             self.generation += 1;
             return true;
         }
         // After an intervening file-page edit only this cell can be
         // replayed. Never turn a conflict decision into an ordinary edit.
-        if edit.resolved || doc.current.number_conflicts.iter().any(|c| c.path == path) {
+        if edit.needs_history {
             return false;
         }
         let new = to
