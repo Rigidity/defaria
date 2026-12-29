@@ -3,6 +3,23 @@
 Choices made deliberately simple for now, with what's wrong with them and
 what should replace them. Newest first.
 
+## Each block lists the light of every color it comes in (2026-12-28)
+
+**Context.** Lamps, powered lamps, torches and light tiles come in every
+`#color` material, and give off light of their color.
+
+**Decision.** Each of those blocks has a variant for each of the base game's
+12 colors with its `light`, since a `light` is three plain numbers and can't
+come from a material.
+
+**What's wrong with it.** A mod that adds a color gets the colored blocks
+from its material file alone, but they give off the light of a plain lamp
+until the mod patches all four. The same dozen lines are in four files.
+
+**When to revisit.** When a mod adds a color, or a fifth block gives off
+colored light. A material could then have a light color, which a block's
+`light` refers to and scales.
+
 ## An item put down is one block holding any item, drawn as an entity (2026-12-28)
 
 **Context.** The designer asked for every item to go on the ground, as loose

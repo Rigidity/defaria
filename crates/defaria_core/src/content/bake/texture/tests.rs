@@ -312,6 +312,39 @@ fn own_images_are_by_layer() {
     );
 }
 
+/// The pieces of a connected texture are strips, so they stay the
+/// texture's own, in the material's colors.
+#[test]
+fn own_images_leave_connected_pieces() {
+    let content = content(&[
+        ("images/own.png", ""),
+        ("images/strip.png", ""),
+        (
+            "materials/oak.json5",
+            r##"{ palette: ["#101010", "#202020"], hardness: 1, weight: 1,
+                 images: { pieced: "own" } }"##,
+        ),
+        (
+            "textures/pieced.json5",
+            r#"{ layers: [{ image: "a", material: "$any" }],
+                connect: { pieces: [{ image: "strip", material: "$any" }] } }"#,
+        ),
+        (
+            "blocks/pane.json5",
+            r#"{ model: "quad",
+                textures: { all: { texture: "pieced", materials: { any: "oak" } } } }"#,
+        ),
+    ]);
+    assert!(content.errors.is_empty(), "{}", errors(&content));
+    let id = "test:pieced(any=test:oak)";
+    assert_eq!(images_of(&content, id), ["own.png"]);
+    let texture = &content.textures[content.texture(id).unwrap() as usize];
+    let ConnectPieces::Layers(pieces) = &texture.connect.as_ref().unwrap().pieces else {
+        panic!("{texture:?}");
+    };
+    assert!(pieces[0].image.ends_with("/strip.png"), "{pieces:?}");
+}
+
 /// Mistakes in a material's `images` are its own file's errors, and leave
 /// the texture's images as they were.
 #[test]

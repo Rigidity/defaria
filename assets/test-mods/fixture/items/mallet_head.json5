@@ -1,0 +1,9 @@
+// The working part of a mallet, which never wears out.
+{
+  name: "{metal} Mallet Head",
+  properties: { metal: { materials: "#metal", default: "iron" } },
+  texture: { texture: "ingot", materials: { metal: "{metal}" } },
+  hardness: { materials: { metal: 1 } },
+  weight: { base: 0.4, materials: { metal: 1 } },
+  category: "tools",
+}

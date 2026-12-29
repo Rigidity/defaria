@@ -48,6 +48,15 @@ function on_use(block)
 end
 "#;
 
+/// Plants ferns, which face at random, as the terrain's do.
+const GARDENER: &str = r#"
+function on_use(block)
+    for i = 1, 4 do
+        world.place_feature("fixture:fern", block.pos + vector.create(i, 0, 0))
+    end
+end
+"#;
+
 const GREEDY: &str = r#"
 function on_use(block)
     for i = 1, 5 do
@@ -249,6 +258,11 @@ fn mods() -> Vec<defaria_core::content::load::ModFiles> {
         ("blocks/robber.json5", &block.replace("SCRIPT", "robber")),
         ("scripts/robber.luau", ROBBER),
         ("scripts/planter.luau", PLANTER),
+        (
+            "blocks/gardener.json5",
+            &block.replace("SCRIPT", "gardener"),
+        ),
+        ("scripts/gardener.luau", GARDENER),
         ("blocks/layer.json5", &block.replace("SCRIPT", "layer")),
         ("scripts/layer.luau", LAYER),
         ("blocks/bender.json5", &block.replace("SCRIPT", "bender")),
@@ -440,6 +454,20 @@ fn scripts_leave_blocks_no_mod_defines() {
     use_at(&mut app, "test:planter");
     assert_ne!(stored(&app, "placed"), Plain::Int(0));
     assert!(is_kept(&mut app, leaf) && get(&mut app, leaf).is_air());
+}
+
+/// A block feature with `random` properties is placed in any of their
+/// states, not only its first.
+#[test]
+fn a_placed_block_feature_takes_any_of_its_states() {
+    let mut app = app();
+    use_at(&mut app, "test:gardener");
+    let ferns: Vec<BlockState> = (1..=4)
+        .map(|x| get(&mut app, AT + IVec3::new(x, 0, 0)))
+        .collect();
+    let block = content().block("fixture:fern").unwrap();
+    assert!(ferns.iter().all(|&fern| block.states().any(|s| s == fern)));
+    assert!(ferns.iter().any(|&fern| fern != ferns[0]), "{ferns:?}");
 }
 
 #[test]

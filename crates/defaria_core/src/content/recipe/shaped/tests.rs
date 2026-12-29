@@ -96,6 +96,9 @@ fn pieces_are_counted_as_their_blocks_are_cut() {
         shapes(100, "50"),
         [Some((100, 50, 50)), Some((100, 50, 50))]
     );
+    // Nor to give: 2 blocks for 60 are 3 slabs for 90, not 4 for 120.
+    assert_eq!(shapes(2, "60"), [Some((3, 90, 90)), Some((2, 60, 60))]);
+    assert_eq!(shapes(1, "[1, 60]"), [Some((1, 1, 60)), Some((1, 1, 60))]);
 }
 
 /// What isn't cut stays as it is, and so does what's kept.
@@ -133,6 +136,64 @@ fn too_few_blocks_for_a_piece_make_none() {
     };
     assert_eq!(count("4"), Some((2, 2, 2)));
     assert_eq!(count("1"), None);
+}
+
+/// Stone's `ore` isn't kept by its slabs, so only plain stone has any: a
+/// recipe that needs ore, or gives it, makes nothing of plain slabs.
+#[test]
+fn what_a_shape_leaves_out_has_no_pieces() {
+    let recipe = |ore: &str, from: &str, to: &str| {
+        let text = format!(
+            r##"{{ tags: "hand", time: 1, shapes: true, {ore}
+                 inputs: [{{ item: "fixture:stone", when: {{ rock: "fixture:stone" {from} }} }}],
+                 outputs: [{{ item: "fixture:{to} }}] }}"##
+        );
+        let content = with(&text, &[]);
+        let slabs: Vec<String> = (content.recipes.iter())
+            .filter(|recipe| recipe.template() == "test:r(fixture:slab)")
+            .map(|recipe| recipe.id.clone())
+            .collect();
+        (slabs, content.errors)
+    };
+    let smooth = r#"smooth_stone""#;
+    let (slabs, errors) = recipe("", "", smooth);
+    assert_eq!(slabs, ["test:r(fixture:slab)"], "{errors:#?}");
+    for (from, to) in [
+        (r#", ore: "fixture:iron""#, smooth),
+        ("", r#"stone", properties: { ore: "fixture:iron" }"#),
+        // It would only make plain slabs of plain slabs.
+        ("", r#"stone""#),
+    ] {
+        let (slabs, errors) = recipe("", from, to);
+        assert!(slabs.is_empty(), "{from} to {to}");
+        assert!(errors.iter().any(|e| e.contains("`shapes`")), "{errors:#?}");
+    }
+    // One for each ore, which are all the same of slabs.
+    let ores = r##"materials: { ore: "#ore" },"##;
+    let (slabs, errors) = recipe(ores, r#", ore: ["none", "{ore}"]"#, smooth);
+    assert_eq!(slabs.len(), 1, "{slabs:#?} {errors:#?}");
+}
+
+/// A shape's own properties aren't the block's, even with the name of one
+/// it leaves out: it takes pieces with any value of them, and gives the
+/// default.
+#[test]
+fn a_shapes_own_properties_are_any_taken_and_the_default_given() {
+    let tile = r##"{ name: "{block} Tile", blocks: "#cuttable", model: "fixture:slab_bottom",
+        properties: { ore: { values: ["rough", "fine"], default: "fine", item: true } },
+        recipe: { tags: "hand", makes: 2, time: 1 } }"##;
+    let recipe = r#"{ tags: "hand", time: 1, shapes: true,
+        inputs: [{ item: "fixture:stone", when: { rock: "fixture:stone" } }],
+        outputs: [{ item: "fixture:stone", properties: { rock: "fixture:granite" } }] }"#;
+    let content = with(recipe, &[("shapes/tile.json5", tile)]);
+    assert!(content.errors.is_empty(), "{:#?}", content.errors);
+    let tiles = content.item("test:tile(fixture:stone)").unwrap();
+    let state = |rock: &str, ore: &str| tiles.state(&[("rock", rock), ("ore", ore)]).unwrap();
+    let recipe = content.recipe("test:r(test:tile)").unwrap();
+    for ore in ["rough", "fine"] {
+        assert!(recipe.inputs[0].takes(state("fixture:stone", ore)));
+    }
+    assert_eq!(recipe.makes(), Some(state("fixture:granite", "fine")));
 }
 
 /// An item that teaches the file teaches what it does to every shape.

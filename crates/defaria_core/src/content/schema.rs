@@ -2695,8 +2695,7 @@ pub struct SeaDef {
     pub area: u64,
     /// How full the voxels at its surface are, in blocks: more than 0, up
     /// to 1. 0.875 leaves its shores standing an eighth of a block out of
-    /// it. Left out, 1: full to the brim. Worlds made before generator 8
-    /// have full ones.
+    /// it. Left out, 1: full to the brim.
     #[serde(default)]
     pub fill: Option<f32>,
 }
@@ -3130,8 +3129,7 @@ pub struct PoolDef {
     pub gap: Option<[u32; 2]>,
     /// How full the voxels at its surface start, in blocks: more than 0,
     /// up to 1. 0.875 leaves its banks standing an eighth of a block out
-    /// of it. Left out, 1: full to the brim. Worlds made before generator
-    /// 8 have full ones.
+    /// of it. Left out, 1: full to the brim.
     #[serde(default)]
     pub fill: Option<f32>,
     /// What closes its sides and floor where the ground beside it isn't

@@ -285,17 +285,17 @@ The base game's heads:
 |---|---|---|---|
 | wood (the tools' `default`s) | 0.35 | 0 | 300 |
 | stone | 0.7 | 1 | 390 |
-| copper | 0.85 | 1 | 420 |
-| gold | 1.3 | 1 | 170 |
-| iron | 1 | 2 | 540 |
+| Luma | 0.85 | 1 | 420 |
+| Veyrite | 1.3 | 1 | 170 |
+| Brindle | 1 | 2 | 540 |
 
 And its drill and chainsaw bodies:
 
 | Body | `tool_heating` | `tool_cooling` | Works from cold to overheating |
 |---|---|---|---|
-| iron | 0.22 | 0.8 | 4.5 seconds |
-| gold | 0.18 | 1 | 5.6 seconds |
-| copper | 0.16 | 1.2 | 6.3 seconds |
+| Brindle | 0.22 | 0.8 | 4.5 seconds |
+| Veyrite | 0.18 | 1 | 5.6 seconds |
+| Luma | 0.16 | 1.2 | 6.3 seconds |
 
 Each palette is 2 to 8 hex colors, darkest first: `#rrggbb`, or
 `#rrggbbaa` with an alpha, for see-through materials like water. They're
@@ -3094,8 +3094,8 @@ left by their room; in a shortage, those needs are served whole, the
 smallest first, until the power runs out, so some machines run and the
 rest wait.
 All that's moved on a network is capped by its **throughput**: its
-weakest conduit's (in the base game a copper wire passes 4000 W, an
-iron one 680 W), so one iron wire anywhere limits the whole network. A
+weakest conduit's (in the base game a Luma wire passes 4000 W, a
+Brindle one 680 W), so one Brindle wire anywhere limits the whole network. A
 frozen network moves nothing, so its batteries keep their charge. A mod
 can add a kind on any of them, a steam network on the `fluid` solver
 say, and conduits on it join only each other. The test mods' kinds are
@@ -3192,8 +3192,9 @@ from leaves and a torch from charcoal are two files and one torch.
 
 **Materials.** `materials` names materials the inputs and outputs use:
 the recipe is made once for each combination, with `{name}` in them
-filled with the material's id. A combination that names something that
-isn't there is skipped, so one file smelts every ore that has an ingot
+filled with the material's id. A combination that only gives back what it
+takes (white wool dyed white) is skipped, and so is one that names
+something that isn't there, so one file smelts every ore that has an ingot
 into it, and coal (an `#ore` but not a `#metal`) makes no recipe:
 
 ```json5
@@ -3232,10 +3233,12 @@ combinations work is an error.
 - For each shape, the blocks it takes and gives that come in the shape are
   its pieces instead, in the same materials. The rest stays as it is: the
   dye, anything with `keep`, energy, the time, and blocks not cut into the
-  shape.
+  shape. A block with something the shape leaves out (`shaped: false`), such
+  as ore in stone, has no pieces.
 - It takes as many pieces as the shape's own `recipe` cuts the blocks into,
-  rounded down (at least 1, and at most 100): four blocks are eight slabs,
-  or five stairs. What it gives keeps the recipe's proportions. A shape with
+  rounded down (at least 1): four blocks are eight slabs, or five stairs.
+  What it gives keeps the recipe's proportions. Where either would be over
+  100, which is all a slot holds, it takes and gives fewer. A shape with
   no `recipe` is left out, as is one that too few blocks are given for.
 - Each shape's is a recipe of its own, with the shape in its id:
   `defaria:dye_wool(defaria:slab)[color=defaria:red]`. An item that
@@ -3630,7 +3633,6 @@ with `sea.fluid`, which must be a fluid (`fluid` in its block).
 surface are, in blocks: `0.875` leaves its shores standing an eighth of a
 block (two pixels) out of it, and left out it's full to the brim. The sea
 stands at that height ever after: a channel dug from it fills no higher.
-Worlds made before generator 8 keep theirs full.
 `sea.area` (at least 1) is how many columns of sea the world is taken to
 have: what the sea gives (to a cut breached from it, a pump) and takes
 in moves its level by that much spread over them (4096 by 4096 columns:
@@ -4372,7 +4374,7 @@ a `vein` (see [Veins](#veins)), a `pool` (see [Pools](#pools)) or a
 ```json5
 // features/cinderbloom.json5: `random` properties take any of their values,
 // each as likely, wherever it's placed. Here, each flower faces its own way.
-{ type: "block", block: "tulip", properties: { color: "colors/red" }, random: ["facing"] }
+{ type: "block", block: "cinderbloom", properties: { color: "colors/red" }, random: ["facing"] }
 ```
 
 A tree:
@@ -4615,8 +4617,7 @@ places them with a `pools` placement in its `features`:
 
 `fill` leaves the pool's surface under its banks, by as much all the way
 across it: `0.875`, an eighth of a block. It's only how the pool starts:
-filled up by a player, it stays full. Worlds made before generator 8 have
-full ones.
+filled up by a player, it stays full.
 
 Wherever a pool's fluid would get out (beside it or under it the
 ground isn't solid: a cave, air down a slope, a plant; or over it, below
@@ -5060,11 +5061,11 @@ What protects from a hazard (gear, worn or carried) isn't built yet.
 
 A mod changes another mod's definitions with patches:
 `patches/<mod>/<kind>/<name>.json5` changes `<mod>:<name>` in that
-kind's folder, so `patches/defaria/recipes/smelt_ore_lump.json5` changes
+kind's folder, so `patches/defaria/recipes/smelt_metal_chunk.json5` changes
 the base game's `defaria:smelt_metal_chunk` recipe:
 
 ```json5
-// patches/defaria/materials/iron.json5: iron, harder and conducting less
+// patches/defaria/materials/brindle.json5: Brindle, harder and conducting less
 { hardness: 6, stats: { conductivity: 0.5 } }
 ```
 

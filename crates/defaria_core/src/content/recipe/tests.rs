@@ -99,6 +99,43 @@ fn shares_add_up_to_the_whole() {
     assert_eq!(share(2000, 0, 80), 25);
 }
 
+/// Turning iron into iron changes nothing, so a material that does makes no
+/// recipe, and it's an error if they all do; but making more of what it
+/// takes is one.
+#[test]
+fn a_recipe_that_only_gives_back_what_it_takes_is_none() {
+    let recipe = |materials: &str, makes: &str, count: u32| {
+        let text = format!(
+            r##"{{
+                tags: "pressing",
+                {materials}
+                inputs: [
+                    {{ item: "fixture:ingot", when: {{ metal: "fixture:iron" }}, count: 2 }},
+                    {{ item: "fixture:planks", when: {{ wood: "fixture:oak" }} }},
+                ],
+                outputs: [{{ item: "fixture:ingot", properties: {{ metal: "{makes}" }}, count: {count} }}],
+                time: 1,
+            }}"##
+        );
+        let content = with(&[("recipes/turn.json5", &text)]);
+        let ids: Vec<String> = (content.recipes_of(&["pressing".into()]))
+            .map(|r| r.id.clone())
+            .collect();
+        (ids, content.errors)
+    };
+    let to = r##"materials: { to: ["fixture:gold", "fixture:iron"] },"##;
+    let (ids, errors) = recipe(to, "{to}", 2);
+    assert_eq!(ids, ["test:turn[to=fixture:gold]"]);
+    assert!(errors.is_empty(), "{errors:#?}");
+    let (ids, errors) = recipe(to, "{to}", 3);
+    assert_eq!(ids.len(), 2, "{errors:#?}");
+    let iron = r#"materials: { to: ["fixture:iron"] },"#;
+    let (ids, errors) = recipe(iron, "{to}", 2);
+    assert!(ids.is_empty());
+    let why = "it only gives back what it takes";
+    assert!(errors.iter().any(|e| e.contains(why)), "{errors:#?}");
+}
+
 /// A recipe's materials can be listed, and a combination that names no
 /// state is skipped while the rest load.
 #[test]

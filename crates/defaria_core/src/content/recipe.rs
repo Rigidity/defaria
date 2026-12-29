@@ -1086,7 +1086,29 @@ fn bake_one(
     if recipe.has_tag(HAND) {
         check_hand(&recipe).map_err(Miss::Fail)?;
     }
+    // One a file writes out may do that, as a new one in the editor does
+    // until it's filled in.
+    let nothing = |output| given_back(output, &recipe.inputs);
+    if !values.is_empty()
+        && recipe.repair.is_none()
+        && !recipe.outputs.is_empty()
+        && recipe.outputs.iter().all(nothing)
+    {
+        return Err(Miss::Skip("it only gives back what it takes".into()));
+    }
     Ok(recipe)
+}
+
+/// Whether `output` is an item that `inputs` take as many of, so making it
+/// changes nothing: white wool dyed white.
+fn given_back(output: &RecipeOutput, inputs: &[RecipeInput]) -> bool {
+    let RecipeOutput::Item(output) = output else {
+        return false;
+    };
+    inputs.iter().any(|input| {
+        matches!(input, RecipeInput::Item { items, count, keep: false }
+            if *items == [output.item] && *count >= output.max)
+    })
 }
 
 /// What a recipe's `repair` mends: the tools its matcher matches, each of
