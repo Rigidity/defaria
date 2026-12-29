@@ -45,6 +45,10 @@ Settings:
   pixels get; the rest fall between by lightness. [1, 6] by default. Two
   layers of one image can take different ranges, so they stay apart when
   they're made of the same material.
+- `columns`: optional, 16 entries, one per column of the layer's image: which
+  column of the split it takes, or null for a clear one. It centers a part
+  that was drawn off to one side, or gives it matching halves. `split` and
+  `shades` are of the image before this.
 - `split`: optional corrections, a character per pixel: a layer's key puts
   the pixel in that layer, `-` clears it and `.` leaves it as it was.
 - `shades`: optional corrections to the levels: a digit sets the pixel's
@@ -205,7 +209,7 @@ def check_layers(layers):
         raise Problem("`layers` needs an object with the settings of each layer")
     keys = [layer.get("key") for layer in layers.values()]
     for name, layer in layers.items():
-        only_keys(name, layer, ["key", "colors", "levels"])
+        only_keys(name, layer, ["key", "colors", "levels", "columns"])
         key = layer.get("key")
         if not isinstance(key, str) or len(key) != 1 or not key.isalpha() or keys.count(key) > 1:
             raise Problem(f"{name} needs a `key`, a letter of its own")
@@ -220,6 +224,13 @@ def check_layers(layers):
             or not 0 <= levels[0] <= levels[1] < LEVELS
         ):
             raise Problem(f"{name}'s `levels` need two whole numbers from 0 to {LEVELS - 1}, darkest first")
+        columns = layer.get("columns", list(range(SIZE)))
+        if (
+            not isinstance(columns, list)
+            or len(columns) != SIZE
+            or not all(x is None or (type(x) is int and 0 <= x < SIZE) for x in columns)
+        ):
+            raise Problem(f"{name}'s `columns` need {SIZE} entries, each null or a column from 0 to {SIZE - 1}")
 
 
 def split(rows, settings):
@@ -281,8 +292,10 @@ def layer_images(rows, settings):
     return {
         name: [
             [
-                (*(gray(levels[y][x]),) * 3, rows[y][x][3]) if keys[y][x] == layer["key"] else CLEAR
-                for x in range(SIZE)
+                (*(gray(levels[y][x]),) * 3, rows[y][x][3])
+                if x is not None and keys[y][x] == layer["key"]
+                else CLEAR
+                for x in layer.get("columns", range(SIZE))
             ]
             for y in range(len(rows))
         ]

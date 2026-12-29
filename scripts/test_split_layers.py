@@ -97,6 +97,23 @@ class Split(unittest.TestCase):
         with self.assertRaises(Problem):
             split_layers.lower(image(height=32), 1)
 
+    def test_a_layer_takes_the_columns_it_names(self):
+        rows = image(*METAL)
+        plain = settings()
+        name = next(iter(plain["layers"]))
+        plain["layers"] = {name: plain["layers"][name]}
+        before = split_layers.layer_images(rows, plain)[name]
+        columns = [None, 1, 0, 0, *range(4, 16)]
+        plain["layers"][name]["columns"] = columns
+        after = split_layers.layer_images(rows, plain)[name]
+        for was, now in zip(before, after):
+            self.assertEqual(now, [CLEAR if x is None else was[x] for x in columns])
+        self.assertNotEqual(before, after)
+        for wrong in [[0], [16] * 16, [True] * 16, "0" * 16]:
+            plain["layers"][name]["columns"] = wrong
+            with self.assertRaises(Problem):
+                split_layers.layer_images(rows, plain)
+
     def test_mistakes_are_reported(self):
         layers = settings()["layers"]
         for given in [
