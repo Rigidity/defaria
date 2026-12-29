@@ -16,7 +16,10 @@ pub(super) struct Checking {
 
 fn refuse(world: &mut World, pilot: Entity, reason: &str) {
     if let Some(mut connection) = world.get_mut::<Connection>(pilot) {
-        connection.send(refusal(format!("Can't launch: {reason}")));
+        connection.send(refusal(format!(
+            "{}{reason}",
+            defaria_core::ship::LAUNCH_REFUSAL
+        )));
     }
 }
 

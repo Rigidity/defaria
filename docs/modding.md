@@ -2059,8 +2059,9 @@ block with [shapes](#shapes) or shares its voxel with a slab.
   glass too, and only its flat side for a slab. The pad isn't part of the
   ship, so it isn't a floor.
 - **Weight** is each block's `weight`, what its machines' slots and tanks
-  hold, items in tubes, fluid in pipes, and what the pilot and every
-  other player standing in the cabin carry, including unfinished crafts.
+  hold, items put down aboard, items in tubes and fluid in pipes.
+  It also includes what the pilot and everyone standing in the cabin
+  carry or wear, including packed contents and unfinished crafts.
 - **Lift** is what its thrusters add up to, over the planet's `gravity`.
 - **Fuel** is what its tanks hold of any fluid its thrusters burn. With
   several kinds of thruster, it burns their average, by lift.
@@ -2075,13 +2076,13 @@ blank for that planet's suggested site, or enter three whole numbers
 The server loads the area and looks for room, then checks the ship and
 its passengers again. Leave two empty blocks one above the other in the
 cabin for the pilot. Mount wires and other supported blocks on the ship
-itself so their supports travel with them. Stow cargo in a machine, crate or pack. Loose
-items lying on the floor stay behind. If the check fails, the ship
-and fuel stay put.
+itself so their supports travel with them. Items deliberately put down
+on the ship go with it. Loose drops stay behind. If the check fails,
+the ship and fuel stay put.
 
 During lift-off the ship is between planets. Its machines, scheduled
 ticks and shipments pause. The tanks pay for the trip once, rounded up
-to a litre. Passengers who leave the game rejoin aboard. The ship lands
+to a litre, in proportion to the fuel in each. Passengers who leave the game rejoin aboard. The ship lands
 in the same orientation, machines resume and networks reconnect.
 
 The outline goes round the outside of the ship. What's in a cabin that's

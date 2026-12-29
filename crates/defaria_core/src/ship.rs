@@ -28,6 +28,9 @@ use crate::content::{BlockState, Content, Direction, Planet};
 
 mod cabin;
 
+/// Identifies the controller's temporary refusal in the chat history.
+pub const LAUNCH_REFUSAL: &str = "Can't launch: ";
+
 /// Something that keeps a ship from flying anywhere.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub enum Problem {
@@ -430,8 +433,9 @@ pub fn trips<'a>(content: &'a Content, stats: &ShipStats) -> Vec<Trip<'a>> {
             let back = match short {
                 Some(_) => None,
                 None => {
-                    let weight = stats.weight() - fuel * stats.fuel_weight;
-                    let (_, short) = needs(stats, weight, stats.fuel - fuel, steps(there, here)?);
+                    let spent = fuel_litres(fuel) as f32 / f32::from(crate::content::FULL_FLUID);
+                    let weight = stats.weight() - spent * stats.fuel_weight;
+                    let (_, short) = needs(stats, weight, stats.fuel - spent, steps(there, here)?);
                     too_heavy(weight, stats.lift, there.gravity)
                         .map(Back::TooHeavy)
                         .or(short.map(Back::Fuel))

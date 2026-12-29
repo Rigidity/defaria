@@ -257,6 +257,32 @@ fn part<P: BlockEntityPart>(parts: &mut BTreeMap<String, SavedPart>, p: &P, cont
     );
 }
 
+/// Burn the same fraction of each fuel, so the average fuel weight used
+/// by the return estimate still holds. Round the running total to litres
+/// so even many nearly empty tanks pay exactly the quoted price.
+fn fuel_share(amount: u64, total: u128, price: u64, remainder: &mut u128) -> u64 {
+    if total == 0 {
+        return 0;
+    }
+    let due = u128::from(amount) * u128::from(price) + *remainder;
+    *remainder = due % total;
+    (due / total) as u64
+}
+
+#[test]
+fn mixed_fuels_pay_the_quoted_total_in_proportion() {
+    let mut remainder = 5500 / 2;
+    let [water, lava] = [3000, 2500].map(|amount| fuel_share(amount, 5500, 3000, &mut remainder));
+    assert_eq!([water, lava], [1636, 1364]);
+    let mut remainder = 7 / 2;
+    assert_eq!(
+        (0..7)
+            .map(|_| fuel_share(1, 7, 3, &mut remainder))
+            .sum::<u64>(),
+        3
+    );
+}
+
 /// Prepare the entire payload before changing anything. In particular
 /// burn from copies of the tanks, once, and take each pipe pool once.
 pub fn launch(world: &mut World, request: &Request, ready: Ready) -> Result<Flight, &'static str> {
@@ -269,6 +295,15 @@ pub fn launch(world: &mut World, request: &Request, ready: Ready) -> Result<Flig
         fuels,
         seconds,
     } = ready;
+    // A read-only source would keep its original copy on disk.
+    let store = &world.resource::<crate::streaming::WorldSource>().store;
+    let mut seen = HashSet::new();
+    for &pos in &blocks {
+        let region = super::landing::region_at(pos);
+        if seen.insert(region) && store.read_only(region) {
+            return Err("The launch site can't be saved");
+        }
+    }
     let feet: Vec<_> = aboard.iter().map(|(_, feet)| *feet).collect();
     let (blocks, items) = world
         .run_system_once(
@@ -288,6 +323,18 @@ pub fn launch(world: &mut World, request: &Request, ready: Ready) -> Result<Flig
                 let names = StateNames::new(&content);
                 let aboard: HashSet<_> = blocks.iter().copied().collect();
                 let mut pipes = HashSet::<NetworkId>::new();
+                let total: u128 = blocks
+                    .iter()
+                    .filter_map(|&pos| held.get(entities.get(pos)?).ok()?.1)
+                    .flat_map(|tanks| &tanks.0)
+                    .filter(|tank| tank.fluid.as_ref().is_some_and(|id| fuels.contains(id)))
+                    .map(|tank| u128::from(tank.amount))
+                    .sum();
+                let price = fuel;
+                if u128::from(price) > total {
+                    return Err("Not enough fuel");
+                }
+                let mut remainder = total / 2;
                 let mut payload = Vec::with_capacity(blocks.len());
                 for &pos in &blocks {
                     let state = voxels.get(pos).ok_or("Part of the ship unloaded")?;
@@ -314,7 +361,9 @@ pub fn launch(world: &mut World, request: &Request, ready: Ready) -> Result<Flig
                         if let Some(mut tanks) = tanks.cloned() {
                             for tank in &mut tanks.0 {
                                 if tank.fluid.as_ref().is_some_and(|id| fuels.contains(id)) {
-                                    fuel -= tank.drain(fuel);
+                                    let share =
+                                        fuel_share(tank.amount, total, price, &mut remainder);
+                                    fuel -= tank.drain(share);
                                 }
                             }
                             part(&mut parts, &tanks, &content);

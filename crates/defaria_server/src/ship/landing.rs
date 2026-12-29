@@ -1,6 +1,11 @@
 //! A landing is a local question about loaded voxels. Even the top of
 //! the search box can be solid. A floor can be the roof of another cave.
-use crate::streaming::ChunkLoader;
+use crate::{
+    catch_up,
+    save::region,
+    simulation::Frozen,
+    streaming::{ChunkLoader, WorldSource},
+};
 use bevy::{ecs::system::RunSystemOnce, prelude::*};
 use defaria_core::{
     content::{BlockState, Content, Direction},
@@ -18,6 +23,10 @@ pub struct Site {
     pub radius: i32,
     pub size: IVec3,
     pub(super) feet: Vec<IVec3>,
+}
+
+pub(super) fn region_at(pos: IVec3) -> IVec3 {
+    region::split(ChunkCoord::split(pos).0.0).0
 }
 
 impl Site {
@@ -85,17 +94,33 @@ impl Site {
         let (min, max) = self.bounds();
         let lo = ChunkCoord::split(min).0.0;
         let hi = ChunkCoord::split(max).0.0;
-        positions(hi - lo + 1).all(|p| map.get(ChunkCoord(lo + p)).is_some())
+        positions(hi - lo + 1).all(|p| {
+            map.get(ChunkCoord(lo + p)).is_some_and(|chunk| {
+                world.get::<Frozen>(chunk).is_none() && !catch_up::pending(world, chunk)
+            })
+        })
     }
 
     pub fn find(&self, world: &mut World) -> Option<IVec3> {
         let site = self.clone();
+        // Only a handful of regions intersect even the largest search.
+        // Check each once, before scanning individual cells.
+        let (min, max) = self.bounds();
+        let lo = region_at(min);
+        let store = &world.resource::<WorldSource>().store;
+        let read_only: Vec<_> = positions(region_at(max) - lo + 1)
+            .map(|p| lo + p)
+            .filter(|&region| store.read_only(region))
+            .collect();
         world
             .run_system_once(
                 move |voxels: Voxels, content: Res<Content>, bodies: Query<&Body>| {
                     let bodies: Vec<_> = bodies.iter().map(Body::aabb).collect();
                     site.search(
                         |p| {
+                            if !read_only.is_empty() && read_only.contains(&region_at(p)) {
+                                return Cell::Blocked;
+                            }
                             let Some((state, None)) = voxels.get_with_fluid(p) else {
                                 return Cell::Blocked;
                             };

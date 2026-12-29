@@ -123,6 +123,37 @@ fn load_behind(app: &mut App, pos: IVec3, missed: u64) {
     }
 }
 
+#[test]
+fn a_ship_waits_for_the_destinations_missed_ticks() {
+    use crate::{ship::Site, simulation::Frozen};
+    let mut app = app(None, default());
+    app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::ZERO));
+    app.update();
+    let site = Site::new(POS, 1, &[POS]).0;
+    let chunk = app
+        .world()
+        .resource::<ChunkMap>()
+        .get(ChunkCoord::split(POS).0)
+        .unwrap();
+    assert!(site.loaded(app.world()));
+    app.world_mut()
+        .entity_mut(chunk)
+        .insert(Frozen { since: 0 });
+    assert!(!site.loaded(app.world()));
+    app.world_mut().resource_mut::<WorldTime>().ticks = 1_000_000;
+    app.world_mut()
+        .entity_mut(chunk)
+        .remove::<(Frozen, SimulatedUntil)>()
+        .insert(SimulatedUntil(0));
+    assert!(!site.loaded(app.world()));
+    app.update();
+    assert!(site.loaded(app.world()));
+    furnace(&mut app, 10);
+    let before = parts(&app, POS);
+    app.update();
+    assert_eq!(parts(&app, POS), before);
+}
+
 /// A furnace with ore and energy that missed some time comes back with
 /// exactly what it would have made running loaded that long: its slots,
 /// its energy and its recipe's progress. Part way through an ore, and

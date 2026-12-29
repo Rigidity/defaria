@@ -1325,6 +1325,67 @@ mod flight {
     }
 
     #[test]
+    fn a_ship_neither_leaves_nor_lands_where_changes_wont_save() {
+        use defaria_server::{save::region, streaming::WorldSource};
+        for source in [true, false] {
+            let folder = temp_folder("ship-read-only");
+            let planet = if source {
+                &defaria_core::content::fixture().planets[0].id
+            } else {
+                ROCKS
+            };
+            let regions = defaria_core::save::planet_folder(&folder, planet).join("regions");
+            std::fs::create_dir_all(&regions).unwrap();
+            let path = regions.join(region::file_name(IVec3::ZERO));
+            let newer = [
+                b"DFRG".as_slice(),
+                &(region::REGION_FORMAT + 1).to_le_bytes(),
+            ]
+            .concat();
+            std::fs::write(&path, &newer).unwrap();
+            let mut app = game_at(Some(&folder));
+            run_more(
+                &mut app,
+                "put 64 71 90 fluid 14 water\nwait 3\nhold MouseRight 1\nwait 8",
+            );
+            let button = button_at(&mut app, "Launch");
+            click(&mut app, button);
+            let reason = if source {
+                "launch site can't be saved"
+            } else {
+                "No safe landing"
+            };
+            wait_for(&mut app, |app| {
+                app.world()
+                    .resource::<defaria_client::chat::ChatLog>()
+                    .lines
+                    .iter()
+                    .any(|(line, _)| line.text.contains(reason))
+            });
+            let world = server(&mut app);
+            assert_eq!(
+                world
+                    .resource::<WorldSource>()
+                    .folder
+                    .as_ref()
+                    .unwrap()
+                    .join("regions")
+                    == regions,
+                source
+            );
+            assert!(world.resource::<Flights>().ships.is_empty());
+            assert_eq!(
+                world.get::<Tanks>(machine(world, TANK)).unwrap().0[0].amount,
+                16000
+            );
+            app.world_mut().write_message(AppExit::Success);
+            app.update();
+            drop(app);
+            assert_eq!(std::fs::read(path).unwrap(), newer);
+        }
+    }
+
+    #[test]
     fn opening_the_hull_while_the_site_loads_cancels_launch() {
         let mut app = game();
         run_more(

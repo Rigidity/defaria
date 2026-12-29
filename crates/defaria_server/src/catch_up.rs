@@ -111,6 +111,14 @@ impl Default for CatchUpSettings {
 #[derive(Resource, Debug, Default)]
 struct Behind(Vec<(Entity, u64)>);
 
+/// Don't attach new machines to this chunk until the ones that actually
+/// missed those ticks have caught up.
+pub(crate) fn pending(world: &World, chunk: Entity) -> bool {
+    world
+        .get_resource::<Behind>()
+        .is_some_and(|behind| behind.0.iter().any(|&(entity, _)| entity == chunk))
+}
+
 /// Scripted machines that missed time and whose script decides what to
 /// make of it: each machine's voxel and the seconds it missed. The
 /// script module calls their `on_catch_up`.

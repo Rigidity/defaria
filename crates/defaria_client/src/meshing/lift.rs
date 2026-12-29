@@ -442,11 +442,14 @@ fn hide_hud(
 }
 fn watch(
     origin: crate::origin::Origin,
-    flights: Query<(&Lift, &Transform), Without<FlyCamera>>,
+    flights: Query<(&Lift, &Transform, Option<&Children>), Without<FlyCamera>>,
+    pieces: Query<(&Transform, &ChunkParts), Without<FlyCamera>>,
+    mut glass: Query<(&TranslucentFaces, &Mesh3d, &mut SortedFrom)>,
+    mut meshes: ResMut<Assets<Mesh>>,
     players: Query<&Transform, (With<LocalPlayer>, Without<FlyCamera>)>,
     mut cameras: Query<&mut Transform, With<FlyCamera>>,
 ) {
-    let (Ok((lift, pose)), Ok(player)) = (flights.single(), players.single()) else {
+    let (Ok((lift, pose, children)), Ok(player)) = (flights.single(), players.single()) else {
         return;
     };
     if lift.offset == Vec3::ZERO {
@@ -457,6 +460,23 @@ fn watch(
     let mut eye = lift.center + lift.offset + (pose.translation - base) * FOLLOW;
     eye.y = eye.y.min(lift.eye_limit);
     eye += base;
+    // These pieces aren't stationary chunks. Sort glass from the shot
+    // camera relative to the rising piece, not from the pilot's eyes.
+    for &child in children.into_iter().flatten() {
+        if let Ok((piece, parts)) = pieces.get(child)
+            && let Ok((faces, mesh, mut sorted)) = glass.get_mut(parts.translucent)
+            && faces.needs_sorting()
+        {
+            let local = eye - pose.translation - piece.translation;
+            let at = local.floor().as_ivec3();
+            if sorted.0 != Some(at)
+                && let Some(mesh) = meshes.get_mut(&mesh.0)
+            {
+                mesh.insert_indices(faces.indices_from(local));
+                sorted.0 = Some(at);
+            }
+        }
+    }
     let view = Transform::from_translation(eye).looking_at(center, Vec3::Y);
     for mut camera in &mut cameras {
         *camera = GlobalTransform::from(view).reparented_to(&GlobalTransform::from(*player));

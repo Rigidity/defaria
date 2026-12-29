@@ -217,7 +217,7 @@ fn what_tanks_and_crates_hold_and_travellers_carry_is_weight() {
         steps: default(),
         made: vec![(stone.item, 10)],
         ticks: 0,
-        blocked: false,
+        weight_to_free: None,
         repair: false,
     });
     app.world_mut().entity_mut(pilot).insert(queue);
