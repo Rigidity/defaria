@@ -319,11 +319,16 @@ impl Forests {
         if self.trees.strays > 0 && below(rng, self.trees.strays) == 0 {
             return Some(below(rng, grow.len() as u64) as usize);
         }
-        let (x, z) = (x as f32, z as f32);
-        let altitude = (height as f32 - self.base_height) / self.trees.altitude;
-        let pick = stretched(&self.shapes, self.trees.kinds, x, z) + altitude;
+        let pick = self.pick(x, z, height);
         grow.iter()
             .position(|grow| (grow.from..grow.to).contains(&pick))
+    }
+
+    /// The number trees are picked by at `(x, z)`, on ground `height` high:
+    /// the kinds noise, and more the higher it is.
+    pub fn pick(&self, x: i32, z: i32, height: i32) -> f32 {
+        let altitude = (height as f32 - self.base_height) / self.trees.altitude;
+        stretched(&self.shapes, self.trees.kinds, x as f32, z as f32) + altitude
     }
 
     /// Where in `cell` a tree grows, if one does, and the random numbers
