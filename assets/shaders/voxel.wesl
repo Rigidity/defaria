@@ -371,6 +371,19 @@ fn brightness(level: vec3<f32>) -> vec3<f32> {
     return (scaled - darkest) / (1.0 - darkest);
 }
 
+// Match lighting.rs. After falloff and overlaps, aim for at least 75%
+// of the peak in linear luminance. Each unit of gain adds peak + 2*y
+// in luminance, retaining the hue without needing huge channel values.
+// Fade the correction out in daylight. White and unlit areas get none.
+fn surface_light(sky: vec3<f32>, block: vec3<f32>) -> vec3<f32> {
+    let peak = max(block.x, max(block.y, block.z));
+    let y = dot(block, vec3<f32>(0.2126, 0.7152, 0.0722));
+    let gain = max(0.75 * peak - y, 0.0) / max(peak + 2.0 * y, 3.0 * AMBIENT);
+    let lift = (peak + 2.0 * block) * gain;
+    let lit = block + lift * (1.0 - sky);
+    return max(max(sky, lit), vec3<f32>(AMBIENT));
+}
+
 // Dynamic light `light`'s detour at world voxel `voxel`, in parts of a
 // level: UNREACHED outside its box.
 fn detour_at(light: u32, origin: vec3<i32>, voxel: vec3<i32>) -> f32 {
@@ -624,7 +637,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let bias = FLUID_DEPTH_GAP + FLUID_DEPTH_BIAS / in.position.w;
     let cutoff = select(0.0, width + bias, below && normal.y == 0.0 && width > 0.0);
     let submerged = (in.face.y & WRAPS) == 0u && gap < cutoff;
-    let light = select(max(max(sky, brightness(block)), vec3<f32>(AMBIENT)), vec3<f32>(AMBIENT), submerged);
+    let light = select(surface_light(sky, brightness(block)), vec3<f32>(AMBIENT), submerged);
     let occlusion = untwist(vec4<f32>(in.occlusion), vec4<f32>(in.occlusion_twist), in.corner).x;
     let ao = mix(OCCLUDED, 1.0, occlusion / 3.0);
     var alpha = cut_out(texel.a);

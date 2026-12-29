@@ -17,18 +17,24 @@ fn brightness(level: u8) -> f32 {
     (scaled - darkest) / (1.0 - darkest)
 }
 
-/// The colour `light` gives: per channel, the brighter of the sky light
-/// (`sky`, the sky's linear colour at full strength) and the block light,
-/// and never less than the ambient.
+/// The same mix as `surface_light` in voxel.wesl. Work in linear RGB after
+/// falloff. A saturated light can have the same reach as white and much
+/// less luminance. Bring it up toward three quarters of its peak, adding
+/// one part neutral light to two parts of its own color. The neutral part
+/// keeps detail visible even on surfaces that absorb the dominant color.
 pub fn lit_color(sky: LinearRgba, light: Light) -> Color {
     let sky_level = brightness(light.get(0));
-    let [r, g, b] = [1, 2, 3].map(|channel| brightness(light.get(channel)));
-    let channel = |sky: f32, block: f32| (sky * sky_level).max(block).max(AMBIENT);
-    Color::LinearRgba(LinearRgba::rgb(
-        channel(sky.red, r),
-        channel(sky.green, g),
-        channel(sky.blue, b),
-    ))
+    let sky = sky.to_vec4().truncate() * sky_level;
+    let block = Vec3::from_array([1, 2, 3].map(|channel| brightness(light.get(channel))));
+    let peak = block.max_element();
+    let y = block.dot(Vec3::new(0.2126, 0.7152, 0.0722));
+    // Bound the divisor by the same expression at ambient grey, so
+    // near-black light fades away and zero never divides by zero.
+    let gain = (0.75 * peak - y).max(0.0) / (peak + 2.0 * y).max(3.0 * AMBIENT);
+    let lift = (Vec3::splat(peak) + 2.0 * block) * gain;
+    let lit = block + lift * (Vec3::ONE - sky);
+    let rgb = sky.max(lit).max(Vec3::splat(AMBIENT));
+    Color::linear_rgb(rgb.x, rgb.y, rgb.z)
 }
 
 #[cfg(test)]
@@ -54,9 +60,61 @@ mod tests {
         );
         assert_eq!(linear(lit_color(day, Light::DARK))[..3], [AMBIENT; 3]);
         let lamp = linear(lit_color(night, Light::new(0, [15, 0, 0])));
-        assert_eq!(lamp[..3], [1.0, AMBIENT, AMBIENT]);
+        assert!(lamp[0] > lamp[1] && lamp[1] == lamp[2]);
         // Each level down dimmer than the last.
         assert!(brightness(14) < 1.0 && brightness(13) < brightness(14));
         assert_eq!(brightness(0), 0.0);
+    }
+
+    fn light_rgb(sky: LinearRgba, levels: [u8; 3]) -> Vec3 {
+        lit_color(sky, Light::new(15, levels))
+            .to_linear()
+            .to_vec4()
+            .truncate()
+    }
+
+    #[test]
+    fn primaries_keep_their_color_and_light_the_way_at_each_distance() {
+        for axis in [Vec3::X, Vec3::Y, Vec3::Z] {
+            let mut previous = 0.0;
+            for level in 1..=MAX_LIGHT {
+                let levels = axis.as_uvec3().to_array().map(|v| v as u8 * level);
+                let rgb = light_rgb(LinearRgba::BLACK, levels);
+                let white = light_rgb(LinearRgba::BLACK, [level; 3]);
+                let y = rgb.dot(Vec3::new(0.2126, 0.7152, 0.0722));
+                assert!(
+                    y >= 2.0 / 3.0 * white.x && y <= white.x + 1e-5,
+                    "{levels:?}: {rgb}"
+                );
+                assert!(y >= previous);
+                previous = y;
+                if level >= 4 {
+                    assert!(rgb.dot(axis) > 3.0 * rgb.min_element(), "{levels:?}: {rgb}");
+                }
+                assert_eq!(light_rgb(LinearRgba::WHITE, levels), Vec3::ONE);
+            }
+        }
+    }
+
+    #[test]
+    fn balanced_light_preserves_neutrals_and_mixed_hues() {
+        let night = LinearRgba::rgb(0.06, 0.08, 0.16);
+        for level in 0..=MAX_LIGHT {
+            let sky = Vec3::new(0.06, 0.08, 0.16);
+            let white = Vec3::splat(brightness(level));
+            assert_eq!(light_rgb(night, [level; 3]), white.max(sky));
+        }
+        let warm = [15, 14, 12];
+        assert_eq!(
+            light_rgb(night, warm),
+            Vec3::from_array(warm.map(brightness))
+        );
+        // A red and a blue source meet in a cave. Neither should win.
+        let mix = light_rgb(LinearRgba::BLACK, [9, 0, 9]);
+        assert_eq!(mix.x, mix.z);
+        assert!(mix.x > 3.0 * mix.y);
+        // Even where moonlight masks a channel, the pool should stand out.
+        let blue = light_rgb(night, [0, 0, 8]);
+        assert!(blue.z > 2.0 * blue.y && blue.y > night.green);
     }
 }

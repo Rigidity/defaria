@@ -20,6 +20,28 @@ until the mod patches all four. The same dozen lines are in four files.
 colored light. A material could then have a light color, which a block's
 `light` refers to and scales.
 
+## Balancing colored light after it spreads (2026-12-28)
+
+**Context.** At the same peak level a saturated lamp could be much harder
+to see by than a white one. After a few blocks its weaker channels die
+away, and a dim blue sky can hide much of what's left.
+
+**Decision.** Keep levels, filters and reach as authored. The renderer
+balances the combined light once, in linear RGB after falloff. In darkness
+it aims for at least three quarters of the strongest channel in luminance.
+It adds two parts of the light's color and one part neutral. Just scaling
+the color clips bright surfaces and leaves a red wall almost black in blue
+light. Adding only white washes out the hue. The correction fades with
+skylight so a sunny field stays the same. The shader and the CPU copy for
+items and particles use the same curve.
+
+**Limits.** Bright texels can still clip, and a surface's own color still
+matters. This is one rendering curve for all content, like the level
+falloff. If different planets need different responses, put the target
+and tint in the planet's sky data and pass them to both paths. The packed
+light keeps only the strongest level per channel, so two matching lamps
+still don't add up.
+
 ## An item put down is one block holding any item, drawn as an entity (2026-12-28)
 
 **Context.** The designer asked for every item to go on the ground, as loose
