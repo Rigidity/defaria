@@ -42,8 +42,14 @@ dev build.
 
   Each worktree gets a private `target/` with just the dependencies. APFS and Linux
   filesystems with reflinks can share disk blocks until a file changes.
-  Otherwise budget a full copy per worktree and temporary space for another
-  copy when updating the seed. Set `DEFARIA_TARGET_SEED` to move the cache
+  On macOS the script gives each Bevy dylib a local install name and signs it
+  in a temporary copy, then writes only the changed blocks to a clone. Allow
+  temporary space for one dylib. On APFS, `du` counts shared blocks in every
+  worktree. The seed script test checks private bytes on supported volumes.
+
+  Without copy-on-write (including across volumes), budget a full copy per
+  worktree and temporary space for another copy when updating the seed.
+  Set `DEFARIA_TARGET_SEED` to move the cache
   from `~/.cache/cargo-targets/defaria-seed` to the worktrees' filesystem.
 - Not enabled (nightly-only, optional): `-Zshare-generics=y`, `-Zthreads=0`, and the
   Cranelift backend (Bevy's docs warn it can crash Bevy apps on macOS).
