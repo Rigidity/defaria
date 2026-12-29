@@ -431,7 +431,7 @@ mod tests {
             let content = test_content(&[
                 (
                     "particles/puff.json5",
-                    r##"{ count: 9, colors: ["#ffffff"], life: 1, size: 0.1 }"##,
+                    r##"{ count: 9, speed: 0, lift: 0, gravity: 0, spread: 0, colors: ["#ffffff"], life: 1, size: 0.1 }"##,
                 ),
                 (
                     "particles/wisp.json5",
@@ -447,16 +447,33 @@ mod tests {
             ]);
             let borer = content.default_item("test:borer").unwrap();
             let mut app = playing(content);
+            app.init_resource::<crate::voxel_material::BlockTiles>()
+                .add_plugins((
+                    crate::origin::OriginPlugin,
+                    crate::particles::ParticlePlugin,
+                ));
             let mut hotbar = Hotbar::default();
             hotbar.assign(0, Some(borer));
+            let player = app
+                .world_mut()
+                .spawn((
+                    local_player_at(Transform::from_xyz(127.875, 0.0, 0.0)),
+                    hotbar,
+                    ActiveSlot(0),
+                    GameMode::Survival,
+                ))
+                .id();
             app.world_mut().spawn((
-                local_player_at(Transform::default()),
-                hotbar,
-                ActiveSlot(0),
-                GameMode::Survival,
+                EyeView,
+                GlobalTransform::from_translation(Vec3::X * 127.875),
             ));
-            app.world_mut().spawn((EyeView, GlobalTransform::default()));
             app.update();
+            // Cross the origin boundary in the frame of the first puff.
+            app.world_mut()
+                .get_mut::<defaria_core::player::DrawnFeet>(player)
+                .unwrap()
+                .0
+                .x = 128.0;
             let mut read = app
                 .world()
                 .resource::<Messages<Burst>>()
@@ -469,8 +486,15 @@ mod tests {
                     working: 0.0,
                 })));
             let mut counts = Vec::new();
-            for _ in 0..15 {
+            for frame in 0..15 {
                 app.update();
+                if frame == 0 && !look.is_empty() {
+                    let world = app.world_mut();
+                    let mut particles =
+                        world.query_filtered::<&Transform, With<crate::particles::Particle>>();
+                    let puff = particles.iter(world).next().unwrap();
+                    assert!((puff.translation.x - (127.875 + 0.35 - 128.0)).abs() < 1e-5);
+                }
                 let messages = app.world().resource::<Messages<Burst>>();
                 counts.extend(read.read(messages).map(|burst| burst.count));
             }

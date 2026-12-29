@@ -216,9 +216,12 @@ fn the_minimap_follows_the_player_and_its_setting() {
         let ring = rings.single(app.world()).unwrap();
         (ring.display != Display::None).then_some(center)
     };
-    run_more(&mut app, "camera 1000040.5 90 -1000012.5 0 0\nwait 5");
+    run_more(
+        &mut app,
+        "camera 1000000 90 -1000000 0 0\nwait 2\ncamera 1000111.999999 90 -1000012.5 0 0\nwait 5",
+    );
     let center = minimap(&mut app).expect("on unless it's turned off");
-    assert!(center.abs_diff_eq(DVec2::new(1000040.5, -1000012.5), 0.01));
+    assert!(center.abs_diff_eq(DVec2::new(1_000_111.999_999, -1_000_012.5), 1e-8));
     (app.world_mut().resource_mut::<PlayerSettings>().0).show_minimap = false;
     run_more(&mut app, "wait 2");
     assert_eq!(minimap(&mut app), None);

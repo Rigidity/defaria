@@ -231,11 +231,7 @@ fn parse_line(line: &str, commands: &mut Vec<Command>) -> Result<(), String> {
         "camera" => {
             expect(5)?;
             commands.push(Command::Camera {
-                position: bevy::math::DVec3::new(
-                    parse_number(args[0])?,
-                    parse_number(args[1])?,
-                    parse_number(args[2])?,
-                ),
+                position: parse_place([&args[0], &args[1], &args[2]], line)?,
                 yaw: parse_number(args[3])?,
                 pitch: parse_number(args[4])?,
             });
@@ -322,7 +318,7 @@ fn parse_line(line: &str, commands: &mut Vec<Command>) -> Result<(), String> {
             let light = match args {
                 ["off"] => None,
                 [x, y, z, r, g, b] => Some((
-                    bevy::math::DVec3::new(parse_number(x)?, parse_number(y)?, parse_number(z)?),
+                    parse_place([x, y, z], line)?,
                     parse_levels([r, g, b], line)?,
                 )),
                 _ => {
@@ -354,6 +350,16 @@ fn parse_box(args: &[&str]) -> Result<(IVec3, IVec3), String> {
     };
     let (a, b) = (corner(0)?, corner(3)?);
     Ok((a.min(b), a.max(b)))
+}
+
+/// Like a server teleport, a camera or placed light must fit the world
+/// before any system converts it to an integer coordinate.
+fn parse_place([x, y, z]: [&&str; 3], line: &str) -> Result<bevy::math::DVec3, String> {
+    let at = bevy::math::DVec3::new(parse_number(x)?, parse_number(y)?, parse_number(z)?);
+    if !defaria_core::player::within_world(at) {
+        return Err(format!("position outside the world: {line}"));
+    }
+    Ok(at)
 }
 
 /// Three light levels, red, green and blue, each 0 to `MAX_LIGHT`.
@@ -576,6 +582,11 @@ mod tests {
         assert!(Script::parse("command").is_err());
         assert!(Script::parse("fill 1 2 3 4 5 x stone").is_err());
         assert!(Script::parse("camera 1 2 3 4").is_err());
+        for x in ["2147483633", "-10000000.01", "NaN", "inf"] {
+            assert!(Script::parse(&format!("camera {x} 205 0.5 0 0")).is_err());
+            assert!(Script::parse(&format!("light {x} 205 0.5 1 2 3")).is_err());
+        }
+        assert!(Script::parse("camera -10000000 0 10000000 0 0").is_ok());
         assert!(Script::parse("timing now").is_err());
         assert!(Script::parse("settle 5").is_err());
         assert!(Script::parse("cursor 4").is_err());

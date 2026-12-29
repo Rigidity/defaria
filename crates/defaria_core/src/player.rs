@@ -855,6 +855,26 @@ pub mod tests {
         world::{CHUNK_VOLUME, Chunk, ChunkCoord, ChunkMap, VoxelFluid},
     };
 
+    #[test]
+    fn motion_tolerance_stops_at_eye_boundaries() {
+        let motion = |height, y| Motion {
+            eye_height: height,
+            feet: DVec3::Y * y,
+            ..Motion::of(
+                &Body::new(DVec3::ZERO, SIZE, STEP_HEIGHT),
+                &Player::default(),
+            )
+        };
+        let epsilon = MOTION_TOLERANCE / 4.0;
+        let crouched = 1.25;
+        for height in [EYE_HEIGHT, crouched] {
+            let before = motion(crouched, 16.0 - height - epsilon);
+            let after = motion(crouched, 16.0 - height + epsilon);
+            assert!(!before.matches(&after));
+            assert!(before.matches(&motion(crouched, before.feet.y - epsilon)));
+        }
+    }
+
     /// The player and its systems in a world of the chunks around
     /// `around` (3×3×3 of them), filled by `fill`, with frames of `frame`.
     pub fn app(around: IVec3, frame: Duration, fill: impl Fn(IVec3) -> BlockState) -> App {

@@ -5,7 +5,7 @@
 use bevy::{platform::collections::HashMap, prelude::*};
 use defaria_core::{
     content::Content,
-    player::LocalPlayer,
+    player::{DrawnFeet, LocalPlayer},
     streaming::StreamingStatus,
     world::{CHUNK_SIZE, Chunk, ChunkCoord, ChunkMap},
 };
@@ -123,7 +123,6 @@ pub fn note_chunks(mut received: MessageReader<ChunkReceived>, mut exploring: Re
 
 /// Works out the next few columns.
 pub fn explore(
-    origin: crate::origin::Origin,
     mut exploring: ResMut<Exploring>,
     mut map: ResMut<WorldMap>,
     mut looks: Local<Looks>,
@@ -132,7 +131,7 @@ pub fn explore(
     chunk_map: Res<ChunkMap>,
     chunks: Query<(&Chunk, Has<UnderTheLand>)>,
     status: Res<StreamingStatus>,
-    player: Option<Single<&Transform, With<LocalPlayer>>>,
+    player: Option<Single<&DrawnFeet, With<LocalPlayer>>>,
 ) {
     if content.is_changed() || tiles.is_changed() {
         *looks = Looks::default();
@@ -142,7 +141,7 @@ pub fn explore(
     let (false, Some(player)) = (tiles.0.is_empty(), player) else {
         return;
     };
-    let (chunk, _) = ChunkCoord::split(origin.voxel(player.translation));
+    let (chunk, _) = ChunkCoord::split(player.0.floor().as_ivec3());
     let around = chunk.0.xz();
     if exploring.around != Some(around) {
         exploring.move_to(around, |chunk| chunk_map.get(ChunkCoord(chunk)).is_some());
@@ -230,7 +229,7 @@ mod tests {
             .init_resource::<StreamingStatus>()
             .add_message::<ChunkReceived>()
             .add_systems(Update, (note_chunks, explore).chain());
-        app.world_mut().spawn((LocalPlayer, Transform::default()));
+        app.world_mut().spawn((LocalPlayer, DrawnFeet(default())));
         app
     }
 
@@ -279,9 +278,9 @@ mod tests {
         assert_eq!(height(&app, IVec2::new(EXPLORE_RADIUS, 0)), Some(0));
         assert_eq!(height(&app, IVec2::new(far, 0)), None);
         // Until they're nearer.
-        let mut players = app.world_mut().query::<&mut Transform>();
+        let mut players = app.world_mut().query::<&mut DrawnFeet>();
         for mut player in players.iter_mut(app.world_mut()) {
-            player.translation.x = 40.0;
+            player.0.x = 40.0;
         }
         app.update();
         app.update();

@@ -18,7 +18,11 @@ use bevy::{
     picking::events::{PointerClick, PointerDrag, PointerScroll},
     prelude::*,
 };
-use defaria_core::{net::ServerMessage, player::LocalPlayer, settings::Action};
+use defaria_core::{
+    net::ServerMessage,
+    player::{DrawnFeet, LocalPlayer},
+    settings::Action,
+};
 
 use super::{
     draw::{MapView, OnMap, block_at},
@@ -101,13 +105,12 @@ fn zoomed(view: MapView, zoom: f32, offset: Vec2) -> MapView {
 }
 
 pub fn toggle_map(
-    origin: crate::origin::Origin,
     mut commands: Commands,
     actions: Actions,
     open: Query<Entity, With<MapScreen>>,
     screens: Query<(), With<UiScreen>>,
     editing: Query<(), With<WaypointEditor>>,
-    player: Option<Single<&Transform, With<LocalPlayer>>>,
+    player: Option<Single<&DrawnFeet, With<LocalPlayer>>>,
     theme: Res<UiTheme>,
     zoom: Res<MapZoom>,
     arrow: Res<ArrowImage>,
@@ -125,7 +128,7 @@ pub fn toggle_map(
         && screens.is_empty()
     {
         let view = MapView {
-            center: origin.world(player.translation).xz(),
+            center: player.0.xz(),
             zoom: ZOOMS[zoom.0],
         };
         let title = FrameTitle {
@@ -374,12 +377,11 @@ fn zoom_button(
 
 fn centre_on_the_player(
     click: On<PointerClick>,
-    origin: crate::origin::Origin,
-    player: Single<&Transform, With<LocalPlayer>>,
+    player: Single<&DrawnFeet, With<LocalPlayer>>,
     mut view: Single<&mut MapView, With<MapCanvas>>,
 ) {
     if click.button == PointerButton::Primary {
-        view.center = origin.world(player.translation).xz();
+        view.center = player.0.xz();
     }
 }
 
