@@ -20,18 +20,26 @@
 //! plugin adds), which `connections` reads, so the connection properties, the arms drawn and
 //! the networks all follow. A wrench places nothing. Its use comes first
 //! ([`UseStep::Wrench`]): with a wrench in hand, right click on any block
-//! is the wrench's, so it never opens a machine's screen.
+//! is the wrench's. Sneaking on a machine with item or fluid ports opens
+//! its side settings instead of toggling the adjacent connection, and on
+//! what's neither such a machine nor a conduit it puts the wrench down
+//! ([`laid_item`](crate::laid_item)).
 
 use bevy::prelude::*;
 
 use crate::{
     block_entity::{BlockEntities, RegisterBlockEntityPart},
     connections::{Blocked, BlockedFaces},
+    server::{Connection, sides::OpenSides},
 };
 use defaria_core::{
-    block_edit::{Hit, ray_box, target_at},
+    block_edit::{Hit, WorldRay, ray_box, target_at},
     content::{Content, Direction, ItemAction, Target},
+    game_mode::GameMode,
     hotbar::{ActiveSlot, Hotbar},
+    inventory::Inventory,
+    net::ServerMessage,
+    player::Eyes,
     use_action::{UseAction, UseStep},
     world::Voxels,
 };
@@ -58,9 +66,9 @@ fn is_wrench(content: &Content, hotbar: &Hotbar, active: ActiveSlot) -> bool {
 /// the part of the box it hits first reaches (an arm's), or, for a box
 /// whose part reaches none (a core, a whole block), the face it went in
 /// through. `None` if the ray started inside the block.
-pub fn wrench_side(target: &Target, ray: Ray3d, hit: Hit) -> Option<Direction> {
+pub fn wrench_side(target: &Target, ray: WorldRay, hit: Hit) -> Option<Direction> {
     let face = Direction::from_normal(hit.normal)?;
-    let local = ray.origin - hit.block.as_vec3();
+    let local = (ray.origin - hit.block.as_dvec3()).as_vec3();
     let first = target
         .boxes
         .iter()
@@ -90,7 +98,7 @@ fn wrench_target(
     content: &Content,
     voxels: &Voxels,
     blocked: impl Fn(IVec3) -> BlockedFaces,
-    ray: Ray3d,
+    ray: WorldRay,
     hit: Hit,
 ) -> Option<(IVec3, Direction)> {
     let state = voxels.get(hit.block)?;
@@ -114,18 +122,41 @@ fn wrench_target(
     .then_some((next, side))
 }
 
+/// The view can turn between physics inputs. Use the aim at the instant
+/// of the click, but always check the ray from the server's eye position.
+fn aimed_at(
+    origin: bevy::math::DVec3,
+    aim: Quat,
+    content: &Content,
+    voxels: &Voxels,
+) -> Option<Hit> {
+    if !aim.is_finite() || !aim.is_normalized() {
+        return None;
+    }
+    let eyes = defaria_core::player::EyePose {
+        translation: origin,
+        rotation: aim.normalize(),
+    };
+    defaria_core::block_edit::crosshair_target(&eyes, content, voxels)
+}
+
 /// Blocks or opens the face of the conduit that the wrench is aimed at
 /// ([`wrench_target`]), on a use. It claims every use on a block while in
 /// hand, whether it turns a face or not.
 fn use_wrench(
     mut commands: Commands,
-    mut players: Query<(&mut UseAction, &Hotbar, &ActiveSlot)>,
+    mut players: Query<(
+        &mut UseAction,
+        &Hotbar,
+        &ActiveSlot,
+        Option<(&mut Connection, Eyes, &Inventory, &GameMode)>,
+    )>,
     content: Res<Content>,
     voxels: Voxels,
     index: Res<BlockEntities>,
     blocked: Blocked,
 ) {
-    for (mut action, hotbar, active) in &mut players {
+    for (mut action, hotbar, active, player) in &mut players {
         let Some(using) = action.pending() else {
             continue;
         };
@@ -136,7 +167,44 @@ fn use_wrench(
             continue;
         };
         action.claim();
-        let ray = Ray3d::new(using.eyes.translation, using.eyes.forward());
+        if using.sneak
+            && let Some(state) = voxels.get(hit.block)
+            && content
+                .machine(state)
+                .is_some_and(|m| m.side_kinds().next().is_some())
+        {
+            if let Some((mut connection, eyes, inventory, mode)) = player
+                && defaria_core::hotbar::holds_wrench(&content, hotbar, *active, inventory, *mode)
+                && let Some(entity) = index.get(hit.block)
+                && let Some(target) = aimed_at(
+                    eyes.transform().translation,
+                    using.eyes.rotation,
+                    &content,
+                    &voxels,
+                )
+                && target.block == hit.block
+                && let Some(side) = Direction::from_normal(target.normal)
+                && !connection
+                    .sides
+                    .as_ref()
+                    .is_some_and(|open| open.entity == entity)
+            {
+                connection.close_machine();
+                connection.ship = None;
+                connection.sides = Some(OpenSides {
+                    pos: hit.block,
+                    entity,
+                    last: None,
+                });
+                connection.send(ServerMessage::OpenScreen {
+                    pos: hit.block,
+                    state,
+                    side: Some(side),
+                });
+            }
+            continue;
+        }
+        let ray = WorldRay::new(using.eyes.translation, using.eyes.forward());
         let at = |pos| blocked.at(pos);
         let Some((pos, side)) = wrench_target(&content, &voxels, at, ray, hit) else {
             continue;

@@ -20,16 +20,22 @@ use bevy::{
 
 use super::{
     list::{EntryClicks, ItemList, ListSource, ListSystems, Owner, item_list},
-    screen::{WeightBar, WeightLabel, format_weight, heading, rule},
+    screen::{WeightBar, WeightLabel, heading, rule},
     search::SearchBox,
+    tool_parts::PartsButton,
     trash::{ask_to_trash, trash_button},
+    worn::{WearButton, worn_row},
 };
 use crate::{
     frame::LEFT_COLUMNS,
     net::ToServer,
     session::GameState,
     settings::PlayerSettings,
-    ui::{Bar, ItemIcon, Prominent, UiTheme, UiWidgetSystems, button, line_bar, text_field},
+    ui::format::format_weight,
+    ui::{
+        Bar, ItemIcon, Prominent, UiTheme, UiWidgetSystems, button, button_node, line_bar,
+        text_field,
+    },
 };
 use defaria_core::{
     content::Content,
@@ -63,16 +69,14 @@ const PICKED_HEIGHT: f32 = 40.0;
 /// Between its lines, where its buttons are under it.
 const PICKED_GAP: f32 = 8.0;
 
-/// The kind of item the player picked of what they carry (its count is of
-/// when it was picked).
+/// What the player picked of what they carry: a kind of item, or one copy
+/// of a unique one (as it was when it was picked).
 #[derive(Resource, Debug, Clone, Default, PartialEq)]
 pub struct PickedItem(pub Option<ItemStack>);
 
 impl PickedItem {
     pub fn is(&self, stack: &ItemStack) -> bool {
-        self.0
-            .as_ref()
-            .is_some_and(|picked| picked.same_kind(stack))
+        self.0.as_ref().is_some_and(|picked| stack.is(picked))
     }
 }
 
@@ -138,6 +142,10 @@ pub fn carried(
         vertical: false,
     };
     half.spawn((WeightBar, line_bar(theme, empty, percent(100))));
+    // Where there's room, and no machine to fill.
+    if does == ItemUse::Drop {
+        worn_row(half);
+    }
     half.spawn(Node {
         align_items: AlignItems::Center,
         justify_content: JustifyContent::SpaceBetween,
@@ -272,6 +280,13 @@ fn picked_words(about: &mut ChildSpawnerCommands, theme: &UiTheme) {
             TextColor(theme.text_dim),
         ));
     });
+    // For a tool or a part of one, where its parts can be shown.
+    about
+        .spawn((PartsButton, button(theme, "Parts")))
+        .insert(Node {
+            display: Display::None,
+            ..button_node(theme)
+        });
 }
 
 fn picked_buttons(row: &mut ChildSpawnerCommands, theme: &UiTheme, does: ItemUse) {
@@ -280,6 +295,13 @@ fn picked_buttons(row: &mut ChildSpawnerCommands, theme: &UiTheme, does: ItemUse
         ItemUse::Put => "Put",
     };
     let one = ItemButton { does, all: false };
+    if does == ItemUse::Drop {
+        // First, where the way to use it is looked for.
+        row.spawn((WearButton, button(theme, "Wear"))).insert(Node {
+            display: Display::None,
+            ..button_node(theme)
+        });
+    }
     row.spawn((one, button(theme, format!("{verb} 1"))));
     let all = ItemButton { does, all: true };
     let mut all = row.spawn((all, button(theme, format!("{verb} all"))));

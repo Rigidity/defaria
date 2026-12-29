@@ -35,6 +35,7 @@ mod drops;
 mod feature;
 pub mod hazard;
 mod heat;
+pub mod item_parts;
 mod kind;
 pub use kind::{DefKind, manifest_schema};
 mod climate;
@@ -63,6 +64,7 @@ mod support;
 mod system;
 mod theme;
 pub mod watch;
+mod wear;
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -97,13 +99,13 @@ use palette::Palette;
 pub use particles::{BlockParticles, GivesOff, ParticleEffect, Puffs};
 pub use place::Placement;
 pub use planet::{
-    Biome, BiomeLand, Biomes, Caverns, Caves, Cliffs, Cover, Features, Ground, Grow, Knot,
-    LAND_CLIMATE, Land, MAX_CLIMATE, MAX_HEIGHT, Masses, Music, Noise, Noise3, Overhangs, Planet,
-    PlanetBiome, Plateaus, Pools, Ring, Rivers, Rocks, Sea, Shape, Space, Structures, Track, Trees,
-    Veins,
+    Biome, BiomeLand, Biomes, Caverns, Caves, Cliffs, Cover, EarlierRegions, Features, Ground,
+    Grow, Knot, LAND_CLIMATE, Land, MAX_CLIMATE, MAX_HEIGHT, Masses, Music, Noise, Noise3,
+    Overhangs, Planet, PlanetBiome, Plateaus, Pools, Ring, Rivers, Rocks, Sea, Shape, Space,
+    Structures, Track, Trees, Veins,
 };
 pub use player::{
-    FallRules, HAND_ROOM, HandBox, HandLook, JumpRules, Launch, PickupRules, PlayerRules,
+    FallRules, HAND_ROOM, HandBox, HandLook, JumpRules, Launch, PickupRules, PlayerRules, WearSlot,
 };
 pub use quest::{Goal, GoalKind, Quest, Reach};
 pub use reaction::Reaction;
@@ -122,6 +124,7 @@ pub use structure::Structure;
 pub use support::{Support, SupportBy, SupportSide};
 pub use system::{MAX_ORBITS, Orbit, StarSystem};
 pub use theme::{MAX_WAYPOINT_COLORS, Theme};
+pub use wear::Wear;
 
 /// The mods folder, relative to `assets/`.
 pub const MODS_DIR: &str = "mods";
@@ -622,6 +625,9 @@ pub struct Block {
     pub loads_chunks: Option<LoadsChunks>,
     /// Whether it's a gravestone (see [`Content::grave`]).
     pub grave: bool,
+    /// Whether it's an item lying where a player put it down (see
+    /// [`Content::lays`]).
+    pub laid_item: bool,
     /// Whether players can mine it.
     pub mineable: bool,
     /// How much of a fall's damage landing on it does.
@@ -1125,6 +1131,8 @@ pub struct Item {
     pub action: Option<ItemAction>,
     /// The id of the script whose `on_use` runs when it's used.
     pub script: Option<String>,
+    /// Using it with Shift is its own too, rather than putting it down.
+    pub uses_shift: bool,
     /// How much fluid one of it holds, in [`FULL_FLUID`] units, if it's a
     /// fluid container (a bucket; see `fluid_container`).
     pub fluid_capacity: Option<u64>,
@@ -1137,8 +1145,15 @@ pub struct Item {
     pub upright_in_hand: bool,
     /// What eating it does, if it's food.
     pub food: Option<Food>,
+    /// What wearing it does, if it's worn.
+    pub wear: Option<Wear>,
     /// What it is as a tool, if it's one.
     pub tool: Option<Tool>,
+    /// The parts it's made of, if it's a tool that comes apart.
+    pub parts: Vec<item_parts::ItemPart>,
+    /// Whether it's the part of a tool that wears out: it has the tool's
+    /// durability.
+    pub wears: bool,
     /// What it sounds like, where every item doesn't sound the same.
     pub sounds: ItemSounds,
     /// Groups it's in: its file's `tags`, and for a block's item its
@@ -1566,6 +1581,17 @@ impl Content {
         self.block_of(state).grave
     }
 
+    /// The block an item a player puts down lies there as on the world's
+    /// planet. `None` if its players can't.
+    pub fn lays(&self) -> Option<BlockState> {
+        self.default_state(self.player_rules().lays.as_ref()?)
+    }
+
+    /// Whether `state` holds an item a player put down.
+    pub fn is_laid_item(&self, state: BlockState) -> bool {
+        self.block_of(state).laid_item
+    }
+
     /// Whether using `state` sets the player's respawn point.
     pub fn is_respawn(&self, state: BlockState) -> bool {
         self.block_of(state).respawn
@@ -1659,9 +1685,7 @@ impl Content {
             damage: stats.get(TOOL_DAMAGE).copied().unwrap_or(0.0),
             interval: (tool.interval).unwrap_or(self.player_rules().hand.interval),
             level: stats.get(TOOL_LEVEL).copied().unwrap_or(0.0),
-            durability: stats
-                .get(TOOL_DURABILITY)
-                .map(|&uses| wear_units(uses).max(1)),
+            durability: self.durability(item),
             wear: wear_units(tool.wear),
             steady: tool.steady,
             heat: tool.heat.as_ref().map(|heat| HeatStats {
@@ -1672,6 +1696,20 @@ impl Content {
                 vent: heat.vent,
             }),
         })
+    }
+
+    /// How much wear `item` takes before it breaks, if it wears: a tool
+    /// with a durability, or the part one wears out by
+    /// ([`Item::wears`]).
+    pub fn durability(&self, item: ItemState) -> Option<u32> {
+        let uses = self.item_state(item)?.stats.get(TOOL_DURABILITY)?;
+        let own = self.item_of(item)?;
+        (own.tool.is_some() || own.wears).then(|| crate::durability::wear_units(*uses).max(1))
+    }
+
+    /// Whether `item` wears ([`Content::durability`]).
+    pub fn item_wears(&self, item: ItemState) -> bool {
+        self.durability(item).is_some()
     }
 
     /// How `item` looks as it heats up, if it's a tool that does.
@@ -1754,8 +1792,19 @@ impl Content {
                 lines.push(format!("{}: {value}", property.display_name()));
             }
         }
-        lines.extend(info.description.clone());
+        lines.extend(self.item_about(state));
         Some(lines.join("\n"))
+    }
+
+    /// What's said of an item under its name: its description, and what
+    /// wearing it does.
+    pub fn item_about(&self, state: ItemState) -> Option<String> {
+        let description = self.item_state(state)?.description.clone();
+        let lines: Vec<_> = description
+            .into_iter()
+            .chain(self.wear_text(state))
+            .collect();
+        (!lines.is_empty()).then(|| lines.join("\n"))
     }
 
     /// The name `item` is saved under: its id, with the values of its
@@ -2222,6 +2271,26 @@ mod tests {
         }
     }
 
+    #[test]
+    fn the_base_games_moss_hugs_the_ground_and_milkcaps_are_a_snack() {
+        let base = Content::load(MODS_DIR);
+        let moss = base.state(base.default_state("defaria:velvet_moss").unwrap());
+        assert!(moss.collision.is_empty());
+        assert!(!moss.target.is_empty());
+        assert!(moss.target.iter().all(|b| b.max.y <= 3.0 / 16.0));
+        assert!(!moss.faces.is_empty());
+        for face in &moss.faces {
+            assert!(face.vertices.iter().all(|v| v.pos.y <= 3.0 / 16.0));
+        }
+        let cap = base
+            .item("defaria:mushroom")
+            .unwrap()
+            .food
+            .as_ref()
+            .unwrap();
+        assert_eq!(cap.feeds, [("defaria:hunger".to_string(), 8.0)]);
+    }
+
     /// With nothing but bare hands, a new player of the base game can get a
     /// rock pickaxe, axe and shovel from what the land has, by hand alone,
     /// and with those, before any furnace, what's made of the leaves an axe
@@ -2234,9 +2303,19 @@ mod tests {
         let biomes = &planet.biomes.as_ref().unwrap().list;
         // What the land's made of, and what's on and in it.
         let mut land = vec![planet.ground.top, planet.ground.soil, planet.ground.rock];
-        let covers = planet.covers.iter().filter(|cover| cover.per_thousand > 0);
+        let covers = planet
+            .covers
+            .iter()
+            .chain(biomes.iter().flat_map(|b| &b.features.covers))
+            .filter(|cover| cover.per_thousand > 0);
         land.extend(covers.map(|cover| cover.block));
-        land.extend(planet.veins.iter().map(|veins| veins.vein.block));
+        land.extend(
+            planet
+                .veins
+                .iter()
+                .chain(biomes.iter().flat_map(|b| &b.features.veins))
+                .map(|veins| veins.vein.block),
+        );
         let trees = biomes.iter().flat_map(|biome| &biome.features.trees);
         for grow in trees.flat_map(|trees| &trees.grow) {
             land.extend([grow.tree.log, grow.tree.leaves]);
@@ -2297,18 +2376,25 @@ mod tests {
         }
     }
 
+    pub(super) fn base_woods(content: &Content) -> impl Iterator<Item = &str> {
+        content
+            .materials
+            .values()
+            .filter(|material| material.tags.iter().any(|tag| tag == "wood"))
+            .map(|material| material.id.as_str())
+    }
+
     /// Leaves are kept only when cut with an axe in hand, a chainsaw being
     /// one: neither by hand or with another tool, nor when a felled tree's
     /// crown falls (nothing in hand).
     #[test]
     fn leaves_are_kept_only_with_an_axe() {
         let content = Content::load(MODS_DIR);
-        for wood in ["oak", "birch", "spruce"] {
-            let wood = format!("defaria:{wood}");
+        for wood in base_woods(&content) {
             let leaves = content.block("defaria:leaves").unwrap();
-            let state = leaves.state(&[("wood", &wood)]).unwrap();
+            let state = leaves.state(&[("wood", wood)]).unwrap();
             let own = content.item("defaria:leaves").unwrap();
-            let own = own.state(&[("wood", &wood)]).unwrap();
+            let own = own.state(&[("wood", wood)]).unwrap();
             let gives = |held: Option<&str>| {
                 let held = held.map(|id| content.default_item(id).unwrap());
                 could_give(&content, state, held).contains(&own)
@@ -2336,12 +2422,18 @@ mod tests {
     #[test]
     fn a_loose_stick_is_a_stick_of_its_wood() {
         let content = Content::load(MODS_DIR);
-        for wood in ["defaria:oak", "defaria:birch", "defaria:spruce"] {
+        for wood in base_woods(&content) {
             let of = [("wood", wood)];
             let loose = content.block("defaria:loose_stick").unwrap();
             let stick = content.item("defaria:stick").unwrap();
-            let given = could_give(&content, loose.state(&of).unwrap(), None);
-            assert_eq!(given, [stick.state(&of).unwrap()], "{wood}");
+            let state = loose.state(&of).unwrap();
+            let item = stick.state(&of).unwrap();
+            assert_eq!(
+                content.item_state(item).unwrap().block,
+                Some(state),
+                "{wood}"
+            );
+            assert_eq!(content.roll_drops(state, &mut 0), [(item, 1)], "{wood}");
         }
     }
 
@@ -2357,6 +2449,13 @@ mod tests {
             let top = biome.ground.top;
             let mut have = Vec::new();
             for cover in planet.covers.iter().chain(&biome.features.covers) {
+                // Rattlebrush also drops sticks, but cannot stand in for local timber.
+                if !matches!(
+                    content.block_of(cover.block).id.as_str(),
+                    "defaria:loose_stick" | "defaria:loose_stone"
+                ) {
+                    continue;
+                }
                 let lies_here = cover.per_thousand > 0 && cover.on.contains(&top);
                 if !lies_here || hit_rule(&content, cover.block, None).is_err() {
                     continue;
@@ -2370,20 +2469,57 @@ mod tests {
             };
             let stones = common("defaria:loose_stone");
             assert_eq!(common("defaria:loose_stick"), stones, "biome {i}");
-            for recipe in ["rock_pickaxe", "rock_axe", "rock_shovel"] {
-                let id = format!("defaria:{recipe}[");
-                let makes = (content.recipes_of(&["hand".to_owned()]))
+            // What recipes whose ids start with `defaria:{of}[` make by hand
+            // of what's in `have`.
+            let made = |have: &[ItemState], of: &str| -> Vec<ItemState> {
+                let id = format!("defaria:{of}[");
+                (content.recipes_of(&["hand".to_owned()]))
                     .filter(|recipe| recipe.id.starts_with(&id))
-                    .any(|recipe| {
+                    .filter(|recipe| {
                         recipe.inputs.iter().all(|input| match input {
                             RecipeInput::Item { items, .. } => {
                                 items.iter().any(|item| have.contains(item))
                             }
                             _ => false,
                         })
-                    });
-                assert!(makes, "no {recipe} from the ground of biome {i}");
+                    })
+                    .flat_map(|recipe| recipe.item_outputs().map(|output| output.item))
+                    .collect()
+            };
+            for tool in ["pickaxe", "axe", "shovel"] {
+                let heads = made(&have, &format!("rock_{tool}_head"));
+                assert!(made(&have, tool).is_empty(), "it takes a head");
+                let with_heads = [have.clone(), heads].concat();
+                let makes = !made(&with_heads, tool).is_empty();
+                assert!(makes, "no rock {tool} from the ground of biome {i}");
             }
+        }
+    }
+
+    #[test]
+    fn the_starter_shovel_takes_two_hits_on_dirt() {
+        use crate::mining::{FULL_DAMAGE, damage_share, hit_rule};
+
+        let content = Content::load(MODS_DIR);
+        let shovel = content.item("defaria:shovel").unwrap();
+        let soil = content.block("defaria:soil").unwrap();
+        for turf in [
+            "none",
+            "defaria:grass",
+            "defaria:bluish_grass",
+            "defaria:ochre",
+        ] {
+            let dirt = soil
+                .state(&[("soil", "defaria:dirt"), ("turf", turf)])
+                .unwrap();
+            let hits = |head| {
+                let item = shovel.state(&[("head", head)]).unwrap();
+                let damage = hit_rule(&content, dirt, Some(item)).unwrap();
+                FULL_DAMAGE.div_ceil(damage_share(damage, content.state(dirt).hardness))
+            };
+            assert_eq!(hits("defaria:stone"), 2, "{turf}");
+            assert_eq!(hits("defaria:copper"), 1, "{turf}");
+            assert_eq!(hits("defaria:iron"), 1, "{turf}");
         }
     }
 
@@ -2397,7 +2533,8 @@ mod tests {
         let axe = ids("log planks crate");
         let hand = ids(
             "leaves tuft dead_bush loose_stone loose_stick fern bluebell daisy tulip mushroom sapling glass \
-             stained_glass thatch torch bedroll lamp red_lamp green_lamp blue_lamp powered_lamp",
+             stained_glass thatch torch bedroll lamp red_lamp green_lamp blue_lamp powered_lamp \
+             wick_tip velvet_moss wick_lantern light_tile laid_item",
         );
         let mut seen = 0;
         for block in &content.blocks {
@@ -2413,7 +2550,7 @@ mod tests {
             }
             let needs = match whole {
                 "gravestone" => continue,
-                "soil" => Some("shovel"),
+                "soil" | "black_sand" => Some("shovel"),
                 _ if axe.contains(&whole) => Some("axe"),
                 _ if hand.contains(&whole) => None,
                 _ => Some("pickaxe"),

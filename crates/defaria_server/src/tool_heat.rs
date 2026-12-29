@@ -83,7 +83,7 @@ fn sound_overheating(
 ) {
     for heated in heated.read().filter(|heated| heated.overheated) {
         if let Ok(body) = players.get(heated.player) {
-            let at = body.position.as_vec3() + Vec3::Y;
+            let at = body.position + bevy::math::DVec3::Y;
             sounds.write_batch(SoundAt::item(
                 &content,
                 heated.heat.item,

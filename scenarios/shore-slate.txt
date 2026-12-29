@@ -1,0 +1,29 @@
+# A staged shoreline at noon. Compare the three ground surfaces in the same light.
+wait 4
+time set noon
+weather clear 100000
+camera 60 91 66 0 -30
+settle
+fill 42 84 40 78 86 76 stone
+fill 42 87 40 78 99 76 air
+fill 42 87 40 78 87 55 soil
+fill 42 87 56 78 87 59 pebbles
+fill 42 87 60 78 87 76 water
+fill 57 87 53 63 87 55 soil[turf=grass]
+fill 57 88 54 57 88 54 velvet_moss
+fill 59 88 54 59 88 54 velvet_moss
+fill 60 88 55 60 88 55 velvet_moss
+fill 62 88 54 62 88 54 loose_stone
+wait 22
+screenshot target/scenarios/shore-slate/coast.png
+wait 1
+camera 59.5 89.7 57.5 0 -30
+wait 8
+screenshot target/scenarios/shore-slate/moss.png
+wait 1
+camera 59.5 90 61.5 0 -24
+fill 51 87 56 58 87 58 oil
+fill 61 87 56 68 87 58 water
+wait 18
+screenshot target/scenarios/shore-slate/liquids.png
+wait 1

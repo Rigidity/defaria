@@ -34,6 +34,7 @@ use std::sync::{Arc, OnceLock};
 
 use bevy::{
     asset::RenderAssetUsages,
+    math::I64Vec3,
     platform::collections::HashMap,
     prelude::*,
     render::storage::ShaderBuffer,
@@ -50,14 +51,15 @@ use crate::{
 use defaria_core::{
     content::Content,
     game_mode::GameMode,
-    hotbar::{ActiveSlot, Hotbar, item_light},
+    hotbar::{ActiveSlot, Hotbar},
     inventory::Inventory,
     light::{Crossing, LightTable, Lit, SkyLight},
     player::{EYE_HEIGHT, LocalPlayer, Player, SIZE},
     profile::{self, Area},
-    replication::HandLight,
+    replication::{HandLight, Kind},
     streaming::StreamingSettings,
     world::{CHUNK_SIZE, Chunk, ChunkCoord, ChunkMap},
+    worn::{self, Worn},
 };
 
 pub struct DynamicLightPlugin;
@@ -101,10 +103,11 @@ pub struct HeldLight;
 #[reflect(Component)]
 pub struct HeldItemLight;
 
-/// The light the local player's hand gives off: its item's `light`,
-/// or that of the item's block, if it has any of the item (or plays in creative, where
-/// there's always more), as a [`HeldItemLight`] at the eyes. Changed, or
-/// taken away, as the item in hand does.
+/// The light the local player gives off, by what's in their hand (its item's
+/// `light`, or that of the item's block, if they have any of it, or play in
+/// creative, where there's always more) and what they wear ([`worn::light`]),
+/// as one [`HeldItemLight`] at the eyes. Changed, or taken away, as those
+/// do.
 fn light_the_held_item(
     mut commands: Commands,
     content: Res<Content>,
@@ -116,6 +119,7 @@ fn light_the_held_item(
                 &ActiveSlot,
                 Option<&Inventory>,
                 Option<&GameMode>,
+                Option<&Worn>,
             ),
             With<LocalPlayer>,
         >,
@@ -123,9 +127,9 @@ fn light_the_held_item(
     mut lights: Query<(Entity, &mut DynamicLight), With<HeldItemLight>>,
 ) {
     let levels = player.as_ref().and_then(|player| {
-        let (_, hotbar, active, inventory, mode) = **player;
+        let (_, hotbar, active, inventory, mode, worn) = **player;
         let mode = mode.copied().unwrap_or_default();
-        let light = item_light(&content, hotbar, *active, inventory, mode);
+        let light = worn::light(&content, hotbar, *active, inventory, mode, worn);
         (light != [0; 3]).then(|| Vec3::from_array(light.map(f32::from)))
     });
     let mut current = lights.iter_mut();
@@ -174,14 +178,15 @@ fn hold_lights_at_the_eyes(
 pub struct ReplicaHandLight;
 
 /// Lights the world around other players from what their hands give off
-/// ([`HandLight`], as the server says): a [`ReplicaHandLight`] at a
-/// replica's eyes while it's any, changed with it.
+/// ([`HandLight`], as the server says), and around items put down: a
+/// [`ReplicaHandLight`] at a replica's eyes, or just over the item, while
+/// it's any, changed with it.
 fn light_the_replicas_hands(
     mut commands: Commands,
-    hands: Query<(Entity, &HandLight, Option<&Children>), (With<Replica>, Changed<HandLight>)>,
+    hands: Query<(Entity, &Replica, &HandLight, Option<&Children>), Changed<HandLight>>,
     mut lights: Query<&mut DynamicLight, With<ReplicaHandLight>>,
 ) {
-    for (replica, hand, children) in &hands {
+    for (replica, shown, hand, children) in &hands {
         let current = children
             .into_iter()
             .flatten()
@@ -195,12 +200,17 @@ fn light_the_replicas_hands(
                 }
             }
             (true, None) => {
+                let height = match shown.kind {
+                    // The middle of the voxel it lies in.
+                    Kind::Laid(_) => 0.5,
+                    // From the figure's middle, where it's drawn.
+                    _ => (EYE_HEIGHT - SIZE.y / 2.0) as f32,
+                };
                 commands.spawn((
                     Name::new("Replica Hand Light"),
                     ReplicaHandLight,
                     DynamicLight { levels, on: true },
-                    // From the figure's middle, where it's drawn.
-                    Transform::from_xyz(0.0, (EYE_HEIGHT - SIZE.y / 2.0) as f32, 0.0),
+                    Transform::from_xyz(0.0, height, 0.0),
                     ChildOf(replica),
                 ));
             }
@@ -225,7 +235,7 @@ pub fn held_light(levels: Vec3) -> impl Bundle {
 #[derive(Debug, Clone, PartialEq)]
 struct Basis {
     /// Where it is, in parts of a block ([`in_parts`]).
-    at: IVec3,
+    at: I64Vec3,
     /// Its brightest channel's level, rounded up.
     levels: u8,
     covered: Covered,
@@ -278,6 +288,7 @@ impl Kept {
     fn refresh(
         &mut self,
         drawn: &[(Entity, DynamicLight, Vec3)],
+        offset: IVec3,
         content: &Res<Content>,
         map: &ChunkMap,
         chunks: &Query<Ref<Chunk>>,
@@ -298,8 +309,8 @@ impl Kept {
         self.chunks.retain(|&chunk, _| current(chunk));
         let mut wanted_now = Vec::new();
         for (entity, light, position) in drawn {
-            let at = in_parts(*position);
-            let voxel = at.div_euclid(IVec3::splat(PARTS));
+            let at = in_parts(*position, offset);
+            let voxel = reach::voxel(at);
             let levels = light.levels.max_element().clamp(0.0, 255.0).ceil() as u8;
             let basis = Basis {
                 at,
@@ -422,7 +433,7 @@ impl Spreading {
     /// Spreads the light from `at` ([`in_parts`]): a flood from each voxel
     /// around it, but those it has in `floods`, each a task of its own, and
     /// the blend of them. Returned with the floods it's of.
-    async fn from(self, at: IVec3, floods: Vec<Arc<Flood>>) -> (Reach, Vec<Arc<Flood>>) {
+    async fn from(self, at: I64Vec3, floods: Vec<Arc<Flood>>) -> (Reach, Vec<Arc<Flood>>) {
         let starts = starts(at, |pos| self.snapshot.at(pos));
         let flood = |&(from, _): &(IVec3, f32)| {
             if let Some(flood) = floods.iter().find(|flood| flood.from == from) {
@@ -465,6 +476,7 @@ impl Spreading {
 /// buffers the chunk materials are lit from, with where each reaches, when
 /// they've changed.
 fn update_lighting(
+    origin: crate::origin::Origin,
     sky: Res<SkyLight>,
     content: Res<Content>,
     lights: Query<(Entity, &DynamicLight, &GlobalTransform)>,
@@ -484,7 +496,7 @@ fn update_lighting(
             .iter()
             .map(|(entity, light, transform)| (entity, *light, transform.translation())),
     );
-    kept.refresh(&drawn, &content, &map, &chunks);
+    kept.refresh(&drawn, origin.offset(), &content, &map, &chunks);
     let spreads: Vec<&Spread> = drawn
         .iter()
         .map(|(entity, ..)| &kept.spreads[entity])
@@ -494,7 +506,9 @@ fn update_lighting(
         drawn
             .iter()
             .zip(&spreads)
-            .map(|((_, light, position), spread)| (*light, *position, spread.reach.origin)),
+            .map(|((_, light, position), spread)| {
+                (*light, *position, spread.reach.origin - origin.offset())
+            }),
     );
     // Where the loaded land ends: distant land's water turns opaque past
     // it (see `voxel.wesl`).

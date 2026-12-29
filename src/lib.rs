@@ -84,7 +84,7 @@ impl Plugin for ClientPlugin {
             content::ContentPlugin,
             ui::UiPlugin,
             hotbar::HotbarPlugin,
-            fly_camera::FlyCameraPlugin,
+            (origin::OriginPlugin, fly_camera::FlyCameraPlugin),
             physics::PhysicsPlugin,
             player::PlayerPlugin,
             view_bob::ViewBobPlugin,
@@ -148,6 +148,7 @@ impl Plugin for ClientPlugin {
             ),
             (
                 defaria_client::readouts::ReadoutsPlugin,
+                defaria_client::arrival::ArrivalPlugin,
                 defaria_client::map::MapPlugin,
                 defaria_client::noclip_hud::NoclipHudPlugin,
                 defaria_client::profiler::ProfilerPlugin,
@@ -208,7 +209,11 @@ impl Plugin for ServerPlugin {
                 defaria_server::chat::ChatPlugin,
                 defaria_server::command::CommandPlugin,
                 defaria_server::day::DayPlugin,
-                defaria_server::crafting::CraftingPlugin,
+                (
+                    defaria_server::crafting::CraftingPlugin,
+                    defaria_server::tool_parts::ToolPartsPlugin,
+                    defaria_server::worn::WornPlugin,
+                ),
                 defaria_server::stats::StatsPlugin,
                 defaria_server::food::FoodPlugin,
                 defaria_server::spawn::SpawnPlugin,
@@ -219,8 +224,10 @@ impl Plugin for ServerPlugin {
             .add_plugins(defaria_server::dropped_item::DroppedItemPlugin)
             .add_plugins(defaria_server::loader_block::LoaderBlockPlugin)
             .add_plugins(defaria_server::grave::GravePlugin)
+            .add_plugins(defaria_server::laid_item::LaidItemPlugin)
             .add_plugins(defaria_server::respawn_point::RespawnPointPlugin)
             .add_plugins(defaria_server::hazard::HazardPlugin)
+            .add_plugins(defaria_server::location::LocationPlugin)
             .add_plugins(defaria_server::ship::ShipPlugin)
             .add_plugins(defaria_server::catch_up::CatchUpPlugin)
             .add_plugins(defaria_server::simulation::SimulationPlugin)

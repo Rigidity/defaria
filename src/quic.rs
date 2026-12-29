@@ -99,9 +99,18 @@ pub use defaria_core::server_list::DEFAULT_PORT;
 
 /// The protocol's version: a client and server of different ones refuse
 /// each other.
-pub const PROTOCOL: u32 = 39;
+pub const PROTOCOL: u32 = 78;
 
-const ALPN: &[u8] = b"defaria/39";
+fn protocol_refusal(protocol: u32) -> Option<String> {
+    (protocol != PROTOCOL)
+        .then(|| format!("this server speaks protocol {PROTOCOL}, the game {protocol}"))
+}
+
+/// What the two ask for in the handshake: the game, and its [`PROTOCOL`].
+fn alpn() -> Vec<Vec<u8>> {
+    vec![format!("defaria/{PROTOCOL}").into_bytes()]
+}
+
 /// Frames bigger than this are deflated.
 const COMPRESS_OVER: usize = 512;
 /// The biggest frame a client accepts from its server, so a bad length
@@ -770,13 +779,7 @@ async fn serve(
             name: theirs_called,
         }) => {
             name = clean_name(&theirs_called);
-            if protocol != PROTOCOL {
-                Some(format!(
-                    "this server speaks protocol {PROTOCOL}, the game {protocol}"
-                ))
-            } else {
-                None
-            }
+            protocol_refusal(protocol)
         }
         _ => Some("that's not a hello".to_string()),
     };
@@ -1360,7 +1363,7 @@ fn server_config(identity: &Identity) -> Result<ServerConfig, String> {
         .with_client_cert_verifier(Arc::new(AnyClient(provider)))
         .with_single_cert(vec![cert], key)
         .map_err(|error| error.to_string())?;
-    tls.alpn_protocols = vec![ALPN.to_vec()];
+    tls.alpn_protocols = alpn();
     let crypto = QuicServerConfig::try_from(tls).map_err(|error| error.to_string())?;
     let mut config = ServerConfig::with_crypto(Arc::new(crypto));
     config.transport_config(transport());
@@ -1389,7 +1392,7 @@ fn client_config(
         .with_custom_certificate_verifier(Arc::new(verifier))
         .with_client_auth_cert(vec![cert], key)
         .map_err(|error| error.to_string())?;
-    tls.alpn_protocols = vec![ALPN.to_vec()];
+    tls.alpn_protocols = alpn();
     let crypto = QuicClientConfig::try_from(tls).map_err(|error| error.to_string())?;
     let mut config = ClientConfig::new(Arc::new(crypto));
     config.transport_config(transport());
@@ -1532,6 +1535,14 @@ mod tests {
 
     use super::*;
 
+    #[test]
+    fn biome_identity_requires_a_new_handshake() {
+        assert_eq!(alpn(), vec![format!("defaria/{PROTOCOL}").into_bytes()]);
+        assert!(!alpn().contains(&b"defaria/54".to_vec()));
+        assert!(protocol_refusal(54).is_some());
+        assert_eq!(protocol_refusal(PROTOCOL), None);
+    }
+
     fn local() -> SocketAddr {
         "127.0.0.1:0".parse().unwrap()
     }
@@ -1574,6 +1585,49 @@ mod tests {
             thread::sleep(Duration::from_millis(1));
         }
         panic!("only {} of {count} arrived", got.len());
+    }
+
+    /// Even a peer that negotiated the current ALPN must speak the same
+    /// game protocol. Older layouts of inventories, transfers, chunks and crafting queues differ.
+    #[test]
+    fn the_handshake_refuses_older_protocols() {
+        for protocol in [45, 48, 49, 60, 65, 66, 67, 71, 72, 73, 74, 75, 76, 77] {
+            let listener = server();
+            let config = client_config(&Identity::generate(), None, Default::default()).unwrap();
+            let reply = smol::block_on(async {
+                let endpoint = Endpoint::client(local()).unwrap();
+                let connection = endpoint
+                    .connect_with(config, listener.address, CERT_NAME)
+                    .unwrap()
+                    .await
+                    .unwrap();
+                let tls = connection
+                    .handshake_data()
+                    .unwrap()
+                    .downcast::<quinn::crypto::rustls::HandshakeData>()
+                    .unwrap();
+                assert_eq!(
+                    tls.protocol,
+                    Some(format!("defaria/{PROTOCOL}").into_bytes())
+                );
+                let (mut send, mut receive) = connection.open_bi().await.unwrap();
+                let hello = Handshake::Hello {
+                    protocol,
+                    name: "Tester".into(),
+                };
+                write_frame(&mut send, &encode(&hello)).await.unwrap();
+                let answer = read_frame(&mut receive, MAX_HANDSHAKE).await.unwrap();
+                decode::<Handshake>(&answer).unwrap()
+            });
+            let Handshake::Refused(reason) = reply else {
+                panic!("{reply:?}");
+            };
+            assert!(
+                reason.contains(&format!("protocol {PROTOCOL}, the game {protocol}")),
+                "{reason}"
+            );
+            assert!(listener.accept().is_empty());
+        }
     }
 
     /// A client connects over UDP on this machine; messages go both ways,

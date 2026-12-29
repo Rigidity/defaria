@@ -222,6 +222,8 @@ pub enum GameSound {
     Click,
     /// A player picking a dropped item up.
     Pickup,
+    /// First discovery of a planet or biome.
+    Discovery,
     /// A player throwing an item.
     Drop,
     /// A player eating one of a food.
@@ -232,6 +234,8 @@ pub enum GameSound {
     Blocked,
     /// A tool overheating in a player's hand.
     Overheat,
+    /// A player putting something on, or taking it off.
+    Wear,
 }
 
 fn full_volume() -> f32 {
@@ -626,7 +630,18 @@ pub struct VertexDef {
 
 /// A side of a block. Up is +Y, south is +Z and east is +X.
 #[derive(
-    Deserialize, JsonSchema, Reflect, Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord,
+    serde::Serialize,
+    Deserialize,
+    JsonSchema,
+    Reflect,
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Hash,
+    PartialOrd,
+    Ord,
 )]
 #[serde(rename_all = "lowercase")]
 pub enum Direction {
@@ -748,6 +763,16 @@ pub struct BlockDef {
     /// them.
     #[serde(default)]
     pub grave: bool,
+    /// It's an item lying where a player put it down: players whose `lays`
+    /// names it put it there, holding the item they had in hand (Shift and
+    /// right click), which is drawn lying flat at the bottom of its voxel,
+    /// a pixel thick, over the block's own look. Breaking it gives that
+    /// very item, whatever `drops` gives too, and it's left lying there as
+    /// a dropped item if the block goes another way. It has a block entity,
+    /// which keeps the item, and must be `item: false`, as laying an item
+    /// is what places it.
+    #[serde(default)]
+    pub laid_item: bool,
     /// Whether players can mine it. False for one nobody can, whatever's in
     /// their hand, in creative too: only a script, a server command or the
     /// block itself takes it away. Default true.
@@ -1130,9 +1155,15 @@ pub struct MachineDef {
     pub tanks: BTreeMap<String, TankDef>,
     /// Its item slots: how many in each named group, or `{ count, size,
     /// label }` for slots that hold more or less than 100, or a group its
-    /// screen calls something else.
+    /// screen calls something else. `{ max_weight }` is a group limited by
+    /// weight alone, with as many slots as it needs.
     #[serde(default)]
     pub slots: BTreeMap<String, SlotGroupDef>,
+    /// How many containers deep its slots go, itself included, 1 to 3: a
+    /// container is an item whose block has slots, empty or not. Default 3,
+    /// a crate in a crate in a crate; 1 takes no containers.
+    #[serde(default)]
+    pub nesting: Option<u32>,
     /// The property values it has while it's working, such as
     /// `{ lit: "true" }`. When it stops, they go back to the block's
     /// defaults.
@@ -1174,23 +1205,33 @@ pub struct MachineDef {
     pub sound: Option<String>,
 }
 
-/// A group of a machine's slots: how many, or `{ count, size, label }`.
+/// A group of a machine's slots: how many, or `{ count, size, label }`, or
+/// `{ max_weight, label }`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SlotGroupDef {
-    pub count: u32,
+    pub count: Option<u32>,
     pub size: Option<u32>,
+    pub max_weight: Option<u32>,
     pub label: Option<String>,
 }
 
 #[derive(Deserialize, JsonSchema, Debug, Clone)]
 #[serde(deny_unknown_fields)]
 struct SlotGroupSpec {
-    /// How many slots, 1 to 256.
-    count: u32,
+    /// How many slots, 1 to 256. Leave it out for a group with a
+    /// `max_weight`.
+    #[serde(default)]
+    count: Option<u32>,
     /// Maximum count and weight per slot, 1 to 10000. Default 100. An overweight item fits alone. A `unique`
     /// item takes a slot of its own whatever the size.
     #[serde(default)]
     size: Option<u32>,
+    /// What everything in the group may weigh together, 1 to 10000, instead
+    /// of a `count` and `size`: it holds any number of any kinds of item up
+    /// to that, as the player's inventory does. Not for slots a machine's
+    /// recipes or fuel use.
+    #[serde(default)]
+    max_weight: Option<u32>,
     /// What the machine's screen calls the group. Left out, its name in
     /// title case.
     #[serde(default)]
@@ -1322,7 +1363,8 @@ pub struct RecipeDef {
 #[serde(deny_unknown_fields)]
 pub struct RecipeRepairDef {
     /// The tools it mends, a matcher, as an item input's `item`; each must
-    /// wear (have a `tool.durability`).
+    /// wear (have a `tool.durability`). The part a tool wears out by
+    /// (`parts`) is mended on its own and on every tool that has it.
     #[schemars(extend("x-ref" = "items"))]
     pub item: MatcherDef,
     /// What their properties must be, as in an item input's `when`.
@@ -1492,7 +1534,9 @@ pub enum PortFace {
 /// What a port does on its network. Each solver takes some of them:
 /// energy `produce`, `consume` and `store`; fluid and item `input`,
 /// `output` and `store`.
-#[derive(Deserialize, JsonSchema, Reflect, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(
+    serde::Serialize, Deserialize, JsonSchema, Reflect, Debug, Clone, Copy, PartialEq, Eq, Hash,
+)]
 #[serde(rename_all = "lowercase")]
 pub enum PortRole {
     /// Energy: gives the network energy from its buffer (a generator).
@@ -1857,6 +1901,10 @@ pub struct SpaceDef {
 #[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct PlanetDef {
+    /// Allow this planet's start as a refuge when a player cannot breathe
+    /// on their own planet. The first marked planet in load order wins.
+    #[serde(default)]
+    pub respawn_refuge: bool,
     /// What players see it called. Left out, its id in title case.
     #[serde(default)]
     pub name: Option<String>,
@@ -1909,6 +1957,10 @@ pub struct PlanetDef {
     /// Left out, one: the planet's own `ground` and `shape` everywhere.
     #[serde(default)]
     pub biomes: Option<PlanetBiomesDef>,
+    /// Older worlds' biome and feature lists, in increasing order of the
+    /// last generator version that uses each. Leave out to use today's lists.
+    #[serde(default)]
+    pub earlier_regions: Vec<EarlierRegionsDef>,
     /// How the planet's air, temperature, radiation and the like change
     /// survival players' stats: each a stat's change a second, while
     /// where they are (how deep, how much sky they see, the time of day)
@@ -1924,6 +1976,20 @@ pub struct PlanetDef {
     /// out. Left out, none.
     #[serde(default)]
     pub ambience: Vec<AmbienceDef>,
+}
+
+/// Both lists replace the planet's current ones on the older generators.
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct EarlierRegionsDef {
+    /// Last generator version using these lists, inclusive.
+    pub through: u32,
+    /// The complete climate and biome list then. Omit for no biomes.
+    #[serde(default)]
+    pub biomes: Option<PlanetBiomesDef>,
+    /// The complete planet-wide placements then. Omit for none.
+    #[serde(default)]
+    pub features: Vec<PlacedFeatureDef>,
 }
 
 /// A planet's `mending`: how a damaged block left alone gets whole again.
@@ -1962,8 +2028,8 @@ pub struct MusicDef {
     /// to the second, picked at random each time. Default `[120, 360]`.
     #[serde(default = "default_silence")]
     pub silence: [f32; 2],
-    /// What may play. When a silence ends, one of those whose `when`
-    /// holds for the player plays; with none, the silence goes on.
+    /// When a silence ends, choose a track matching both `biomes` and
+    /// `when`. If none match, stay quiet.
     pub tracks: Vec<TrackDef>,
 }
 
@@ -1980,9 +2046,14 @@ pub struct TrackDef {
     /// `pitch` isn't used).
     #[schemars(extend("x-ref" = "sounds"))]
     pub sound: String,
-    /// Where and when it may play, as an atmosphere's `when`: underground
-    /// is a low `sky_light`, the night a `time` through midnight. Left
-    /// out, anywhere and any time.
+    /// Only start in one of these biomes. Omitted or empty matches
+    /// everywhere, even where the player has no biome.
+    #[serde(default)]
+    #[schemars(extend("x-ref" = "biomes"))]
+    pub biomes: Vec<String>,
+    /// Additional conditions, as in an atmosphere's `when`. Use low
+    /// `sky_light` for underground or a `time` through midnight for night.
+    /// Omit for no conditions beyond the biome.
     #[serde(default)]
     pub when: AtmosphereWhenDef,
 }
@@ -1992,6 +2063,10 @@ pub struct TrackDef {
 #[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct ContactDef {
+    /// Hold this mod stat at zero throughout contact, even on a brief touch.
+    #[serde(default)]
+    #[schemars(extend("x-ref" = "stats"))]
+    pub empties: Option<String>,
     /// Health it takes each second. Default 0.
     #[serde(default)]
     pub damage: f32,
@@ -2106,8 +2181,8 @@ pub struct RocksPlacementDef {
     /// How many in each cell, 0 to 16: the whole number in every one,
     /// and one more in a share of them, the fraction.
     pub count: f32,
-    /// None within this many blocks of `x` and `z` 0, sideways: 0 to
-    /// 4096. Left out, 0. (New players start elsewhere.)
+    /// None within this many blocks of the origin or player start,
+    /// sideways. From 0 to 4096. Left out or 0 skips the clearing.
     #[serde(default)]
     pub clearing: u32,
 }
@@ -2129,8 +2204,8 @@ pub struct PoolsPlacementDef {
     /// How many in each cell, 0 to 16: the whole number in every one,
     /// and one more in a share of them, the fraction.
     pub count: f32,
-    /// None within this many blocks of `x` and `z` 0, sideways: 0 to
-    /// 4096. Left out, 0. (New players start elsewhere.)
+    /// None within this many blocks of the origin or player start,
+    /// sideways. From 0 to 4096. Left out or 0 skips the clearing.
     #[serde(default)]
     pub clearing: u32,
 }
@@ -2141,6 +2216,10 @@ pub struct PoolsPlacementDef {
 #[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct DepthPlacementDef {
+    /// Keep each block inside the depth range and, for a biome placement,
+    /// in that biome. By default these limits apply only to the start.
+    #[serde(default)]
+    pub contained: bool,
     /// How far under the top of the ground, in blocks, from the first to
     /// the second: 0 is the top's own voxel. At most 4096.
     pub depth: [u32; 2],
@@ -2523,6 +2602,13 @@ pub struct ClimateNoiseDef {
 #[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct BiomeDef {
+    /// Stable key for saved visits, qualified like an id. Defaults to this
+    /// biome's id. Keep the old key when moving a historical definition.
+    #[serde(default)]
+    pub discovery_id: Option<String>,
+    /// The name shown on arrival and beside coordinates. Defaults to the title of the id.
+    #[serde(default)]
+    pub name: Option<String>,
     /// Where it is in the climate: for each of the planet's climate
     /// noises (or the land's `inland` and `smooth`), the range from the
     /// first to the second (-1 to 1) it's in. Left out, the biome is
@@ -2538,7 +2624,7 @@ pub struct BiomeDef {
     #[serde(default)]
     pub land: BiomeLandDef,
     /// What the generator places in it, beside what its planet places
-    /// everywhere: plants on the ground, trees, veins (no structures or pools yet),
+    /// everywhere: plants, trees, veins, pools, rocks and structures,
     /// as a planet's `features` are written.
     #[serde(default)]
     pub features: Vec<PlacedFeatureDef>,
@@ -2613,6 +2699,12 @@ pub struct SeaDef {
     /// gives (to a cut, a pump) or takes in moves its level by that much
     /// spread over this many columns.
     pub area: u64,
+    /// How full the voxels at its surface are, in blocks: more than 0, up
+    /// to 1. 0.875 leaves its shores standing an eighth of a block out of
+    /// it. Left out, 1: full to the brim. Worlds made before generator 8
+    /// have full ones.
+    #[serde(default)]
+    pub fill: Option<f32>,
 }
 
 /// The shape of a planet's land, by the generator that makes it
@@ -2974,7 +3066,7 @@ pub struct RockDef {
     pub block: StateDef,
     pub form: RockFormDef,
     /// How wide, in blocks: a boulder's or an outcrop's lumps' reach
-    /// sideways, a spire's at its foot, an arch's thickness. From the
+    /// sideways, a spire or column at its foot, an arch's thickness. From the
     /// first to the second, 1 to 8.
     pub size: [u32; 2],
     /// How tall, in blocks: from the first to the second, 1 to 24.
@@ -2995,6 +3087,8 @@ pub enum RockFormDef {
     Outcrop,
     /// A column narrowing to its top, leaning a little.
     Spire,
+    /// A broad, flat-topped pillar with a flared foot.
+    Column,
     /// Two legs and the half ring joining them over an opening.
     Arch,
 }
@@ -3022,6 +3116,12 @@ pub struct PoolDef {
     /// pool sunk into the top is open above.
     #[serde(default)]
     pub gap: Option<[u32; 2]>,
+    /// How full the voxels at its surface start, in blocks: more than 0,
+    /// up to 1. 0.875 leaves its banks standing an eighth of a block out
+    /// of it. Left out, 1: full to the brim. Worlds made before generator
+    /// 8 have full ones.
+    #[serde(default)]
+    pub fill: Option<f32>,
     /// What closes its sides and floor where the ground beside it isn't
     /// solid (a cave, air on a slope, other fluid): a block that isn't a
     /// fluid or air.
@@ -3431,6 +3531,30 @@ pub struct PlayerDef {
     /// How falls hurt a survival player. Left out, they don't.
     #[serde(default)]
     pub fall: Option<FallDef>,
+    /// Where they can wear things, one in each, by what items' `wear.slots`
+    /// and saves call it. As tags' names, not qualified with the mod, so
+    /// other mods' items go in it too. One that no item goes in isn't shown.
+    #[serde(default)]
+    pub wears: BTreeMap<String, WearSlotDef>,
+    /// What an item they put down lies there as (Shift and right click, with
+    /// one that places no block): a block with `laid_item`, by id. It goes
+    /// where that block can be placed. Left out, they can't.
+    #[serde(default)]
+    #[schemars(extend("x-ref" = "blocks"))]
+    pub lays: Option<String>,
+}
+
+/// A place a player can wear something.
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct WearSlotDef {
+    /// What players are shown. Left out, what it's called, in title case.
+    #[serde(default)]
+    pub name: Option<String>,
+    /// Where it's shown among the others, the lowest first; those with the
+    /// same are in order of what they're called. Default 0.
+    #[serde(default)]
+    pub order: i32,
 }
 
 /// A player's `health`.
@@ -3579,6 +3703,19 @@ pub struct FallDef {
 #[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct StatDef {
+    /// Fraction of walking speed while this stat warns, above 0 through 1.
+    /// The strongest slowdown applies. Swimming and flight are unaffected.
+    #[serde(default)]
+    pub walk_when_warned: Option<f32>,
+    /// Start this stat afresh on arrival on another planet.
+    #[serde(default)]
+    pub reset_on_travel: bool,
+    /// A breathing reserve. Avoid respawning where it would drain at rest.
+    #[serde(default)]
+    pub breath: bool,
+    /// Hide the entire HUD row while this stat is full.
+    #[serde(default)]
+    pub hide_when_full: bool,
     /// What it's called, to show.
     pub name: String,
     /// The most a player has.
@@ -3796,16 +3933,16 @@ pub struct GoalDef {
 pub struct ReachDef {
     /// Within `within` blocks of this point.
     #[serde(default)]
-    pub near: Option<[f32; 3]>,
+    pub near: Option<[f64; 3]>,
     /// How near `near` they must be, with `near`. Default 4.
     #[serde(default)]
-    pub within: Option<f32>,
+    pub within: Option<f64>,
     /// Lower than this height.
     #[serde(default)]
-    pub below: Option<f32>,
+    pub below: Option<f64>,
     /// Higher than this height.
     #[serde(default)]
-    pub above: Option<f32>,
+    pub above: Option<f64>,
 }
 
 /// The view from inside a fluid.
@@ -3973,6 +4110,11 @@ pub struct ItemDef {
     #[serde(default)]
     #[schemars(extend("x-ref" = "scripts"))]
     pub script: Option<String>,
+    /// Shift and right click with it is its own, for its script to read
+    /// (`player.sneaking`): it uses the item, and never puts it down, as it
+    /// does others (a player's `lays`).
+    #[serde(default)]
+    pub uses_shift: bool,
     /// It holds fluid, as a bucket does (see `fluid_container`).
     #[serde(default)]
     pub fluid_container: Option<FluidContainerDef>,
@@ -3998,10 +4140,20 @@ pub struct ItemDef {
     /// the player's stats.
     #[serde(default)]
     pub food: Option<FoodDef>,
+    /// It's worn: where, and what it does there.
+    #[serde(default)]
+    pub wear: Option<WearDef>,
     /// It's a tool: what kind, how much damage its hits do to the blocks
     /// that need that kind, its level and how it wears.
     #[serde(default)]
     pub tool: Option<ItemToolDef>,
+    /// The items a tool is put together from, each by the property of the
+    /// tool's that says which it has: every one of its properties is a
+    /// part's. A player takes it apart, and changes its parts for others,
+    /// in their inventory. It weighs what they do together, so it has no
+    /// `weight`.
+    #[serde(default)]
+    pub parts: BTreeMap<String, ItemPartDef>,
     /// What eating it, wearing it out and overheating it sound like,
     /// where that isn't what every item sounds like.
     #[serde(default)]
@@ -4022,6 +4174,50 @@ pub struct ItemDef {
     /// join in.
     #[serde(default)]
     pub tags: Vec<String>,
+}
+
+/// `wear` on an item: a player can put it on. Worn, it's out of what they
+/// carry, so it weighs nothing against what they can and isn't used up by
+/// crafting.
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct WearDef {
+    /// Where it goes, any one of these: each one of a player's `wears`.
+    pub slots: Vec<String>,
+    /// How it changes the rules of the player wearing it, added to those of
+    /// all else they wear.
+    #[serde(default)]
+    pub adds: WearAddsDef,
+    /// The light it gives off while it's worn: red, green and blue, 0 to 15
+    /// each. With others, and what's in the player's hand, the brightest of
+    /// each colour shows. Left out, none.
+    #[serde(default)]
+    pub light: Option<[u8; 3]>,
+}
+
+/// What something worn adds to the rules of the player wearing it.
+#[derive(Deserialize, JsonSchema, Debug, Clone, Copy, PartialEq, Default)]
+#[serde(deny_unknown_fields)]
+pub struct WearAddsDef {
+    /// How much more they carry, on the scale of their `max_weight`. A
+    /// player can't take off what they couldn't carry everything without.
+    #[serde(default)]
+    pub max_weight: f32,
+}
+
+/// One of the parts a tool is put together from.
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ItemPartDef {
+    /// The item it is on its own. It has one property, which takes every
+    /// value the tool's does: its material.
+    #[schemars(extend("x-ref" = "items"))]
+    pub item: String,
+    /// It's what wears out, and the tool with it: `tool.durability` goes by
+    /// it alone, and its wear stays with it when it's taken off. One part
+    /// is, whose item is `unique`.
+    #[serde(default)]
+    pub wears: bool,
 }
 
 /// A bar along the bottom of an item's slot, for a number in its `data`,
@@ -4466,7 +4662,7 @@ schema_forms! {
             g.subschema_for::<StructureFormDef>(),
             g.subschema_for::<ScriptFormDef>(),
         ];
-    SlotGroupDef => "A group of a machine's slots: how many, or `{ count, size, label }` to say how many of an item each holds and what the group is called.":
+    SlotGroupDef => "A group of a machine's slots: how many, `{ count, size, label }` to say how many of an item each holds and what the group is called, or `{ max_weight, label }` for one limited by weight alone.":
         |g| [g.subschema_for::<u32>(), g.subschema_for::<SlotGroupSpec>()];
     MachineRecipesDef => "A machine's `recipes`: a recipe tag, a list of them, or `{ tags, inputs, outputs, speed, energy }`.":
         |g| [
@@ -4572,7 +4768,8 @@ impl Forms for CountDef {
 }
 
 impl Forms for SlotGroupDef {
-    const EXPECTING: &'static str = "how many slots, or `{ count, size, label }`";
+    const EXPECTING: &'static str =
+        "how many slots, `{ count, size, label }` or `{ max_weight, label }`";
 
     fn from_u64<E: de::Error>(value: u64) -> Result<Self, E> {
         Self::from_f64(value as f64)
@@ -4585,8 +4782,9 @@ impl Forms for SlotGroupDef {
     fn from_f64<E: de::Error>(value: f64) -> Result<Self, E> {
         if value.fract() == 0.0 && (0.0..=u32::MAX as f64).contains(&value) {
             Ok(SlotGroupDef {
-                count: value as u32,
+                count: Some(value as u32),
                 size: None,
+                max_weight: None,
                 label: None,
             })
         } else {
@@ -4597,8 +4795,18 @@ impl Forms for SlotGroupDef {
     }
 
     fn from_map<'de, A: MapAccess<'de>>(m: A) -> Result<Self, A::Error> {
-        let SlotGroupSpec { count, size, label } = map(m)?;
-        Ok(SlotGroupDef { count, size, label })
+        let SlotGroupSpec {
+            count,
+            size,
+            max_weight,
+            label,
+        } = map(m)?;
+        Ok(SlotGroupDef {
+            count,
+            size,
+            max_weight,
+            label,
+        })
     }
 }
 

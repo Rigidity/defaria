@@ -1,7 +1,7 @@
 // Pale and warm, low contrast like dirt, so its ripples are soft.
 {
   tags: ["soil"],
-  palette: ["#b8a06a", "#d2bc84", "#e6d49e", "#f2e4b6"],
+  palette: ["#bd9f7d", "#dfc5a1", "#f0dfb9", "#fff5d9"],
   hardness: 0.5,
   // What's made of it needs a shovel.
   tool: { kind: "shovel" },

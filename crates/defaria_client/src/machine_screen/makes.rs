@@ -19,7 +19,7 @@ use bevy::{
     prelude::*,
 };
 
-use super::{MachineScreen, format_energy, shift};
+use super::{MachineScreen, shift};
 use crate::{
     inventory_screen::{
         crafting::{KnownByServer, output_text},
@@ -29,6 +29,7 @@ use crate::{
     },
     net::ToServer,
     recipe_book::book_known,
+    ui::format::format_energy,
     ui::{
         ItemIcon, PointerTravel, Tooltip, UiTheme, UiWidgetSystems, fluid_name, format_fluid,
         scroll::ShowChild, scroll_panel,
@@ -593,7 +594,7 @@ fn ingredients(
         }
         let mut left = if *keep { *count } else { count * times };
         for stack in inventory.entries() {
-            if left > 0 && items.contains(&stack.item) {
+            if left > 0 && items.contains(&stack.item) && !stack.is_loaded() {
                 let count = left.min(stack.count);
                 left -= count;
                 put.push(Transfer::IntoMachine {
@@ -713,6 +714,7 @@ mod tests {
             name: name.into(),
             slots: vec![None],
             size: 100,
+            ..default()
         };
         let mut slots = Slots(vec![group("input"), group("output")]);
         let pick = |slots: &Slots| {

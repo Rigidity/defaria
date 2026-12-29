@@ -396,6 +396,7 @@ pub fn script_template(name: &str) -> String {
          -- a tree's form on_shape. A mod's main script (`main` in\n\
          -- mod.json5) has the mod-wide hooks instead:\n\
          {main}\
+         -- Machines can read m.ports and use m:set_port or m:reset_ports.\n\
          -- See docs/scripting.md.\n\
          \n\
          -- A player used it: right click on it, or with it in hand.\n\

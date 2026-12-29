@@ -270,7 +270,7 @@ fn a_ships_screen_and_a_machines_replace_each_other() {
     let (controls, crate_) = (IVec3::new(64, 70, 93), IVec3::new(63, 73, 89));
     let use_block = |app: &mut App, block: IVec3| {
         let using = Use {
-            eyes: Transform::default(),
+            eyes: Transform::default().into(),
             target: Some(Hit {
                 block,
                 normal: IVec3::Y,
@@ -661,6 +661,12 @@ mod flight {
 
     #[test]
     fn crew_and_factory_travel_once() {
+        use defaria_core::{
+            content::{Direction, PortRole},
+            machine::sides::{Side, Sides},
+        };
+        use defaria_server::machine::MachinePorts;
+
         let mut app = game();
         let pilot = empty_pack(&mut app);
         // A roof overhead, an item in a tube, fluid in the pipes and a
@@ -669,6 +675,7 @@ mod flight {
             &mut app,
             "fill 58 79 82 70 79 95 stone\n\
             fill 62 76 88 62 76 88 electric_furnace\n\
+            fill 63 76 88 63 76 88 tube\n\
             fill 64 76 88 65 76 88 pipe\n\
             fill 64 76 92 64 76 92 tube\n\
             wait 5\nput 64 71 90 fluid 14 water\nput 63 73 89 items 3 stone\nwait 3",
@@ -696,6 +703,25 @@ mod flight {
         world.entity_mut(crew).insert(Inventory::new());
         let content = world.resource::<Content>().clone();
         let oven = machine(world, OVEN);
+        // The tube only connects through the inlet assigned with the wrench.
+        let furnace = content
+            .machine(content.default_state("fixture:electric_furnace").unwrap())
+            .unwrap();
+        let inlet = Side {
+            kind: content.network("fixture:item").unwrap(),
+            face: furnace.local_face(Direction::East),
+            source: Some((Direction::Up, PortRole::Input)),
+        };
+        assert!(world.get_mut::<Sides>(oven).unwrap().set(furnace, inlet));
+        let check_inlet = |world: &World, pos: IVec3| {
+            let net = world.resource::<Networks>().at(pos + IVec3::X).unwrap();
+            let ports = world.resource::<MachinePorts>().on(net);
+            assert_eq!(ports.len(), 1);
+            assert_eq!(ports[0].entity, Some(machine(world, pos)));
+            assert_eq!(ports[0].face, Direction::East);
+            assert_eq!(ports[0].role, PortRole::Input);
+            assert!(ports[0].customized);
+        };
         let ore = content
             .item("fixture:stone")
             .unwrap()
@@ -735,6 +761,7 @@ mod flight {
         run_more(&mut app, "wait 15");
         client.receive();
         let world = server(&mut app);
+        check_inlet(world, OVEN);
         assert!(world.get::<RecipeProgress>(oven).unwrap().recipe.is_some());
         let expected = world
             .run_system_once(move |ships: Ships, content: Res<Content>| {
@@ -896,6 +923,7 @@ mod flight {
             3
         );
         let oven = machine(world, OVEN + delta);
+        check_inlet(world, OVEN + delta);
         let slots = world.get::<Slots>(oven).unwrap();
         let progress = world.get::<RecipeProgress>(oven).unwrap();
         assert_eq!(slots.total() + u64::from(progress.recipe.is_some()), 10);
@@ -928,18 +956,63 @@ mod flight {
 
     #[test]
     fn disconnect_and_reload_during_lift_off() {
+        use defaria_core::{testing::crate_of, worn::Worn};
+        use defaria_server::laid_item::LaidItem;
         let folder = temp_folder("ship-in-flight");
         let mut app = game_at(Some(&folder));
         run_more(
             &mut app,
-            "give stone 7\nput 64 71 90 fluid 14 water\nput 63 73 89 items 4 stone\nwait 3",
+            "give stone 7\nput 64 71 90 fluid 14 water\nput 63 73 89 items 4 stone\n\
+            fill 65 73 90 65 73 90 laid_item\nwait 3",
         );
         use defaria_core::{
             day::WorldTime,
             world::{ChunkCoord, ChunkMap},
         };
         use defaria_server::script::schedule::{ScheduleQueue, Scheduled, ScheduledTicks};
-        let registry = server(&mut app).resource::<BlockEntityParts>().clone();
+        let world = server(&mut app);
+        let content = world.resource::<Content>().clone();
+        let pilot = world
+            .query_filtered::<Entity, With<Player>>()
+            .single(world)
+            .unwrap();
+        let weigh = |world: &mut World| {
+            world
+                .run_system_once(move |ships: Ships, content: Res<Content>| {
+                    ships.report(&content, CONTROL, pilot).stats.unwrap()
+                })
+                .unwrap()
+        };
+        let before = weigh(world);
+        let satchel = ItemStack::one(content.default_item("fixture:satchel").unwrap());
+        world
+            .get_mut::<Worn>(pilot)
+            .unwrap()
+            .0
+            .insert("back".to_owned(), satchel.clone());
+        let nested = crate_of(
+            &content,
+            &[ItemStack::new(
+                content.default_item("fixture:stone").unwrap(),
+                3,
+            )],
+        );
+        let storage = machine(world, CRATE);
+        assert_eq!(
+            world.get_mut::<Slots>(storage).unwrap().0[0].insert(&content, nested.clone()),
+            None
+        );
+        let laid_pos = IVec3::new(65, 73, 90);
+        let laid = machine(world, laid_pos);
+        let tool = ItemStack::one(content.default_item("fixture:wrench").unwrap());
+        world.get_mut::<LaidItem>(laid).unwrap().stack = Some(tool.clone());
+        let loaded = weigh(world);
+        assert!(
+            (loaded.cargo - before.cargo - nested.weight(&content) - tool.weight(&content)).abs()
+                < 1e-3
+        );
+        assert!((loaded.carried - before.carried - satchel.weight(&content)).abs() < 1e-3);
+        let registry = world.resource::<BlockEntityParts>().clone();
         let roof = IVec3::new(64, 75, 90);
         server(&mut app)
             .run_system_once(
@@ -990,6 +1063,11 @@ mod flight {
         std::fs::remove_file(info).unwrap();
         let mut data: serde_json::Value =
             json5::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let mut bad_gear = data.clone();
+        bad_gear["ships"][0]["passengers"][0]["file"]["worn"]["back"]["count"] =
+            serde_json::json!(2);
+        std::fs::write(broken.join("flights.json5"), bad_gear.to_string()).unwrap();
+        assert!(Flights::open(Some(&broken), defaria_core::content::fixture(), &registry).is_err());
         let mut smaller = data.clone();
         let blocks = smaller["ships"][0]["blocks"].as_array_mut().unwrap();
         let crate_block = blocks
@@ -1053,13 +1131,23 @@ mod flight {
             arrive(&mut app);
             let pos = landed_tank(&mut app);
             let world = server(&mut app);
+            let storage = world
+                .get::<Slots>(machine(world, pos + CRATE - TANK))
+                .unwrap();
+            assert_eq!(storage.total(), 5);
             assert_eq!(
-                world
-                    .get::<Slots>(machine(world, pos + CRATE - TANK))
-                    .unwrap()
-                    .total(),
-                4
+                storage.0[0].slots[1].as_ref().unwrap().data.packed,
+                nested.data.packed
             );
+            let laid = world
+                .get::<LaidItem>(machine(world, pos + laid_pos - TANK))
+                .unwrap();
+            assert_eq!(laid.stack.as_ref(), Some(&tool));
+            let worn = world
+                .query_filtered::<&Worn, With<Connection>>()
+                .single(world)
+                .unwrap();
+            assert_eq!(worn.0["back"].item, satchel.item);
             let landed = roof + pos - TANK;
             world
                 .run_system_once(

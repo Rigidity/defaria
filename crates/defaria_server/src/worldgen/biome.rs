@@ -208,7 +208,7 @@ mod tests {
 
     use bevy::prelude::*;
 
-    use crate::worldgen::{BIOMES_SINCE, Terrain, TerrainSettings, shape::TerrainShape};
+    use crate::worldgen::{Terrain, TerrainSettings, shape::TerrainShape};
     use defaria_core::{
         content::{Planet, fixture},
         world::{CHUNK_SIZE, ChunkCoord},
@@ -338,8 +338,8 @@ mod tests {
     fn worlds_from_before_biomes_generate_without_them() {
         let mut plain = varied().clone();
         plain.biomes = None;
-        let old = Terrain::with_generator(seed(), BIOMES_SINCE - 1, varied());
-        let without = Terrain::with_generator(seed(), BIOMES_SINCE - 1, &plain);
+        let old = Terrain::with_generator(seed(), Planet::BIOMES_SINCE - 1, varied());
+        let without = Terrain::with_generator(seed(), Planet::BIOMES_SINCE - 1, &plain);
         let new = Terrain::new(seed(), varied());
         let mut differ = false;
         for coord in [
@@ -418,6 +418,58 @@ mod tests {
         assert!(seen[0] > 100 && seen[1] > 10 && seen[3] > 100, "{seen:?}");
     }
 
+    /// Exercise clipping at an actual border with the same positions,
+    /// first with only the start constrained, then with every voxel.
+    #[test]
+    fn contained_veins_stop_at_their_own_depth_and_biome() {
+        let mut planet = varied().clone();
+        planet.veins.clear();
+        let placement = &mut planet.biomes.as_mut().unwrap().list[1].features.veins[0];
+        assert!(placement.contained);
+        placement.count = (32, 0);
+        placement.depth = (15, 15);
+        let ore = placement.vein.block;
+        let clipped = Terrain::new(seed(), &planet);
+        planet.biomes.as_mut().unwrap().list[1].features.veins[0].contained = false;
+        let full = Terrain::new(seed(), &planet);
+        let mut actual = super::super::tests::generated(&clipped);
+        let mut original = super::super::tests::generated(&full);
+        let mut checked = [false; 3];
+        let climate = Climate::new(seed(), planet.biomes.as_ref().unwrap());
+        let shape = TerrainShape::new(seed(), planet.shape.land().unwrap(), Some(climate));
+        for (x, z) in columns(800, 16) {
+            if shape.blend_at(x, z).biome != 1
+                || [(-16, 0), (16, 0), (0, -16), (0, 16)]
+                    .iter()
+                    .all(|&(dx, dz)| shape.blend_at(x + dx, z + dz).biome == 1)
+            {
+                continue;
+            }
+            let middle = IVec2::new(x, z);
+            for vein in full.veins(middle - 16, middle + 16) {
+                for pos in vein.blocks {
+                    let col = full.column_at(pos.x, pos.z);
+                    let case = match (col.biome == 1, col.top - 1 - pos.y == 15) {
+                        (false, true) => 0,
+                        (true, false) => 1,
+                        (true, true) => 2,
+                        (false, false) => continue,
+                    };
+                    if checked[case] || original(pos) != ore {
+                        continue;
+                    }
+                    assert_eq!(actual(pos) == ore, case == 2, "{pos}");
+                    assert_eq!(clipped.voxel(pos) == ore, case == 2, "{pos}");
+                    checked[case] = true;
+                }
+                if checked == [true; 3] {
+                    return;
+                }
+            }
+        }
+        panic!("missing coverage: {checked:?}");
+    }
+
     /// A biome's veins start only in it.
     #[test]
     fn biomes_place_their_own_veins() {
@@ -488,7 +540,7 @@ mod tests {
             if planet.shape.land().is_none() {
                 continue;
             }
-            for generator in [BIOMES_SINCE - 1, BIOMES_SINCE] {
+            for generator in [Planet::BIOMES_SINCE - 1, Planet::BIOMES_SINCE] {
                 // The best of a few runs, each from scratch: the machine
                 // may be busy with other work.
                 let (mut best, mut chunks) = (std::time::Duration::MAX, 0);

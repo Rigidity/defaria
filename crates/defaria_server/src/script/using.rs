@@ -10,17 +10,20 @@
 //! machine screens (so a scripted machine's `on_use` replaces its
 //! screen); using an item is [`UseStep::Item`], after every block use, so
 //! a block that does something when used (a machine's screen) comes
-//! before the item in hand.
+//! before the item in hand. Shift and right click with a scripted item puts
+//! it down where it can lie (`laid_item`), before any of these, unless it
+//! `uses_shift` or is aimed at a block that's used.
 
 use bevy::prelude::*;
 
 use super::{BlockUsed, ItemUsed, ScriptIndex, api::PlayerView};
 use defaria_core::{
-    content::{Content, Direction},
+    content::{BlockState, Content, Direction},
     game_mode::GameMode,
-    hotbar::{ActiveSlot, Hotbar, held_item},
+    hotbar::{ActiveSlot, Hotbar, held},
     identity::PlayerId,
-    inventory::Inventory,
+    inventory::{Inventory, model::Held},
+    mining::wielded,
     player::Player,
     use_action::{Use, UseAction, UseStep},
     world::Voxels,
@@ -47,7 +50,7 @@ fn view(
 ) -> PlayerView {
     PlayerView {
         id: id.copied(),
-        pos: using.eyes.translation,
+        pos: using.eyes.translation.as_vec3(),
         look: *using.eyes.forward(),
         mode: mode.copied().unwrap_or_default(),
         sneaking: walker.is_some_and(|walker| walker.sneaking),
@@ -55,6 +58,13 @@ fn view(
             .target
             .map(|hit| (hit.block, Direction::from_normal(hit.normal))),
     }
+}
+
+/// Whether a block in `state` does something when it's used, so that Shift
+/// is what gets a click past it: it opens a screen, or its script defines
+/// `on_use`.
+pub fn is_used(content: &Content, scripts: Option<&ScriptIndex>, state: BlockState) -> bool {
+    content.opens_on_use(state) || scripts.is_some_and(|scripts| scripts.is_usable(content, state))
 }
 
 /// Uses the block a player uses if its script defines `on_use`,
@@ -103,7 +113,7 @@ pub fn use_scripted_block(
 
 /// Uses the item in a player's hand if they have one and its script
 /// defines `on_use`, claiming the use, when nothing used the block under
-/// the crosshair.
+/// the crosshair. A broken tool does nothing until it's repaired.
 pub fn use_scripted_item(
     mut players: Query<(
         Entity,
@@ -127,16 +137,19 @@ pub fn use_scripted_item(
             continue;
         };
         let playing = mode.copied().unwrap_or_default();
-        let Some(item) = held_item(hotbar, *active, inventory, playing) else {
+        let in_hand = held(hotbar, *active, inventory, playing);
+        let Some(Held { item, copy }) = in_hand else {
             continue;
         };
-        if scripts.item_use(&content, item).is_none() {
+        let broken = !playing.is_creative() && wielded(&content, inventory, in_hand).is_none();
+        if broken || scripts.item_use(&content, item).is_none() {
             continue;
         }
         action.claim();
         uses.write(ItemUsed {
             player: entity,
             item,
+            copy,
             view: view(id, using, mode, walker),
         });
     }

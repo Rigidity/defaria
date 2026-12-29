@@ -1,0 +1,12 @@
+{
+  name: "Light Tile",
+  description: "Coat plain stone with Glow Paste for a soft path or wall light",
+  model: "cube",
+  textures: { all: "light_tile" },
+  light: [4, 8, 10],
+  glows: { all: 12 },
+  hardness: 0.3,
+  weight: 2,
+  category: "lighting",
+  sounds: { all: "stone", step: "stone_step" },
+}

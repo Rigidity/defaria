@@ -2,6 +2,7 @@
 // of the loose stones and lower than another.
 {
   name: "Oil",
+  contact: { empties: "recovery" },
   fluid: {
     rate: 6,
     speed: 3,

@@ -37,8 +37,10 @@
 
 pub mod bar;
 pub mod button;
+mod contents;
 pub mod fluid;
 pub mod font;
+pub mod format;
 #[cfg(feature = "dev")]
 pub mod gallery;
 pub mod icon;
@@ -60,6 +62,7 @@ pub use bar::{Bar, bar, line_bar};
 pub use button::{
     Faded, Plain, Prominent, UiButton, button, button_node, plain_button, set_prominent,
 };
+pub use contents::contents_lines;
 pub use fluid::{
     NO_FLUID, bright_fluid_color, fluid_color, fluid_name, format_count, format_fluid,
 };

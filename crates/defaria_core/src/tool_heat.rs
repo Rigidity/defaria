@@ -82,7 +82,7 @@ impl ToolHeat {
         }
     }
 
-    fn is_cold(&self) -> bool {
+    pub fn is_cold(&self) -> bool {
         self.heat <= 0.0 && self.venting <= 0.0
     }
 }

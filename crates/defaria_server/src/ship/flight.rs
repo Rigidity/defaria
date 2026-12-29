@@ -221,6 +221,7 @@ impl Passenger {
         let (inventory, hotbar, active) = player::load(&self.file, content);
         player::save(&inventory, &hotbar, active, self.file.game_mode, content).inventory
             == self.file.inventory
+            && player::keeps_worn(&self.file, content)
     }
 }
 
@@ -607,7 +608,7 @@ impl Flight {
             let original = value.as_table()?;
             let saved = transit::save(content, &item)?;
             let restored = saved.as_table()?;
-            if ["item", "data", "fluid", "amount", "wear"]
+            if ["item", "data", "fluid", "amount", "wear", "packed"]
                 .iter()
                 .any(|&k| original.get(k) != restored.get(k))
                 || content.networks[conduit.network].solver != defaria_core::content::Solver::Item

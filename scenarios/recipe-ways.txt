@@ -1,5 +1,5 @@
 # Things with several recipes, each listed once: a torch in the crafting list,
-# copper ingots in the recipe book and a furnace, before and as it smelts them.
+# Luma ingots in the recipe book and a furnace, before and as it smelts them.
 camera 48.5 82.56 47.5 0 -20
 settle
 fill 38 80 36 58 80 56 stone
@@ -43,7 +43,7 @@ cursor 400 142
 wait 2
 hold MouseLeft 1
 wait 2
-type copper ingot
+type luma ingot
 wait 8
 cursor 400 400
 wait 1

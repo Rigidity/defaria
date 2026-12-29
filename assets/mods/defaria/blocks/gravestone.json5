@@ -8,6 +8,7 @@
   model: "gravestone",
   textures: { all: "gravestone" },
   grave: true,
+  fluid_room: 1,
   mineable: false,
   item: false,
   // Never mined (it goes once emptied), but as heavy and hard as stone.

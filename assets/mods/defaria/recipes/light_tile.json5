@@ -1,0 +1,6 @@
+{
+  tags: ["hand"],
+  inputs: [{ item: "glow_paste" }, { item: "stone", when: { ore: "none" } }],
+  outputs: [{ item: "light_tile" }],
+  time: 1,
+}

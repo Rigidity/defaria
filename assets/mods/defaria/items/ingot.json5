@@ -1,7 +1,7 @@
-// PLACEHOLDER for the content pass. A bar of any metal, as a furnace
-// smelts out of a metal chunk.
+// Smelt a chunk or a pinch of dust into a bar of the same metal.
 {
   name: "{metal} Ingot",
+  description: "Shape into tools, wire or pipes. Brindle also makes machine casings.",
   properties: { metal: { materials: "#metal", default: "iron" } },
   texture: { texture: "ingot", materials: { metal: "{metal}" } },
   upright_in_hand: true,

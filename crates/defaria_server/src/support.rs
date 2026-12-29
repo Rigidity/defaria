@@ -16,8 +16,9 @@
 //!   mod defines, which is there again once its mod is.
 //! - Broken this way, it gives nothing, except that a player mining the
 //!   block it rests on in survival gets its item too (in `mining`,
-//!   through [`unsupported`]), and one whose block says
-//!   `drops_unsupported` leaves what it drops lying where it was.
+//!   through [`unsupported`]), one whose block says
+//!   `drops_unsupported` leaves what it drops lying where it was, and one
+//!   with something in it lies there with that ([`drop_resting`]).
 //!
 //! The terrain only grows plants where they're supported, so loading
 //! chunks checks nothing.
@@ -27,7 +28,8 @@ use bevy::{platform::collections::HashSet, prelude::*};
 use crate::{
     block_edit::{BlockEditSystems, DropRng},
     connections::ConnectionSystems,
-    dropped_item::drop_item,
+    dropped_item::{drop_item, drop_resting},
+    packed::PlacedContents,
 };
 use defaria_core::{
     content::{BlockState, Content, Direction},
@@ -43,6 +45,7 @@ impl Plugin for SupportPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Unchecked>()
             .init_resource::<DropRng>()
+            .init_resource::<PlacedContents>()
             .add_systems(
                 Update,
                 (note_edits, break_unsupported)
@@ -131,6 +134,7 @@ fn break_unsupported(
     content: Res<Content>,
     mut voxels: Voxels,
     mut rng: ResMut<DropRng>,
+    placed: Res<PlacedContents>,
     mut commands: Commands,
 ) {
     if unchecked.0.is_empty() {
@@ -142,8 +146,16 @@ fn break_unsupported(
     while let Some(pos) = queue.pop() {
         if let Some(state) = unsupported(&content, &voxels, pos) {
             voxels.set(pos, BlockState::AIR);
-            let drops = || rolled(&content, state, None, &mut rng.0);
-            leave_drops(&content, state, drops, pos, &mut commands);
+            // One placed this frame with something in it drops as the item it
+            // was (`follow_block_changes`), and gives no other.
+            if !placed.0.contains_key(&pos) {
+                let mut drops = || rolled(&content, state, None, &mut rng.0);
+                if content.block_of(state).has_block_entity() {
+                    drop_resting(&mut commands, &content, pos, state, drops(), None);
+                } else {
+                    leave_drops(&content, state, drops, pos, &mut commands);
+                }
+            }
             queue.extend(around(pos));
         }
     }

@@ -4,6 +4,7 @@
 # same wood, canopies shouldn't be cut off at chunk borders, and no tree
 # should stand on sand, rock or in water.
 # Run: cargo headless scenarios/forest.txt
+mods test-mods
 camera 64 56 92 -60 -20            # from the start, looking east toward the spruces
 settle
 screenshot target/scenarios/forest/0-start.png
@@ -16,6 +17,6 @@ camera 160 37 -55 -90 -8           # in a clearing, looking east at birches and 
 settle
 screenshot target/scenarios/forest/2-birches-and-oaks.png
 wait 1
-camera 100 90 180 -40 -22           # high above the start, looking north-east over the forests
+camera 134 64 118 -48 -30           # high above the start, looking north-east over the forests
 settle
 screenshot target/scenarios/forest/3-from-far.png

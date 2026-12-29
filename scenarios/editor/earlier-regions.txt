@@ -1,0 +1,33 @@
+# Edit and save old generator settings, then check their nested references.
+wait 3
+open defaria/planets/home.json5
+expect .earlier_regions[0].through 6
+set .earlier_regions[0].through 0
+errors some
+set .earlier_regions[0].through 6
+errors 0
+open defaria/biomes/v6/meadow.json5
+rename old_meadow
+errors 0
+open defaria/planets/home.json5
+expect .earlier_regions[0].biomes.list[1] "old_meadow"
+expect .biomes.list[1] "meadow"
+save-all
+unsaved 0
+errors 0
+remove .earlier_regions
+errors 0
+set .earlier_regions [{through: 4, features: [{feature: "loose_stone", placement: {type: "surface", chance: 0.01}}]}]
+errors 0
+save-all
+unsaved 0
+expect .earlier_regions[0].features[0].feature "loose_stone"
+open defaria/biomes/cool_upland.json5
+expect .features[7].feature "iron_ore"
+expect .features[7].placement.contained true
+remove .features[7].placement.contained
+errors 0
+set .features[7].placement.contained false
+save-all
+unsaved 0
+errors 0

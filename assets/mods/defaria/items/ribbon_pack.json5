@@ -1,0 +1,10 @@
+// The first pack: from 500 to 650, worth making once stone and wood fill
+// the first few trips. A first guess, to tune in play.
+{
+  name: "Ribbon Pack",
+  description: "Plaited Ribbon Grass on a frame of sticks",
+  texture: "ribbon_pack",
+  weight: 2,
+  category: "tools",
+  wear: { slots: ["backpack"], adds: { max_weight: 150 } },
+}

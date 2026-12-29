@@ -1,0 +1,32 @@
+# Natural placements on the default seed. Use --radius 8.
+wait 5
+time set noon
+camera -14 56 -144 52 -20
+settle
+wait 6
+screenshot target/scenarios/valley-landmarks/grove.png
+wait 1
+camera -42 46 -148 -37 -15
+settle
+wait 6
+screenshot target/scenarios/valley-landmarks/trunk.png
+wait 1
+camera -61 51 -151 -22 -14
+settle
+wait 6
+screenshot target/scenarios/valley-landmarks/arch.png
+wait 1
+camera -69 51 -189 0 -32
+settle
+wait 6
+screenshot target/scenarios/valley-landmarks/seep.png
+wait 1
+camera -24 42 -219 0 -46
+settle
+wait 6
+screenshot target/scenarios/valley-landmarks/lava.png
+wait 1
+time set midnight
+wait 20
+screenshot target/scenarios/valley-landmarks/night.png
+wait 1

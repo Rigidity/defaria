@@ -14,7 +14,7 @@ use mlua::{Lua, MultiValue, Table, Value};
 use super::{PlayerView, player_table};
 use crate::{
     clue::FindClue,
-    durability::ToolBroke,
+    durability::{ToolBroke, wear_held},
     quest::{complete_script_goal, progress_script_goal},
     script::storage::PlayerScriptData,
     server::Connection,
@@ -26,13 +26,13 @@ use defaria_core::{
     chat::{ChatKind, ChatLine, MAX_MESSAGE, clean_text},
     clue::ClueLog,
     content::{Content, ItemState, matcher::item_matches, schema::MatcherDef},
-    durability::{Wore, most, wear, wear_units},
-    game_mode::{self, GameMode, use_up},
+    durability::wear_units,
+    game_mode::{GameMode, use_up},
     hotbar::{ActiveSlot, Hotbar},
     identity::PlayerId,
-    inventory::{Inventory, ItemStack},
+    inventory::{Inventory, ItemStack, model::Held},
     net::ServerMessage,
-    player::{Look, Player, eyes},
+    player::{Look, Player, WORLD_LIMIT, eyes, within_world},
     quest::QuestLog,
     recipe_knowledge::RecipeKnowledge,
     script::api::matcher_from_lua,
@@ -165,40 +165,42 @@ impl ScriptPlayers<'_, '_> {
             .and_then(|(_, _, _, data, ..)| data)
     }
 
-    /// Whether `player` is playing and has `item` to use
-    /// ([`game_mode::has_one`]: always in creative).
-    pub fn has_one(&self, player: Entity, item: ItemState) -> bool {
+    /// Whether `player` is playing and still has what they `held` to use
+    /// (always in creative).
+    pub fn has(&self, player: Entity, held: Held) -> bool {
         let Ok((_, _, inventory, _, mode, ..)) = self.players.get(player) else {
             return false;
         };
-        game_mode::has_one(mode.copied().unwrap_or_default(), inventory, item)
+        mode.is_none_or(|mode| mode.is_creative())
+            || inventory.is_some_and(|inventory| match held.copy {
+                Some(copy) => inventory.copy(copy).is_some() && !inventory.is_loaded(copy),
+                None => inventory.spare(held.item) > 0,
+            })
     }
 
-    /// Uses up one `item` that `player` used, in survival: whether they
-    /// had one (or play in creative).
-    pub fn use_up(&mut self, player: Entity, item: ItemState) -> bool {
+    /// Uses up what `player` `held` and used, in survival: whether they
+    /// had it (or play in creative).
+    pub fn use_up(&mut self, player: Entity, held: Held) -> bool {
         let Ok((_, _, inventory, _, mode, ..)) = self.players.get_mut(player) else {
             return false;
         };
         let mode = mode.copied().unwrap_or_default();
-        use_up(mode, inventory.map(Mut::into_inner), item)
+        use_up(mode, inventory.map(Mut::into_inner), held)
     }
-    /// `player`'s latest copy of unique `item` (see `ItemData::copy`),
-    /// and its table (what the item starts with, if no script has changed
-    /// it).
+
+    /// The unique copy `player` `held` (see `ItemData::copy`), if they
+    /// still have it, and its table (what the item starts with, if no
+    /// script has changed it).
     pub fn copy_data(
         &self,
         content: &Content,
         player: Entity,
-        item: ItemState,
+        held: Held,
     ) -> Option<(u64, crate::script::storage::Table)> {
-        if !defaria_core::inventory::model::is_unique(content, item) {
-            return None;
-        }
         let (_, _, inventory, ..) = self.players.get(player).ok()?;
-        let inventory = inventory?;
-        let copy = inventory.latest_copy(item)?;
-        let table = (inventory.copy(copy)?.data).table(content, item)?.clone();
+        let copy = held.copy?;
+        let stack = inventory?.copy(copy)?;
+        let table = stack.data.table(content, stack.item)?.clone();
         Some((copy, table))
     }
 
@@ -271,11 +273,11 @@ impl ScriptPlayers<'_, '_> {
         let (_, _, inventory, _, mode, .., hand) = self.players.get(entity).ok()?;
         let (hotbar, active) = hand?;
         let item = hotbar.item(*active)?;
-        let count = inventory.map_or(0, |inventory| inventory.count(item));
+        let count = inventory.map_or(0, |inventory| hotbar.count(active.0, inventory));
         if count == 0 && !mode.is_none_or(|mode| mode.is_creative()) {
             return None;
         }
-        let copy = inventory.and_then(|inventory| inventory.in_hand(item).cloned());
+        let copy = inventory.and_then(|inventory| hotbar.held(*active, inventory).cloned());
         Some((entity, copy.unwrap_or_else(|| ItemStack::new(item, count))))
     }
 
@@ -353,14 +355,14 @@ impl ScriptPlayers<'_, '_> {
                 let matcher = matcher(lua, first, arg())?;
                 let mut inventory = inventory.ok_or_else(no_inventory)?;
                 let states = held(content, &inventory, &matcher)?;
-                let total: u64 = states.iter().map(|&s| inventory.count(s) as u64).sum();
+                let total: u64 = states.iter().map(|&s| inventory.spare(s) as u64).sum();
                 if total < count as u64 {
                     return Ok(Value::Boolean(false));
                 }
                 // The latest first, as the inventory takes.
                 let mut left = count;
                 for state in states.into_iter().rev() {
-                    let taken = left.min(inventory.count(state));
+                    let taken = left.min(inventory.spare(state));
                     inventory.remove(state, taken);
                     left -= taken;
                 }
@@ -373,7 +375,7 @@ impl ScriptPlayers<'_, '_> {
                     return Ok(Value::Integer(0));
                 };
                 let states = held(content, &inventory, &matcher)?;
-                let total: u64 = states.iter().map(|&s| inventory.count(s) as u64).sum();
+                let total: u64 = states.iter().map(|&s| inventory.spare(s) as u64).sum();
                 Value::Integer(total.min(i64::MAX as u64) as i64)
             }
             "damage" => {
@@ -399,10 +401,10 @@ impl ScriptPlayers<'_, '_> {
                     return Err(mlua::Error::runtime("`player:teleport` takes a vector"));
                 };
                 let feet = DVec3::new(pos.x() as f64, pos.y() as f64, pos.z() as f64);
-                if !feet.is_finite() || feet.abs().max_element() > (1 << 30) as f64 {
-                    return Err(mlua::Error::runtime(
-                        "`player:teleport` takes a position at most 2^30 from the origin",
-                    ));
+                if !within_world(feet) {
+                    return Err(mlua::Error::runtime(format!(
+                        "`player:teleport` takes a position at most {WORLD_LIMIT} blocks from the origin on each axis"
+                    )));
                 }
                 self.act(entity, PlayerAction::Teleport(feet))?
             }
@@ -841,19 +843,11 @@ fn apply_player_actions(
             }
             PlayerAction::WearTool(amount) => {
                 if survival(entity)
-                    && amount > 0
                     && let Ok((mut inventory, hotbar, active)) = tools.get_mut(entity)
-                    && let Some(item) = hotbar.item(*active)
-                    // (Left alone if it isn't there or doesn't wear, so it
-                    // isn't sent again.)
-                    && inventory.in_hand(item).is_some()
-                    && most(&content, item).is_some()
-                    && wear(&content, &mut inventory, item, amount) == Some(Wore::Broke)
+                    && let Some((_, Some(it))) =
+                        wear_held(&content, entity, (hotbar, *active), &mut inventory, amount)
                 {
-                    broke.write(ToolBroke {
-                        player: entity,
-                        item,
-                    });
+                    broke.write(it);
                 }
             }
             PlayerAction::Notify { heading, title } => {
@@ -862,7 +856,11 @@ fn apply_player_actions(
                 if *sent <= MAX_NOTICES
                     && let Ok(mut connection) = connections.get_mut(entity)
                 {
-                    connection.send(ServerMessage::Notice { heading, title });
+                    connection.send(ServerMessage::Notice {
+                        heading,
+                        title,
+                        replaces: false,
+                    });
                 }
             }
         }

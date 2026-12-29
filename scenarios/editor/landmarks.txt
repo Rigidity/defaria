@@ -1,0 +1,20 @@
+# Edit the pillar's form and the biome's spacing in the editor's temporary copy.
+wait 3
+open defaria/features/fossil_stump.json5
+errors 0
+set .form "spire"
+errors 0
+set .form "column"
+set .height [3,5]
+errors 0
+settle
+screenshot target/scenarios/editor/landmarks/column.png
+wait 1
+open defaria/biomes/ancient_valleys.json5
+expect .features[6].feature "oil_seep"
+set .features[6].placement.cell 96
+errors 0
+key cmd+S
+wait 4
+unsaved 0
+errors 0

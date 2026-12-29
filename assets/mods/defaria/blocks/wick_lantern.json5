@@ -1,0 +1,12 @@
+{
+  name: "Wick Lantern",
+  description: "Bind Glow Paste with two Ribbon Grass. Carry or place for bright light.",
+  model: "cube",
+  textures: { all: "wick_lantern", end: "wick_cap" },
+  glows: { side: 15, end: 9 },
+  light: [11, 15, 14],
+  hardness: 0.3,
+  weight: 0.15,
+  category: "lighting",
+  sounds: { all: "stone", step: "stone_step" },
+}

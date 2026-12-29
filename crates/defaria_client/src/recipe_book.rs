@@ -25,7 +25,7 @@ use bevy::{
     prelude::*,
 };
 
-use crate::machine_screen::{format_energy, fuel_only, machine_name};
+use crate::machine_screen::{fuel_only, machine_name};
 use crate::{
     frame::{FrameTitle, LEFT_COLUMNS, RIGHT_COLUMNS, columns_width, dim_label, frame, frame_root},
     input::actions::Actions,
@@ -37,6 +37,7 @@ use crate::{
     },
     quest_screen::list_heading,
     session::GameState,
+    ui::format::format_energy,
     ui::{
         ItemIcon, Mark, PickRow, UiScreen, UiTheme, fluid_name, format_fluid, mark, pick_row,
         row::{ROW_GAP, ROW_HEIGHT},
@@ -706,8 +707,8 @@ fn recipe_page(
     for given in &made {
         part(page, given, theme.title_font());
     }
-    let about = (made.iter().find_map(|given| given.icon))
-        .and_then(|item| content.item_state(item)?.description.clone());
+    let about =
+        (made.iter().find_map(|given| given.icon)).and_then(|item| content.item_about(item));
     if let Some(about) = about {
         page.spawn(dim_label(theme, about));
     }

@@ -45,7 +45,7 @@ fn block_at(app: &mut App, pos: IVec3) -> String {
 fn grave_holds(app: &mut App) -> Option<usize> {
     let world = server(app);
     let entity = world.resource::<BlockEntities>().get(GRAVE)?;
-    Some(world.get::<GraveItems>(entity)?.0.entries().len())
+    Some(world.get::<GraveItems>(entity)?.carried.entries().len())
 }
 
 #[test]
@@ -72,7 +72,10 @@ fn dying_leaves_a_grave_to_take_back() {
             .collect::<Vec<_>>()
     };
     let over = GRAVE.as_vec3() + Vec3::new(0.5, 1.0, 0.5);
-    assert_eq!(marked(&mut app), [("Gravestone".to_string(), over)]);
+    assert_eq!(
+        marked(&mut app),
+        [("Gravestone".to_string(), over.as_dvec3())]
+    );
 
     // Respawn, far off at the start, then back to stand on the grave,
     // looking down at it, and take it all.

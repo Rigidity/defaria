@@ -21,16 +21,25 @@ pub fn catalog_stack(content: &Content, item: ItemState) -> u32 {
     }
 }
 
-/// Moves up to `count` of `kind`'s item with its data (the copies like the
-/// one clicked, not any of the item) from `from` to `to`: no more than
+/// Moves up to `count` of what `kind` names ([`ItemStack::is`]: the copies
+/// like the one clicked, not any of the item) from `from` to `to`: no more than
 /// `from` has (or the catalog gives at once, [`catalog_stack`]), nor than
-/// `to`'s weight limit lets in.
+/// `to`'s weight limit lets in. The catalog, where what goes in is gone,
+/// takes nothing with something packed in it, which would go unasked.
 /// Returns how many moved.
 pub fn transfer(content: &Content, from: Side, to: Side, kind: &ItemStack, count: u32) -> u32 {
-    let available = (from.as_ref()).map_or_else(
-        || catalog_stack(content, kind.item),
-        |from| from.count_kind(kind),
-    );
+    // What's there, not what whoever asks says it is; the catalog's are new.
+    let (kind, available) = match &from {
+        None => (ItemStack::one(kind.item), catalog_stack(content, kind.item)),
+        Some(from) => match from.entries().iter().find(|stack| stack.is(kind)) {
+            Some(there) => (there.clone(), from.count_kind(there)),
+            None => return 0,
+        },
+    };
+    if to.is_none() && kind.is_loaded() {
+        return 0;
+    }
+    let kind = &kind;
     let room = to
         .as_ref()
         .map_or(u32::MAX, |to| to.room_for(content, kind));
@@ -104,6 +113,19 @@ mod tests {
         assert_eq!(transfer(content, None, Some(&mut a), &stone(), 100), 100);
         assert_eq!(transfer(content, Some(&mut a), None, &stone(), 30), 30);
         assert_eq!(a.count(stone().item), 70);
+    }
+
+    /// A crate with things in it would take them with it, unasked.
+    #[test]
+    fn the_catalog_takes_nothing_with_something_in_it() {
+        let content = fixture();
+        let mut inventory = Inventory::new();
+        let mut loaded = stone();
+        loaded.data.packed = Some(std::sync::Arc::default());
+        inventory.add(content, loaded);
+        let loaded = inventory.entries()[0].clone();
+        assert_eq!(transfer(content, Some(&mut inventory), None, &loaded, 1), 0);
+        assert_eq!(inventory.entries(), [loaded]);
     }
 
     /// However many are asked for: a stack, which for a unique item is one.

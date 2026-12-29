@@ -15,7 +15,7 @@
     film: 0.0625,
     ripple: 0.002,
     move_speed: 0.5,
-    view: { color: "#1d3f73", distance: 14 },
+    view: { color: "#286889", distance: 14 },
     // A film under open sky dries up in about four minutes.
     evaporation: 0.00025,
     // Heard where it runs or falls.

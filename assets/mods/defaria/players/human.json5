@@ -44,4 +44,11 @@
   // counts from its top, so jumping off a ledge three blocks up doesn't. A
   // pool half a block deep breaks one; a puddle doesn't.
   fall: { safe: 6, damage: 3, fluid: 0.25, death: "{player} hit the ground too hard" },
+  // One of each. A slot shows once something goes in it.
+  wears: {
+    head: { name: "Head" },
+    backpack: { name: "Backpack", order: 1 },
+  },
+  // Shift and right click puts down whatever's in hand.
+  lays: "laid_item",
 }

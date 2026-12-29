@@ -16,8 +16,8 @@ use defaria_core::{
 
 use super::*;
 use crate::{
-    block_entity::BlockEntityPlugin, machine::MachinePlugin, network::NetworkCorePlugin,
-    server::PlayerInputs, testing::world_app,
+    block_entity::BlockEntityPlugin, laid_item::LaidItem, machine::MachinePlugin,
+    network::NetworkCorePlugin, server::PlayerInputs, testing::world_app,
 };
 
 /// The pad's lowest corner. The world's loaded around it.
@@ -185,6 +185,15 @@ fn what_tanks_and_crates_hold_and_travellers_carry_is_weight() {
     let loaded = stats(&mut app, pilot);
     assert!((loaded.cargo - fuelled.cargo - load).abs() < 1e-3);
 
+    // And what's put down aboard.
+    let laid = LaidItem {
+        stack: Some(stone.clone()),
+        turn: 0,
+    };
+    app.world_mut().entity_mut(crate_).insert(laid);
+    let strewn = stats(&mut app, pilot);
+    assert!((strewn.cargo - loaded.cargo - load).abs() < 1e-3);
+
     // The pilot's pack, wherever they are; another player's in the cabin,
     // and not one's on the roof.
     let give = |app: &mut App, player: Entity| {
@@ -217,6 +226,13 @@ fn what_tanks_and_crates_hold_and_travellers_carry_is_weight() {
     let one = stats(&mut app, inside);
     assert_eq!(one.travellers, 1);
     assert!((one.carried - load).abs() < 1e-3);
+    // What they wear weighs on the ship too.
+    let pack = ItemStack::one(content.default_item("fixture:pack").unwrap());
+    let more = pack.weight(content);
+    let worn = Worn([("back".to_owned(), pack)].into());
+    app.world_mut().entity_mut(inside).insert(worn);
+    let dressed = stats(&mut app, inside);
+    assert!((dressed.carried - load - more).abs() < 1e-3);
 }
 
 #[test]
@@ -347,7 +363,7 @@ fn use_block(app: &mut App, player: Entity, pos: IVec3, sneak: bool) {
     app.world_mut()
         .entity_mut(player)
         .insert(UseAction(Some(Use {
-            eyes: Transform::default(),
+            eyes: Transform::default().into(),
             target: Some(defaria_core::block_edit::Hit {
                 block: PAD + pos,
                 normal: IVec3::Y,
@@ -394,6 +410,7 @@ fn using_a_pads_controls_opens_its_report() {
     use_block(&mut app, pilot, CONTROLS, false);
     assert!(claimed(&app, pilot), "or what's in hand is placed too");
     let open = ServerMessage::OpenScreen {
+        side: None,
         pos: PAD + CONTROLS,
         state: block("launch_controller"),
     };

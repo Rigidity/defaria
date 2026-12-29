@@ -6,7 +6,8 @@
 //! the first step of a use, [`UseStep::PickUp`]), taking as much of it as
 //! they can carry, or by walking near it, if their rules say so
 //! ([`collect`]). One left lying for [`LIFETIME`] seconds of loaded time
-//! is gone.
+//! is gone, unless it's a block taken up with something in it
+//! ([`packed`](crate::packed)).
 //!
 //! The server owns them and shows them to clients as
 //! [`Replicated`] entities of [`Kind::Item`], which they draw lying flat
@@ -31,6 +32,7 @@ use bevy::{
 
 use crate::{
     block_entity::BlockEntityChanged,
+    packed::{self, PlacedContents},
     server::Connection,
     stats::Dead,
     streaming::{BeforeChunkSave, ChunkUnloaded, ChunksSaving, SaveOnExit, SavedEntities},
@@ -41,10 +43,9 @@ use defaria_core::{
     content::{BlockState, Content, GameSound},
     dropped_item::{SIZE, targeted_item},
     effect::SoundAt,
-    game_mode::GameMode,
+    game_mode::{GameMode, give_all, rolled},
     inventory::{
         Inventory, ItemStack,
-        model::is_unique,
         saved::{load_stack, save_stack},
     },
     net::ClientMessage,
@@ -132,7 +133,8 @@ pub fn drop_item(commands: &mut Commands, stack: ItemStack, at: DVec3, velocity:
 }
 
 /// Leaves what mining `state` with nothing in hand gives, rolled from `rng`,
-/// lying in the voxel at `pos`.
+/// lying in the voxel at `pos`, with what its block entity holds in it
+/// ([`packed`](crate::packed)).
 pub fn drop_block(
     commands: &mut Commands,
     content: &Content,
@@ -140,10 +142,84 @@ pub fn drop_block(
     state: BlockState,
     rng: &mut u64,
 ) {
-    for (item, count) in content.roll_drops(state, rng) {
-        let at = pos.as_dvec3() + 0.5;
-        drop_item(commands, ItemStack::new(item, count), at, DVec3::ZERO);
+    let mut stacks = rolled(content, state, None, rng);
+    let drop_at = move |commands: &mut Commands, stacks: Vec<ItemStack>| {
+        for stack in stacks {
+            drop_item(commands, stack, pos.as_dvec3() + 0.5, DVec3::ZERO);
+        }
+    };
+    if !content.block_of(state).has_block_entity() {
+        drop_at(commands, stacks);
+        return;
     }
+    commands.queue(move |world: &mut World| {
+        // One placed this frame with something in it drops as the item it
+        // was (`follow_block_changes`), and gives no other.
+        let placed = world.get_resource::<PlacedContents>();
+        if placed.is_some_and(|placed| placed.0.contains_key(&pos)) {
+            return;
+        }
+        take_up(world, pos, state, &mut stacks);
+        drop_at(&mut world.commands(), stacks);
+        world.flush();
+    });
+}
+
+/// Takes what the block entity at `pos`, of a block of `state`, holds into
+/// its own item among `stacks`, what breaking it gives, if there is one.
+/// Returns whether anything was. For a queued command, once what's changing
+/// the block has: the voxel's block entity outlasts the block until the end
+/// of the frame.
+fn take_up(world: &mut World, pos: IVec3, state: BlockState, stacks: &mut Vec<ItemStack>) -> bool {
+    let taken = packed::pack(world, pos, state)
+        .is_some_and(|packed| packed::put_in(world.resource::<Content>(), state, &packed, stacks));
+    if taken {
+        packed::empty(world, pos, state);
+    }
+    taken
+}
+
+/// What becomes of the block of `state` at `pos`, one with a block entity,
+/// broken as what it rested on went, `stacks` being what it gives. With
+/// something in it, it lies there with that in it, whatever its
+/// `drops_unsupported`. Otherwise that's `miner`'s, who broke what it
+/// rested on (nothing in creative), and what they don't take lies there if
+/// it `drops_unsupported`.
+pub fn drop_resting(
+    commands: &mut Commands,
+    content: &Content,
+    pos: IVec3,
+    state: BlockState,
+    mut stacks: Vec<ItemStack>,
+    miner: Option<(Entity, GameMode)>,
+) {
+    let drops = content.block_of(state).drops_unsupported;
+    commands.queue(move |world: &mut World| {
+        if !take_up(world, pos, state, &mut stacks) {
+            if let Some((miner, mode)) = miner {
+                if mode.is_creative() {
+                    return;
+                }
+                stacks = world.resource_scope(|world, content: Mut<Content>| {
+                    let inventory = world.get_mut::<Inventory>(miner);
+                    match inventory {
+                        Some(mut inventory) => give_all(&mut inventory, &content, stacks)
+                            .err()
+                            .unwrap_or_default(),
+                        None => stacks,
+                    }
+                });
+            }
+            if !drops {
+                return;
+            }
+        }
+        let mut commands = world.commands();
+        for stack in stacks {
+            drop_item(&mut commands, stack, pos.as_dvec3() + 0.5, DVec3::ZERO);
+        }
+        world.flush();
+    });
 }
 
 fn item_bundle(item: DroppedItem, at: DVec3, velocity: DVec3) -> impl Bundle {
@@ -238,13 +314,15 @@ fn throw(
                 continue;
             }
             let creative = mode.copied().unwrap_or_default().is_creative();
-            let had = inventory.count_kind(stack);
-            let count = if had > 0 {
-                let count = stack.count.min(had);
-                inventory.remove_kind(stack, count);
-                count
+            // What's thrown is what they had, not what their client says it
+            // is. (Looked for first: what isn't there changes nothing.)
+            let stack = if inventory.count_kind(stack) > 0 {
+                let Some(taken) = inventory.take(stack, stack.count) else {
+                    continue;
+                };
+                taken
             } else if creative && content.item_state(stack.item).is_some() {
-                stack.count
+                ItemStack::new(stack.item, stack.count)
             } else {
                 continue;
             };
@@ -253,28 +331,25 @@ fn throw(
             // From a little below the eyes, inside the player's own box
             // (which is clear), out in front as far as nothing's in the
             // way, so it can't start inside a wall and pass through it.
-            let start = eyes.translation.as_dvec3() - DVec3::Y * (0.3 + SIZE / 2.0);
+            let start = eyes.translation - DVec3::Y * (0.3 + SIZE / 2.0);
             let mut body = Body::new(start, DVec3::splat(SIZE), 0.0);
             body.advance(forward * 0.4, DVec3::ZERO, &shapes);
             let velocity = forward * THROW_SPEED + DVec3::Y * THROW_LIFT;
-            let stack = ItemStack {
-                count,
-                ..stack.clone()
-            };
             let item = drop_item(&mut commands, stack, body.position, velocity);
             commands.entity(item).insert(LeftBy::thrower(player, wait));
-            let at = body.position.as_vec3();
+            let at = body.position;
             sounds.write_batch(SoundAt::game(&content, GameSound::Drop, at));
         }
     }
 }
 
-/// Items age, and go once they've lain long enough.
+/// Items age, and go once they've lain long enough, but for one with
+/// something packed in it: a crate of a player's things.
 fn age(time: Res<Time>, mut commands: Commands, mut items: Query<(Entity, &mut DroppedItem)>) {
     let dt = time.delta_secs();
     for (entity, mut item) in &mut items {
         item.age += dt;
-        if item.age >= LIFETIME {
+        if item.age >= LIFETIME && !item.stack.is_loaded() {
             commands.entity(entity).despawn();
         }
     }
@@ -293,7 +368,7 @@ fn merge(
     let all: Vec<(Entity, DVec3, ItemStack)> = items
         .iter()
         // (One just picked up has none left, and is about to go.)
-        .filter(|(_, _, item, _)| item.stack.count > 0 && !is_unique(&content, item.stack.item))
+        .filter(|(_, _, item, _)| item.stack.count > 0 && !item.stack.is_alone(&content))
         .map(|(entity, body, item, _)| (entity, body.position, item.stack.clone()))
         .collect();
     for (i, (a, at_a, stack_a)) in all.iter().enumerate() {
@@ -366,13 +441,7 @@ fn pick_up(
             continue;
         };
         let reach = f64::from(content.player_rules().reach) + 1.0;
-        if eyes
-            .transform()
-            .translation
-            .as_dvec3()
-            .distance(body.position)
-            > reach
-        {
+        if eyes.transform().translation.distance(body.position) > reach {
             continue;
         }
         let at = body.position;
@@ -399,7 +468,7 @@ fn take(
     }
     let left = inventory.add(content, item.stack.clone());
     item.stack.count = left.map_or(0, |left| left.count);
-    sounds.write_batch(SoundAt::game(content, GameSound::Pickup, at.as_vec3()));
+    sounds.write_batch(SoundAt::game(content, GameSound::Pickup, at));
 }
 
 /// Writes each chunk being saved's items into its [`SavedEntities`], and

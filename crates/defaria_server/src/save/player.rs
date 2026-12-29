@@ -30,8 +30,13 @@ use defaria_core::{
 /// data; 8 their quests; 9 their respawn point; 10 a tool's wear; 11
 /// what they've carried and learned, for the recipes they know; 12 the
 /// clues they've found; 13 the planet they're on, and the one their
-/// respawn point is on; 14 counts a tool's wear in thousandths of a use.
-pub const PLAYER_FORMAT: u32 = 14;
+/// respawn point is on; 14 counts a tool's wear in thousandths of a use; 15 which copies
+/// of unique items the hotbar names; 16 what a block held, in the item it was
+/// broken into; 17 the places they've discovered, from before 15 and 16;
+/// 18 what they wear, from before discoveries; 19 is 16 and 17 together; 20
+/// remembers an unfinished respawn across transfers and reconnects; 22 has
+/// all of them. Nothing wrote 21.
+pub const PLAYER_FORMAT: u32 = 22;
 /// The folder of players' files, in the world's folder.
 pub const PLAYERS_DIR: &str = "players";
 
@@ -66,8 +71,16 @@ pub struct PlayerFile {
     pub active_slot: usize,
     /// Each hotbar slot's item, by name, or `None` for an empty one.
     pub hotbar: Vec<Option<String>>,
+    /// For each hotbar slot that names one copy of a unique item, which of
+    /// `inventory` it is, from 0. Empty in a file from before format 15,
+    /// and while no slot does: a slot then takes up any there is.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hotbar_copies: Vec<Option<usize>>,
     /// What the inventory holds.
     pub inventory: Vec<SavedStack>,
+    /// What they wear, by the slot it's in: one in each.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub worn: std::collections::BTreeMap<String, SavedStack>,
     /// Their stats (`health`, and mods' by id), by id; one not saved is at
     /// its `start` (health, full). At no health they're dead, and join dead.
     #[serde(default)]
@@ -93,6 +106,10 @@ pub struct PlayerFile {
     /// The clues they've found, by id (`clue`).
     #[serde(default, skip_serializing_if = "ClueLog::is_empty")]
     pub clues: ClueLog,
+    #[serde(default)]
+    pub visits: crate::location::Visits,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checking_air: Option<crate::respawn_point::CheckAir>,
 }
 
 /// Where a saved player was: their feet, whether they were flying and
@@ -153,6 +170,10 @@ pub struct SavedStack {
     /// use, once it's worn.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub wear: u32,
+    /// What the block it places held when it was broken, `{ block, parts }`,
+    /// for an item that has it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub packed: Option<defaria_core::block_entity::Value>,
 }
 
 fn is_zero(n: &u32) -> bool {
@@ -167,6 +188,12 @@ pub struct SavedFluid {
     pub fluid: String,
     /// In thousandths of a block.
     pub amount: u64,
+}
+
+/// The one thing every player file has said since the first.
+#[derive(Deserialize)]
+struct Format {
+    format: u32,
 }
 
 /// Reads player `id`'s file in the world in `folder`: `None` if there
@@ -193,15 +220,25 @@ fn parse(path: &Path, text: io::Result<String>) -> Result<Option<PlayerFile>, St
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(format!("can't read {}: {error}", path.display())),
     };
-    let file: PlayerFile =
-        json5::from_str(&text).map_err(|error| format!("{}: {error}", path.display()))?;
-    if file.format > PLAYER_FORMAT {
-        return Err(format!(
-            "{} is player format {}, newer than this build's {PLAYER_FORMAT}",
-            path.display(),
-            file.format
-        ));
+    let bad = |error: json5::Error| format!("{}: {error}", path.display());
+    // First, as what it says about the rest may be nothing this build knows.
+    let Format { format } = json5::from_str(&text).map_err(bad)?;
+    match format {
+        1..=20 | PLAYER_FORMAT => {}
+        newer if newer > PLAYER_FORMAT => {
+            return Err(format!(
+                "{} is player format {format}, newer than this build's {PLAYER_FORMAT}",
+                path.display()
+            ));
+        }
+        _ => {
+            return Err(format!(
+                "{} has unsupported player format {format}",
+                path.display()
+            ));
+        }
     }
+    let file: PlayerFile = json5::from_str(&text).map_err(bad)?;
     Ok(Some(file))
 }
 
@@ -240,6 +277,7 @@ mod tests {
             game_mode: GameMode::Survival,
             active_slot: 3,
             hotbar: vec![Some("fixture:lamp".into()), None],
+            hotbar_copies: vec![None, Some(1)],
             inventory: vec![
                 SavedStack {
                     item: "fixture:stone".into(),
@@ -247,6 +285,7 @@ mod tests {
                     fluid: None,
                     data: None,
                     wear: 0,
+                    packed: None,
                 },
                 SavedStack {
                     item: "fixture:pickaxe".into(),
@@ -254,6 +293,21 @@ mod tests {
                     fluid: None,
                     data: Some([("worn".to_string(), Value::Float(0.25))].into()),
                     wear: 7,
+                    packed: Some(Value::Table(
+                        [
+                            ("block".to_string(), Value::Text("fixture:forge".into())),
+                            (
+                                "parts".to_string(),
+                                Value::List(vec![
+                                    Value::Int(3),
+                                    Value::Float(3.5),
+                                    Value::Table([].into()),
+                                    Value::Bool(true),
+                                ]),
+                            ),
+                        ]
+                        .into(),
+                    )),
                 },
             ],
             stats: [
@@ -290,7 +344,21 @@ mod tests {
                 );
                 recipes
             },
+            checking_air: None,
+            visits: Default::default(),
             clues: ClueLog(["fixture:plaque".to_string()].into()),
+            worn: [(
+                "back".to_string(),
+                SavedStack {
+                    item: "fixture:pack".into(),
+                    count: 1,
+                    fluid: None,
+                    data: None,
+                    wear: 0,
+                    packed: None,
+                },
+            )]
+            .into(),
         };
         write(&WorldFiles::at_once(), &folder, id, &file);
         assert_eq!(read(&folder, id), Ok(Some(file)));
@@ -321,6 +389,66 @@ mod tests {
         assert!(position.flying);
     }
 
+    /// A format 14 file's hotbar named only kinds of items.
+    #[test]
+    fn a_format_14_file_names_no_copies() {
+        let folder = temp_folder("player-format-14");
+        let id = PlayerId([3; 32]);
+        std::fs::create_dir_all(folder.join(PLAYERS_DIR)).unwrap();
+        std::fs::write(
+            path(&folder, id),
+            r#"{ format: 14, active_slot: 0, hotbar: ["fixture:pickaxe"],
+                 inventory: [{ item: "fixture:pickaxe", count: 1, wear: 9 }] }"#,
+        )
+        .unwrap();
+        let file = read(&folder, id).unwrap().unwrap();
+        assert!(file.hotbar_copies.is_empty());
+        assert_eq!(file.inventory[0].wear, 9);
+    }
+
+    /// A format 15 file's items hold nothing, and are as they were otherwise.
+    #[test]
+    fn a_format_15_files_items_hold_nothing() {
+        let folder = temp_folder("player-format-15");
+        let id = PlayerId([3; 32]);
+        std::fs::create_dir_all(folder.join(PLAYERS_DIR)).unwrap();
+        std::fs::write(
+            path(&folder, id),
+            r#"{ format: 15, active_slot: 0, hotbar: ["fixture:crate"],
+                 hotbar_copies: [null], inventory: [{ item: "fixture:crate", count: 4 }] }"#,
+        )
+        .unwrap();
+        let file = read(&folder, id).unwrap().unwrap();
+        assert_eq!(file.inventory[0].count, 4);
+        assert_eq!(file.inventory[0].packed, None);
+    }
+
+    /// Files from before anything was worn read as wearing nothing, and one
+    /// from before discoveries (18) keeps what it says is worn.
+    #[test]
+    fn a_file_from_before_gear_wears_nothing() {
+        let path = Path::new("player.json5");
+        let say = |format: u32, more: &str| {
+            let text = format!(
+                "{{ format: {format}, active_slot: 0, hotbar: [], \
+                 inventory: [{{ item: \"fixture:stone\", count: 4 }}]{more} }}"
+            );
+            parse(path, Ok(text)).unwrap().unwrap()
+        };
+        for format in [14, 15, 16, 17, 19, 20] {
+            let file = say(format, "");
+            assert_eq!((file.inventory[0].count, file.worn.len()), (4, 0));
+        }
+        let worn = ", worn: { back: { item: \"fixture:pack\", count: 1, wear: 3 } }";
+        let file = say(18, worn);
+        assert_eq!(
+            (file.worn["back"].item.as_str(), file.worn["back"].wear),
+            ("fixture:pack", 3)
+        );
+        assert_eq!(file.visits, crate::location::Visits::default());
+        assert_eq!(file.checking_air, None);
+    }
+
     /// A saved look comes back within what a player may look, and one
     /// that isn't a look at all doesn't.
     #[test]
@@ -349,5 +477,91 @@ mod tests {
         )
         .unwrap();
         assert!(read(&folder, id).unwrap_err().contains("newer"));
+    }
+
+    /// A file of each format that came before this one, with all that its
+    /// format had, reads as it was, and has room for the rest from then on.
+    #[test]
+    fn every_formats_things_survive_together() {
+        use crate::respawn_point::CheckAir;
+        let path = Path::new("player.json5");
+        let visits: crate::location::Visits = json5::from_str(
+            r#"{ planets: ["fixture:home"], regions: [["fixture:home", "fixture:desert"]],
+                 last_planet: "fixture:home" }"#,
+        )
+        .unwrap();
+        let packed = Value::Table([("parts".into(), Value::Int(3))].into());
+        for format in 15..=20 {
+            let text = format!(
+                r#"{{ format: {format}, active_slot: 0, hotbar: ["fixture:pickaxe"],
+                      inventory: [{{ item: "fixture:pickaxe", count: 1, wear: 1250 }}] }}"#
+            );
+            let mut file = parse(path, Ok(text)).unwrap().unwrap();
+            // 17 came from before 15 and 16, and 18 from before 17.
+            let add_portable = |file: &mut PlayerFile| {
+                file.hotbar_copies = vec![Some(0)];
+                file.inventory[0].packed = Some(packed.clone());
+            };
+            let add_worn = |file: &mut PlayerFile| {
+                let pack = SavedStack {
+                    item: "fixture:pack".into(),
+                    ..file.inventory[0].clone()
+                };
+                file.worn = [("back".to_string(), pack)].into();
+            };
+            match format {
+                15 => file.hotbar_copies = vec![Some(0)],
+                17 => {}
+                _ => add_portable(&mut file),
+            }
+            if [17, 19, 20].contains(&format) {
+                file.visits = visits.clone();
+            }
+            if format == 18 {
+                add_worn(&mut file);
+            }
+            if format == 20 {
+                file.checking_air = Some(CheckAir::Bed);
+            }
+            let text = json5::to_string(&file).unwrap();
+            let mut read = parse(path, Ok(text)).unwrap().unwrap();
+            assert_eq!(read, file, "format {format}");
+
+            add_portable(&mut read);
+            add_worn(&mut read);
+            read.visits = visits.clone();
+            read.checking_air = Some(CheckAir::Start);
+            read.format = PLAYER_FORMAT;
+            let text = json5::to_string(&read).unwrap();
+            assert_eq!(parse(path, Ok(text)), Ok(Some(read)), "format {format}");
+        }
+    }
+
+    #[test]
+    fn discovery_preserves_format_14_inventory_and_rejects_unknown_layouts() {
+        let path = Path::new("player.json5");
+        let old = r#"{format:14,active_slot:0,hotbar:["fixture:pickaxe"],
+          inventory:[{item:"fixture:pickaxe",count:1,wear:1250},{item:"fixture:stone",count:8}]}"#;
+        let mut file = parse(path, Ok(old.into())).unwrap().unwrap();
+        assert_eq!(file.visits, crate::location::Visits::default());
+        assert_eq!(file.inventory[0].wear, 1250);
+        assert_eq!(file.inventory[1].count, 8);
+        assert_eq!(file.hotbar[0].as_deref(), Some("fixture:pickaxe"));
+        file.format = PLAYER_FORMAT;
+        file.visits=json5::from_str(r#"{planets:["fixture:home"],regions:[["fixture:home","fixture:desert"]],last_planet:"fixture:home"}"#).unwrap();
+        let saved = json5::to_string(&file).unwrap();
+        assert_eq!(parse(path, Ok(saved)).unwrap(), Some(file));
+        for format in [0, 21] {
+            for input in [
+                old.replace("format:14", &format!("format:{format}")),
+                format!("{{format:{format},inventory:{{}}}}"),
+            ] {
+                let error = parse(path, Ok(input)).unwrap_err();
+                assert!(
+                    error.contains(&format!("unsupported player format {format}")),
+                    "{error}"
+                );
+            }
+        }
     }
 }

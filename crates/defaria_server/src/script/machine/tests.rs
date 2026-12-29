@@ -87,6 +87,22 @@ function on_tick(m)
 end
 "#;
 
+const HEAPER: &str = r#"
+-- Moves what's in `input` onto `heap`, which has as many slots as it needs,
+-- and what's in `heap` to `output`, once.
+function on_tick(m)
+    if m.data.before then return end
+    m.data.before = #m.slots.heap
+    m.data.on = m.slots.input:move(1, m.slots.heap)
+    m.data.after = #m.slots.heap
+    m.data.weight = m.slots.heap.weight
+    m.data.limit = m.slots.heap.max_weight
+    m.data.none = m.slots.input.max_weight == nil
+    m.data.off = m.slots.heap:move(1, "output", 7)
+    m.data.count = m.slots.heap:count()
+end
+"#;
+
 const REACHER: &str = r#"
 -- Pours two blocks away, further than a machine may.
 function on_tick(m)
@@ -211,6 +227,14 @@ const PORTS: &str =
 
 /// The fixture and mod `test`, with a machine for each script.
 fn mods() -> Vec<ModFiles> {
+    let router = machine_file(
+        "router",
+        r#"ports: [
+            { faces: ["up"], network: "fixture:item", role: "input", filter: "fixture:planks" },
+            { faces: ["down"], network: "fixture:item", role: "input", filter: "fixture:stone" }
+        ], slots: { items: 1 }"#,
+        "ticks: 0",
+    );
     let counter = machine_file(
         "counter",
         &format!("{PORTS}, energy: {{ capacity: 100, max_in: 10 }}"),
@@ -229,6 +253,11 @@ fn mods() -> Vec<ModFiles> {
             "{PORTS}, energy: {{ capacity: 10, max_in: 10 }}, tanks: {{ a: {{ capacity: 4 }}, b: {{ capacity: 4, accepts: [\"fixture:water\"] }} }}, slots: {{ input: 1, output: {{ count: 2, size: 20 }} }}"
         ),
         "drawn: 0, moved: 0, poured: 0, items: 0",
+    );
+    let heaper = machine_file(
+        "heaper",
+        "slots: { input: 1, heap: { max_weight: 60 }, output: 1 }",
+        "",
     );
     let reacher = machine_file("reacher", "tanks: { a: { capacity: 4 } }", "");
     let stretcher = machine_file("stretcher", "tanks: { a: { capacity: 4 } }", "ticks: 0");
@@ -254,6 +283,28 @@ fn mods() -> Vec<ModFiles> {
     let wrecker = machine_file("wrecker", "", "");
     let ghost = machine_file("ghost", "slots: { store: 1 }", "");
     test_mods(&[
+        ("blocks/router.json5", &router),
+        (
+            "scripts/router.luau",
+            r#"
+function on_tick(m)
+    m.data.ticks += 1
+    if m.data.ticks == 1 then
+        assert(m:set_port("fixture:item", "west", "input", "up"))
+        assert(m:set_port("fixture:item", "down", "off"))
+        assert(m:set_port("fixture:item", "up", "off"))
+        assert(not m:set_port("fixture:item", "up", "output"))
+    elseif m.data.ticks == 2 then
+        m.data.face = m.ports[1].face
+        assert(m.ports[1].source == "up")
+        assert(m:set_port("fixture:item", "west", "input", "down"))
+    elseif m.data.ticks == 3 then
+        assert(m.ports[1].source == "down")
+        assert(m:reset_ports())
+    end
+end
+"#,
+        ),
         ("blocks/wrecker.json5", &wrecker),
         ("scripts/wrecker.luau", WRECKER),
         ("blocks/ghost.json5", &ghost),
@@ -269,6 +320,7 @@ fn mods() -> Vec<ModFiles> {
         ("blocks/forger.json5", &forger),
         ("blocks/dynamo.json5", &dynamo),
         ("blocks/mover.json5", &mover),
+        ("blocks/heaper.json5", &heaper),
         ("blocks/reacher.json5", &reacher),
         ("blocks/stretcher.json5", &stretcher),
         ("blocks/meter.json5", &meter),
@@ -278,6 +330,7 @@ fn mods() -> Vec<ModFiles> {
         ("scripts/forger.luau", FORGER),
         ("scripts/dynamo.luau", DYNAMO),
         ("scripts/mover.luau", MOVER),
+        ("scripts/heaper.luau", HEAPER),
         ("scripts/reacher.luau", REACHER),
         ("scripts/stretcher.luau", STRETCHER),
         ("scripts/meter.luau", METER),
@@ -642,6 +695,32 @@ fn tanks_and_slots_move_what_they_hold_and_nothing_more() {
     assert_eq!(int(&app, at, "ports"), 2);
 }
 
+/// A group limited by weight takes and gives items like any other, and says
+/// what it holds and may hold.
+#[test]
+fn a_group_limited_by_weight_grows_as_scripts_move_items() {
+    let mut app = app();
+    let at = v(4, 4, 4);
+    set(&mut app, &[(at, block("test:heaper"))]);
+    let e = entity(&app, at);
+    let mut slots = app.world_mut().get_mut::<Slots>(e).unwrap();
+    let input = slots.group_mut("input").unwrap();
+    // Stone is 2 each: 30 of them are all it may hold.
+    assert_eq!(ItemStack::one(stone()).weight(content()), 2.0);
+    assert_eq!(input.insert(content(), ItemStack::new(stone(), 40)), None);
+    ticks(&mut app, 2);
+    assert_eq!(int(&app, at, "before"), 0);
+    assert_eq!(int(&app, at, "on"), 30);
+    assert_eq!(int(&app, at, "after"), 1);
+    assert_eq!(int(&app, at, "weight"), 60);
+    assert_eq!(int(&app, at, "limit"), 60);
+    assert_eq!(data(&app, at)["none"], Value::Bool(true));
+    assert_eq!((int(&app, at, "off"), int(&app, at, "count")), (7, 23));
+    let slots = app.world().get::<Slots>(e).unwrap();
+    let held = |name: &str| slots.group(name).unwrap().total();
+    assert_eq!((held("input"), held("heap"), held("output")), (10, 23, 7));
+}
+
 /// A tank pouring further than one step from its machine fails.
 #[test]
 fn a_machine_reaches_only_the_blocks_next_to_it() {
@@ -652,11 +731,11 @@ fn a_machine_reaches_only_the_blocks_next_to_it() {
     assert!(disabled(&app, at));
 }
 
-/// A machine another's script breaks spills what its slots held, gives its
-/// own item, each once, and doesn't tick any more, though it was due on
-/// the same step.
+/// A machine another's script breaks drops as its own item, with what its
+/// slots held in it, each once, and doesn't tick any more, though it was
+/// due on the same step.
 #[test]
-fn a_machine_broken_by_another_spills_and_stops() {
+fn a_machine_broken_by_another_drops_and_stops() {
     let mut app = app();
     let at = (0..14)
         .map(|x| v(x, 4, 4))
@@ -680,15 +759,18 @@ fn a_machine_broken_by_another_spills_and_stops() {
         .iter(world))
     .map(|item| {
         let name = content().saved_item_name(item.stack.item).unwrap();
-        (name, item.stack.count)
+        (name, item.stack.count, item.stack.data.packed.clone())
     })
     .collect();
-    lying.sort();
-    let [(stones, 12), (own, 1)] = &lying[..] else {
-        panic!("{lying:?}");
+    let Some((own, 1, Some(packed))) = lying.pop() else {
+        panic!("one ghost, with something in it");
     };
-    assert!(stones.starts_with("fixture:stone"), "{stones}");
     assert_eq!(own, "test:ghost");
+    assert!(lying.is_empty(), "{lying:?}");
+    let [inside] = &packed.about.items[..] else {
+        panic!("{:?}", packed.about);
+    };
+    assert_eq!((inside.item, inside.count), (stone(), 12));
 }
 
 /// Once a network tick's machines have used its steps, the rest skip
@@ -1049,4 +1131,20 @@ fn scripted_machines_catch_up_only_through_on_catch_up() {
         .copied()
         .unwrap();
     assert_eq!(energy.stored, energy.capacity);
+}
+
+#[test]
+fn a_script_reads_and_resets_its_own_machine_sides() {
+    let mut app = app();
+    let at = v(4, 4, 4);
+    set(&mut app, &[(at, block("test:router"))]);
+    ticks(&mut app, 4);
+    assert!(!disabled(&app, at));
+    assert_eq!(data(&app, at)["face"], Value::Text("west".into()));
+    let ports = app
+        .world()
+        .get::<crate::machine::Ports>(entity(&app, at))
+        .unwrap();
+    assert_eq!(ports.0.len(), 2);
+    assert_eq!(ports.0[0].face, defaria_core::content::Direction::Up);
 }

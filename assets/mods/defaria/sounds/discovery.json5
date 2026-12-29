@@ -1,0 +1,2 @@
+// A single quiet glass tap. Kenney, as credited for glass in CREDITS.md.
+{ files: ["impact_glass_light_001"], volume: 0.15, plays: ["discovery"] }

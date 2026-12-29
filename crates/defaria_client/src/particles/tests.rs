@@ -229,7 +229,7 @@ fn a_mods_effect_shows_as_its_file_says() {
     let at = Vec3::new(4.5, 20.5, 4.5);
     app.world_mut()
         .write_message(FromServer(ServerMessage::Particles(ParticlesAt {
-            at,
+            at: at.as_dvec3(),
             effect: index as u32,
         })));
     app.update();
@@ -252,7 +252,7 @@ fn a_mods_effect_shows_as_its_file_says() {
     // One no mod has: nothing.
     app.world_mut()
         .write_message(FromServer(ServerMessage::Particles(ParticlesAt {
-            at,
+            at: at.as_dvec3(),
             effect: 9999,
         })));
     let before = particles(&mut app).len();
@@ -278,7 +278,14 @@ fn blocks_break_into_the_effects_they_name() {
     let mut dice = Dice::default();
     let mut burst = |state, kind| {
         let effect = BlockEffect { pos, state, kind };
-        block_burst(content, &tiles, &effect, middle + Vec3::X * 3.0, &mut dice)
+        block_burst(
+            content,
+            &tiles,
+            &effect,
+            middle + Vec3::X * 3.0,
+            IVec3::ZERO,
+            &mut dice,
+        )
     };
     let broken = burst(glass, BlockEffectKind::Broken).unwrap();
     assert_eq!((broken.count, broken.speed), (shards.count, shards.speed));
@@ -294,6 +301,11 @@ fn blocks_break_into_the_effects_they_name() {
     // Placing it still puffs, and a hit that does nothing shows nothing.
     assert!(burst(glass, BlockEffectKind::Placed).unwrap().ring > 0.0);
     assert_eq!(burst(glass, BlockEffectKind::Blocked), None);
+    // Of an item put down there's nothing of the block's to fly off.
+    let laid = block("laid_item");
+    for kind in [BlockEffectKind::Placed, BlockEffectKind::Broken] {
+        assert_eq!(burst(laid, kind), None);
+    }
     // A mushroom's own colours, and bits of it when it's hit.
     let mushroom = block("mushroom");
     let spores = burst(mushroom, BlockEffectKind::Broken).unwrap();
@@ -321,4 +333,28 @@ fn ones_that_have_gone_leave_room() {
         }
     }
     assert_eq!(particles(&mut app).len(), 10);
+}
+
+#[test]
+fn a_particle_keeps_falling_on_its_block_through_a_shift() {
+    use defaria_core::player::{DrawnFeet, LocalPlayer};
+    let mut app = app();
+    app.add_plugins(crate::origin::OriginPlugin);
+    let start = bevy::math::DVec3::X * -1_000_000.0;
+    let player = app
+        .world_mut()
+        .spawn((LocalPlayer, DrawnFeet(start), Transform::default()))
+        .id();
+    insert_chunk(&mut app, IVec3::X * -62500, Chunk::filled(block("stone")));
+    app.update();
+    app.world_mut()
+        .write_message(burst(Vec3::new(4.5, 17.0, 4.5), 1));
+    app.update();
+    app.world_mut().get_mut::<DrawnFeet>(player).unwrap().0.x -= 128.0;
+    for _ in 0..12 {
+        app.update();
+    }
+    let at = particles(&mut app)[0].1.translation;
+    assert_eq!(at.x, 132.5);
+    assert!((16.0..16.6).contains(&at.y), "{at}");
 }

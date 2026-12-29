@@ -1,5 +1,6 @@
 //! Entities the server shows its clients as they move: players,
-//! dropped items and items in tubes now, mobs later, by one mechanism rather than one per kind.
+//! dropped items, items in tubes and items put down now, mobs later, by one
+//! mechanism rather than one per kind.
 //!
 //! An entity marked [`Replicated`] is sent to each client that has the
 //! chunk it's in: once, reliably, when it comes into the client's range
@@ -9,7 +10,9 @@
 //! may be lost ([`ServerMessage::Snapshot`](crate::net::ServerMessage::Snapshot)).
 //! A client draws it a little in the past, between the two snapshots
 //! around that moment, so it moves smoothly whatever gets lost
-//! (`defaria_client::replication`).
+//! (`defaria_client::replication`). One that never moves
+//! ([`Kind::is_still`]) is in no snapshot: where it came into range is
+//! where it stays.
 
 use bevy::{math::DVec3, prelude::*};
 
@@ -26,8 +29,9 @@ pub const SNAPSHOT_INTERVAL: f64 = 1.0 / 20.0;
 pub struct Replicated(pub Kind);
 
 /// The red, green and blue light (0 to 15 each, as a block's `light`) a
-/// replicated entity's hand gives off: for a player, the light of the
-/// item in its hand (`hotbar::item_light`). The server keeps it and sends it to the clients
+/// replicated entity gives off: for a player, the light of the item in its
+/// hand and of what it wears (`worn::light`), and for an item put down,
+/// what it gives off in hand. The server keeps it and sends it to the clients
 /// that see the entity
 /// ([`ServerMessage::HandLight`](crate::net::ServerMessage::HandLight)) as
 /// it comes into range and when it changes; a client puts it on the
@@ -49,6 +53,18 @@ pub enum Kind {
     /// An item travelling through tubes, of this item state: drawn as its
     /// icon, smaller, at the middle of the tube.
     Carried(crate::content::ItemState),
+    /// An item put down, of this item state, in a block that holds it
+    /// (`Content::lays`): drawn a block across, lying flat, its top away
+    /// from whoever put it down.
+    Laid(crate::content::ItemState),
+}
+
+impl Kind {
+    /// Whether it stays where it is as long as it's there, so its place is
+    /// sent only as it comes into range.
+    pub fn is_still(self) -> bool {
+        matches!(self, Kind::Laid(_))
+    }
 }
 
 /// Where a replicated entity is at a moment, and which way it looks.

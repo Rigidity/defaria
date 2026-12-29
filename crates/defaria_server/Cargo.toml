@@ -17,6 +17,9 @@ tracing = { workspace = true }
 
 [dev-dependencies]
 defaria_core = { workspace = true, features = ["test-support"] }
+# Not used here: they keep this crate's tests on the shared Bevy.
+jsonschema = { workspace = true }
+rand = { workspace = true }
 
 [features]
 # The same Bevy features as the game's `dev` (see the root Cargo.toml), so

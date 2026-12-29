@@ -17,6 +17,7 @@ use crate::{
     block_edit::DropRng,
     block_entity::{BlockData, BlockEntities},
     dropped_item::{drop_block, drop_item},
+    laid_item::LaidItem,
     machine::Ports,
     network::{Networks, energy::EnergyReport},
     support::{around, unsupported},
@@ -33,7 +34,7 @@ use defaria_core::{
     content::{BlockState, Content},
     day::WorldTime,
     effect::{BlockEffect, BlockEffectKind, ParticlesAt, SoundAt},
-    inventory::ItemStack,
+    inventory::{ItemStack, model::Held},
     light::{ChunkLight, Light},
     machine::{EnergyBuffer, MachineActive, MachineStatus, Slots, Tanks},
     mending::Damage,
@@ -53,6 +54,7 @@ pub(super) type MachineParts = (
     Option<&'static mut Tanks>,
     Option<&'static mut Slots>,
     Option<&'static Ports>,
+    Option<&'static mut defaria_core::machine::sides::Sides>,
     Option<&'static mut MachineActive>,
     Option<&'static mut MachineStatus>,
 );
@@ -73,6 +75,7 @@ pub struct ScriptWorld<'w, 's> {
     pub voxels: Voxels<'w, 's>,
     block_entities: Res<'w, BlockEntities>,
     data: Query<'w, 's, &'static mut BlockData>,
+    laid: Query<'w, 's, &'static LaidItem>,
     map: Res<'w, ChunkMap>,
     lights: Query<'w, 's, &'static ChunkLight>,
     machines: Query<'w, 's, MachineParts>,
@@ -150,6 +153,7 @@ impl<'w, 's> ScriptWorld<'w, 's> {
             voxels,
             block_entities,
             data,
+            laid,
             map,
             lights,
             machines,
@@ -173,6 +177,7 @@ impl<'w, 's> ScriptWorld<'w, 's> {
             voxels,
             block_entities,
             data,
+            laid,
             map,
             lights,
             machines,
@@ -259,23 +264,18 @@ impl WorldCall<'_, '_, '_> {
         self
     }
 
-    /// `player`'s latest copy of unique `item`'s `data`, as a hook it's
+    /// The `data` of the unique copy `player` `held`, as a hook it's
     /// used in gets it (`item.data`): the same table `player:items()`
     /// hands out in the call, kept when the hook returns as a block's is.
     /// `None` for an item that isn't unique, or a player without one.
     /// Call it in [`WorldCall::run`]'s `args`.
-    pub fn copy_table(
-        &self,
-        lua: &Lua,
-        player: Entity,
-        item: defaria_core::content::ItemState,
-    ) -> mlua::Result<Option<Table>> {
+    pub fn copy_table(&self, lua: &Lua, player: Entity, held: Held) -> mlua::Result<Option<Table>> {
         let mut call = self.0.borrow_mut();
         let content = call.content;
-        let Some((copy, data)) = call.players.copy_data(content, player, item) else {
+        let Some((copy, data)) = call.players.copy_data(content, player, held) else {
             // None carried (the hotbar names a kind of item, not a copy):
             // what it starts with, kept nowhere.
-            return match content.item_of(item) {
+            return match content.item_of(held.item) {
                 Some(def) if def.unique => Ok(Some(table_to_lua(lua, &def.data)?)),
                 _ => Ok(None),
             };
@@ -338,6 +338,7 @@ pub(super) struct Call<'a, 'w, 's> {
     pub(super) voxels: &'a mut Voxels<'w, 's>,
     pub(super) block_entities: &'a BlockEntities,
     data: &'a mut Query<'w, 's, &'static mut BlockData>,
+    laid: &'a Query<'w, 's, &'static LaidItem>,
     map: &'a ChunkMap,
     lights: &'a Query<'w, 's, &'static ChunkLight>,
     pub(super) machines: &'a mut Query<'w, 's, MachineParts>,
@@ -386,7 +387,7 @@ impl Call<'_, '_, '_> {
             }
             Op::Drop => return Ok(Value::Boolean(self.drop(lua, pos, args)?)),
             Op::PlaySound | Op::ShowParticles => {
-                self.show(lua, op, args)?;
+                self.show(lua, op, pos, args)?;
                 return Ok(Value::Nil);
             }
             Op::Player => {
@@ -566,6 +567,21 @@ impl Call<'_, '_, '_> {
                         Value::Integer(tick.due.saturating_sub(self.time) as i64)
                     })
             }
+            Op::LaidItem => {
+                let laid = (self.block_entities.get(pos))
+                    .and_then(|entity| self.laid.get(entity).ok())
+                    .and_then(|laid| laid.stack.as_ref());
+                match laid {
+                    Some(stack) => {
+                        let item = super::stack_table(lua, content, stack)?;
+                        if let Some(data) = stack.data.table(content, stack.item) {
+                            item.raw_set("data", table_to_lua(lua, data)?)?;
+                        }
+                        Value::Table(item)
+                    }
+                    None => Value::Nil,
+                }
+            }
             _ => unreachable!("{op:?} is a read or a machine's"),
         })
     }
@@ -717,7 +733,7 @@ impl Call<'_, '_, '_> {
     /// where the world isn't loaded, nor none of it.
     fn drop(&mut self, lua: &Lua, voxel: IVec3, args: MultiValue) -> mlua::Result<bool> {
         let mut args = args.into_iter();
-        let at = place(args.next());
+        let at = place(voxel, args.next());
         let id = args.next().unwrap_or(Value::Nil);
         let count = match args.next().unwrap_or(Value::Nil) {
             Value::Nil => Value::Integer(1),
@@ -731,15 +747,15 @@ impl Call<'_, '_, '_> {
         if stack.count == 0 || self.map.get(ChunkCoord::split(voxel).0).is_none() {
             return Ok(false);
         }
-        drop_item(self.commands, stack, at.as_dvec3(), default());
+        drop_item(self.commands, stack, at, default());
         Ok(true)
     }
 
     /// `world.play_sound(id, at)` and `world.show_particles(id, at)`: heard
     /// or seen at `at` by the players who have the world there.
-    fn show(&mut self, lua: &Lua, op: Op, args: MultiValue) -> mlua::Result<()> {
+    fn show(&mut self, lua: &Lua, op: Op, voxel: IVec3, args: MultiValue) -> mlua::Result<()> {
         let mut args = args.into_iter();
-        let at = place(args.next());
+        let at = place(voxel, args.next());
         let id: String = lua.unpack(args.next().unwrap_or(Value::Nil))?;
         let content = self.content;
         let missing = |what| mlua::Error::runtime(format!("there's no {what} `{id}`"));
@@ -786,7 +802,7 @@ impl Call<'_, '_, '_> {
             ));
         }
         self.count_drop()?;
-        self.tables.retain(|(at, _)| *at != Kept::Block(pos));
+        self.settle_data(pos, drops)?;
         for &state in block.parts() {
             self.effects.write(BlockEffect {
                 pos,
@@ -804,13 +820,31 @@ impl Call<'_, '_, '_> {
         // `drops_unsupported`).
         for pos in around(pos).filter(|_| drops) {
             if let Some(resting) = unsupported(self.content, self.voxels, pos) {
-                self.tables.retain(|(at, _)| *at != Kept::Block(pos));
+                self.settle_data(pos, true)?;
                 drop_block(self.commands, self.content, pos, resting, self.drop_rng);
                 self.voxels.set(pos, BlockState::AIR);
                 self.drop_scheduled(pos);
             }
         }
         Ok(true)
+    }
+
+    /// Takes back the `data` table handed out for the block at `pos`, which is
+    /// about to go, writing what the script made of it if it's `kept` in the
+    /// item it drops.
+    fn settle_data(&mut self, pos: IVec3, kept: bool) -> mlua::Result<()> {
+        let handed = (self.tables.iter()).position(|(at, _)| *at == Kept::Block(pos));
+        let Some((_, table)) = handed.map(|index| self.tables.remove(index)) else {
+            return Ok(());
+        };
+        if kept
+            && let entries = table_from_lua(&table, "data")?
+            && let Some(entity) = self.block_entities.get(pos)
+            && let Ok(mut data) = self.data.get_mut(entity)
+        {
+            data.0 = entries;
+        }
+        Ok(())
     }
 
     /// Drops the scheduled tick of the voxel at `pos`, whose block the
@@ -1018,9 +1052,10 @@ impl Call<'_, '_, '_> {
 }
 
 /// The place `world.drop` and the like send first of their arguments.
-fn place(arg: Option<Value>) -> Vec3 {
+fn place(voxel: IVec3, arg: Option<Value>) -> bevy::math::DVec3 {
     match arg {
-        Some(Value::Vector(at)) => Vec3::new(at.x(), at.y(), at.z()),
+        Some(Value::Vector(at)) => Vec3::new(at.x(), at.y(), at.z()).as_dvec3(),
+        Some(Value::Nil) => voxel.as_dvec3() + 0.5,
         _ => unreachable!("the `world` global sends a place"),
     }
 }

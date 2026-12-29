@@ -1,2 +1,1 @@
-// A loose stick of oak, which the meadows scatter on any ground.
 { type: "block", block: "loose_stick", properties: { wood: "oak" } }

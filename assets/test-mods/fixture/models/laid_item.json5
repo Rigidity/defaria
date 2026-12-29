@@ -1,0 +1,9 @@
+// What an item put down lies in: nothing of its own to see, as the item is
+// drawn there. It's walked over, and the crosshair picks a sheet as thick
+// as the item.
+{
+  faces: [],
+  occludes: [],
+  collision: [],
+  target: [{ from: [0, 0, 0], to: [1, 0.0625, 1] }],
+}

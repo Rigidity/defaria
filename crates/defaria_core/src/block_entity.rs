@@ -16,6 +16,9 @@ mod value;
 
 pub use value::{MAX_DEPTH, MAX_SAVED_DEPTH, Value};
 
+/// The key of the part that's a block's own `data`, which scripts keep.
+pub const DATA_KEY: &str = "data";
+
 /// A block entity as it's kept in a chunk that isn't spawned, and saved.
 #[derive(Reflect, Debug, Clone, Default, PartialEq, Eq)]
 pub struct BlockEntityData {
@@ -32,6 +35,19 @@ pub struct SavedPart {
     /// The [`BlockEntityPart::VERSION`] that saved it.
     pub version: u32,
     pub value: Value,
+}
+
+/// What becomes of a part when its block is broken into an item that places
+/// it again (`inventory::packed`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Taking {
+    /// It's left behind: spilled, or gone.
+    Left,
+    /// It goes with the item if another part does, but isn't worth keeping
+    /// the item apart from new ones for.
+    Along,
+    /// It goes with the item.
+    Taken,
 }
 
 /// A component a feature adds to block entities, saved with them.
@@ -64,4 +80,12 @@ pub trait BlockEntityPart: Component + Sized {
     /// voxel of `state`. `None` if it can't, and the block entity gets a
     /// new part instead.
     fn load(value: &Value, version: u32, state: BlockState, content: &Content) -> Option<Self>;
+
+    /// What becomes of it when its block, of `state`, is broken into its own
+    /// item. One no different from a new one's is always left, so what
+    /// holds nothing stacks. Anything saved is taken unless it says
+    /// otherwise, since it would be lost.
+    fn taking(&self) -> Taking {
+        Taking::Taken
+    }
 }

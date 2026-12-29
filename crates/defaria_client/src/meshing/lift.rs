@@ -39,6 +39,8 @@ pub(crate) fn plugin(app: &mut App) {
 #[reflect(Component)]
 struct Lift {
     removed: Vec<IVec3>,
+    // Meshes and camera probes are relative to this corner.
+    corner: IVec3,
     center: Vec3,
     offset: Vec3,
     rise: f32,
@@ -165,7 +167,7 @@ fn lift(
             children![caption_text(&theme, format!("{title}   ·   {name}"))],
         ))
         .id();
-    let center = (min + max + 1).as_vec3() / 2.;
+    let center = (max - min + 1).as_vec3() / 2.;
     let extent = if pieces.is_empty() {
         0
     } else {
@@ -178,6 +180,7 @@ fn lift(
         .spawn((
             Lift {
                 removed: layout.blocks,
+                corner: min,
                 center,
                 offset,
                 rise,
@@ -202,7 +205,7 @@ fn lift(
         let built = Neighborhood::gather(around).build(&content, &faces.index);
         let entity = commands
             .spawn((
-                Transform::from_translation(coord.origin().as_vec3()),
+                Transform::from_translation((coord.origin() - min).as_vec3()),
                 Visibility::default(),
                 ChildOf(flight),
             ))
@@ -252,7 +255,8 @@ fn frame(
         }
     }
     let rise = room.map_or(steps as f32, |n| (n as f32 - 0.1).max(0.));
-    let center = (min + max + 1).as_vec3() / 2.;
+    let center = (max - min + 1).as_vec3() / 2.;
+    let blocked = |local| solid(min + local);
     // Try the other corners when a nearby wall hides the ship.
     // Probe the start, middle and end of the shot at half-block steps.
     let mut best = (rise, 0., Vec3::ZERO);
@@ -271,7 +275,7 @@ fn frame(
         let eye = center + offset;
         let top = (eye.y + rise * FOLLOW + 0.3).ceil() as i32;
         let limit = (center.y.floor() as i32..=top)
-            .find(|&y| solid(IVec3::new(eye.x.floor() as i32, y, eye.z.floor() as i32)))
+            .find(|&y| blocked(IVec3::new(eye.x.floor() as i32, y, eye.z.floor() as i32)))
             .map_or(f32::MAX, |y| y as f32 - 0.3);
         let samples = extent * 4;
         let clear = [0., 0.5, 1.]
@@ -282,7 +286,7 @@ fn frame(
                 end.y = end.y.min(limit);
                 (1..=samples)
                     .take_while(|&i| {
-                        !solid(
+                        !blocked(
                             (center + up)
                                 .lerp(end, i as f32 / samples as f32)
                                 .floor()
@@ -315,9 +319,18 @@ fn an_overhang_only_shortens_the_shot() {
     assert_eq!(frame(&[min, max], min, max, 6, |_| false).0, 12.);
     let (rise, limit, _) = frame(&[min, max], min, max, 6, |p| p.y == 78);
     assert!(rise > 1. && rise < 2.);
-    assert!(limit < 78.);
+    assert!(limit < 8.);
     let (_, _, offset) = frame(&[min, max], min, max, 6, |p| p.x == 68);
     assert!(offset.x < 0.);
+    let far = IVec3::new(9_000_000, -9_000_000, 9_000_000);
+    assert_eq!(
+        frame(&[min + far, max + far], min + far, max + far, 6, |p| (p
+            - far)
+            .x
+            == 68)
+        .2,
+        offset
+    );
     let (_, _, offset) = frame(&[min, max], min, max, 6, |p| p.x == 60 || p.x == 68);
     assert_eq!(offset.x, 0.);
     assert!(offset.z.abs() > 10.);
@@ -330,6 +343,7 @@ fn rise(
     mut commands: Commands,
     mut messages: MessageReader<FromServer>,
     visits: Res<PlanetVisit>,
+    origin: crate::origin::Origin,
     time: Res<Time>,
     paused: Res<Paused>,
     mut captions: Query<&mut Visibility, With<AllowsPause>>,
@@ -400,7 +414,7 @@ fn rise(
         }
         lift.elapsed += time.delta_secs();
         let t = (lift.elapsed / lift.seconds).min(1.);
-        pose.translation.y = lift.rise * t * t;
+        pose.translation = (lift.corner - origin.offset()).as_vec3() + Vec3::Y * lift.rise * t * t;
     }
 }
 
@@ -427,6 +441,7 @@ fn hide_hud(
     *active = now;
 }
 fn watch(
+    origin: crate::origin::Origin,
     flights: Query<(&Lift, &Transform), Without<FlyCamera>>,
     players: Query<&Transform, (With<LocalPlayer>, Without<FlyCamera>)>,
     mut cameras: Query<&mut Transform, With<FlyCamera>>,
@@ -438,8 +453,10 @@ fn watch(
         return;
     }
     let center = lift.center + pose.translation;
-    let mut eye = lift.center + lift.offset + pose.translation * FOLLOW;
+    let base = (lift.corner - origin.offset()).as_vec3();
+    let mut eye = lift.center + lift.offset + (pose.translation - base) * FOLLOW;
     eye.y = eye.y.min(lift.eye_limit);
+    eye += base;
     let view = Transform::from_translation(eye).looking_at(center, Vec3::Y);
     for mut camera in &mut cameras {
         *camera = GlobalTransform::from(view).reparented_to(&GlobalTransform::from(*player));
@@ -541,6 +558,7 @@ fn the_next_visit_needs_both_streams_even_on_rejoin() {
                     offset: Vec3::X,
                     rise: 0.,
                     eye_limit: 0.,
+                    corner: IVec3::ZERO,
                     center: Vec3::ZERO,
                     holding: false,
                     arriving: false,

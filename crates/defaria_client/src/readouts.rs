@@ -173,16 +173,24 @@ fn measure_frame_rate(time: Res<Time<Real>>, mut rate: ResMut<FrameRate>) {
 fn show_readouts(
     settings: Res<PlayerSettings>,
     rate: Res<FrameRate>,
-    player: Option<Single<(&Body, &Look), With<LocalPlayer>>>,
+    player: Option<Single<(&Body, &Look, Option<&crate::arrival::Region>), With<LocalPlayer>>>,
+    screens: Query<(), With<crate::ui::UiScreen>>,
     mut lines: Query<(&Readout, &mut Text, &mut Node)>,
 ) {
     for (readout, mut text, mut node) in &mut lines {
         let said = match &player {
             Some(player) if readout.is_on(&settings.0) => {
-                let (body, look) = **player;
+                let (body, look, region) = **player;
                 match readout {
                     Readout::FrameRate => rate.shown.map(|rate| format!("{rate:.0} FPS")),
-                    Readout::Coordinates => Some(coordinates_text(body.position)),
+                    Readout::Coordinates => Some({
+                        let mut label = coordinates_text(body.position);
+                        if let Some(region) = region {
+                            label.push_str(if screens.is_empty() { "  ·  " } else { "\n" });
+                            label.push_str(&region.name);
+                        }
+                        label
+                    }),
                     Readout::Direction => Some(format!("Facing {}", direction_text(look.yaw))),
                 }
             }
@@ -320,5 +328,22 @@ mod tests {
         let [_, coordinates, direction] = show(&mut app, [true; 3]);
         assert_eq!(coordinates.unwrap(), "X -21  Y 70  Z -9");
         assert_eq!(direction.unwrap(), "Facing NE");
+        app.world_mut()
+            .entity_mut(player)
+            .insert(crate::arrival::Region {
+                planet: "fixture:varied".into(),
+                id: "fixture:highlands".into(),
+                name: "Highlands".into(),
+            });
+        assert_eq!(
+            show(&mut app, [true; 3])[1].as_deref(),
+            Some("X -21  Y 70  Z -9  ·  Highlands")
+        );
+        app.world_mut().spawn(crate::ui::UiScreen);
+        assert_eq!(
+            show(&mut app, [true; 3])[1].as_deref(),
+            Some("X -21  Y 70  Z -9\nHighlands")
+        );
+        assert_eq!(show(&mut app, [false; 3])[1], None);
     }
 }

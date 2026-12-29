@@ -36,11 +36,16 @@
 //!   take all of a slot group ([`moving`]), and what a recipe takes goes in
 //!   with a click on it ([`makes`]).
 
+pub mod by_weight;
 pub mod makes;
 pub mod moving;
+pub mod sides;
 
 use bevy::{
-    picking::{events::PointerClick, pointer::PointerButton},
+    picking::{
+        events::{PointerClick, PointerPress},
+        pointer::PointerButton,
+    },
     prelude::*,
 };
 
@@ -55,6 +60,7 @@ use crate::{
         screen::rule,
     },
     net::{FromServer, ToServer},
+    ui::format::{format_energy, format_weights_apart},
     ui::slot::{slot_fluid, slot_number},
     ui::{
         Bar, ItemSlot, NO_FLUID, PointerTravel, Tooltip, UiScreen, UiTheme, bar, bar::DOT,
@@ -63,15 +69,16 @@ use crate::{
     },
 };
 use defaria_core::{
-    content::{BlockState, Content, Machine},
+    content::{BlockState, Content, Direction, Machine},
     game_mode::item_for_block,
-    inventory::ItemStack,
+    inventory::{Inventory, ItemStack},
     looked_at::power_role,
     machine::{
         Burning, EnergyBuffer, MachineActive, MachineStatus, Slots, Tanks, exchange::input_groups,
     },
     net::{ClientMessage, MachineContents, ServerMessage, Transfer},
     network::TICKS_PER_SECOND,
+    player::LocalPlayer,
     recipe::{RecipeProgress, RecipeStatus},
     settings::Action,
 };
@@ -93,11 +100,19 @@ impl Plugin for MachineScreenPlugin {
     fn build(&self, app: &mut App) {
         app.register_type::<MachineScreen>()
             .register_type::<MachineSlot>()
+            .register_type::<by_weight::WeightSlots>()
+            .register_type::<by_weight::GroupWeight>()
             .register_type::<TankBar>()
             .register_type::<EnergyBar>()
             .register_type::<ProgressBar>()
             .register_type::<BurnBar>()
-            .add_plugins((makes::MakesPlugin, moving::MovingPlugin))
+            .add_plugins((
+                makes::MakesPlugin,
+                moving::MovingPlugin,
+                sides::SideScreenPlugin,
+            ))
+            .init_resource::<PressedMachineSlots>()
+            .add_observer(press_machine_slot)
             .add_observer(click_machine_slot)
             .add_observer(click_player_entry)
             .add_observer(tell_the_server_it_closed)
@@ -114,8 +129,10 @@ impl Plugin for MachineScreenPlugin {
                     close_machine_screen
                         .run_if(not(typing))
                         .in_set(CloseScreens),
+                    by_weight::arrange_by_weight,
                     (
                         show_slots,
+                        by_weight::show_group_weight,
                         show_tanks,
                         show_energy,
                         show_progress,
@@ -213,6 +230,20 @@ pub struct SendsToMachine;
 #[derive(Component, Debug, Clone, Copy, Default)]
 pub struct MachineView;
 
+/// A slow frame can receive several opens before deferred spawns run.
+/// Only the last screen is still open on the server.
+pub(crate) fn last_open(
+    messages: &mut MessageReader<FromServer>,
+) -> Option<(IVec3, BlockState, Option<Direction>)> {
+    messages
+        .read()
+        .filter_map(|FromServer(msg)| match msg {
+            ServerMessage::OpenScreen { pos, state, side } => Some((*pos, *state, *side)),
+            _ => None,
+        })
+        .last()
+}
+
 /// Opens the screen of the machine the server says the local player used
 /// (`defaria_server::server` claims the use).
 pub fn open_machine_screen(
@@ -223,31 +254,28 @@ pub fn open_machine_screen(
     open: Query<Entity, With<MachineScreen>>,
     actions: Actions,
 ) {
-    for FromServer(message) in messages.read() {
-        let ServerMessage::OpenScreen { pos, state } = *message else {
-            continue;
-        };
-        for screen in &open {
-            // Replaced, not closed: the server's sending the new one.
-            // Escape may close it this frame too.
-            let mut screen = commands.entity(screen);
-            screen.try_insert(Replaced).try_despawn();
-        }
-        if content.is_launch_control(state) {
-            // `ship_screen`'s.
-            continue;
-        }
-        let view = commands
-            .spawn((Name::new("Machine view"), MachineView))
-            .id();
-        let screen = MachineScreen {
-            machine: view,
-            pos,
-            state,
-        };
-        let key = actions.binding(Action::Inventory).label();
-        spawn_machine_screen(&mut commands, &theme, &content, screen, key);
+    let Some((pos, state, side)) = last_open(&mut messages) else {
+        return;
+    };
+    for screen in &open {
+        // Replaced, not closed: the server's sending the new one.
+        // Escape may close it this frame too.
+        let mut screen = commands.entity(screen);
+        screen.try_insert(Replaced).try_despawn();
     }
+    if side.is_some() || content.is_launch_control(state) {
+        return;
+    }
+    let view = commands
+        .spawn((Name::new("Machine view"), MachineView))
+        .id();
+    let screen = MachineScreen {
+        machine: view,
+        pos,
+        state,
+    };
+    let key = actions.binding(Action::Inventory).label();
+    spawn_machine_screen(&mut commands, &theme, &content, screen, key);
 }
 
 /// Puts what the server sends of the open machine on its view.
@@ -524,6 +552,11 @@ pub fn spawn_machine_screen(
         // Out of what it made, or of a machine that only holds things.
         let made = outputs.contains(&index);
         let take = (made || machine.recipes.is_none()).then_some(made);
+        if spec.max_weight.is_some() {
+            let alone = machine.slots.len() == 1 && machine.tanks.is_empty();
+            by_weight::weight_section(row, theme, &spec.display_name(), index, alone, take);
+            return;
+        }
         let count = spec.count as usize;
         group_section(row, theme, &spec.display_name(), index, count, take);
     };
@@ -717,28 +750,6 @@ pub fn progress_section(row: &mut ChildSpawnerCommands, theme: &UiTheme) {
     });
 }
 
-/// How much energy, for people: joules, kilojoules or megajoules.
-pub fn format_energy(joules: u64) -> String {
-    in_thousands(joules, "J")
-}
-
-/// Power for people: 680 W, 1.5 kW.
-pub fn format_power(watts: u64) -> String {
-    in_thousands(watts, "W")
-}
-
-fn in_thousands(amount: u64, unit: &str) -> String {
-    let short = |value: f64, prefix: &str| {
-        let text = format!("{value:.1}");
-        format!("{} {prefix}{unit}", text.trim_end_matches(".0"))
-    };
-    match amount {
-        0..1000 => format!("{amount} {unit}"),
-        1000..1_000_000 => short(amount as f64 / 1000.0, "k"),
-        _ => short(amount as f64 / 1_000_000.0, "M"),
-    }
-}
-
 /// Without a power connection the buffer only carries the fire's heat
 /// from one tick to the next. Generators still show their power output.
 pub(crate) fn fuel_only(content: &Content, machine: &Machine) -> bool {
@@ -794,11 +805,13 @@ pub fn show_slots(
     content: Res<Content>,
     screen: Option<Single<&MachineScreen>>,
     machines: Query<&Slots>,
+    player: Option<Single<&Inventory, With<LocalPlayer>>>,
     mut slots: Query<(&MachineSlot, &mut ItemSlot)>,
 ) {
     let Some(held) = screen.and_then(|screen| machines.get(screen.machine).ok()) else {
         return;
     };
+    let spare = player.and_then(|inventory| inventory.spare_weight(&content));
     for (at, mut slot) in &mut slots {
         let stack = held
             .0
@@ -809,9 +822,11 @@ pub fn show_slots(
             slot_limit: stack.and_then(|stack| {
                 let group = &held.0[at.group];
                 let cap = group.slot_size(&content, stack);
-                ((cap < group.size || stack.count >= cap)
-                    && !defaria_core::inventory::model::is_unique(&content, stack.item))
-                .then_some((cap, group.size))
+                if group.max_weight.is_some() {
+                    return None;
+                }
+                ((cap < group.size || stack.count >= cap) && !stack.is_alone(&content))
+                    .then_some((cap, group.size))
             }),
             item: stack.map(|stack| stack.item),
             count: stack.map_or(0, |stack| stack.count),
@@ -819,10 +834,24 @@ pub fn show_slots(
             durability: stack
                 .and_then(|stack| defaria_core::durability::durability(&content, stack)),
             number: stack.and_then(|stack| slot_number(&content, stack)),
+            packed: stack.and_then(|stack| stack.data.packed.clone()),
             missing: stack.and_then(|stack| stack.data.missing_name()),
+            note: stack.and_then(|stack| cant_carry(&content, spare, stack)),
             ..default()
         });
     }
+}
+
+/// Why a click takes none of `stack` out, if it's that not even one goes in
+/// `spare`, what the player can still carry.
+fn cant_carry(content: &Content, spare: Option<f32>, stack: &ItemStack) -> Option<String> {
+    let each = stack.weight_each(content);
+    let spare = spare.filter(|_| Inventory::room_in(spare, each) == 0)?;
+    let (weight, room) = format_weights_apart(each, spare);
+    let one = if stack.count == 1 { "it" } else { "one" };
+    Some(format!(
+        "Too heavy to take: {one} weighs {weight}, and you have room for {room} more weight"
+    ))
 }
 
 pub fn show_tanks(
@@ -996,29 +1025,56 @@ pub fn shift(keys: &ButtonInput<KeyCode>) -> bool {
     keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight])
 }
 
-/// A click on one of the machine's slots moves its items to the player.
-pub fn click_machine_slot(
-    click: On<PointerClick>,
-    keys: Res<ButtonInput<KeyCode>>,
-    travel: Res<PointerTravel>,
+/// A grid can reorder its slots, and a machine or another player can
+/// replace a stack. Keep the slot and its contents together from the press.
+#[derive(Resource, Default)]
+pub(crate) struct PressedMachineSlots([Option<(Entity, IVec3, MachineSlot, ItemStack)>; 3]);
+
+impl PressedMachineSlots {
+    pub(crate) fn get(
+        &self,
+        entity: Entity,
+        button: PointerButton,
+    ) -> Option<(IVec3, MachineSlot, &ItemStack)> {
+        let (pressed, pos, slot, stack) = self.0[button as usize].as_ref()?;
+        (*pressed == entity).then_some((*pos, *slot, stack))
+    }
+}
+
+fn press_machine_slot(
+    press: On<PointerPress>,
     slots: Query<&MachineSlot>,
     screen: Option<Single<&MachineScreen>>,
     machines: Query<&Slots>,
+    mut pressed: ResMut<PressedMachineSlots>,
+) {
+    let Ok(slot) = slots.get(press.entity) else {
+        return;
+    };
+    pressed.0[press.button as usize] = screen.and_then(|screen| {
+        let held = machines.get(screen.machine).ok()?;
+        let stack = held.0.get(slot.group)?.slots.get(slot.index)?.as_ref()?;
+        Some((press.entity, screen.pos, *slot, stack.clone()))
+    });
+}
+
+/// A click on one of the machine's slots moves its items to the player.
+fn click_machine_slot(
+    click: On<PointerClick>,
+    keys: Res<ButtonInput<KeyCode>>,
+    travel: Res<PointerTravel>,
+    slots: Query<(), With<MachineSlot>>,
+    pressed: Res<PressedMachineSlots>,
     mut to_server: MessageWriter<ToServer>,
 ) {
-    let Ok(&MachineSlot { group, index }) = slots.get(click.entity) else {
-        return;
-    };
-    if click.button == PointerButton::Middle || !travel.is_click(click.button) {
+    if click.button == PointerButton::Middle
+        || !travel.is_click(click.button)
+        || !slots.contains(click.entity)
+    {
         return;
     }
-    let Some(screen) = screen else {
-        return;
-    };
-    let Ok(held) = machines.get(screen.machine) else {
-        return;
-    };
-    let Some(Some(stack)) = held.0.get(group).and_then(|g| g.slots.get(index)) else {
+    let Some((_, MachineSlot { group, index }, stack)) = pressed.get(click.entity, click.button)
+    else {
         return;
     };
     let count = amount(stack.count, click.button, shift(&keys));
@@ -1072,7 +1128,7 @@ pub fn click_player_entry(
 
 #[cfg(test)]
 mod tests {
-    use defaria_core::content::BlockState;
+    use defaria_core::{block_entity::BlockEntityPart, content::BlockState};
 
     use super::*;
     use crate::ship_screen::ShipScreen;
@@ -1091,11 +1147,66 @@ mod tests {
         app.world().get_entity(screen).is_ok()
     }
 
+    /// A slot whose item is too heavy to take says so, until there's room.
+    #[test]
+    fn whats_too_heavy_to_take_says_why() {
+        let content = defaria_core::content::fixture();
+        let state = content.default_state("fixture:crate").unwrap();
+        let stack = |id, count| ItemStack::new(content.default_item(id).unwrap(), count);
+        let mut held = Slots::new(state, content).unwrap();
+        held.0[0].slots[0] = Some(stack("fixture:stone", 3));
+        let mut app = App::new();
+        app.insert_resource(content.clone())
+            .add_systems(Update, show_slots);
+        let machine = app.world_mut().spawn(held).id();
+        app.world_mut().spawn(MachineScreen {
+            pos: IVec3::ZERO,
+            state,
+            machine,
+        });
+        let at = MachineSlot { group: 0, index: 0 };
+        let slot = app.world_mut().spawn((at, ItemSlot::default())).id();
+        let each = stack("fixture:stone", 1).weight(content);
+        for (room, says) in [(each * 0.5, true), (each * 1.5, false)] {
+            let inventory = Inventory::new().with_max_weight(room);
+            let player = app.world_mut().spawn((inventory, LocalPlayer)).id();
+            app.update();
+            let note = app.world().get::<ItemSlot>(slot).unwrap().note.clone();
+            assert_eq!(note.is_some(), says, "{note:?}");
+            assert!(note.is_none_or(|note| note.starts_with("Too heavy to take: one weighs ")));
+            app.world_mut().despawn(player);
+        }
+        // By how little it doesn't fit shows.
+        for (count, room, says) in [
+            (3, 1.0, "one weighs 2, and you have room for 1 more weight"),
+            (
+                3,
+                0.4,
+                "one weighs 2, and you have room for 0.4 more weight",
+            ),
+            (
+                3,
+                1.99,
+                "one weighs 2, and you have room for 1.99 more weight",
+            ),
+            (
+                1,
+                1.99,
+                "it weighs 2, and you have room for 1.99 more weight",
+            ),
+        ] {
+            let why = cant_carry(content, Some(room), &stack("fixture:stone", count)).unwrap();
+            assert_eq!(why, format!("Too heavy to take: {says}"));
+        }
+        assert_eq!(cant_carry(content, None, &stack("fixture:stone", 3)), None);
+    }
+
     /// A screen closes when its machine (or ship) goes and when the player
     /// arrives on another planet, unless it was opened after.
     #[test]
     fn a_screen_closes_unless_opened_since() {
         let open = ServerMessage::OpenScreen {
+            side: None,
             pos: IVec3::ZERO,
             state: BlockState::AIR,
         };

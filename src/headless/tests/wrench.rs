@@ -117,3 +117,278 @@ fn distinct(ids: &[Option<u64>]) -> usize {
     ids.dedup();
     ids.len()
 }
+
+#[test]
+fn two_players_edit_the_same_sides_and_see_the_tube_join_and_leave() {
+    use crate::headless::{Conditions, test_multiplayer_over};
+    use bevy::{ecs::system::RunSystemOnce, ui::UiGlobalTransform};
+    use defaria_client::{
+        machine_screen::sides::{SideButton, SideScreen},
+        ui::Prominent,
+    };
+    use defaria_core::{
+        content::{Content, PortRole, block},
+        hotbar::{ActiveSlot, Hotbar},
+        machine::sides::Side,
+        world::Voxels,
+    };
+    let mut game = test_multiplayer_over(
+        2,
+        Conditions {
+            delay: 2,
+            loss: 0.0,
+        },
+    );
+    game.settle();
+    let pos = IVec3::new(64, 70, 89);
+    let world = game.server.world_mut();
+    let wrench = world
+        .resource::<Content>()
+        .default_item("fixture:wrench")
+        .unwrap();
+    let kind = world.resource::<Content>().network("fixture:item").unwrap();
+    for (mut hotbar, active) in world.query::<(&mut Hotbar, &ActiveSlot)>().iter_mut(world) {
+        hotbar.assign(active.0, Some(wrench));
+    }
+    world
+        .run_system_once(move |mut voxels: Voxels| {
+            voxels.set(pos, block("crate"));
+            voxels.set(pos + IVec3::X, block("tube"));
+        })
+        .unwrap();
+    let open = |app: &mut App| {
+        app.world_mut()
+            .query::<&SideScreen>()
+            .iter(app.world())
+            .count()
+    };
+    for i in 0..2 {
+        game.run(i,"camera 64.5 70.5 92.5 0 0\nwait 15\nhold MouseLeft 1\nwait 3\npress ShiftLeft\nhold MouseRight 1\nrelease ShiftLeft\nwait 14");
+        assert_eq!(open(&mut game.clients[i]), 1);
+    }
+    let button = |app: &mut App, change: Option<Side>| {
+        let world = app.world_mut();
+        let mut buttons = world.query::<(&SideButton, &UiGlobalTransform, Has<Prominent>)>();
+        let (_, at, on) = buttons.iter(world).find(|(b, _, _)| b.0 == change).unwrap();
+        (at.translation, on)
+    };
+    let side = Some(Side {
+        kind,
+        face: Direction::East,
+        source: Some((Direction::Up, PortRole::Input)),
+    });
+    for (who, change, joined) in [(0, side, true), (1, None, false)] {
+        let (at, _) = button(&mut game.clients[who], change);
+        game.run(
+            who,
+            &format!(
+                "cursor {} {}\nwait 2\nhold MouseLeft 1\nwait 14",
+                at.x, at.y
+            ),
+        );
+        for client in &mut game.clients {
+            assert_eq!(button(client, side).1, joined);
+            let arm = client
+                .world_mut()
+                .run_system_once(move |voxels: Voxels, content: Res<Content>| {
+                    content.joined(voxels.get(pos + IVec3::X).unwrap(), Direction::West)
+                })
+                .unwrap();
+            assert_eq!(arm, joined);
+        }
+    }
+    game.run(0, "hold Escape 1\nwait 6");
+    assert_eq!(open(&mut game.clients[0]), 0);
+    // A delayed or forged edit from a closed panel cannot change the
+    // machine, even while the other player still has it open.
+    game.clients[0]
+        .world_mut()
+        .write_message(defaria_client::net::ToServer(
+            defaria_core::net::ClientMessage::SetSide { pos, change: side },
+        ));
+    game.run(1, "wait 10");
+    assert!(!button(&mut game.clients[1], side).1);
+    game.server
+        .world_mut()
+        .run_system_once(move |mut voxels: Voxels| {
+            voxels.set(pos, block("combustion_generator"));
+        })
+        .unwrap();
+    game.run(1, "wait 8");
+    assert_eq!(open(&mut game.clients[1]), 0);
+
+    // Dismiss the new machine's panel as a rotation is in flight.
+    // The late state update must not open another panel.
+    game.run(0, "camera 64.5 70.5 92.5 0 0\nwait 10\npress ShiftLeft\nhold MouseRight 1\nrelease ShiftLeft\nwait 12");
+    assert_eq!(open(&mut game.clients[0]), 1);
+    game.server
+        .world_mut()
+        .run_system_once(move |mut voxels: Voxels, content: Res<Content>| {
+            let east = content
+                .block_state("fixture:combustion_generator", &[("facing", "east")])
+                .unwrap();
+            assert!(voxels.set(pos, east));
+        })
+        .unwrap();
+    game.run(0, "hold Escape 1\nwait 12");
+    assert_eq!(open(&mut game.clients[0]), 0);
+}
+
+#[test]
+fn a_survival_player_needs_a_real_wrench_for_every_edit() {
+    use super::menus::count;
+    use crate::headless::{run_more, server, settle};
+    use defaria_client::{machine_screen::sides::SideScreen, net::ToServer, pause::PauseMenu};
+    use defaria_core::{
+        block_edit::Hit,
+        content::fixture,
+        game_mode::GameMode,
+        inventory::{Inventory, ItemStack},
+        machine::sides::{Side, Sides},
+        net::ClientMessage,
+        use_action::Use,
+    };
+    let mut app = test_game(Script::parse("").unwrap());
+    settle(&mut app);
+    run_more(
+        &mut app,
+        "camera 64.5 71.56 92.5 180 0\nsettle\nfill 61 69 88 67 69 94 stone\nfill 64 70 89 64 70 89 combustion_generator[facing=south]\nhotbar 1 wrench\nwait 8",
+    );
+    let pos = IVec3::new(64, 70, 89);
+    let wrench = fixture().default_item("fixture:wrench").unwrap();
+    let pack = |app: &mut App, give: bool| {
+        let world = server(app);
+        let mut players = world.query::<(&mut Inventory, &mut GameMode)>();
+        let (mut inventory, mut mode) = players.single_mut(world).unwrap();
+        *mode = GameMode::Survival;
+        let count = inventory.count(wrench);
+        if count > 0 {
+            assert!(inventory.remove(wrench, count));
+        }
+        if give {
+            assert!(inventory.add(fixture(), ItemStack::one(wrench)).is_none());
+        }
+    };
+    let open = |app: &mut App| {
+        app.world_mut()
+            .query::<&SideScreen>()
+            .iter(app.world())
+            .count()
+    };
+    // Click facing north between movement inputs that face south. The
+    // click's direction is authoritative, but its supplied origin isn't.
+    let click = |app: &mut App| {
+        let eyes = Transform::from_xyz(64.5, 71.56, 92.5)
+            .looking_at(pos.as_vec3() + Vec3::splat(0.5), Vec3::Y);
+        app.world_mut().write_message(ToServer(ClientMessage::Use {
+            using: Use {
+                eyes: eyes.into(),
+                target: Some(Hit {
+                    block: pos,
+                    normal: IVec3::Z,
+                    shape_box: 0,
+                    at: Vec3::new(0.5, 0.5, 1.0),
+                }),
+                sneak: true,
+                on_item: false,
+            },
+            tick: 0,
+            edit: None,
+        }));
+        run_more(app, "wait 5");
+    };
+    pack(&mut app, false);
+    click(&mut app);
+    assert_eq!(open(&mut app), 0);
+    pack(&mut app, true);
+    run_more(&mut app, "fill 64 70 90 64 72 90 stone\nwait 4");
+    click(&mut app);
+    assert_eq!(open(&mut app), 0);
+    run_more(&mut app, "fill 64 70 90 64 72 90 air\nwait 4");
+    click(&mut app);
+    assert_eq!(open(&mut app), 1);
+    let has_label = |app: &mut App, label: &str| {
+        let mut texts = app.world_mut().query::<&Text>();
+        texts.iter(app.world()).any(|text| text.0 == label)
+    };
+    let check_columns = |app: &mut App, fluid_in: bool| {
+        use defaria_client::{machine_screen::sides::SideButton, ui::Prominent};
+        for (id, face, input) in [
+            ("fixture:item", Direction::Up, true),
+            ("fixture:fluid", Direction::West, fluid_in),
+        ] {
+            let kind = fixture().network(id).unwrap();
+            assert!(has_label(app, &fixture().networks[kind].name));
+            let mut buttons = app
+                .world_mut()
+                .query_filtered::<&SideButton, With<Prominent>>();
+            let selected: Vec<_> = buttons
+                .iter(app.world())
+                .filter_map(|button| button.0)
+                .filter(|s| s.kind == kind && s.face == face)
+                .map(|s| s.source.is_some())
+                .collect();
+            assert_eq!(selected, [input]);
+        }
+    };
+    check_columns(&mut app, true);
+    app.world_mut()
+        .write_message(ToServer(ClientMessage::SetSide {
+            pos,
+            change: Some(Side {
+                kind: fixture().network("fixture:fluid").unwrap(),
+                face: Direction::West,
+                source: None,
+            }),
+        }));
+    run_more(&mut app, "wait 5");
+    check_columns(&mut app, false);
+    assert!(has_label(&mut app, "Front (S)"));
+    run_more(
+        &mut app,
+        "fill 64 70 89 64 70 89 combustion_generator[facing=east]\nwait 6",
+    );
+    check_columns(&mut app, false);
+    assert!(has_label(&mut app, "Front (E)"));
+    assert!(!has_label(&mut app, "Front (S)"));
+    app.world_mut()
+        .write_message(ToServer(ClientMessage::SetSide { pos, change: None }));
+    run_more(&mut app, "wait 5");
+    check_columns(&mut app, true);
+    app.world_mut()
+        .write_message(ToServer(ClientMessage::SetSide {
+            pos,
+            change: Some(Side {
+                kind: fixture().network("fixture:item").unwrap(),
+                face: Direction::Up,
+                source: None,
+            }),
+        }));
+    pack(&mut app, false);
+    run_more(&mut app, "wait 5");
+    assert_eq!(open(&mut app), 0);
+    let world = server(&mut app);
+    let e = world.resource::<BlockEntities>().get(pos).unwrap();
+    assert_eq!(world.get::<Sides>(e), Some(&Sides::default()));
+
+    // Escape and a refresh arriving in the very same frame must leave
+    // no replacement screen behind.
+    pack(&mut app, true);
+    click(&mut app);
+    assert_eq!(open(&mut app), 1);
+    app.world_mut()
+        .write_message(defaria_client::net::FromServer(
+            defaria_core::net::ServerMessage::Sides {
+                state: fixture()
+                    .block_state("fixture:combustion_generator", &[("facing", "south")])
+                    .unwrap(),
+                settings: Sides::default(),
+            },
+        ));
+    run_more(&mut app, "hold Escape 1\nwait 4");
+    assert_eq!(open(&mut app), 0);
+    // This press only dismissed the panel. The next one must still pause.
+    assert_eq!(count::<PauseMenu>(&mut app), 0);
+    run_more(&mut app, "hold Escape 1\nwait 4");
+    assert_eq!(count::<PauseMenu>(&mut app), 1);
+}

@@ -1,8 +1,7 @@
-// Placeholder: grass a shade too blue, for the cool uplands. The same
-// light-to-dark steps as grass, shifted from yellow-green toward teal.
 {
+  name: "Mint Grass",
   tags: ["turf"],
-  palette: ["#2c7240", "#3c8f50", "#52aa64", "#72c47c"],
+  palette: ["#287965", "#41a77b", "#75d599", "#aff0b8"],
   hardness: 0.6,
   // What's made of it needs a shovel.
   tool: { kind: "shovel" },

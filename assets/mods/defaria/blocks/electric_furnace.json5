@@ -1,6 +1,6 @@
 // Smelts with electricity: ore into ingots, sand into glass (`smelting`
 // recipes), twice as fast as the furnace. Its front faces you as you
-// place it; wires join any side (copper sockets mark the plain ones), and
+// place it; wires join any side (Luma sockets mark the plain ones), and
 // tubes put items in through its top and take them out of its bottom. It
 // glows while it works.
 {
@@ -40,7 +40,7 @@
       { faces: ["down"], network: "item", role: "output", slots: "output" },
     ],
     // Joules, and watts: smelting at this speed draws 1 kW, all that a
-    // combustion generator makes and a quarter of what a copper wire carries.
+    // combustion generator makes and a quarter of what a Luma wire carries.
     energy: { capacity: 10000, max_in: 1000 },
     slots: { input: 1, output: 1 },
     recipes: { tags: "smelting", speed: 2 },

@@ -159,13 +159,24 @@ fn in_bounds(pos: Vec3) -> mlua::Result<Vec3> {
 /// A place in the world, for something that isn't a block (an item
 /// lying there): a vector is the very place, and a block's handle the
 /// middle of the block.
-pub fn place(value: Value) -> mlua::Result<Vec3> {
-    let at = match &value {
-        Value::Vector(at) => Some(Vec3::new(at.x(), at.y(), at.z())),
-        Value::UserData(handle) => handle_pos(handle).map(|pos| pos.as_vec3() + Vec3::splat(0.5)),
-        _ => None,
-    };
-    in_bounds(at.ok_or_else(|| mlua::Error::runtime("a place is a vector, or a block"))?)
+/// Pass the integer voxel separately. A handle's centre need never go
+/// through a single-precision vector.
+pub fn place(value: Value) -> mlua::Result<(IVec3, Option<Vector>)> {
+    match value {
+        Value::Vector(at) => {
+            let pos = in_bounds(Vec3::new(at.x(), at.y(), at.z()))?;
+            Ok((pos.floor().as_ivec3(), Some(at)))
+        }
+        _ => {
+            if let Value::UserData(handle) = value
+                && let Some(pos) = handle_pos(&handle)
+            {
+                in_bounds(pos.as_vec3())?;
+                return Ok((pos, None));
+            }
+            Err(mlua::Error::runtime("a place is a vector, or a block"))
+        }
+    }
 }
 
 /// The furthest a position a script gives may be from the origin on each
@@ -242,6 +253,9 @@ pub fn add_block_methods<T: Located, M: mlua::UserDataMethods<T>>(methods: &mut 
     });
     methods.add_method("scheduled", |lua, block, ()| {
         block.op(lua, Op::Scheduled, ())
+    });
+    methods.add_method("laid_item", |lua, block, ()| {
+        block.op(lua, Op::LaidItem, ())
     });
     methods.add_method("is", |lua, block, matcher: Value| {
         block.op(lua, Op::Is, matcher)

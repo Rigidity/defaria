@@ -1,0 +1,12 @@
+// The working part of a drill, which wears out: its wear is the drill's.
+{
+  name: "{metal} Drill Bit",
+  properties: { metal: { materials: "#metal", default: "iron" } },
+  texture: { texture: "drill_bit", materials: { metal: "{metal}" } },
+  description: "For a drill. It does the work, and wears out.",
+  // Each wears on its own.
+  unique: true,
+  hardness: { materials: { metal: 1 } },
+  weight: { base: 0.3, materials: { metal: 1 } },
+  category: "tools",
+}

@@ -182,6 +182,14 @@ function on_use(block)
 end
 "#;
 
+/// Breaks itself for its item, having counted this use.
+const TALLY: &str = r#"
+function on_use(block)
+    block.data.uses = (block.data.uses or 0) + 1
+    block:destroy({ drops = true })
+end
+"#;
+
 fn mods() -> Vec<defaria_core::content::load::ModFiles> {
     let block = r#"{ model: "fixture:cube", textures: { all: "fixture:lamp" }, replaceable: true, script: "SCRIPT" }"#;
     let tree = r#"{type:"tree",log:{block:"fixture:log"},leaves:{block:"LEAF"},
@@ -232,6 +240,12 @@ fn mods() -> Vec<defaria_core::content::load::ModFiles> {
         ("scripts/breaker.luau", BREAKER),
         ("blocks/clanker.json5", &block.replace("SCRIPT", "clanker")),
         ("scripts/clanker.luau", CLANKER),
+        (
+            "blocks/tally.json5",
+            r#"{ model: "fixture:cube", textures: { all: "fixture:lamp" },
+                 script: "tally", block_entity: {} }"#,
+        ),
+        ("scripts/tally.luau", TALLY),
         ("blocks/robber.json5", &block.replace("SCRIPT", "robber")),
         ("scripts/robber.luau", ROBBER),
         ("scripts/planter.luau", PLANTER),
@@ -339,15 +353,17 @@ fn note_shown(
 const AT: IVec3 = IVec3::new(8, 4, 8);
 
 fn use_at(app: &mut App, id: &str) {
+    use_block(app, id, AT);
+}
+
+fn use_block(app: &mut App, id: &str, pos: IVec3) {
     let state = state(id);
     app.world_mut()
-        .run_system_once(move |mut voxels: Voxels| voxels.set(AT, state))
+        .run_system_once(move |mut voxels: Voxels| voxels.set(pos, state))
         .unwrap();
     app.update();
-    app.world_mut().write_message(BlockUsed {
-        pos: AT,
-        player: None,
-    });
+    app.world_mut()
+        .write_message(BlockUsed { pos, player: None });
     for _ in 0..3 {
         app.update();
     }
@@ -879,16 +895,37 @@ fn scripts_play_sounds_and_show_particles() {
         .map(|line| line.message)
         .collect();
     assert_eq!(logged.last().map(String::as_str), Some("false false false"));
-    let middle = AT.as_vec3() + Vec3::splat(0.5);
+    let middle = AT.as_dvec3() + 0.5;
     let shown = app.world().resource::<Shown>();
     let sound = content().sound("fixture:stone").unwrap();
     assert_eq!(shown.sounds, vec![SoundAt { at: middle, sound }; 13]);
     let [steam] = shown.particles[..] else {
         panic!("{:?}", shown.particles)
     };
-    assert_eq!(steam.at, middle + Vec3::Y * 0.5);
+    assert_eq!(steam.at, middle + bevy::math::DVec3::Y * 0.5);
     let effect = &content().particles[steam.effect as usize];
     assert_eq!(effect.id, "fixture:steam");
+}
+
+/// A block at the last voxel before a chunk edge keeps its centre,
+/// even where that centre isn't representable by Luau vectors.
+#[test]
+fn scripts_keep_far_block_handles_in_their_own_chunk() {
+    let mut app = app();
+    let pos = IVec3::new(8_388_623, 4, 8);
+    insert_chunk(&mut app, ChunkCoord::split(pos).0.0, Chunk::default());
+    let middle = pos.as_dvec3() + 0.5;
+    use_block(&mut app, "test:dropper", pos);
+    assert_eq!(stored(&app, "sword"), Plain::Bool(true));
+    let world = app.world_mut();
+    assert!(
+        world
+            .query_filtered::<&Body, With<DroppedItem>>()
+            .iter(world)
+            .any(|body| body.position == middle)
+    );
+    use_block(&mut app, "test:clanker", pos);
+    assert_eq!(app.world().resource::<Shown>().sounds[0].at, middle);
 }
 
 /// How long `world.find` takes over 35,937 loaded voxels, a call. Run it
@@ -924,4 +961,18 @@ fn measure_find() {
         println!("{:.3} ms a call", started.elapsed().as_secs_f64() * 10.0);
     }
     assert!(!disabled(&app));
+}
+
+/// The item a block breaks into has its `data` as the script left it, not as
+/// it was before.
+#[test]
+fn a_block_destroyed_keeps_the_data_its_script_just_set() {
+    let mut app = app();
+    use_at(&mut app, "test:tally");
+    assert!(get(&mut app, AT).is_air());
+    let mut items = app.world_mut().query::<&DroppedItem>();
+    let item = items.single(app.world()).unwrap();
+    let packed = item.stack.data.packed.as_ref().unwrap();
+    let data = packed.contents.parts["data"].value.as_table().unwrap();
+    assert_eq!(data["uses"], Plain::Int(1));
 }

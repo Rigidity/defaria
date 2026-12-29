@@ -1,7 +1,7 @@
-// PLACEHOLDER for the content pass. Coal: long seams of 6 to 20, nearest the top. In plain rock only.
+// Fuel with ember-bright veins. Crack the rock open to fire a furnace.
 {
   type: "vein",
   block: { block: "stone", properties: { ore: "coal" } },
-  size: [6, 20],
+  size: [4, 14],
   replaces: { block: "stone", when: { ore: "none" } },
 }

@@ -1,0 +1,6 @@
+{
+  tags: ["hand"],
+  inputs: [{ item: "#glow" }],
+  outputs: [{ item: "glow_paste" }],
+  time: 0.5,
+}

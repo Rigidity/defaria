@@ -6,6 +6,8 @@
 //!   it opened, which its buttons say. More arriving since are kept, and
 //!   if there are fewer (or they've changed) it closes: what it says is
 //!   no longer so. The server holds to the same.
+//! - Of something with things in it (a crate that was taken up), it lists
+//!   all of them, those in containers inside it and their fluids too.
 //! - **Keep** stands out, Escape does the same, and closing the inventory
 //!   closes it too. None of them asks the server for anything.
 //! - Clicking twice does no more than once. The panel opens away from the
@@ -26,8 +28,8 @@ use crate::{
     frame::{button_row, dim_label, panel, panel_root},
     net::ToServer,
     ui::{
-        OverOtherScreens, Prominent, UiScreen, UiTheme, button, fluid_name, format_fluid,
-        item_slot, screen::CloseScreens,
+        OverOtherScreens, Prominent, UiScreen, UiTheme, button, contents_lines, fluid_name,
+        format_fluid, item_slot, screen::CloseScreens, scroll_panel,
     },
 };
 use defaria_core::{
@@ -51,6 +53,9 @@ impl Plugin for TrashPlugin {
     }
 }
 
+/// How tall the list of what's in an item gets before it scrolls.
+const INSIDE_HEIGHT: f32 = 200.0;
+
 /// How long after the first click a second one is still part of a double
 /// click, in seconds.
 const DOUBLE_CLICK: f32 = 0.5;
@@ -63,7 +68,7 @@ const DOUBLE_CLICK: f32 = 0.5;
 pub struct TrashPrompt {
     pub stack: ItemStack,
     /// How many of its kind the player had as it opened: as many as the
-    /// stack, or for a unique item every copy like it.
+    /// stack.
     pub of: u32,
 }
 
@@ -72,9 +77,9 @@ pub struct TrashPrompt {
 #[reflect(Component)]
 pub struct TrashCount(pub u32);
 
-/// Over the whole inventory once the panel has closed, unseen, for as long
-/// as a second click may follow the first, or one meant for the panel
-/// still be on its way.
+/// Over the whole inventory, unseen, once the panel has closed or a tool's
+/// parts were changed (`tool_parts`), for as long as a second click may
+/// follow the first, or one meant for what was there still be on its way.
 #[derive(Component, Reflect, Debug, Clone)]
 #[reflect(Component)]
 pub struct SecondClick(Timer);
@@ -100,7 +105,7 @@ pub fn ask_to_trash(
         return;
     };
     if let Some(stack) = picked_stack(&picked, &inventory) {
-        let of = inventory.count_kind(stack);
+        let of = inventory.count_unchanged(stack);
         commands.entity(*screen).with_children(|screen| {
             spawn_prompt(screen, &content, &theme, stack, of);
         });
@@ -147,6 +152,29 @@ fn spawn_prompt(
             for line in also_lost(content, stack) {
                 panel.spawn((Text::new(line), theme.text_font(), TextColor(theme.text)));
             }
+            let inside = also_inside(content, stack);
+            if !inside.is_empty() {
+                let list = Node {
+                    flex_direction: FlexDirection::Column,
+                    flex_grow: 1.0,
+                    max_height: px(INSIDE_HEIGHT),
+                    row_gap: px(2),
+                    ..default()
+                };
+                let name = Name::new("What's inside");
+                scroll_panel(panel, theme, list, 48.0, name, |list| {
+                    for line in inside {
+                        let text = (Text::new(line), theme.text_font(), TextColor(theme.text));
+                        list.spawn((
+                            text,
+                            Node {
+                                flex_shrink: 0.0,
+                                ..default()
+                            },
+                        ));
+                    }
+                });
+            }
             panel.spawn((
                 Text::new("What you trash is gone for good."),
                 theme.text_font(),
@@ -165,13 +193,7 @@ fn spawn_prompt(
                 };
                 row.spawn(counts).with_children(|row| {
                     for count in counts_to_trash(stack.count) {
-                        let label = if stack.count == 1 {
-                            "Trash it".to_owned()
-                        } else if count == stack.count {
-                            format!("Trash all {count}")
-                        } else {
-                            format!("Trash {count}")
-                        };
+                        let label = trash_label(stack, count);
                         row.spawn((TrashCount(count), button(theme, label)))
                             .observe(trash);
                     }
@@ -181,12 +203,34 @@ fn spawn_prompt(
     });
 }
 
+/// What the button that trashes `count` of `stack` says.
+fn trash_label(stack: &ItemStack, count: u32) -> String {
+    let about = stack.data.packed.as_ref().map(|packed| &packed.about);
+    if about.is_some_and(|about| !about.is_only_sides()) {
+        "Trash it and all in it".to_owned()
+    } else if stack.count == 1 {
+        "Trash it".to_owned()
+    } else if count == stack.count {
+        format!("Trash all {count}")
+    } else {
+        format!("Trash {count}")
+    }
+}
+
 /// How many of `count` the panel offers to trash: one, half and all, each
 /// once.
 fn counts_to_trash(count: u32) -> Vec<u32> {
     let mut counts = vec![1, half(count), count];
     counts.dedup();
     counts
+}
+
+/// Everything in `stack` that goes with it, a line each, if it has
+/// something packed in it.
+fn also_inside(content: &Content, stack: &ItemStack) -> Vec<String> {
+    (stack.data.packed.as_ref()).map_or_else(Vec::new, |packed| {
+        contents_lines(content, &packed.about, usize::MAX)
+    })
 }
 
 /// What goes with `stack` that its name doesn't say, a line each.
@@ -200,6 +244,8 @@ fn also_lost(content: &Content, stack: &ItemStack) -> Vec<String> {
         // A script's own: what it means only its mod knows. The slot shows
         // the part of it that's the item's `bar`, if it has one.
         table: _,
+        // Listed by itself: see `also_inside`.
+        packed: _,
         missing,
         // Only which copy it is.
         copy: _,
@@ -259,6 +305,12 @@ fn keep(
 /// one, do nothing.
 fn close(commands: &mut Commands, prompt: Entity, screen: &ChildOf) {
     commands.entity(prompt).try_despawn();
+    ignore_second_click(commands, screen.parent());
+}
+
+/// Has a second click on the inventory `screen`, or one still on its way, do
+/// nothing: what it was meant for has changed under it.
+pub(super) fn ignore_second_click(commands: &mut Commands, screen: Entity) {
     let over = Node {
         position_type: PositionType::Absolute,
         width: percent(100),
@@ -271,7 +323,7 @@ fn close(commands: &mut Commands, prompt: Entity, screen: &ChildOf) {
     // The screen may have closed too: a player who dies has nothing left,
     // and gets the death screen.
     commands
-        .entity(screen.parent())
+        .entity(screen)
         .queue_silenced(|mut screen: EntityWorldMut| {
             screen.with_child(guard);
         });
@@ -297,7 +349,7 @@ fn close_once_untrue(
     player: Option<Single<&Inventory, With<LocalPlayer>>>,
 ) {
     for (entity, prompt, screen) in &prompts {
-        let has = (player.as_ref()).map_or(0, |inventory| inventory.count_kind(&prompt.stack));
+        let has = (player.as_ref()).map_or(0, |inventory| inventory.count_unchanged(&prompt.stack));
         if has < prompt.of {
             close(&mut commands, entity, screen);
         }
@@ -315,6 +367,35 @@ mod tests {
         assert_eq!(counts_to_trash(2), [1, 2]);
         assert_eq!(counts_to_trash(3), [1, 2, 3]);
         assert_eq!(counts_to_trash(21), [1, 11, 21]);
+    }
+
+    /// The button says that what's in it goes too, unless that's nothing but
+    /// how its sides are set.
+    #[test]
+    fn it_says_whether_theres_something_in_it() {
+        use defaria_core::{inventory::packed::About, testing::crate_of};
+        let content = fixture();
+        let item = |id: &str| content.default_item(id).unwrap();
+        let stone = ItemStack::new(item("fixture:stone"), 3);
+        assert_eq!(trash_label(&stone, 1), "Trash 1");
+        assert_eq!(trash_label(&stone, 3), "Trash all 3");
+        assert_eq!(trash_label(&ItemStack::one(stone.item), 1), "Trash it");
+        let full = crate_of(content, &[stone]);
+        assert_eq!(trash_label(&full, 1), "Trash it and all in it");
+        let sides = About {
+            sides: true,
+            ..About::default()
+        };
+        let own = About {
+            own: true,
+            ..sides.clone()
+        };
+        for (about, label) in [(sides, "Trash it"), (own, "Trash it and all in it")] {
+            let mut crate_ = full.clone();
+            let packed = crate_.data.packed.as_mut().unwrap();
+            std::sync::Arc::make_mut(packed).about = about;
+            assert_eq!(trash_label(&crate_, 1), label);
+        }
     }
 
     /// What a bucket holds is said, and that an item no mod defines could
@@ -341,6 +422,33 @@ mod tests {
         let mut missing = ItemStack::one(ItemState::MISSING);
         missing.data.missing = Some("gone:gem".into());
         assert_eq!(also_lost(content, &missing).len(), 1);
+    }
+
+    /// All that's in a crate is listed, with what's in the crates in it and
+    /// the water in a bucket there.
+    #[test]
+    fn it_lists_everything_inside() {
+        use defaria_core::testing::crate_of;
+        let content = fixture();
+        let item = |id: &str| content.default_item(id).unwrap();
+        let mut water = ItemStack::one(item("fixture:bucket"));
+        water.data = ItemData::holding("fixture:water", 500);
+        let inner = crate_of(content, &[ItemStack::new(item("fixture:glass"), 3), water]);
+        let outer = crate_of(content, &[inner, ItemStack::new(item("fixture:stone"), 7)]);
+        let lines = also_inside(content, &outer);
+        assert!(lines[0].starts_with("Holds 12 items"), "{lines:?}");
+        for line in [
+            "  7 Stone",
+            "  3 Glass",
+            "  1 Crate",
+            "  1 Bucket",
+            "  500 L of Water",
+        ] {
+            assert!(lines.iter().any(|said| said == line), "{line}: {lines:?}");
+        }
+        assert!(also_lost(content, &outer).is_empty());
+        let plain = ItemStack::one(item("fixture:crate"));
+        assert!(also_inside(content, &plain).is_empty());
     }
 
     /// It stays open as more arrive, and closes once there are fewer than

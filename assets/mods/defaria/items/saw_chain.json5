@@ -1,0 +1,13 @@
+// The working part of a chainsaw, which wears out: its wear is the
+// chainsaw's.
+{
+  name: "{metal} Saw Chain",
+  properties: { metal: { materials: "#metal", default: "iron" } },
+  texture: { texture: "saw_chain", materials: { metal: "{metal}" } },
+  description: "For a chainsaw. It does the work, and wears out.",
+  // Each wears on its own.
+  unique: true,
+  hardness: { materials: { metal: 1 } },
+  weight: { base: 0.3, materials: { metal: 1 } },
+  category: "tools",
+}

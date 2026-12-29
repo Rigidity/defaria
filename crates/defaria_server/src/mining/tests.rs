@@ -606,14 +606,15 @@ fn steady_hits_lose_nothing_to_mending() {
 fn hits_with_no_room_put_mending_off() {
     let mut app = app();
     let pickaxe = tool("pickaxe", "iron");
-    let room = item_weight(fixture(), pickaxe);
     let player = local(&mut app);
-    app.world_mut()
-        .entity_mut(player)
-        .insert(Inventory::new().with_max_weight(room));
     hold(&mut app, pickaxe);
-    click(&mut app, EVERY);
+    assert_eq!(click(&mut app, EVERY), [(0, Hit)]);
     let once = damage(&mut app, STONE);
+    // Room changed since the first hit.
+    app.world_mut()
+        .get_mut::<Inventory>(player)
+        .unwrap()
+        .max_weight = Some(item_weight(fixture(), pickaxe));
     for _ in 0..5 {
         pass(&mut app, 8.0);
         assert_eq!(click(&mut app, EVERY), [(0, Blocked)]);
@@ -621,7 +622,7 @@ fn hits_with_no_room_put_mending_off() {
     }
     // What can't damage it doesn't.
     hold(&mut app, tool("axe", "iron"));
-    app.world_mut().get_mut::<SwitchTools>(player).unwrap().0 = false;
+    app.world_mut().get_mut::<SwitchTools>(player).unwrap().0 = ToolSwitch::Never;
     pass(&mut app, 8.0);
     assert_eq!(click(&mut app, EVERY), [(0, Blocked)]);
     pass(&mut app, 8.0);
@@ -670,10 +671,47 @@ fn a_block_that_doesnt_fit_stays() {
         .insert(Inventory::new().with_max_weight(room));
     hold(&mut app, pickaxe);
     let hits = run(&mut app, 2 * EVERY + 1, true);
-    assert_eq!(hits, [(0, Hit), (EVERY, Blocked), (2 * EVERY, Blocked)]);
+    assert_eq!(hits, [(0, Blocked), (EVERY, Blocked), (2 * EVERY, Blocked)]);
     assert_eq!(at(&mut app, STONE), block("stone"));
-    assert_eq!(wear(&mut app), [WEAR_PER_USE]);
-    assert_eq!(whys(&mut app), [Why::Full; 2]);
+    assert_eq!(damage(&mut app, STONE), [0; 2]);
+    assert!(wear(&mut app).is_empty());
+    assert_eq!(whys(&mut app), [Why::Full; 3]);
+}
+
+/// Check the whole guaranteed pickup against the pack, including a
+/// partially filled stack. Never roll optional extras on a nonfinal hit.
+#[test]
+fn the_minimum_pickup_must_fit_together() {
+    let content = test_content(&[(
+        "blocks/shrub.json5",
+        r#"{ model: "fixture:cube", textures: { all: "fixture:crate_side" }, hardness: 2,
+          drops: [{ item: "fixture:glass", count: [2, 3] },
+                  { item: "fixture:stone", tool: { kind: "axe" } },
+                  { item: "fixture:stone", chance: 0.5 }] }"#,
+    )]);
+    let shrub = content.default_state("test:shrub").unwrap();
+    let axe = tool_in(&content, "axe", "iron");
+    let glass = content.default_item("fixture:glass").unwrap();
+    let stone = content.default_item("fixture:stone").unwrap();
+    let room = item_weight(&content, axe) + 3.0 * item_weight(&content, glass);
+    let mut pack = Inventory::new().with_max_weight(room);
+    pack.add(&content, ItemStack::one(glass));
+    let mut app = app_with(content.clone(), Duration::from_secs_f32(STEP));
+    let player = local(&mut app);
+    app.world_mut().entity_mut(player).insert(pack);
+    set(&mut app, STONE, shrub);
+    hold(&mut app, axe);
+    let seed = app.world().resource::<DropRng>().0;
+    assert_eq!(click(&mut app, EVERY), [(0, Blocked)]);
+    assert_eq!(whys(&mut app), [Why::Full]);
+    assert_eq!(damage(&mut app, STONE), [0; 2]);
+    app.world_mut()
+        .get_mut::<Inventory>(player)
+        .unwrap()
+        .max_weight = Some(room + item_weight(&content, stone));
+    assert_eq!(click(&mut app, EVERY), [(0, Hit)]);
+    assert_eq!(count(&mut app, glass), 1);
+    assert_eq!(app.world().resource::<DropRng>().0, seed);
 }
 
 /// A block with `drops` gives those, in survival, not its own item.
@@ -1008,6 +1046,86 @@ fn a_hit_switches_to_the_first_tool_that_works() {
     assert!(wear(&mut app).is_empty());
 }
 
+/// Of two pickaxes alike, the one the slot in hand names is the one that
+/// wears, though the other came later; and once it's gone, the slot is of
+/// the other.
+#[test]
+fn the_copy_in_hand_is_the_one_that_wears() {
+    let mut app = app();
+    app.add_plugins(crate::durability::DurabilityPlugin);
+    let pickaxe = tool("pickaxe", "iron");
+    carry(&mut app, &[pickaxe, pickaxe]);
+    let player = local(&mut app);
+    let first = {
+        let inventory = app.world().get::<Inventory>(player).unwrap();
+        inventory.entries()[0].clone()
+    };
+    (app.world_mut().get_mut::<Hotbar>(player).unwrap()).bind(0, &first);
+    click(&mut app, EVERY);
+    let wears = |app: &App| -> Vec<u32> {
+        let inventory = app.world().get::<Inventory>(player).unwrap();
+        let picks = (inventory.entries().iter()).filter(|stack| stack.item == pickaxe);
+        picks.map(|stack| stack.data.wear).collect()
+    };
+    assert_eq!(wears(&app), [WEAR_PER_USE, 0]);
+    let mut inventory = app.world_mut().get_mut::<Inventory>(player).unwrap();
+    assert!(inventory.remove_copy(first.data.copy.unwrap()));
+    set(&mut app, STONE, block("stone"));
+    click(&mut app, EVERY);
+    assert_eq!(wears(&app), [WEAR_PER_USE]);
+}
+
+/// A broken pickaxe does nothing to stone, says it's broken and wears no
+/// more; it isn't switched to while another works, and is switched from. On
+/// what needs no tool it's as good as a hand.
+#[test]
+fn a_broken_tool_is_a_bare_hand() {
+    let mut app = app();
+    app.add_plugins(crate::durability::DurabilityPlugin);
+    let pickaxe = tool("pickaxe", "iron");
+    let most = defaria_core::durability::most(fixture(), pickaxe).unwrap();
+    carry(&mut app, &[pickaxe]);
+    let player = local(&mut app);
+    let mut inventory = app.world_mut().get_mut::<Inventory>(player).unwrap();
+    let copy = inventory.entries()[0].data.copy.unwrap();
+    inventory.copy_mut(copy).unwrap().data.wear = most;
+    let broken = inventory.entries()[0].clone();
+    (app.world_mut().get_mut::<Hotbar>(player).unwrap()).bind(0, &broken);
+    whys(&mut app);
+    set(&mut app, STONE, block("stone"));
+    click(&mut app, EVERY);
+    assert_eq!(whys(&mut app), [Why::Broken]);
+    // What needs no tool it breaks just as fast as a hand does.
+    let dig = |app: &mut App| {
+        set(app, STONE, block("beacon"));
+        chunk(app).set_damage_at(STONE, default());
+        click(app, EVERY);
+        damage(app, STONE)
+    };
+    let with_it = dig(&mut app);
+    assert_ne!(with_it, [0; 2]);
+    let slot = in_hand(&mut app);
+    app.world_mut().entity_mut(player).insert(ActiveSlot(8));
+    assert_eq!(with_it, dig(&mut app));
+    app.world_mut().entity_mut(player).insert(ActiveSlot(slot));
+    set(&mut app, STONE, block("stone"));
+    let worn = |app: &App| {
+        let inventory = app.world().get::<Inventory>(player).unwrap();
+        inventory.copy(copy).unwrap().data.wear
+    };
+    assert_eq!(worn(&app), most);
+
+    // Another that works is switched to, whichever comes first.
+    let mut inventory = app.world_mut().get_mut::<Inventory>(player).unwrap();
+    assert!(inventory.add(fixture(), ItemStack::one(pickaxe)).is_none());
+    let whole = inventory.latest(pickaxe).unwrap().clone();
+    (app.world_mut().get_mut::<Hotbar>(player).unwrap()).bind(3, &whole);
+    click(&mut app, EVERY);
+    assert_eq!(in_hand(&mut app), 3);
+    assert!(whys(&mut app).is_empty());
+    assert_eq!(worn(&app), most);
+}
+
 /// Holding on from dirt into stone switches without another click, in the
 /// same number of hits as clicking.
 #[test]
@@ -1034,30 +1152,48 @@ fn holding_switches_as_clicking_does() {
     assert!(!held.contains(&Blocked), "{held:?}");
 }
 
-/// Not in creative, on a gravestone, or for a player who's turned it off.
 #[test]
-fn a_hit_switches_nothing_when_it_shouldnt() {
-    let tools = [tool("axe", "iron"), tool("pickaxe", "iron")];
-    let slot_after = |block: BlockState, creative: bool, switches: bool| {
+fn tool_switching_uses_whats_actually_in_hand() {
+    use ToolSwitch::{Always, Never, ToolsOnly};
+    let axe = tool("axe", "iron");
+    let pick = tool("pickaxe", "iron");
+    let plain = fixture().default_item("fixture:stone").unwrap();
+    let slot_after = |first: ItemState,
+                      carried: bool,
+                      mode: GameMode,
+                      target: BlockState,
+                      setting: ToolSwitch| {
         let mut app = app();
-        carry(&mut app, &tools);
-        set(&mut app, STONE, block);
+        carry(&mut app, &[first, pick]);
+        set(&mut app, STONE, target);
         let player = local(&mut app);
-        let mode = match creative {
-            true => GameMode::Creative,
-            false => GameMode::Survival,
-        };
-        app.world_mut()
-            .entity_mut(player)
-            .insert((mode, SwitchTools(switches)));
+        let mut entity = app.world_mut().entity_mut(player);
+        assert_eq!(entity.get::<SwitchTools>().unwrap().0, ToolsOnly);
+        if !carried {
+            assert!(entity.get_mut::<Inventory>().unwrap().remove(first, 1));
+        }
+        entity.insert((mode, SwitchTools(setting)));
         click(&mut app, EVERY);
         in_hand(&mut app)
     };
     let stone = block("stone");
-    assert_eq!(slot_after(stone, false, true), 1);
-    assert_eq!(slot_after(stone, true, true), 0);
-    assert_eq!(slot_after(stone, false, false), 0);
-    assert_eq!(slot_after(fixture().grave().unwrap(), false, true), 0);
+    for setting in [ToolsOnly, Always, Never] {
+        let after = |first, carried| slot_after(first, carried, GameMode::Survival, stone, setting);
+        assert_eq!(after(axe, true), usize::from(setting != Never));
+        assert_eq!(after(axe, false), usize::from(setting == Always));
+        assert_eq!(after(plain, true), usize::from(setting == Always));
+        assert_eq!(slot_after(axe, true, GameMode::Creative, stone, setting), 0);
+        assert_eq!(
+            slot_after(
+                axe,
+                true,
+                GameMode::Survival,
+                fixture().grave().unwrap(),
+                setting
+            ),
+            0
+        );
+    }
 }
 
 #[test]
@@ -1485,6 +1621,27 @@ mod trees {
         }
     }
 
+    /// An axe that never wears has no copies to tell apart, and fells a
+    /// whole tree all the same.
+    #[test]
+    fn an_axe_that_isnt_unique_fells_the_whole_tree() {
+        let content = test_content(&[(
+            "items/axe.json5",
+            r#"{ texture: "fixture:moss", tool: { kind: "axe", damage: 1 } }"#,
+        )]);
+        let axe = content.default_item("test:axe").unwrap();
+        let mut app = app_with(content, Duration::from_secs_f32(STEP));
+        app.add_plugins(DurabilityPlugin);
+        plant(&mut app, STONE - IVec3::Y, 4, "fixture:oak");
+        hold(&mut app, axe);
+        for _ in 0..10 {
+            click(&mut app, EVERY);
+        }
+        for y in 0..4 {
+            assert!(at(&mut app, STONE.with_y(y)).is_air(), "{y}");
+        }
+    }
+
     /// A shaped tree comes down with its branches, wherever they are, and
     /// nothing that's not its own.
     #[test]
@@ -1650,10 +1807,8 @@ mod trees {
         assert_eq!(wear(&mut app), [4000]);
     }
 
-    /// A tree whose log the player has no room for doesn't mend while they
-    /// keep trying.
     #[test]
-    fn a_tree_that_doesnt_fit_doesnt_mend_between_hits() {
+    fn felling_needs_room_for_the_target_log_from_the_start() {
         let mut app = tree(4, "iron");
         let player = local(&mut app);
         let axe = tool("axe", "iron");
@@ -1662,8 +1817,22 @@ mod trees {
             .entity_mut(player)
             .insert(Inventory::new().with_max_weight(room));
         hold(&mut app, axe);
+        assert_eq!(click(&mut app, EVERY), [(0, Blocked)]);
+        assert_eq!(whys(&mut app), [Why::Full]);
+        assert_eq!(damage(&mut app, STONE), [0; 2]);
+        assert!(wear(&mut app).is_empty());
+    }
+
+    #[test]
+    fn a_tree_that_stops_fitting_doesnt_mend_between_hits() {
+        let mut app = tree(4, "iron");
+        let player = local(&mut app);
         assert_eq!(click(&mut app, EVERY), [(0, Hit)]);
         let once = damage(&mut app, STONE);
+        app.world_mut()
+            .get_mut::<Inventory>(player)
+            .unwrap()
+            .max_weight = Some(item_weight(fixture(), tool("axe", "iron")));
         for _ in 0..4 {
             pass(&mut app, 8.0);
             assert_eq!(click(&mut app, EVERY), [(0, Blocked)]);
@@ -1687,7 +1856,8 @@ mod trees {
             let player = local(&mut app);
             let mut inv = app.world_mut().get_mut::<Inventory>(player).unwrap();
             let spent = durability::most(&content, axe).unwrap() - left;
-            durability::wear(&content, &mut inv, axe, spent);
+            let copy = inv.latest(axe).unwrap().data.copy.unwrap();
+            durability::wear(&content, &mut inv, copy, spent);
             click(&mut app, EVERY);
             click(&mut app, EVERY);
             if left == 11999 {
@@ -1698,9 +1868,18 @@ mod trees {
                 assert!(!at(&mut app, STONE).is_air());
                 click(&mut app, EVERY);
                 assert!(at(&mut app, STONE + IVec3::Y).is_air());
-                assert_eq!(count(&mut app, axe), 0);
+                // Broken, and still theirs.
+                assert_eq!(count(&mut app, axe), 1);
+                assert!(broken(&mut app, &content, axe));
             }
         }
+    }
+
+    /// Whether the one `tool` the player has is worn through.
+    fn broken(app: &mut App, content: &Content, tool: ItemState) -> bool {
+        let player = local(app);
+        let inventory = app.world().get::<Inventory>(player).unwrap();
+        durability::is_broken(content, inventory.latest(tool).unwrap())
     }
 
     fn sneak(app: &mut App, yes: bool) {
@@ -1933,7 +2112,7 @@ mod trees {
 
     /// Hits the second log up of a tree of 6 felled by `felling`'s rules,
     /// `hits` times, with an axe that has `uses` of 9 left: which logs
-    /// stand, what the hits wore the axe and whether it's still there.
+    /// stand, what the hits wore the axe and whether it still works.
     fn chop(felling: &str, sneaking: bool, uses: f32, hits: usize) -> (Vec<i32>, u32, bool) {
         chop_with(1.0, felling, sneaking, uses, hits)
     }
@@ -1954,7 +2133,8 @@ mod trees {
         hold(&mut app, axe);
         let player = local(&mut app);
         let mut inv = app.world_mut().get_mut::<Inventory>(player).unwrap();
-        durability::wear(&content, &mut inv, axe, durability::wear_units(9.0 - uses));
+        let copy = inv.latest(axe).unwrap().data.copy.unwrap();
+        durability::wear(&content, &mut inv, copy, durability::wear_units(9.0 - uses));
         sneak(&mut app, sneaking);
         for _ in 0..hits {
             click(&mut app, EVERY);
@@ -1963,7 +2143,7 @@ mod trees {
             .filter(|&y| !at(&mut app, STONE + IVec3::Y * y).is_air())
             .collect();
         let worn = wear(&mut app).iter().sum();
-        (standing, worn, count(&mut app, axe) == 1)
+        (standing, worn, !broken(&mut app, &content, axe))
     }
 
     /// What stands once only the log hit is cut.

@@ -34,7 +34,7 @@ use bevy::prelude::*;
 
 use crate::{
     mining::HitLanded,
-    respawn_point::{CheckingRespawnPoint, RespawnPoint, put_at_start},
+    respawn_point::{CheckAir, CheckingRespawnPoint, RespawnPoint, put_at_start},
     server::{Connection, ReceiveSystems},
     spawn::{PlaceOnGround, SpawnSystems, put_player},
 };
@@ -133,20 +133,24 @@ pub struct Damage {
 /// taken as the stats next tick.
 #[derive(Component, Reflect, Debug, Clone, Default, PartialEq)]
 #[reflect(Component)]
-pub struct HazardChanges(pub Vec<(String, f32)>);
+pub struct HazardChanges {
+    pub amounts: Vec<(String, f32)>,
+    /// Stats held at zero this frame, even between stat ticks.
+    pub empties: Vec<String>,
+}
 
 impl HazardChanges {
     /// Adds `amount` to stat `id`'s.
     pub fn add(&mut self, id: &str, amount: f32) {
-        match self.0.iter_mut().find(|(there, _)| there == id) {
+        match self.amounts.iter_mut().find(|(there, _)| there == id) {
             Some((_, there)) => *there += amount,
-            None => self.0.push((id.to_string(), amount)),
+            None => self.amounts.push((id.to_string(), amount)),
         }
     }
 
     /// Stat `id`'s, and none left.
     fn take(&mut self, id: &str) -> f32 {
-        (self.0.iter_mut())
+        (self.amounts.iter_mut())
             .find(|(there, _)| there == id)
             .map_or(0.0, |(_, amount)| std::mem::take(amount))
     }
@@ -258,7 +262,7 @@ fn tick_stats(
             Option<&mut HazardChanges>,
             Option<&GameMode>,
         ),
-        Without<Dead>,
+        (Without<Dead>, Without<CheckAir>),
     >,
     mut damage: MessageWriter<Damage>,
 ) {
@@ -268,10 +272,25 @@ fn tick_stats(
         *since -= STAT_TICK;
         ticks += 1;
     }
-    if ticks == 0 || content.stats.is_empty() {
+    if content.stats.is_empty() {
         return;
     }
     for (entity, mut stats, exertion, mut hazards, mode) in &mut players {
+        let emptied = hazards
+            .as_mut()
+            .map(|h| std::mem::take(&mut h.empties))
+            .unwrap_or_default();
+        if ticks == 0 {
+            for id in emptied {
+                if let Some(stat) = stats.bypass_change_detection().get_mut(&id)
+                    && stat.value != 0.0
+                {
+                    stat.value = 0.0;
+                    stats.set_changed();
+                }
+            }
+            continue;
+        }
         let exertion = exertion
             .map(|mut exertion| exertion.take())
             .unwrap_or_default();
@@ -296,7 +315,11 @@ fn tick_stats(
                     .as_mut()
                     .map_or(0.0, |hazards| hazards.take(&kind.id));
             for _ in 0..ticks {
-                stat.change(kind.rate * STAT_TICK + std::mem::take(&mut owed));
+                if emptied.contains(&kind.id) {
+                    stat.value = 0.0;
+                } else {
+                    stat.change(kind.rate * STAT_TICK + std::mem::take(&mut owed));
+                }
                 if stat.value <= 0.0 {
                     empty_ticks += 1;
                 }
@@ -332,7 +355,10 @@ fn collect_damage(mut damage: MessageReader<Damage>, mut incoming: ResMut<Incomi
 /// Takes the health damage says from survival players who are alive.
 fn take_damage(
     mut incoming: ResMut<IncomingDamage>,
-    mut players: Query<(&mut Stats, &mut Hurt, Option<&GameMode>), Without<Dead>>,
+    mut players: Query<
+        (&mut Stats, &mut Hurt, Option<&GameMode>),
+        (Without<Dead>, Without<CheckAir>),
+    >,
 ) {
     for Damage {
         target,
@@ -369,7 +395,10 @@ fn fed(content: &Content, stats: &Stats) -> bool {
 fn regenerate(
     time: Res<Time>,
     content: Res<Content>,
-    mut players: Query<(&mut Stats, &mut Hurt, Option<&GameMode>), Without<Dead>>,
+    mut players: Query<
+        (&mut Stats, &mut Hurt, Option<&GameMode>),
+        (Without<Dead>, Without<CheckAir>),
+    >,
 ) {
     let dt = time.delta_secs();
     let regen = content.player_rules().health.regen;
@@ -414,7 +443,7 @@ pub struct PlayerDied {
 /// A player whose health ran out dies, and everyone is told how.
 fn die(
     mut commands: Commands,
-    players: Query<(Entity, &Stats, &Hurt, Option<&Name>), Without<Dead>>,
+    players: Query<(Entity, &Stats, &Hurt, Option<&Name>), (Without<Dead>, Without<CheckAir>)>,
     mut connections: Query<&mut Connection>,
     mut died: MessageWriter<PlayerDied>,
 ) {
@@ -478,16 +507,19 @@ pub fn respawn(
         }
         let mut player = commands.entity(entity);
         // Where they died isn't where they are now.
-        player.remove::<(Dead, HazardChanges)>();
+        player.remove::<(Dead, HazardChanges, crate::hazard::ContactHits)>();
         match point {
             Some(&point) => {
                 player
                     .queue(move |mut entity: EntityWorldMut| {
                         put_player(&mut entity, point.feet(), false, None);
                     })
-                    .insert((PlaceOnGround, CheckingRespawnPoint));
+                    .insert((PlaceOnGround, CheckingRespawnPoint, CheckAir::Bed));
             }
-            None => put_at_start(&mut player),
+            None => {
+                put_at_start(&mut player);
+                player.insert(crate::respawn_point::CheckAir::Start);
+            }
         }
     }
 }
@@ -794,6 +826,9 @@ mod tests {
         assert_eq!(health(&app, player), 0.0, "no healing while dead");
         assert!(app.world().get::<Dead>(player).is_some());
 
+        app.world_mut()
+            .entity_mut(player)
+            .insert(crate::hazard::ContactHits::default());
         // Its connection takes what the client sent at the start of a
         // frame (`server::receive`), which this app hasn't got.
         let world = app.world_mut();
@@ -803,6 +838,11 @@ mod tests {
             .set_inbox(vec![ClientMessage::Respawn]);
         app.update();
         assert!(app.world().get::<Dead>(player).is_none());
+        assert!(
+            app.world()
+                .get::<crate::hazard::ContactHits>(player)
+                .is_none()
+        );
         assert_eq!(health(&app, player), MAX_HEALTH);
         let (feet, _) = start_pose();
         let world = app.world();
@@ -1015,6 +1055,7 @@ mod tests {
             app.world_mut().write_message(HitLanded {
                 player,
                 item: None,
+                copy: None,
                 wear: 0,
                 seconds: 0.25,
             });

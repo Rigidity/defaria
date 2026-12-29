@@ -1,0 +1,48 @@
+# Flood a bound bed. Wake at the dry start with the bed still set.
+camera 24.5 41.56 26.5 0 -35                              # south of the bedroll, looking at it
+settle
+wait 5
+fill 18 40 18 30 46 30 air                                # a clearing
+fill 18 39 18 30 39 30 stone                              # on a stone floor
+fill 24 40 24 24 40 24 bedroll
+wait 2
+hold MouseLeft 1                                          # lock the cursor
+wait 1
+hold KeyC 1                                               # survival
+wait 30
+screenshot target/scenarios/respawn-air/0-bedroll.png
+hold MouseRight 1                                         # "Respawn point set"
+wait 5
+# Fly in creative while the destination loads. Use a second floor so
+# neither the terrain height nor the time spent settling can kill us.
+hold KeyC 1
+wait 5
+# Flood the eyes over the bed, leaving the saved bed intact.
+fill 20 40 20 20 44 28 stone
+fill 28 40 20 28 44 28 stone
+fill 21 40 20 27 44 20 stone
+fill 21 40 28 27 44 28 stone
+fill 21 40 21 23 43 27 water
+fill 25 40 21 27 43 27 water
+fill 24 41 21 24 43 27 water
+wait 5
+camera 524.5 81.56 24.5 0 0
+settle
+fill 523 80 23 525 84 25 air
+fill 523 79 23 525 79 25 stone
+wait 5
+hold KeyC 1                                               # survival, standing on the far floor
+wait 15
+health
+health 0
+wait 10
+cursor 640 390                                            # the death screen's Respawn
+wait 1
+hold MouseLeft 1
+wait 300
+settle
+health
+inspect Body
+screenshot target/scenarios/respawn-air/1-respawned.png
+
+wait 2

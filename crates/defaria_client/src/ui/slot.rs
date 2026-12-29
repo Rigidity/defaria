@@ -6,23 +6,25 @@
 //! (`content::ItemBar`) shows; and how full a fluid container is, in the
 //! fluid's color. The tooltip says them too. The pointer can hover it (a
 //! lighter frame, and the item's name as a tooltip) and click it. A
-//! selected slot has an amber frame with a moon on it.
+//! selected slot has an amber frame with a moon on it, and one whose item
+//! was taken up with things in it a square mark, down and to the left.
 //!
 //! Slots don't know what clicking them means: whoever spawns one observes
 //! picking's events on it (such as `PointerPress`) and sets its
 //! [`ItemSlot`].
 
-use std::f32::consts::TAU;
+use std::{f32::consts::TAU, sync::Arc};
 
 use bevy::{picking::hover::Hovered, prelude::*};
 
+use super::contents::contents_lines;
 use super::fluid::{bright_fluid_color, fluid_name, format_fluid};
 use super::{ItemIcon, Tooltip, UiTheme, UiWidgetSystems, icon::show_icons};
 use defaria_core::{
     content::{BlockState, Content, ItemBar, ItemState},
     durability::Durability,
     fluid_container,
-    inventory::{Inventory, ItemStack},
+    inventory::{Inventory, ItemStack, packed::Packed},
 };
 
 pub struct SlotPlugin;
@@ -62,15 +64,24 @@ pub struct ItemSlot {
     /// Faded like a dimmed slot, but showing its count as usual: something
     /// out of reach, such as a recipe the player can't make.
     pub faded: bool,
+    /// What's being dragged doesn't go in it: it's faded, empty or not, and
+    /// doesn't light up under the pointer.
+    pub refuses: bool,
     /// For a fluid container, what it holds.
     pub fluid: Option<SlotFluid>,
     /// For a tool that wears, how much is left.
     pub durability: Option<Durability>,
     /// For an item with a `bar`, the number it shows.
     pub number: Option<f32>,
+    /// For one with what its block held in it, that: a mark on the slot
+    /// says so, and the tooltip what.
+    pub packed: Option<Arc<Packed>>,
     /// For an item no loaded mod defines, its name as it was saved
     /// ([`ItemData::missing_name`]).
     pub missing: Option<String>,
+    /// A last line for the tooltip: why it can't go where a click would put
+    /// it.
+    pub note: Option<String>,
 }
 
 /// What a fluid container in a slot holds, to show.
@@ -136,6 +147,13 @@ struct SlotCount;
 #[derive(Component, Debug, Clone, Copy)]
 struct SlotMoon;
 
+/// The mark on an [`ItemSlot`] whose item has something packed in it.
+#[derive(Component, Debug, Clone, Copy)]
+struct SlotLoaded;
+
+/// How many kinds of item a tooltip lists of those in another.
+const KINDS_LISTED: usize = 6;
+
 /// A ring around an [`ItemSlot`]'s edge, hidden until there's something to
 /// show. In the order they go, from the slot's edge inward: a slot that
 /// shows several has them side by side.
@@ -155,8 +173,15 @@ pub fn wear_color(durability: Durability) -> Color {
     Color::hsl(hue, 0.8, 0.45)
 }
 
-/// The tooltip's line for a tool that wears.
-pub fn durability_text(durability: Durability) -> String {
+/// The tooltip's line for a tool that wears, or a part of one: `part` is what
+/// the tool's called that can be changed for one that isn't broken.
+pub fn durability_text(durability: Durability, part: Option<&str>) -> String {
+    if durability.is_broken() {
+        return match part {
+            Some(part) => format!("Broken: mend it, or change its {part}"),
+            None => "Broken: mend it to use it again".to_owned(),
+        };
+    }
     let (left, most) = durability.uses();
     format!("Durability: {left} of {most}")
 }
@@ -247,6 +272,7 @@ pub fn item_slot_hanging(theme: &UiTheme, slot: ItemSlot, out: f32) -> impl Bund
             slot_ring(SlotRing::Number),
             slot_ring(SlotRing::Fluid),
             slot_moon(theme),
+            slot_loaded(theme),
         ],
     )
 }
@@ -359,6 +385,30 @@ fn slot_moon(theme: &UiTheme) -> impl Bundle {
     )
 }
 
+/// The mark on a slot whose item has something in it, down and to the left,
+/// hidden.
+fn slot_loaded(theme: &UiTheme) -> impl Bundle {
+    let at = px(-theme.slot_border);
+    (
+        SlotLoaded,
+        Node {
+            display: Display::None,
+            position_type: PositionType::Absolute,
+            left: at,
+            bottom: at,
+            width: px(theme.moon),
+            height: px(theme.moon),
+            border: UiRect::all(px(theme.slot_border)),
+            border_radius: BorderRadius::all(px(theme.slot_border * 2.0)),
+            ..default()
+        },
+        BackgroundColor(theme.text),
+        BorderColor::all(theme.panel),
+        ZIndex(1),
+        Pickable::IGNORE,
+    )
+}
+
 /// A ring's border, `fraction` of the way around from the top in `color`
 /// and the rest in `track`.
 fn ring_gradient(fraction: f32, color: Color, track: Color) -> BorderGradient {
@@ -402,10 +452,24 @@ fn show_slot_items(
             }
         }
         if let Some(durability) = slot.durability.filter(|_| slot.item.is_some()) {
-            text = format!("{text}\n{}", durability_text(durability));
+            let part = (slot.item)
+                .and_then(|item| content.part_name(item, content.wearing_part(item)?))
+                .map(|name| name.to_lowercase());
+            text = format!("{text}\n{}", durability_text(durability, part.as_deref()));
         }
         if let Some((bar, number)) = shown_number(&content, slot) {
             text = format!("{text}\n{}", bar_text(bar, number));
+        }
+        if let Some(packed) = &slot.packed {
+            for line in contents_lines(&content, &packed.about, KINDS_LISTED) {
+                text = format!("{text}\n{line}");
+            }
+        }
+        if let Some(note) = &slot.note {
+            text = match text.is_empty() {
+                true => note.clone(),
+                false => format!("{text}\n{note}"),
+            };
         }
         if !own && tooltip.0 != text {
             tooltip.0 = text;
@@ -442,10 +506,14 @@ impl SlotRing {
     fn shown(self, content: &Content, slot: &ItemSlot) -> Option<(f32, Color)> {
         slot.item?;
         match self {
-            // Only once it's worn, as a new tool needs none.
+            // Only once it's worn, as a new tool needs none. Broken, it's
+            // red all round.
             Self::Wear => (slot.durability)
                 .filter(|durability| durability.is_worn())
-                .map(|worn| (worn.fraction(), wear_color(worn))),
+                .map(|worn| match worn.is_broken() {
+                    true => (1.0, wear_color(worn)),
+                    false => (worn.fraction(), wear_color(worn)),
+                }),
             Self::Number => {
                 shown_number(content, slot).map(|(bar, number)| (number / bar.max, bar.color))
             }
@@ -516,14 +584,18 @@ fn style_slots(
     )>,
     mut icons: Query<&mut ImageNode, With<SlotIcon>>,
     mut moons: Query<&mut Node, With<SlotMoon>>,
+    mut marks: Query<&mut Node, (With<SlotLoaded>, Without<SlotMoon>)>,
 ) {
     for (slot, hovered, mut border, mut background, children) in &mut slots {
         // No item: nothing at all. An image node without an image draws a
         // white box, so it has to be see-through.
-        let faded = slot.item.is_some() && (slot.dimmed || slot.faded);
+        let faded = slot.refuses || slot.item.is_some() && (slot.dimmed || slot.faded);
+        let broken = slot.durability.is_some_and(Durability::is_broken);
         let tint = match (slot.item, faded) {
             (None, _) => Color::NONE,
             (Some(_), true) => Color::WHITE.with_alpha(FADED_ICON),
+            // A broken tool's is reddened.
+            (Some(_), false) if broken => Color::WHITE.mix(&theme.missing, 0.6),
             (Some(_), false) => Color::WHITE,
         };
         for &child in children {
@@ -542,10 +614,19 @@ fn style_slots(
             {
                 node.display = moon;
             }
+            let mark = match slot.packed {
+                Some(_) => Display::Flex,
+                None => Display::None,
+            };
+            if let Ok(mut node) = marks.get_mut(child)
+                && node.display != mark
+            {
+                node.display = mark;
+            }
         }
         let (edge, fill) = if slot.selected {
             (theme.slot_selected, theme.slot_selected_fill)
-        } else if hovered.get() {
+        } else if hovered.get() && !slot.refuses {
             (theme.slot_hovered, theme.button_hovered)
         } else if faded {
             (theme.slot_edge.with_alpha(FADED_EDGE), theme.slot)
@@ -867,6 +948,10 @@ mod ring_tests {
         let (healthy, worn) = (healthy.to_srgba(), worn.to_srgba());
         assert!(healthy.green > worn.green && worn.red > healthy.red);
         assert!(tooltip(&app).ends_with("\nDurability: 10 of 200"));
+        // Broken: all round, and said.
+        set(&mut app, 0);
+        assert_eq!(shown(&app).map(|(_, filled, _)| filled), Some(1.0));
+        assert!(tooltip(&app).ends_with("\nBroken: mend it to use it again"));
         // Not a tool any more: no ring, no line.
         app.world_mut()
             .get_mut::<ItemSlot>(slot)

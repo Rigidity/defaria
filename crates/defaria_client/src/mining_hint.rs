@@ -7,7 +7,7 @@
 
 use bevy::prelude::*;
 
-use crate::{net::FromServer, session::GameState, ui::UiTheme};
+use crate::{net::FromServer, session::GameState, ui::UiTheme, ui::format::format_weights_apart};
 use defaria_core::{
     content::{BlockState, Content, with_article},
     effect::BlockEffectKind,
@@ -59,8 +59,10 @@ impl MiningHint {
                 needs(self.state).map(|tool| &tool.kind)
                     == needs(aimed.state).map(|tool| &tool.kind)
             }
-            Blocked::Level => needs(self.state) == needs(aimed.state),
-            Blocked::Never | Blocked::Full => (self.pos, self.state) == (aimed.pos, aimed.state),
+            Blocked::Level | Blocked::Broken => needs(self.state) == needs(aimed.state),
+            Blocked::Never | Blocked::Full | Blocked::TooHeavy { .. } => {
+                (self.pos, self.state) == (aimed.pos, aimed.state)
+            }
         }
     }
 }
@@ -112,8 +114,13 @@ pub fn hint_text(blocked: Blocked, kind: &str) -> String {
     match blocked {
         Blocked::Kind => format!("Needs {}", tool_words(kind, false)),
         Blocked::Level => format!("Needs {}", tool_words(kind, true)),
+        Blocked::Broken => format!("Your {} is broken: mend it", kind.replace('_', " ")),
         Blocked::Never => "Can't be broken".into(),
         Blocked::Full => "Too heavy to carry".into(),
+        Blocked::TooHeavy { weight, room } => {
+            let (weight, room) = format_weights_apart(weight, room);
+            format!("Too heavy to pick up: it weighs {weight}, and you can carry {room} more")
+        }
     }
 }
 
@@ -144,6 +151,15 @@ fn show_hint(
     if hint.left > 0.0 {
         hint.left -= time.delta_secs();
     }
+    // A tool change dismisses the previous explanation. The server
+    // may also send a new one with that very change, e.g. when a hit
+    // automatically selects a tool but the pickup won't fit.
+    let player = players.iter().next();
+    if let Some((_, Some(slot))) = &player
+        && slot.is_changed()
+    {
+        hint.left = 0.0;
+    }
     for FromServer(message) in messages.read() {
         match message {
             &ServerMessage::HitBlocked { pos, state, why } => {
@@ -166,10 +182,9 @@ fn show_hint(
         }
     }
     if hint.left > 0.0
-        && let Some((eyes, slot)) = players.iter().next()
-        && (slot.is_some_and(|slot| slot.is_changed())
-            || aim(&content, &eyes.transform(), &voxels)
-                .is_none_or(|aimed| !hint.says(&content, &aimed)))
+        && let Some((eyes, _)) = player
+        && aim(&content, &eyes.transform(), &voxels)
+            .is_none_or(|aimed| !hint.says(&content, &aimed))
     {
         hint.left = 0.0;
     }
@@ -203,6 +218,18 @@ mod tests {
         assert_eq!(
             hint_text(Blocked::Level, "pickaxe"),
             "Needs a better pickaxe"
+        );
+        for (weight, room, says) in [
+            (803.0, 497.0, "it weighs 803, and you can carry 497 more"),
+            (20.4, 19.6, "it weighs 20.4, and you can carry 19.6 more"),
+            (3.0, 2.99, "it weighs 3, and you can carry 2.99 more"),
+        ] {
+            let heavy = hint_text(Blocked::TooHeavy { weight, room }, "axe");
+            assert_eq!(heavy, format!("Too heavy to pick up: {says}"));
+        }
+        assert_eq!(
+            hint_text(Blocked::Broken, "pickaxe"),
+            "Your pickaxe is broken: mend it"
         );
     }
 
@@ -276,5 +303,17 @@ mod tests {
         let player = local(&mut app);
         app.world_mut().entity_mut(player).insert(ActiveSlot(1));
         assert_eq!(shown(&mut app, None), None);
+
+        // A single blocked hit can also have switched to the right tool.
+        app.world_mut().entity_mut(player).insert(ActiveSlot(0));
+        let full = ServerMessage::HitBlocked {
+            pos,
+            state,
+            why: Blocked::Full,
+        };
+        assert_eq!(
+            shown(&mut app, Some(full)).as_deref(),
+            Some("Too heavy to carry")
+        );
     }
 }

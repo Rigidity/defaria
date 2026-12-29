@@ -76,9 +76,13 @@ impl Settlements {
     pub fn new(seed: u64, structures: Structures) -> Self {
         Self {
             // Not the trees' cells.
-            seed: seed ^ 0x5157_0c7e,
+            seed: seed ^ 0x5157_0c7e ^ super::salt(structures.biome, 0xED10_2A11_99F0_3421),
             structures,
         }
+    }
+
+    pub fn biome(&self) -> Option<u8> {
+        self.structures.biome
     }
 
     /// The structures reaching into the columns from `min` to `max`, both

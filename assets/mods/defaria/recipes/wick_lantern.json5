@@ -1,0 +1,6 @@
+{
+  tags: ["hand"],
+  inputs: [{ item: "glow_paste" }, { item: "tuft", count: 2 }],
+  outputs: [{ item: "wick_lantern" }],
+  time: 1,
+}

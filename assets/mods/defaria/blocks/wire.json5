@@ -13,6 +13,7 @@
 // Wires join wires (any conduit on the electric network), not pipes.
 {
   name: "{metal} Wire",
+  description: "Carries power. Luma conducts the most.",
   properties: {
     metal: { materials: "#metal", default: "copper" },
     on: {
@@ -224,8 +225,8 @@
   weight: { base: 0.02, materials: { metal: 1 } },
   category: "building",
   // A wire holds no energy; it passes 4000 units a second for each unit
-  // of its metal's conductivity (copper 4000, gold 2800, iron 680): in
-  // copper, all that four electric furnaces draw.
+  // of its metal's conductivity (Luma 4000, Veyrite 2800, Brindle 680): in
+  // Luma, all that four electric furnaces draw.
   conduit: {
     network: "electric",
     capacity: 0,

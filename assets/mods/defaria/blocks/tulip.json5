@@ -1,13 +1,16 @@
 // A tulip, drawn as two crossed quads like the grass tuft, its bloom in
 // any of several petal colors. It stands on grass, or bare dirt.
 {
-  name: "{petals} Tulip",
+  name: "{petals} Cinderbloom",
   properties: {
     petals: {
       materials: ["petals/red", "petals/yellow", "petals/pink", "petals/white"],
       default: "petals/red",
     },
   },
+  variants: [
+    { when: { petals: "petals/yellow" }, name: "Honeybell", textures: { all: "honeybell" } },
+  ],
   model: "cross",
   render: "cutout",
   textures: { all: { texture: "tulip", materials: { petals: "{petals}" } } },

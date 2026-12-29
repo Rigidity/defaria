@@ -5,10 +5,13 @@
 //!   that much use in it before it breaks. What it has spent is its
 //!   [`ItemData::wear`], so each copy (tools are unique) wears on its own.
 //! - Every hit that damages a block needing a tool, in survival, wears the
-//!   copy in hand ([`Inventory::in_hand`], the latest) by the tool's
-//!   `wear`; one worn through breaks, and is gone
-//!   (`defaria_server::durability`). A hit that does no damage costs
+//!   copy in hand ([`Hotbar::held`]) by the tool's
+//!   `wear` (`defaria_server::durability`). A hit that does no damage costs
 //!   nothing, and neither does a block that breaks by hand.
+//! - One worn through is broken ([`is_broken`]): it stays, and is no better
+//!   than a bare hand ([`mining::wielded`]) until it's repaired. That it's
+//!   broken is only that its wear is at its most, so it's saved, sent and
+//!   moved like any wear.
 //! - A recipe with `repair` (by hand) takes back wear from the most worn
 //!   copy it names: a share of its durability ([`repair`]).
 //!
@@ -17,6 +20,8 @@
 //!
 //! [`ToolStats::durability`]: crate::content::ToolStats::durability
 //! [`ItemData::wear`]: crate::inventory::ItemData::wear
+//! [`Hotbar::held`]: crate::hotbar::Hotbar::held
+//! [`mining::wielded`]: crate::mining::wielded
 
 use crate::{
     content::{Content, ItemState},
@@ -40,7 +45,7 @@ pub struct Durability {
 }
 
 impl Durability {
-    /// From 0 (about to break) to 1 (new).
+    /// From 0 (broken) to 1 (new).
     pub fn fraction(self) -> f32 {
         self.left as f32 / self.most.max(1) as f32
     }
@@ -58,11 +63,16 @@ impl Durability {
     pub fn is_worn(self) -> bool {
         self.left < self.most
     }
+
+    /// Whether there's no use left in it.
+    pub fn is_broken(self) -> bool {
+        self.left == 0
+    }
 }
 
 /// How much wear `item` takes before it breaks, if it wears.
 pub fn most(content: &Content, item: ItemState) -> Option<u32> {
-    content.tool(item)?.durability
+    content.durability(item)
 }
 
 /// How much of `stack` is left, if it's a tool that wears.
@@ -74,39 +84,40 @@ pub fn durability(content: &Content, stack: &ItemStack) -> Option<Durability> {
     })
 }
 
-/// A saved `wear` of `item`, as it's read back: below its durability now
-/// (content may have changed it), or none if it doesn't wear any more.
+/// Whether `stack` is a tool that's worn through: it does nothing until it's
+/// repaired.
+pub fn is_broken(content: &Content, stack: &ItemStack) -> bool {
+    durability(content, stack).is_some_and(Durability::is_broken)
+}
+
+/// A saved `wear` of `item`, as it's read back: no more than its durability
+/// now (content may have changed it), at which it's broken, or none if it
+/// doesn't wear any more.
 pub fn loaded_wear(content: &Content, item: ItemState, wear: u32) -> u32 {
-    most(content, item).map_or(0, |most| wear.min(most - 1))
+    most(content, item).map_or(0, |most| wear.min(most))
 }
 
 /// What wearing a tool did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Wore {
-    /// It's worn, and still there.
+    /// It's worn, and still works.
     Worn,
-    /// It reached its durability and is gone.
+    /// It reached its durability with this, and is [broken](is_broken).
     Broke,
 }
 
-/// Wears the copy of `item` in hand by `amount`, breaking it (taking it out
-/// of `inventory`) at its durability. `None` if it doesn't wear or there's
-/// no copy (on the server: copies are numbered there).
-pub fn wear(
-    content: &Content,
-    inventory: &mut Inventory,
-    item: ItemState,
-    amount: u32,
-) -> Option<Wore> {
-    let most = most(content, item)?;
-    let copy = inventory.latest_copy(item)?;
-    let stack = inventory.copy_mut(copy)?;
-    stack.data.wear = stack.data.wear.saturating_add(amount);
-    if stack.data.wear < most {
-        return Some(Wore::Worn);
+/// Wears the tool `copy` by `amount`, breaking it at its durability, past
+/// which it wears no more. `None` if it doesn't wear, it's broken already
+/// or it's gone.
+pub fn wear(content: &Content, inventory: &mut Inventory, copy: u64, amount: u32) -> Option<Wore> {
+    let stack = inventory.copy(copy)?;
+    let most = most(content, stack.item)?;
+    let worn = stack.data.wear.saturating_add(amount).min(most);
+    if stack.data.wear >= most {
+        return None;
     }
-    inventory.remove_copy(copy);
-    Some(Wore::Broke)
+    inventory.copy_mut(copy)?.data.wear = worn;
+    Some(if worn < most { Wore::Worn } else { Wore::Broke })
 }
 
 /// The most worn copy in `inventory` of any of `items`, among those that
@@ -185,7 +196,7 @@ mod tests {
     }
 
     /// Each use wears the copy in hand, the latest; at its durability it
-    /// breaks and is gone, and the others are left alone.
+    /// breaks, and stays, wearing no more, and the others are left alone.
     #[test]
     fn the_tool_in_hand_wears_and_breaks() {
         let content = fixture();
@@ -194,21 +205,35 @@ mod tests {
         let mut inventory = Inventory::new();
         inventory.add(content, ItemStack::one(item));
         inventory.add(content, ItemStack::one(item));
+        let copy = inventory.latest(item).unwrap().data.copy.unwrap();
         for used in 1..most {
-            assert_eq!(wear(content, &mut inventory, item, 1), Some(Wore::Worn));
-            assert_eq!(inventory.in_hand(item).unwrap().data.wear, used);
+            assert_eq!(wear(content, &mut inventory, copy, 1), Some(Wore::Worn));
+            assert_eq!(inventory.latest(item).unwrap().data.wear, used);
         }
         // The first copy is new.
         assert_eq!(inventory.entries()[0].data.wear, 0);
-        let left = durability(content, inventory.in_hand(item).unwrap()).unwrap();
+        let left = durability(content, inventory.latest(item).unwrap()).unwrap();
         assert_eq!((left.left, left.most), (1, most));
-        assert_eq!(wear(content, &mut inventory, item, 1), Some(Wore::Broke));
-        assert_eq!(inventory.count(item), 1);
-        assert_eq!(inventory.in_hand(item).unwrap().data.wear, 0);
+        assert_eq!(wear(content, &mut inventory, copy, 1), Some(Wore::Broke));
+        assert_eq!(wear(content, &mut inventory, copy, 1), None, "broken");
+        assert_eq!(inventory.count(item), 2);
+        let broken = inventory.latest(item).unwrap();
+        assert_eq!((broken.data.wear, broken.data.copy), (most, Some(copy)));
+        assert!(is_broken(content, broken));
+        assert!(!is_broken(content, &inventory.entries()[0]));
+        // Mended, it's a tool again, with no more in it than was put back.
+        repair(content, &mut inventory, &[item], 0.25).unwrap();
+        let mended = inventory.latest(item).unwrap();
+        assert!(!is_broken(content, mended));
+        assert_eq!(mended.data.wear, most - most / 4);
         // Something that doesn't wear isn't touched.
         let stone = content.default_item("fixture:stone").unwrap();
+        let saw = content.default_item("fixture:wrench").unwrap();
         inventory.add(content, ItemStack::new(stone, 3));
-        assert_eq!(wear(content, &mut inventory, stone, 1), None);
+        inventory.add(content, ItemStack::one(saw));
+        if let Some(copy) = inventory.latest(saw).unwrap().data.copy {
+            assert_eq!(wear(content, &mut inventory, copy, 1), None);
+        }
         assert_eq!(inventory.count(stone), 3);
     }
 

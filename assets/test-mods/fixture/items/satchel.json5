@@ -1,0 +1,10 @@
+// Worn where the pack is, instead of it: less room, and a lamp on it.
+{
+  name: "Satchel",
+  texture: "tuft",
+  hardness: 0.3,
+  weight: 1,
+  category: "tools",
+  unique: true,
+  wear: { slots: ["back"], adds: { max_weight: 40 }, light: [3, 3, 8] },
+}

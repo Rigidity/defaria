@@ -22,7 +22,11 @@ use super::{
 };
 use crate::fluid_network::world::{pour, take};
 use defaria_core::{
-    machine::{MachineStatus, SlotGroup, Tank},
+    content::PortRole,
+    machine::{
+        MachineStatus, SlotGroup, Tank,
+        sides::{Side, Sides},
+    },
     script::api::{
         Located, Op, add_block_fields, add_block_methods, current_serial, face_named, handle_pos,
         position, world_op,
@@ -108,7 +112,8 @@ pub struct TankRef {
 /// `m.slots[name]`: one of a machine's slot groups.
 ///
 /// - `name`, `size` (count and weight limit per slot), `#slots` (how
-///   many slots);
+///   many slots), `max_weight` (what it holds in all, or nil if it goes by
+///   its slots) and `weight` (what it holds now);
 /// - `slots:get(i)`: what slot `i` (from 1) holds, `{ id, name, state,
 ///   count }`, or nil;
 /// - `slots:count(id?)`: how many items it holds in all, or of item `id`;
@@ -170,6 +175,11 @@ impl UserData for MachineRef {
 
     fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
         add_block_methods(methods);
+        methods.add_method(
+            "set_port",
+            |lua, m, args: (String, String, String, Option<String>)| m.op(lua, Op::SetPort, args),
+        );
+        methods.add_method("reset_ports", |lua, m, ()| m.op(lua, Op::ResetPorts, ()));
         methods.add_method("set_active", |lua, m, on: bool| {
             m.op(lua, Op::SetActive, on)
         });
@@ -254,6 +264,12 @@ impl UserData for SlotsRef {
             let args = (slots.name.as_str(), "size");
             world_op(lua, slots.serial, Op::Slots, slots.pos, args)
         });
+        for of in ["max_weight", "weight"] {
+            fields.add_field_method_get(of, move |lua, slots| {
+                let args = (slots.name.as_str(), of);
+                world_op(lua, slots.serial, Op::Slots, slots.pos, args)
+            });
+        }
     }
 
     fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
@@ -352,7 +368,8 @@ impl Call<'_, '_, '_> {
             .ok_or_else(|| mlua::Error::runtime("the machine isn't there any more"))?;
         let mut args = args.into_iter();
         let mut arg = move || args.next().unwrap_or(Value::Nil);
-        let Ok((energy, tanks, slots, ports, active, status)) = self.machines.get_mut(entity)
+        let Ok((energy, tanks, slots, ports, sides, active, status)) =
+            self.machines.get_mut(entity)
         else {
             return Err(mlua::Error::runtime("the machine isn't there any more"));
         };
@@ -382,11 +399,67 @@ impl Call<'_, '_, '_> {
                 let new = MachineStatus::of(text.as_deref().unwrap_or_default());
                 Value::Boolean(status.is_some_and(|mut status| status.set_if_neq(new)))
             }
+            Op::ResetPorts => {
+                Value::Boolean(sides.is_some_and(|mut s| s.set_if_neq(Sides::default())))
+            }
+            Op::SetPort => {
+                let Some(mut sides) = sides else {
+                    return Ok(Value::Boolean(false));
+                };
+                let Some(machine) = self
+                    .voxels
+                    .get(pos)
+                    .and_then(|state| content.machine(state))
+                else {
+                    return Ok(Value::Boolean(false));
+                };
+                let kind: String = lua.unpack(arg())?;
+                let Some(kind) = content.network(&kind) else {
+                    return Ok(Value::Boolean(false));
+                };
+                let face = machine.local_face(face_named(&lua.unpack::<String>(arg())?)?);
+                let name: String = lua.unpack(arg())?;
+                let source = if name == "off" {
+                    None
+                } else {
+                    let Some(role) = [PortRole::Input, PortRole::Output, PortRole::Store]
+                        .into_iter()
+                        .find(|r| r.name() == name)
+                    else {
+                        return Err(mlua::Error::runtime(
+                            "a port role is input, output, store or off",
+                        ));
+                    };
+                    let route = if let Some(from) = lua.unpack::<Option<String>>(arg())? {
+                        let Some(source) = machine.source(kind, face_named(&from)?) else {
+                            return Ok(Value::Boolean(false));
+                        };
+                        (source, role)
+                    } else {
+                        let mut matches = machine.routes(kind).into_iter().filter(|r| r.1 == role);
+                        let Some(route) = matches.next() else {
+                            return Ok(Value::Boolean(false));
+                        };
+                        if matches.next().is_some() {
+                            return Err(mlua::Error::runtime(
+                                "name the original face to choose between ports",
+                            ));
+                        }
+                        route
+                    };
+                    Some(route)
+                };
+                let mut next = sides.clone();
+                Value::Boolean(
+                    next.set(machine, Side { kind, face, source }) && sides.set_if_neq(next),
+                )
+            }
             Op::Ports => {
                 let list = lua.create_table()?;
                 for link in ports.map(|p| p.0.as_slice()).unwrap_or_default() {
                     let port = lua.create_table()?;
                     port.raw_set("face", link.face.name())?;
+                    port.raw_set("source", link.source.name())?;
                     port.raw_set("kind", link.kind.as_str())?;
                     port.raw_set("role", link.role.name())?;
                     port.raw_set("network", link.network.map(|id| id.0))?;
@@ -534,6 +607,8 @@ impl Call<'_, '_, '_> {
                     .ok_or_else(|| no_slots(&name))?;
                 match lua.unpack::<Option<String>>(arg())?.as_deref() {
                     Some("size") => lua.pack(group.size)?,
+                    Some("max_weight") => lua.pack(group.max_weight)?,
+                    Some("weight") => lua.pack(group.weight(content))?,
                     _ => lua.pack(group.slots.len())?,
                 }
             }
@@ -586,36 +661,11 @@ impl Call<'_, '_, '_> {
                 let Some(index) = slot_index(&slots.0[a], index)? else {
                     return lua.pack(0);
                 };
-                if a == b {
-                    return lua.pack(0);
-                }
-                let Some(there) = slots.0[a].slots[index].clone() else {
-                    return lua.pack(0);
-                };
-                // A recipe's input slots take only what its recipes use,
-                // as from a tube or the player's hand.
-                let takes = self
+                let machine = self
                     .voxels
                     .get(pos)
-                    .and_then(|state| content.machine(state))
-                    .is_none_or(|machine| content.slot_group_takes(machine, b, there.item));
-                if !takes {
-                    return lua.pack(0);
-                }
-                let room = slots.0[b].room_for(content, &there);
-                let count = want.min(there.count).min(room);
-                if count == 0 {
-                    return lua.pack(0);
-                }
-                let taken = slots.0[a]
-                    .take(index, count)
-                    .expect("the slot holds what it's taken from");
-                let back = slots.0[b].insert(content, taken);
-                debug_assert!(back.is_none(), "it had room");
-                if let Some(back) = back {
-                    slots.0[a].put_back(index, back);
-                }
-                lua.pack(count)?
+                    .and_then(|state| content.machine(state));
+                lua.pack(slots.move_between(content, machine, a, index, b, want))?
             }
             _ => unreachable!("not a machine op"),
         })

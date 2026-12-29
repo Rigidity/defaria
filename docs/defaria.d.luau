@@ -125,6 +125,8 @@ export type Item = {
 
 export type CarriedItem = Item & {
 	count: number,
+	-- True for a tool that's worn through, until it's repaired.
+	broken: boolean?,
 }
 
 export type Stat = {
@@ -136,6 +138,7 @@ export type Stat = {
 export type Hit = {
 	-- How much hardness it takes off: 0 if what's in hand can't.
 	damage: number,
+	-- What's in hand: nil for a broken tool, too.
 	item: Item?,
 	-- How hot the item is, 0 to 1: 0 for one that doesn't heat up.
 	heat: number,

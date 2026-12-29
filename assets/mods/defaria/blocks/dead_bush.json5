@@ -1,6 +1,5 @@
-// A dead bush: dry twigs, drawn as two crossed quads. It stands on bare sand.
 {
-  name: "Dead Bush",
+  name: "Rattlebrush",
   model: "cross",
   render: "cutout",
   textures: { all: "dead_bush" },
@@ -11,8 +10,8 @@
   // Building over it replaces it, as it would air.
   replaceable: true,
   category: "natural",
-  // Dry twigs: a stick or two. Its wood's unknown, so the usual one.
+  description: "Break by hand for sticks",
   drops: [{ item: "stick", count: [1, 2] }],
-  support: [{ block: "soil", when: { soil: "sand", turf: "none" } }],
+  support: [{ block: "soil" }, { block: "pebbles" }, { block: "black_sand" }],
   sounds: { all: "leaves", step: "soil_step" },
 }

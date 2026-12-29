@@ -1,8 +1,9 @@
 //! Tools wearing out through the real game: mining in survival wears the
-//! pickaxe in hand, the hotbar shows it, and a worn-through one is gone.
+//! pickaxe in hand, the hotbar shows it, and a worn-through one stays,
+//! broken, until it's mended.
 
 use bevy::prelude::*;
-use defaria_client::{hotbar_ui::HotbarSlot, ui::ItemSlot};
+use defaria_client::{hotbar_ui::HotbarSlot, mining_hint::MiningHint, ui::ItemSlot};
 use defaria_core::{
     content::{BlockState, block, fixture},
     durability::{WEAR_PER_USE, most},
@@ -39,7 +40,7 @@ fn voxel(app: &mut App, pos: IVec3) -> BlockState {
 }
 
 #[test]
-fn mining_wears_the_pickaxe_until_it_breaks() {
+fn mining_wears_the_pickaxe_until_it_breaks_and_stays() {
     let script = Script::parse(
         "camera 40.5 122.56 41.5 0 -65.2\nsettle\nfill 40 120 41 40 120 41 stone\nwait 2",
     )
@@ -61,7 +62,7 @@ fn mining_wears_the_pickaxe_until_it_breaks() {
     assert!(voxel(&mut app, at).is_air());
     assert_eq!(
         server_inventory(&mut app)
-            .in_hand(pickaxe)
+            .latest(pickaxe)
             .unwrap()
             .data
             .wear,
@@ -77,10 +78,11 @@ fn mining_wears_the_pickaxe_until_it_breaks() {
     let log = app.world().resource::<defaria_client::sound::SoundLog>();
     assert_eq!(log.count("fixture:tool_break"), 0, "wearing is quiet");
 
-    // One hit left: it breaks with the next, the block still standing.
+    // One hit left: it breaks with the next, the block still standing, and
+    // stays in hand, doing nothing.
     {
         let mut inventory = server_inventory(&mut app);
-        let copy = inventory.latest_copy(pickaxe).unwrap();
+        let copy = inventory.latest(pickaxe).unwrap().data.copy.unwrap();
         inventory.copy_mut(copy).unwrap().data.wear = most - WEAR_PER_USE;
     }
     run_more(
@@ -88,9 +90,23 @@ fn mining_wears_the_pickaxe_until_it_breaks() {
         "fill 40 120 40 40 120 40 stone\nwait 2\nhold MouseLeft 90\nwait 3",
     );
     assert_eq!(voxel(&mut app, at), block("stone"));
-    assert_eq!(server_inventory(&mut app).count(pickaxe), 0);
+    let wear = |app: &mut App| server_inventory(app).latest(pickaxe).unwrap().data.wear;
+    assert_eq!(wear(&mut app), most);
     let log = app.world().resource::<defaria_client::sound::SoundLog>();
     assert_eq!(log.count("fixture:tool_break"), 1, "breaking sounds");
     let slot = first_slot(&mut app);
-    assert!(slot.dimmed && slot.durability.is_none(), "{slot:?}");
+    assert!(slot.durability.unwrap().is_broken(), "{slot:?}");
+    let mut hints = app.world_mut().query::<(&MiningHint, &Text)>();
+    let (_, hint) = hints.single(app.world()).unwrap();
+    assert_eq!(hint.0, "Your pickaxe is broken: mend it");
+
+    // Mended a little, it breaks the block it couldn't.
+    {
+        let mut inventory = server_inventory(&mut app);
+        let copy = inventory.latest(pickaxe).unwrap().data.copy.unwrap();
+        inventory.copy_mut(copy).unwrap().data.wear = most / 2;
+    }
+    run_more(&mut app, "wait 2\nhold MouseLeft 90\nwait 3");
+    assert!(voxel(&mut app, at).is_air());
+    assert!(wear(&mut app) > most / 2);
 }

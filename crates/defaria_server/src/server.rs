@@ -13,6 +13,7 @@
 pub mod looked_at;
 pub(crate) mod movement;
 pub(crate) mod replication;
+pub(crate) mod sides;
 
 pub use movement::PlayerInputs;
 
@@ -35,7 +36,7 @@ use defaria_core::{
     light::ChunkLight,
     machine::{
         Burning, EnergyBuffer, MachineActive, MachineStatus, Slots, Tanks,
-        exchange::{into_machine_from, out_of_machine},
+        exchange::{all_out_of_machine, can_put, into_machine_from, out_of_machine},
         has_screen,
     },
     mining::{HitBlocked, Mining},
@@ -46,7 +47,8 @@ use defaria_core::{
     replication::{Kind, Replicated},
     streaming::{Reach, StreamingSettings, StreamingStatus},
     use_action::{HoldingUse, Use, UseAction, UseStep},
-    world::{Chunk, ChunkCoord, ChunkMap, DamageChanged, Voxels},
+    world::{Chunk, ChunkCoord, ChunkMap, DamageChanged, FlowRedraws, Voxels},
+    worn::Worn,
 };
 
 pub struct ServerNetPlugin;
@@ -81,6 +83,7 @@ impl Plugin for ServerNetPlugin {
                         note_pauses,
                         take_uses.after(movement::move_by_inputs),
                     ),
+                    sides::apply,
                     close_screens,
                     pause_with_players,
                 )
@@ -100,6 +103,7 @@ impl Plugin for ServerNetPlugin {
                     replication::light_the_hands,
                     replication::send_entities,
                     send_machine_contents,
+                    sides::send,
                     send_status,
                     (send_blocked_hits, send_tool_heat).chain(),
                     send_block_effects,
@@ -184,6 +188,7 @@ pub struct Connection {
     /// The machine whose screen the client has open, and what it was last
     /// sent of it.
     machine: Option<(IVec3, MachineContents)>,
+    pub(crate) sides: Option<sides::OpenSides>,
     /// The ship whose screen the client has open (see `ship`).
     pub(crate) ship: Option<OpenShip>,
     /// When a ship may next be looked at for the client, in the server's
@@ -235,6 +240,7 @@ impl Connection {
             graves: None,
             told_unsaved: false,
             machine: None,
+            sides: None,
             ship: None,
             ship_due: 0.0,
             launch_due: 0.0,
@@ -260,12 +266,16 @@ impl Connection {
     /// opens in its place.
     pub(crate) fn close_machine(&mut self) {
         self.machine = None;
+        self.sides = None;
     }
 
     /// Closes whichever screen the client has open, if any, as its player
     /// leaves for another planet.
     pub(crate) fn close_screen(&mut self) {
-        if self.machine.take().is_some() || self.ship.take().is_some() {
+        if self.machine.take().is_some()
+            || self.ship.take().is_some()
+            || self.sides.take().is_some()
+        {
             self.send(ServerMessage::CloseScreen);
         }
     }
@@ -460,7 +470,9 @@ fn apply_transfers(
             // A withdrawal can bind a shortcut. Apply edits in inbox order
             // so a later edit still wins if both arrive on the same frame.
             if let ClientMessage::Hand { slots, .. } = message {
-                let edited = hotbar.edited(slots);
+                let mut edited = hotbar.edited(slots);
+                // A slot is what the copy it names is, whatever they say.
+                edited.follow(&inventory);
                 hotbar.set_if_neq(edited);
             }
             let ClientMessage::Transfer(transfer_message) = message else {
@@ -500,12 +512,29 @@ fn apply_transfers(
                         );
                     }
                 }
-                Transfer::OutOfMachine {
+                Transfer::AllOutOfMachine { group } => {
+                    let machine = connection.machine.as_ref().map(|(pos, _)| *pos);
+                    let entity = machine.and_then(|pos| index.get(pos));
+                    if let Some(mut slots) = entity.and_then(|e| machines.get_mut(e).ok()) {
+                        all_out_of_machine(&content, &mut inventory, &mut slots, *group);
+                    }
+                }
+                Transfer::WithinMachine {
                     group,
                     index: slot,
                     stack,
-                    bind,
+                    ..
+                }
+                | Transfer::OutOfMachine {
+                    group,
+                    index: slot,
+                    stack,
+                    ..
                 } => {
+                    let bind = match transfer_message {
+                        Transfer::OutOfMachine { bind, .. } => *bind,
+                        _ => None,
+                    };
                     let Some((pos, _)) = connection.machine else {
                         continue;
                     };
@@ -519,9 +548,27 @@ fn apply_transfers(
                     else {
                         continue;
                     };
-                    if !there.same_kind(stack)
+                    if there.data.copy != stack.data.copy
+                        || !there.looks_like(stack)
                         || bind.is_some_and(|bind| bind.slot >= hotbar.0.len())
                     {
+                        continue;
+                    }
+                    if let Transfer::WithinMachine { pos: seen, to, .. } = transfer_message {
+                        if *seen == pos
+                            && let Some(machine) =
+                                voxels.get(pos).and_then(|state| content.machine(state))
+                            && can_put(machine, *to)
+                        {
+                            slots.move_between(
+                                &content,
+                                Some(machine),
+                                *group,
+                                *slot,
+                                *to,
+                                stack.count,
+                            );
+                        }
                         continue;
                     }
                     let moved = out_of_machine(
@@ -533,12 +580,17 @@ fn apply_transfers(
                         stack.count,
                     );
                     if moved > 0
-                        && let Some(Bind { slot, saw }) = *bind
+                        && let Some(Bind { slot, saw }) = bind
                     {
+                        // One that's an entry of its own is the last there.
+                        let copy = (inventory.entries().last())
+                            .filter(|last| last.looks_like(stack))
+                            .and_then(|last| last.data.copy);
                         let mut slots = [None; HOTBAR_SLOTS];
                         slots[slot] = Some(SlotEdit {
                             saw,
                             item: Some(stack.item),
+                            copy,
                         });
                         let edited = hotbar.edited(&slots);
                         hotbar.set_if_neq(edited);
@@ -650,6 +702,13 @@ fn close_screens(mut connections: Query<&mut Connection>) {
         {
             connection.machine = None;
         }
+        if connection
+            .sides
+            .as_ref()
+            .is_some_and(|open| closed.contains(&open.pos))
+        {
+            connection.sides = None;
+        }
         if (connection.ship.as_ref()).is_some_and(|open| closed.contains(&open.pos)) {
             connection.ship = None;
         }
@@ -692,8 +751,10 @@ fn open_machine_screens(
             continue;
         }
         connection.ship = None;
+        connection.sides = None;
         connection.machine = Some((hit.block, MachineContents::default()));
         connection.send(ServerMessage::OpenScreen {
+            side: None,
             pos: hit.block,
             state,
         });
@@ -712,6 +773,7 @@ fn open_machine_screens(
 /// gets its world, just slower. Changes to chunks it has always go.
 fn send_chunks(
     settings: Res<StreamingSettings>,
+    redraws: Option<Res<FlowRedraws>>,
     streamed: Res<crate::streaming::Chunks>,
     map: Res<ChunkMap>,
     chunks: Query<(&Chunk, &ChunkLight)>,
@@ -732,7 +794,7 @@ fn send_chunks(
             continue;
         };
         let connection = &mut *connection;
-        let center = loader_chunk(transform);
+        let center = loader_chunk(transform, loader);
         let reach = loader.reach_with(&settings);
         // Start this visit before even the first loading report. The
         // chunks themselves may have to wait for the network.
@@ -793,7 +855,8 @@ fn send_chunks(
         );
         // Held back, the nearest go first.
         if backlog.room() != usize::MAX && moved {
-            candidates.sort_by_key(|&coord| (coord - center).length_squared());
+            // The surface can be millions of blocks below the player.
+            candidates.sort_by_key(|&coord| (coord - center).as_i64vec3().length_squared());
         }
         // Each once: what's held back and the windows can overlap.
         let mut seen = HashSet::new();
@@ -857,16 +920,19 @@ fn send_chunks(
             if !connection.sent.contains(&coord.0) || fresh.contains(&coord.0) {
                 continue;
             }
-            if chunk.is_changed() {
+            // A relit border must reach both sides together. The light
+            // already triggers a remesh, so include any pending change
+            // to which voxels block it, without speeding up clear water.
+            if chunk.is_changed() || redraws.as_ref().is_some_and(|r| r.opaque.contains(coord)) {
                 send(
                     connection,
                     ServerMessage::ChunkChanged {
                         coord: *coord,
-                        chunk: (*chunk).clone(),
+                        chunk: chunk.for_client(),
+                        light: light.is_changed().then(|| (*light).clone()),
                     },
                 );
-            }
-            if light.is_changed() {
+            } else {
                 send(
                     connection,
                     ServerMessage::LightChanged {
@@ -911,13 +977,15 @@ fn send_player_state(
     mut players: Query<(
         &mut Connection,
         Ref<Inventory>,
+        Ref<Worn>,
         Ref<Hotbar>,
         Ref<ActiveSlot>,
         Ref<GameMode>,
     )>,
 ) {
-    for (mut connection, inventory, hotbar, active, game_mode) in &mut players {
+    for (mut connection, inventory, worn, hotbar, active, game_mode) in &mut players {
         let changed = inventory.is_changed()
+            || worn.is_changed()
             || hotbar.is_changed()
             || active.is_changed()
             || game_mode.is_changed();
@@ -928,12 +996,13 @@ fn send_player_state(
         }
         let state = PlayerState {
             inventory: (*inventory).clone(),
+            worn: (*worn).clone(),
             hotbar: (*hotbar).clone(),
             active: *active,
             hand: connection.hand,
             game_mode: *game_mode,
         };
-        if connection.state.as_ref() != Some(&state) {
+        if !(connection.state.as_ref()).is_some_and(|sent| sent.identical(&state)) {
             connection.state = Some(state.clone());
             connection.send(ServerMessage::PlayerState(state));
         }
@@ -995,7 +1064,7 @@ fn send_machine_contents(
             burning: burning.cloned(),
             status: status.cloned(),
         };
-        if contents != last {
+        if !contents.identical(&last) {
             connection.machine = Some((pos, contents.clone()));
             connection.send(ServerMessage::MachineContents(contents));
         }
@@ -1072,12 +1141,12 @@ fn send_particles(
 /// a kind per voxel, and at most [`SHOWN_PER_FRAME`], the nearest its
 /// player first (so its tool breaking comes before what's farther off).
 fn send_nearest<T: Copy>(
-    things: impl Iterator<Item = (Vec3, u32, T)>,
+    things: impl Iterator<Item = (bevy::math::DVec3, u32, T)>,
     mut connections: Query<(&mut Connection, Option<&Body>)>,
     message: impl Fn(T) -> ServerMessage,
 ) {
     let mut seen = HashSet::new();
-    let things: Vec<(Vec3, T)> = things
+    let things: Vec<(bevy::math::DVec3, T)> = things
         .filter(|&(at, kind, _)| seen.insert((at.floor().as_ivec3(), kind)))
         .map(|(at, _, thing)| (at, thing))
         .collect();
@@ -1085,12 +1154,12 @@ fn send_nearest<T: Copy>(
         return;
     }
     for (mut connection, body) in &mut connections {
-        let chunk = |at: Vec3| ChunkCoord::split(at.floor().as_ivec3()).0.0;
-        let mut shown: Vec<&(Vec3, T)> = (things.iter())
+        let chunk = |at: bevy::math::DVec3| ChunkCoord::split(at.floor().as_ivec3()).0.0;
+        let mut shown: Vec<&(bevy::math::DVec3, T)> = (things.iter())
             .filter(|(at, _)| connection.sent.contains(&chunk(*at)))
             .collect();
         if let Some(body) = body {
-            let distance = |at: Vec3| at.as_dvec3().distance_squared(body.position);
+            let distance = |at: bevy::math::DVec3| at.distance_squared(body.position);
             shown.sort_by(|(a, _), (b, _)| distance(*a).total_cmp(&distance(*b)));
         }
         for &&(_, thing) in shown.iter().take(SHOWN_PER_FRAME) {
@@ -1210,7 +1279,7 @@ mod tests {
         // kind.
         let voxels = (0..25).rev().map(|i| (i * 2, 0));
         for (x, kind) in voxels.chain([(6, 0), (-1, 0), (0, 1)]) {
-            let at = Vec3::new(x as f32 + 0.5, 0.5, 0.5);
+            let at = bevy::math::DVec3::new(x as f64 + 0.5, 0.5, 0.5);
             app.world_mut()
                 .write_message(ParticlesAt { at, effect: kind });
             app.world_mut().write_message(SoundAt { at, sound: kind });
@@ -1308,6 +1377,7 @@ mod tests {
     use defaria_core::{
         content::{block, fixture},
         hotbar::HotbarPlugin,
+        inventory::ItemStack,
         net::{ClientLink, Input, link},
         physics::Body,
         player::{Controls, EYE_HEIGHT, Motion, Player},
@@ -1456,6 +1526,24 @@ mod tests {
             .filter(|&c| map.get(ChunkCoord(c)).is_some() && !sent.contains(&c))
             .collect();
         assert!(missing.is_empty(), "never sent: {missing:?}");
+
+        // A budgeted connection sorts the surface and the player's box
+        // together, even when they're more than 46340 chunks apart.
+        client.backlog().set_budget(1000);
+        let player = the_player(&mut app);
+        let mut body = app.world_mut().get_mut::<Body>(player).unwrap();
+        body.position.y = 1_000_000.0;
+        app.update();
+        app.update();
+        assert_eq!(
+            app.world()
+                .get::<Connection>(player)
+                .unwrap()
+                .center
+                .unwrap()
+                .y,
+            62500
+        );
     }
 
     /// A joining player's client is told which chunks are under the land:
@@ -2041,6 +2129,44 @@ mod tests {
         assert_eq!(chunk.at(local), block("stone"));
     }
 
+    /// A relit border is sampled on both sides. While one chunk waits
+    /// for flow, the wall next door still needs that light this frame.
+    #[test]
+    fn a_pending_flow_redraw_does_not_delay_border_light() {
+        use defaria_core::world::VoxelFluid;
+
+        let (mut app, mut client, _) = server();
+        app.init_resource::<FlowRedraws>();
+        let (wall_chunk, _) = ChunkCoord::split(START_POSITION.floor().as_ivec3());
+        let wall = wall_chunk.origin() + IVec3::new(0, 11, 8);
+        let (next, face) = ChunkCoord::split(wall - IVec3::X);
+        app.world_mut()
+            .run_system_once(move |mut voxels: Voxels| {
+                voxels.set(wall, block("stone"));
+            })
+            .unwrap();
+        app.update();
+        client.receive();
+
+        // Only the lamp's chunk is edited. Water in the next chunk
+        // shouldn't require resending its geometry with the light.
+        app.world_mut()
+            .run_system_once(move |mut voxels: Voxels| {
+                voxels.flow_fluid(wall - IVec3::X * 8, Some(VoxelFluid::full(block("water"))));
+                voxels.set(wall + IVec3::new(2, 2, 0), block("red_lamp"));
+            })
+            .unwrap();
+        app.update();
+        assert!(app.world().resource::<FlowRedraws>().chunks.contains(&next));
+        let sent = client.receive();
+        assert!(sent.iter().any(|message| matches!(message,
+            ServerMessage::ChunkChanged { coord, light: Some(_), .. } if *coord == wall_chunk
+        )));
+        assert!(sent.iter().any(|message| matches!(message,
+            ServerMessage::LightChanged { coord, light } if *coord == next && light.at(face).block()[0] > 0
+        )));
+    }
+
     /// A block's damage reaches the clients that have its chunk without
     /// the chunk being sent again; breaking it sends the chunk.
     #[test]
@@ -2097,7 +2223,7 @@ mod tests {
             .add_systems(Update, take_uses);
         let (_client, server) = link();
         let using = |sneak| Use {
-            eyes: Transform::default(),
+            eyes: Transform::default().into(),
             target: None,
             sneak,
             on_item: false,
@@ -2136,6 +2262,39 @@ mod tests {
             .unwrap()
             .set_applied(5);
         assert_eq!(frame(&mut app), (Some(true), vec![2]));
+    }
+
+    /// A slot is what the copy it names is, not what the client says it is,
+    /// so nothing's placed that isn't carried.
+    #[test]
+    fn a_slot_naming_a_copy_is_what_the_copy_is() {
+        let (mut app, mut client, _) = server();
+        let player = the_player(&mut app);
+        let pickaxe = fixture().default_item("fixture:pickaxe").unwrap();
+        let glass = fixture().default_item("fixture:glass").unwrap();
+        let mut inventory = Inventory::new();
+        inventory.add(fixture(), ItemStack::one(pickaxe));
+        let copy = inventory.entries()[0].data.copy;
+        assert!(copy.is_some());
+        app.world_mut().entity_mut(player).insert((
+            inventory,
+            Hotbar::default(),
+            GameMode::Survival,
+        ));
+        let mut slots = [None; HOTBAR_SLOTS];
+        slots[2] = Some(SlotEdit {
+            saw: None,
+            item: Some(glass),
+            copy,
+        });
+        client.send(ClientMessage::Hand {
+            slots,
+            active: Some(ActiveSlot(2)),
+            change: 1,
+        });
+        app.update();
+        let hotbar = app.world().get::<Hotbar>(player).unwrap();
+        assert_eq!((hotbar.0[2], hotbar.copy(2)), (Some(pickaxe), copy));
     }
 
     /// Asking to switch the game mode switches it, and the client is sent

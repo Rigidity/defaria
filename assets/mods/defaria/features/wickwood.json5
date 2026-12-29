@@ -1,0 +1,11 @@
+{
+  type: "tree",
+  log: { block: "log", properties: { wood: "wickwood", axis: "y" } },
+  leaves: { block: "leaves", properties: { wood: "wickwood" } },
+  felling: { tool: "axe", cost: 0.3 },
+  leaf_decay: 60,
+  forms: [
+    { trunk: [3, 4], crown: { layers: [[-1, 1], [0, 1]] } },
+    { trunk: [4, 5], crown: { layers: [[-2, 1], [-1, 2], [0, 1], [1, 0]] } },
+  ],
+}

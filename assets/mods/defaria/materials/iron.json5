@@ -1,18 +1,12 @@
-// PLACEHOLDER for the content pass: a stand-in ore and metal until the
-// designer decides the first planet's ores (#305). The palette is
-// new-defaria's iron, lightest last; the ore overlay shows its three
-// lightest shades as flecks in the rock.
+// Tough enough for tool heads and the load-bearing shell of a machine.
 {
-  name: "Iron",
+  name: "Brindle",
   tags: ["metal", "ore"],
-  palette: ["#62625e", "#62625e", "#7c7b76", "#a09e97", "#bab7ae", "#ccc9c3", "#dedcd8", "#dedcd8"],
+  palette: ["#292630", "#474047", "#6c5551", "#936c58", "#b28a6e", "#c8aea0", "#dad4ce", "#f7f2e4"],
   hardness: 3,
   // What's made of it needs a pickaxe.
   tool: { kind: "pickaxe" },
   weight: 3,
-  // Placeholder numbers, from the test mods' iron, for what's made of it:
-  // conducts poorly, but takes great heat; a hard tool head.
-  // As a drill or chainsaw body, how quickly it heats and cools.
   stats: { conductivity: 0.17, throughput: 1, max_temperature: 1811, tool_damage: 1, tool_level: 2, tool_durability: 540, tool_heating: 0.22, tool_cooling: 0.8 },
   sounds: { break: "metal_break", place: "metal", hit: "metal_hit", step: "stone_step" },
 }

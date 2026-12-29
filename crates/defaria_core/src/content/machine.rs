@@ -15,7 +15,7 @@ use super::{
     offset_of, qualify,
     schema::{Attribute, MachineDef, MachineRecipesDef, PortFace, PortRole, Solver},
 };
-use crate::{content::ItemState, machine::SLOT_SIZE};
+use crate::{content::ItemState, inventory::packed::MAX_NESTING, machine::SLOT_SIZE};
 
 /// The most slots a group may have.
 pub const MAX_SLOTS: u32 = 256;
@@ -33,6 +33,11 @@ pub const MAX_PUMP_REACH: u32 = 32;
 pub struct Machine {
     /// At most one per face and network kind.
     pub ports: Vec<MachinePort>,
+    /// World direction of each local face, for settings that turn with the machine.
+    pub sides: [Direction; 6],
+    /// Local face of each port in the block's default state, in definition
+    /// order. A fixed face and a relative one may turn differently.
+    pub(crate) sources: Vec<Direction>,
     pub energy: Option<EnergySpec>,
     /// In order of name.
     pub tanks: Vec<TankSpec>,
@@ -243,11 +248,19 @@ impl TankSpec {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SlotGroupSpec {
     pub name: String,
+    /// None for one with a `max_weight`.
     pub count: u32,
     /// How many of one item each of its slots holds.
     pub size: u32,
+    /// What all in it may weigh, if that's its limit rather than its slots:
+    /// it has as many of those as it needs.
+    pub max_weight: Option<u32>,
     /// What its screen calls it, if not its name in title case.
     pub label: Option<String>,
+    /// How many levels of containers go in it.
+    pub nesting: u32,
+    /// Whether items with something packed in them go in it.
+    pub loaded: bool,
 }
 
 impl SlotGroupSpec {
@@ -416,10 +429,45 @@ impl MachineMix {
                 .map_err(|error| format!("machine tank `{name}` accepts: {error}"))?;
             tanks.push((name.clone(), capacity, accepts, tank.label.clone()));
         }
+        let nesting = def.nesting.unwrap_or(MAX_NESTING);
+        if nesting == 0 || nesting > MAX_NESTING {
+            return Err(format!(
+                "machine `nesting` is {nesting}; it must be 1 to {MAX_NESTING}"
+            ));
+        }
+        if def.nesting.is_some() && def.slots.is_empty() {
+            return Err("a machine's `nesting` is of its `slots`, and it has none".into());
+        }
         let mut slots = Vec::new();
         for (name, group) in &def.slots {
             check_namespace(name).map_err(|error| format!("machine slot group name {error}"))?;
-            let count = group.count;
+            if let Some(max) = group.max_weight {
+                if group.count.is_some() || group.size.is_some() {
+                    return Err(format!(
+                        "machine slot group `{name}` has a `max_weight`, which is its only limit; \
+                         leave out `count` and `size`"
+                    ));
+                }
+                if max == 0 || max > MAX_SLOT_SIZE {
+                    return Err(format!(
+                        "machine slot group `{name}` has a `max_weight` of {max}; give it 1 to \
+                         {MAX_SLOT_SIZE}"
+                    ));
+                }
+                slots.push(SlotGroupSpec {
+                    name: name.clone(),
+                    count: 0,
+                    size: max,
+                    max_weight: Some(max),
+                    label: group.label.clone(),
+                    nesting: nesting - 1,
+                    loaded: true,
+                });
+                continue;
+            }
+            let count = group.count.ok_or_else(|| {
+                format!("machine slot group `{name}` needs a `count` of slots or a `max_weight`")
+            })?;
             if count == 0 || count > MAX_SLOTS {
                 return Err(format!(
                     "machine slot group `{name}` has {count} slots; give it 1 to {MAX_SLOTS}"
@@ -436,7 +484,10 @@ impl MachineMix {
                 name: name.clone(),
                 count,
                 size,
+                max_weight: None,
                 label: group.label.clone(),
+                nesting: nesting - 1,
+                loaded: true,
             });
         }
 
@@ -728,6 +779,25 @@ impl MachineMix {
                 slots[burns.slots].name
             ));
         }
+        // Recipes and fires go by slots: which are free, and what's in each.
+        let worked = (recipes.iter())
+            .flat_map(|recipes| recipes.input_slots.iter().chain(&recipes.output_slots))
+            .chain(burns.iter().map(|burns| &burns.slots));
+        for &group in worked {
+            if slots[group].max_weight.is_some() {
+                return Err(format!(
+                    "machine slot group `{}` has a `max_weight`, but its recipes or fuel use it; \
+                     give it a `count`",
+                    slots[group].name
+                ));
+            }
+        }
+        // What's packed in an item would go with it.
+        let used_up = (recipes.iter().flat_map(|recipes| &recipes.input_slots))
+            .chain(burns.iter().map(|burns| &burns.slots));
+        for &group in used_up {
+            slots[group].loaded = false;
+        }
 
         Ok(MachineMix {
             ports,
@@ -837,8 +907,25 @@ impl MachineMix {
                 ));
             }
         }
+        // Relative ports follow facing even on blocks without a rotated model.
+        let sides = if let Some(front) = facing {
+            let left = resolve_face(PortFace::Left, facing).unwrap();
+            let top = Direction::from_normal(front.normal().cross(left.normal())).unwrap();
+            [
+                top,
+                top.opposite(),
+                front,
+                front.opposite(),
+                left.opposite(),
+                left,
+            ]
+        } else {
+            Direction::ALL.map(turn)
+        };
         Ok(Machine {
             ports,
+            sides,
+            sources: Vec::new(),
             energy,
             tanks,
             slots: self.slots.clone(),

@@ -3,6 +3,7 @@
 {
   kit: "kit",
   player: "human",
+  respawn_refuge: true,
   // Where a survival player dies, holding what they carried.
   grave: "gravestone",
   cracks: "mining",

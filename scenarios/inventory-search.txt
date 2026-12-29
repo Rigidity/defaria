@@ -28,17 +28,17 @@ type zzz
 wait 2
 screenshot target/scenarios/inventory-search/2-nothing.png
 wait 1
-cursor 296 194                   # sort what's carried by weight
+cursor 296 252                   # sort what's carried by weight
 wait 1
 hold MouseLeft 1
 wait 2
-cursor 518 194                   # its own search box
+cursor 518 252                   # its own search box
 wait 1
 hold MouseLeft 1
 wait 1
 type stone
 wait 2
-cursor 252 246                   # the first of what's left, picked
+cursor 252 304                   # the first of what's left, picked
 wait 1
 hold MouseLeft 1
 wait 3

@@ -200,6 +200,7 @@ const LOADS_WAIT_FRAMES: u32 = 10;
 /// moved into another chunk or chunks have opened or closed, and
 /// [`LOADS_WAIT_FRAMES`] after chunks load or unload.
 fn cull_hidden_chunks(
+    origin: crate::origin::Origin,
     camera: Option<Single<&GlobalTransform, With<FlyCamera>>>,
     players: Query<&Player, With<LocalPlayer>>,
     opened: Query<Ref<ChunkOpenings>, Changed<ChunkOpenings>>,
@@ -213,9 +214,7 @@ fn cull_hidden_chunks(
     let Some(camera) = camera else {
         return;
     };
-    let eye = ChunkCoord::split(camera.translation().floor().as_ivec3())
-        .0
-        .0;
+    let eye = ChunkCoord::split(origin.voxel(camera.translation())).0.0;
     let through_walls = players.iter().any(|player| player.noclip);
     if !added.is_empty() || removed.read().count() > 0 {
         loads_waiting.get_or_insert(0);

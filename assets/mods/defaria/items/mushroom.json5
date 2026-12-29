@@ -1,4 +1,6 @@
 // Shown flat, like the plant's texture, rather than as the crossed quads.
 {
+  description: "Eat to restore 8 hunger, or press into Glow Paste",
+  food: { feeds: { hunger: 8 }, time: 0.75 },
   texture: "mushroom",
 }

@@ -139,6 +139,15 @@ impl Content {
     /// This is the one place that decides what joins what, so the
     /// connection properties, the networks and everything else agree.
     pub fn accepts(&self, state: BlockState, joins: Joins, side: Direction) -> bool {
+        self.accepts_with(state, joins, |kind| self.has_port(state, kind, side))
+    }
+
+    fn accepts_with(
+        &self,
+        state: BlockState,
+        joins: Joins,
+        has_port: impl FnOnce(usize) -> bool,
+    ) -> bool {
         match joins {
             Joins::Rule(rule) => self.block_of(state).connections.as_ref().is_some_and(
                 |connections| matches!(&connections.rule, Rule::Named(own) if own == rule),
@@ -147,7 +156,7 @@ impl Content {
                 let conduit = self.conduit(state).is_some_and(|conduit| {
                     conduit.network == kind && conduit.group.as_deref() == group
                 });
-                conduit || self.has_port(state, kind, side)
+                conduit || has_port(kind)
             }
         }
     }
@@ -245,7 +254,20 @@ impl Content {
         &self,
         state: BlockState,
         blocked: impl Fn(Direction) -> bool,
+        neighbour: impl FnMut(Direction) -> Option<BlockState>,
+    ) -> BlockState {
+        self.connected_with_ports(state, blocked, neighbour, |side, next, kind| {
+            self.has_port(next, kind, side.opposite())
+        })
+    }
+
+    /// Like connected_unless, with a world's per-machine port settings.
+    pub fn connected_with_ports(
+        &self,
+        state: BlockState,
+        blocked: impl Fn(Direction) -> bool,
         mut neighbour: impl FnMut(Direction) -> Option<BlockState>,
+        has_port: impl Fn(Direction, BlockState, usize) -> bool,
     ) -> BlockState {
         let block = self.block_of(state);
         let offset = (state.0 - block.first_state) as usize;
@@ -266,7 +288,7 @@ impl Content {
             let joined = if blocked(side) {
                 false
             } else if let Some(next) = neighbour(side) {
-                self.accepts(next, joins, side.opposite())
+                self.accepts_with(next, joins, |kind| has_port(side, next, kind))
             } else {
                 continue;
             };

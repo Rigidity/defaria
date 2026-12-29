@@ -106,7 +106,13 @@ world, `generator` (`GENERATOR` in `crates/defaria_core/src/save.rs`;
 version 2 added caves, so a version 1 world has none where it's still
 generated, version 3 biomes, so a world from before has its
 planet's own ground and shape everywhere, version 4 rivers and
-plateaus, and version 5 biomes' own features):
+plateaus, version 5 biomes' own features and version 6 regional pools,
+rocks and structures plus pool and rock clearings around the actual start,
+version 7 broader regions, smaller fossil trunks and regional ores and
+ground cover on the first planet, version 8 seas and pools short of the
+brim, as their `fill` says: an older world's stay full, and its sea is
+kept at the brim). The planet's `earlier_regions` keeps
+its previous biome and feature lists for generators 1 through 6, so
 the world keeps generating as that version did, so a change to how
 planets generate doesn't leave seams where saved land meets new. A
 world with no `generator` (of an older format) was made by version 1.
@@ -337,7 +343,7 @@ player and on any server.
 
 ```json5
 {
-  format: 13,         // this file's format
+  format: 22,         // this file's format
   name: "Player",     // what they were called, for people reading this
   // The planet they're on, by id: they join there, and `position` is on
   // it.
@@ -355,6 +361,9 @@ player and on any server.
   active_slot: 2,     // the hotbar slot in hand, 0 to 8
   // Each hotbar slot's item, or null for an empty slot.
   hotbar: ["defaria:dirt", null, "defaria:pickaxe[handle=defaria:oak,head=defaria:iron]"],
+  // Which of `inventory` each slot naming one copy of a unique item
+  // names, from 0. Left out when none does.
+  hotbar_copies: [null, null, 2, null, null, null, null, null, null],
   inventory: [        // what the inventory holds, how many of each
     { item: "defaria:dirt", count: 1250 },
     { item: "defaria:pickaxe[handle=defaria:oak,head=defaria:iron]", count: 1 },
@@ -363,9 +372,17 @@ player and on any server.
     { item: "defaria:bucket", count: 2 },
     // Two more, each holding 600 thousandths of a block of water.
     { item: "defaria:bucket", count: 2, fluid: { fluid: "defaria:water", amount: 600 } },
+    // A crate with stone in it.
+    { item: "defaria:crate", count: 1, packed: {
+      block: "defaria:crate",
+      parts: { slots: { version: 3, value: { items: [{ item: "defaria:stone", count: 12 }] } } },
+    } },
     // A unique item whose data a script changed (`item.data`).
     { item: "defaria:journal", count: 1, data: { pages: 3 } },
   ],
+  // What they wear, by the slot of the planet's player it's in, each as an
+  // entry of `inventory`. Left out when it's nothing.
+  worn: { backpack: { item: "defaria:ribbon_pack", count: 1 } },
   // Their stats, by id: how much of each they have: `health`, and those
   // mods define (`stats/`) by their ids. One left out is at its `start`
   // (health is full); one no mod defines any more is kept, and saved again. At no health
@@ -397,6 +414,17 @@ player and on any server.
   // The clues they've found (`clues/` in a mod), by id. Left out when
   // they've found none.
   clues: ["fixture:plaque"],
+  // Where they've been: the planets, the biomes of each, and the planet they
+  // were last on.
+  visits: {
+    planets: ["defaria:home"],
+    regions: [["defaria:home", "defaria:meadow"]],
+    last_planet: "defaria:home",
+  },
+  // Only while they're respawning and the air there hasn't been checked: at
+  // their respawn point ("bed"), or where players start ("start"). A file with
+  // it has no `position`.
+  checking_air: "bed",
 }
 ```
 
@@ -408,10 +436,13 @@ different amounts are listed apart. Fluid an item can't hold any more (it
 isn't a container now, or it's more than it holds) is dropped with a
 warning, the container kept. A worn tool has `wear`: how
 many thousandths of its durability it has spent (left out for a new one); read
-back, it's kept below the tool's durability, and dropped for an item that
-no longer wears. The
+back, it's kept to the tool's durability at most, at which the tool is
+broken, and dropped for an item that no longer wears. An item with something in it has `packed`, as in a chunk
+(see "Chunk blob"), and is listed by itself. The
 hotbar names kinds of items rather than holding them, so a slot can name
-something the inventory has none of.
+something the inventory has none of. A slot of a unique item, or of one with something in it, names one copy
+of it too (`hotbar_copies`, since format 15); one that names none, or one
+that isn't there, takes up any copy no other slot names.
 
 Items are saved by name, like blocks in chunks: the item's id, then its
 property values in brackets, sorted by property name, if it has any. An item
@@ -461,7 +492,25 @@ file's are the planet the world starts on. A player sent to another
 planet is saved there with no `position`, and arrives where new players
 do; one whose `planet` no loaded mod has joins the world's first. Format 14
 counts `wear` in thousandths of a use, where earlier files counted whole ones
-(blocks mined): a worn tool in one reads as nearly new.
+(blocks mined): a worn tool in one reads as nearly new. Format
+15 added `hotbar_copies`, and format 16 an item's `packed`; an earlier
+file's items hold nothing. Format 17 added
+`visits`, recording discovered planet ids, planet and biome id pairs, and the
+last settled planet, and format 18 `worn`; an earlier file's player has
+discovered nothing and wears nothing. The two were made apart, each without the
+other's fields: 17 without those of 15 and 16 either. Format 19 has those of 17
+and before.
+
+What's worn in a slot the player hasn't any more, or doesn't go in it any
+more, goes back with what they carry as they join, whatever it weighs. One
+that no loaded mod defines stays on, as a missing item, doing nothing.
+
+Format 20 added the optional `checking_air`. A pending bed check resumes at the
+bed, and a pending fallback resumes at the start, including after a transfer.
+Ordinary arrivals leave it out.
+
+Format 22 has all of these. It reads 1–20; nothing wrote 21, so a file that says
+it is one isn't read.
 
 ## `storage.json5`
 
@@ -554,8 +603,8 @@ next change. It has no format version: settings are added with defaults.
   simulation_distance: 8,  // chunks out the world runs (fluid, machines,
                            // random ticks), 2 to 32 and at most the render
                            // distance, in single player; past it, frozen
-  switch_tools: true, // mining what the item in hand can't damage switches
-                      // to the first item in the hotbar that can
+  switch_tools: "tools_only", // switch when holding a tool, "always" even
+                              // with empty hands, or "never"
   interface_size: "large", // "small", "medium" or "large" (as big as fits the
                            // window)
   sort_items: "kind", // how what you carry is sorted: "kind", "heaviest"
@@ -818,12 +867,15 @@ the highest voxel that does. It's a byte `0` and one height for a chunk with
 the same height in every column, or a byte `1` and 256 heights, `x` fastest.
 Saved chunks with no leaf here stop the sky nowhere. Format 1 had no leaves.
 
-### Chunk blob, format 10
+### Chunk blob, format 11
 
 | Bytes | Field |
 |---|---|
-| 1 | Format: `10` |
+| 1 | Format: `11` |
 | rest | The payload below, zlib-compressed |
+
+A chunk of format 10 still reads: it's the same, but its items hold nothing
+(`packed`, below). The game saves format 11.
 
 The payload uses unsigned LEB128 varints (seven bits a byte, lowest first, the
 top bit set on every byte but the last).
@@ -945,8 +997,9 @@ A **value** is a tag byte and what it says follows:
 | 5 | list | varint count, then that many values |
 | 6 | table | varint count, then that many string keys, each followed by a value |
 
-Lists and tables nest at most 80 deep: a script's data 32, a mod file's 64,
-and a few more around an item's.
+Lists and tables nest at most 128 deep: a script's data 32, a mod file's 64,
+and what's around them where a crate in a crate in a crate holds an item
+with data.
 
 The parts the base game saves:
 
@@ -955,12 +1008,22 @@ The parts the base game saves:
 | `data` | 1 | blocks with `block_entity: { data }`, and scripts | a table of plain values |
 | `energy` | 1 | machines with `energy` | the integer energy stored |
 | `tanks` | 1 | machines with `tanks` | a table by tank name of `{ fluid, amount }`, the fluid's block id and the amount in thousandths of a block; an empty tank is left out |
-| `slots` | 3 | machines with `slots` | a table by group name of lists, a table per slot: `{}` when empty, or `{ item, count }`, the item by its saved name (as in players' files), with `fluid` (a block id) and `amount` for a fluid container holding some, `data` (a table) for a unique item whose data a script changed, and `wear` for a worn tool (as in players' files) |
-| `grave` | 1 | gravestones (blocks with `grave`) | a list of what it holds, a table per stack as a slot's: `{ item, count }`, with `fluid`, `amount`, `data` and `wear` as in `slots` |
+| `slots` | 3 | machines with `slots` | a table by group name of lists, a table per slot: `{}` when empty, or `{ item, count }`, the item by its saved name (as in players' files), with `fluid` (a block id) and `amount` for a fluid container holding some, `data` (a table) for a unique item whose data a script changed, `wear` for a worn tool (as in players' files), and `packed` for a block's item with what the block held in it (below) |
+| `grave` | 2 | gravestones (blocks with `grave`) | `{ carried, worn }`: a list of what its player carried, a table per stack as a slot's (`{ item, count }`, with `fluid`, `amount`, `data`, `wear` and `packed` as in `slots`), and a table of what they wore, by slot, each as such a stack. Version 1 was the list alone |
+| `laid_item` | 1 | items put down (blocks with `laid_item`) | `{ stack, turn }`: the item, a table as a slot's, left out where nothing lies; and how many quarter turns it's turned, counter-clockwise from above, from 0, its top to the north, to 3 |
 | `recipe` | 1 | machines with `recipes` | `{ recipe, ticks }` while one is running: the recipe's id (`defaria:smelt_ore[ore=defaria:iron]` for one of a templated recipe's materials) and how many of its network ticks have run; `{}` when none is. Its inputs were taken when it started, so they're in no slot |
 | `status` | 1 | machines with a `script` | what the script last said it's doing (`m:set_status`), a string of at most 40 characters, empty for nothing |
 | `pipe` | 1 | conduits on a network the `fluid` solver runs (pipes) | a list of `{ fluid, amount }`, the fluid's block id and the amount in thousandths of a block: the pipe's share of its network's fluid when its chunk was saved; an empty list when it held none |
+| `sides` | 1 | machines with item or fluid ports | a list of changes from the mod's layout. Each has `kind` (network id) and `face`. A closed face has just those two. Otherwise `source` names a declared face on the same network and `role` is input, output or store. Both faces are local direction names, with north the front for machines with a facing. |
 | `blocked_faces` | 1 | conduits with a face blocked with a wrench | an int, a bit for each side, `1 << side` with up 0, down 1, north 2, south 3, east 4, west 5; only while some face is blocked: a conduit with every face open has none |
+
+An item with something in it (a crate that was broken with its items in it)
+has **`packed`**: `{ block, parts }`, the block it was, by id, and what its
+block entity saved, a table by the parts' keys of `{ version, value }`, each
+as it is in a chunk. Its slots' items have `packed` of their own, at most
+three containers deep. Parts and items no loaded mod knows are kept as they
+are elsewhere, and one whose block no mod defines keeps all of it. A
+dropped item or one in a tube has it too.
 
 Every conduit (wire, pipe, tube) has a block entity, but a block entity
 with no parts to save (a wire or tube with every face open) gets no
@@ -970,10 +1033,14 @@ saved with the networks in `conduits.json5`. Just before a chunk is
 saved, each of its pipes also gets a copy of its share of its network's
 fluid (divided by capacity) in `pipe`: when the chunk loads, a pipe
 `conduits.json5` lists drops its copy, and one it doesn't gives what it
-holds to its network; either way it's emptied. A machine's ports and whether it's working aren't saved: they're worked
-out from the voxel's state. A tank or slot group the block doesn't have
+holds to its network; either way it's emptied. The server rebuilds the live ports from the voxel's
+state and any saved side changes. A machine without side changes uses
+the mod's ports. The voxel's state also says whether it's working. A tank or slot group the block doesn't have
 any more is dropped, as are slots past a group's count; items no mod defines
-are kept. A running recipe no loaded mod defines is kept beside what the
+are kept. A group limited by weight (`max_weight`) has no count: it's saved
+the same way, and everything in it is kept as it loads, over its limit too
+(nothing more goes in until it's under). Its empty slots go and stacks of a
+kind are put together, so one saved as a number of slots loads as it is. A running recipe no loaded mod defines is kept beside what the
 machine runs next, as `missing: { recipe, ticks }`, since it has taken its
 inputs, and goes on once a mod defines it again.
 

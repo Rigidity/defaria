@@ -50,7 +50,7 @@ impl FluidRegion {
                     .map(|(transform, parent, loader)| {
                         let parent = parent.map(ChildOf::parent);
                         (
-                            loader_chunk(transform),
+                            loader_chunk(transform, loader),
                             parent,
                             loader.reach_with(&settings),
                         )

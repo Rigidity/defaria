@@ -76,7 +76,8 @@ They're for the user; see "Don't open the game window" below.
 
 Before you finish, run `cargo fmt`, `cargo clippy --all-targets -- -D warnings`
 and `cargo quick-test`, this one before pushing to `main` too. CI runs the
-same checks, every test included, plus clippy with `--no-default-features`.
+same checks, every test included, plus clippy with `--no-default-features`
+and scenarios.
 
 `cargo quick-test` (an alias in `.cargo/config.toml`, run by
 `cargo-nextest`) runs every test but the end-to-end ones that play the
@@ -267,7 +268,7 @@ changes.
    `MouseMiddle`. Add `--no-render` to run without a GPU (`screenshot` and
    `grain` are skipped), `--simulation <chunks>` to run the world only
    that far around the player, and `--radius <chunks>` to load a smaller world
-   (the default is 16); CI runs every scenario in `scenarios/` that way,
+   (the default is 16); CI runs the scenarios in `scenarios/` that way,
    with `--radius 4`, so they must keep working with a small world.
    `--far <levels>` draws that many levels of distant land (none by
    default, as the player's settings have it), for screenshots and
@@ -277,13 +278,16 @@ changes.
    `scenarios/`; put one-off ones in your scratch directory.
 
    **Don't run every scenario locally to check they pass.** CI runs them
-   all on every push, unrendered and in parallel shards, in about a
-   minute and a half; rendering all of them locally takes 15 minutes or
-   more. `cargo quick-test` also parses every scenario and checks the blocks
+   all, unrendered, on every push to `main`; rendering all of them
+   locally takes 15 minutes or more. On a pull request it runs only those
+   the pull request adds or changes and the content editor's, or all of them
+   if it changes the headless runner or CI (`scripts/ci-scenarios.sh`). So
+   when a change could break other scenarios (a command, a menu, a block
+   they build with), run those yourself with `--no-render --radius 4`, and
+   if `main`'s run fails after a merge, fix it. `cargo quick-test` also parses every scenario and checks the blocks
    its `fill`s name, which catches the usual breakage (a renamed block).
    Locally, render only the scenarios whose output your change affects,
-   to look at their screenshots or put them in a PR, and leave
-   pass/fail for the rest to CI.
+   to look at their screenshots or put them in a PR.
 3. **End-to-end tests:** the same scripts run inside the tests with no GPU
    (screenshots are skipped there). `cargo quick-test` leaves these out;
    run the ones for what you changed by name, and leave the rest to CI. Build the app with
@@ -385,6 +389,12 @@ completion", "review until clean"), follow `.claude/skills/review-loop/`. It
 runs rounds of code review and headless playtesting, fixes what they find, and
 ends in a PR. Agents other than Claude Code can read `SKILL.md` there and
 follow it directly.
+
+## Music
+
+Before making or replacing a track, read [Making music for Defaria](docs/music.md).
+It covers the approved sound, an example Sound request, mixing, private
+masters and in-game checks. Choose a musical character for each planet.
 
 ## Art
 
@@ -799,10 +809,11 @@ relative path.
   drives editing with the mouse end to end.
 - `crates/defaria_core/src/use_action.rs`: right click as a `UseAction` on the player (a
   `Use`: the eyes, the crosshair's block, Shift), set by `input::using` and
-  acted on in order of precedence by the steps of `UseStep` (the wrench,
+  acted on in order of precedence by the steps of `UseStep` (putting down
+  what's in hand, the wrench,
   a fluid container, a block's script, reading a block that holds a
   clue, a machine's screen, an item's script or analysing the item,
-  eating food, placing), each claiming the use when it's theirs. New things
+  eating food, putting on what's worn, placing), each claiming the use when it's theirs. New things
   that do something on right click add a step there, not another reader
   of the mouse.
 - `crates/defaria_core/src/block_edit.rs`: what the crosshair targets
@@ -842,8 +853,15 @@ relative path.
   `crates/defaria_core/src/durability.rs`: tools wearing out (a tool's
   `durability`, a copy's `ItemData::wear`) and being mended (a hand
   recipe's `repair`); `crates/defaria_server/src/durability.rs` wears
-  the tool in hand on each hit that does damage (`HitLanded`), and
-  breaks it.
+  the tool in hand on each hit that does damage (`HitLanded`); one worn
+  through is broken (`is_broken`), which mining takes for a bare hand
+  (`mining::wielded`).
+  `crates/defaria_core/src/tool_parts.rs`: taking tools apart and changing
+  their parts (an item's `parts`, baked in `content/item_parts.rs`), worked
+  out on a copy of the inventory (`change`); `crates/defaria_server/src/tool_parts.rs`
+  does what players ask (`ClientMessage::ChangeParts`), and
+  `crates/defaria_client/src/inventory_screen/tool_parts.rs` is the panel for
+  it, over the inventory screen's right half.
   `crates/defaria_core/src/tool_heat.rs`: tools that heat up as they work,
   hit more often hot, and vent once they overheat, such as the drill (a
   tool's `heat`): how hot each of a player's is (`ToolHeats`), which both
@@ -901,7 +919,16 @@ relative path.
   `crates/defaria_server/src/inventory/player.rs` gives players theirs,
   or what they had, and saves each by id in `players/<id>.json5`: what
   they carry, their game mode and where they were); `transfer.rs` moving items between
-  inventories and the creative catalog.
+  inventories and the creative catalog. A copy of a unique item is told
+  apart by its number (`ItemData::copy`; `ItemStack::is` is what a request
+  names).
+  `packed.rs` is what a block held, taken up with it (`Packed`, in
+  `ItemData::packed`: its block entity's parts as saved, and `About` them,
+  which is all clients are sent). `crates/defaria_server/src/packed.rs`
+  takes it out of a block that's broken (`mining`, `dropped_item`) and puts
+  it in one that's placed (`PlacedContents`); a new `BlockEntityPart` says
+  in `taking` whether it goes along. An item with something in it
+  (`Inventory::spare` leaves it out) is never used up.
   `crates/defaria_client/src/inventory_screen/`: the inventory screen (E)
   and what other screens build on: `list.rs` sorted item lists on
   screen, grouped by category and filtered by the search; `search.rs`
@@ -910,6 +937,20 @@ relative path.
   `trash.rs` the prompt that destroys the picked item once it's
   confirmed (the server's `inventory/trash.rs` does it);
   `screen.rs` the screen itself.
+- Items put down: `crates/defaria_server/src/laid_item.rs` puts the item in
+  hand in the block a player's `lays` names (`UseStep::Lay`: Shift and right
+  click, with one that places no block) and keeps it in its block entity
+  (`LaidItem`); `mining` gives it back, and it drops if the block goes
+  another way. Clients draw it as a replica that never moves
+  (`replication::Kind::Laid`).
+- Things to wear: an item's `wear` and a player's `wears` are baked in
+  `crates/defaria_core/src/content/wear.rs`; `crates/defaria_core/src/worn.rs`
+  is what a player has on (`Worn`), working out a change to it (`change`),
+  and what it does, in one place each (`max_weight`, `light`), which both
+  sides go by; `crates/defaria_server/src/worn.rs` does what players ask
+  (`ClientMessage::Wear`, and using an item, `UseStep::Wear`) and
+  `crates/defaria_client/src/inventory_screen/worn.rs` shows the slots, over
+  what's carried. Saved in the player's file, and in their gravestone.
 - Quests: `crates/defaria_core/src/content/quest.rs` bakes `quests/`
   in a mod; `crates/defaria_core/src/quest.rs` is a player's
   `QuestLog` (done, and how far each open quest's goals are);
@@ -970,7 +1011,7 @@ relative path.
   the log (`ServerMessage::Clues`); `crates/defaria_client/src/journal.rs`
   is the journal (L).
   `crates/defaria_core/src/hotbar.rs`: the hotbar (`Hotbar`, nine slots
-  naming kinds of item) and `ActiveSlot`;
+  naming kinds of item, and which copy where they're told apart) and `ActiveSlot`;
   `crates/defaria_client/src/hotbar_ui.rs` shows it, with how many the
   player has and each slot's key, picks the slot with the number keys and
   wheel, and has a pod on either side: the player's stats, and what's in
@@ -1047,9 +1088,9 @@ relative path.
   mod data names or a new `GameSound`'s. It counts each in the `SoundLog`, which is
   all headless runs and tests get (no `AudioPlugin`; the `sounds`
   command prints it). `crates/defaria_client/src/music.rs` plays a
-  planet's `music` (`content::Music`): a track whose `when` holds for
-  the local player now and then, with silences between, at the music
-  volume. `crates/defaria_client/src/ambience.rs` plays the looped
+  planet's `music` (`content::Music`): a track matching the player's biome
+  and `when` conditions, with silences between, at the music volume.
+  `crates/defaria_client/src/ambience.rs` plays the looped
   sounds (`Loops`): machines working (`Content::running_sound`, a
   machine's `sound` in its active state) and fluid flowing, found per
   chunk as it changes (`ChunkSounds`), the nearest few heard from where
@@ -1214,8 +1255,9 @@ relative path.
   client is sent them. `crates/defaria_client/src/machine_screen.rs`: the screen
   using a machine opens, laid out from its definition, with what a recipe
   machine makes in a list whose rows put in what they take
-  (`machine_screen/makes.rs`) and buttons that empty slot groups
-  (`machine_screen/moving.rs`);
+  (`machine_screen/makes.rs`), rows that are added as a group limited by
+  weight fills (`machine_screen/by_weight.rs`) and buttons that empty slot
+  groups (`machine_screen/moving.rs`);
   `crates/defaria_core/src/machine/exchange.rs`: moving items between the player and a
   machine. Using a block (right click) is
   its step of a use (`use_action::UseStep::Screen`), before placing.

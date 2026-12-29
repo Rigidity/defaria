@@ -18,7 +18,7 @@ use bevy::{math::DVec3, prelude::*};
 
 use crate::{
     server::{Connection, ReceiveSystems},
-    spawn::{PlaceOnGround, SpawnSystems, Start, put_player},
+    spawn::{PlaceOnGround, SpawnSystems, Start, place_player},
 };
 use defaria_core::{
     chat::{ChatKind, ChatLine},
@@ -35,6 +35,8 @@ pub struct RespawnPointPlugin;
 impl Plugin for RespawnPointPlugin {
     fn build(&self, app: &mut App) {
         app.register_type::<RespawnPoint>()
+            .register_type::<CheckAir>()
+            .add_systems(PreUpdate, check_air.after(SpawnSystems))
             .register_type::<CheckingRespawnPoint>()
             .add_systems(Update, set_respawn_points.in_set(UseStep::Screen))
             .add_systems(
@@ -158,6 +160,7 @@ fn check_respawn_points(
         let mut player = commands.entity(entity);
         player.remove::<CheckingRespawnPoint>();
         if content.is_respawn(state) {
+            player.insert(CheckAir::Bed);
             // On its top, rather than dropped from the block above it,
             // which a low ceiling would push up through the roof.
             let top = (shapes.shape(pos).iter().flat_map(|boxes| boxes.iter()))
@@ -166,11 +169,12 @@ fn check_respawn_points(
             let feet = pos.as_dvec3() + DVec3::new(0.5, f64::from(top), 0.5);
             if !collides(Aabb::standing(feet, SIZE), &shapes) {
                 player.queue(move |mut entity: EntityWorldMut| {
-                    put_player(&mut entity, feet, false, None);
+                    place_player(&mut entity, feet, false, None);
                 });
             }
             continue;
         }
+        player.insert(CheckAir::Start);
         put_at_start(&mut player);
         let missing = chunk.kept_at(local).is_some_and(KeptVoxel::has_block);
         let text = if missing {
@@ -193,9 +197,129 @@ pub fn put_at_start(player: &mut EntityCommands) {
             // Facing the start's way, but level: on the ground, the start's
             // look (down from above the hills) would be at their feet.
             let look = Look { pitch: 0.0, ..look };
-            put_player(&mut entity, feet, false, Some(look));
+            place_player(&mut entity, feet, false, Some(look));
         })
         .insert(PlaceOnGround);
+}
+
+/// Checked only after final ground placement, including a low bed or its roof.
+#[derive(
+    Component, Reflect, Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize, serde::Serialize,
+)]
+#[reflect(Component)]
+#[serde(rename_all = "snake_case")]
+pub enum CheckAir {
+    Bed,
+    Start,
+    #[serde(skip)]
+    Leaving,
+}
+
+/// The player reached a safe landing, possibly on another planet.
+#[derive(Event)]
+pub(crate) struct Respawned(pub Entity);
+
+fn check_air(
+    mut commands: Commands,
+    air: crate::hazard::Air,
+    fluids: defaria_core::fluid::FluidView,
+    shapes: WorldShapes,
+    source: Option<Res<crate::streaming::WorldSource>>,
+    mut departures: Option<ResMut<crate::planet::Departures>>,
+    mut players: Query<
+        (
+            Entity,
+            &CheckAir,
+            Has<crate::spawn::NoGround>,
+            &defaria_core::physics::Body,
+            &defaria_core::player::Player,
+            &mut defaria_core::stats::Stats,
+            Option<&mut Connection>,
+        ),
+        (Without<PlaceOnGround>, Without<crate::stats::Dead>),
+    >,
+) {
+    let content = &fluids.content;
+    let Some(planet) = content.planet() else {
+        return;
+    };
+    for (entity, check, no_ground, body, player, mut stats, connection) in &mut players {
+        let mut target = commands.entity(entity);
+        if no_ground {
+            target.remove::<crate::spawn::NoGround>();
+        }
+        let around = air.at(&fluids, body.position, player.eye_height);
+        let contacts = crate::hazard::contacts(content, &shapes, &fluids, body.aabb());
+        let breathable = !around.submerged
+            && content.stats.iter().filter(|s| s.breath).all(|stat| {
+                let mut rate = stat.rate;
+                for effect in &planet.atmosphere {
+                    if effect.stat == stat.id && effect.when.holds(&around) {
+                        rate += effect.rate;
+                    }
+                }
+                for (_, contact) in &contacts {
+                    if contact.empties.as_ref() == Some(&stat.id) {
+                        return false;
+                    }
+                    for (id, amount) in &contact.stats {
+                        if id == &stat.id {
+                            rate += amount;
+                        }
+                    }
+                }
+                rate >= 0.
+            });
+        // find_ground also returns the top of a fluid. A standing player
+        // would sink immediately, even though their eyes are dry this frame.
+        let supported = defaria_core::physics::collides(
+            Aabb::standing(body.position - DVec3::Y * 0.01, SIZE),
+            &shapes,
+        );
+        if !no_ground && supported && breathable && contacts.iter().all(|(_, c)| c.damage == 0.) {
+            target.remove::<CheckAir>();
+            commands.trigger(Respawned(entity));
+            continue;
+        }
+        if *check == CheckAir::Bed {
+            tell(
+                connection,
+                if breathable {
+                    "Your respawn point is unsafe. It stays set."
+                } else {
+                    "No air at your respawn point. It stays set."
+                }
+                .into(),
+            );
+            put_at_start(&mut target);
+            target.insert(CheckAir::Start);
+            continue;
+        }
+        let refuge = content
+            .planets
+            .iter()
+            .find(|p| p.respawn_refuge)
+            .map(|p| &p.id)
+            .or_else(|| source.as_ref()?.start.as_ref());
+        if *check == CheckAir::Start
+            && let Some(to) = refuge.filter(|id| **id != planet.id)
+            && let Some(queue) = departures.as_mut()
+        {
+            tell(
+                connection,
+                "No safe air here. Returning to a refuge.".into(),
+            );
+            queue.0.push((entity, to.clone()));
+            target.insert(CheckAir::Leaving);
+            continue;
+        }
+        // No breathable start, or the refuge couldn't open. Leave the original
+        // death pending for retry, without another death event or grave.
+        stats.health_mut().value = 0.;
+        target.remove::<CheckAir>().insert(crate::stats::Dead(
+            "No safe air at spawn. Try again when conditions change.".into(),
+        ));
+    }
 }
 
 #[cfg(test)]

@@ -108,11 +108,19 @@ pub struct HeldOrder(bool);
 
 /// One entry of an [`ItemList`]: a kind of item, and how many (for the
 /// catalog, one, standing for as many as you like).
-#[derive(Component, Reflect, Debug, Clone, PartialEq, Eq)]
+#[derive(Component, Reflect, Debug, Clone)]
 #[reflect(Component)]
 pub struct ListEntry {
     pub source: ListSource,
     pub stack: ItemStack,
+}
+
+/// Two copies just alike aren't the same entry: what's asked of one is
+/// asked of that copy.
+impl PartialEq for ListEntry {
+    fn eq(&self, other: &Self) -> bool {
+        self.source == other.source && self.stack.identical(&other.stack)
+    }
 }
 
 /// What the entry each mouse button was last pressed on showed then.
@@ -153,7 +161,7 @@ impl EntryClicks<'_, '_> {
     pub fn clicked(&self, click: &PointerClick) -> Option<&ListEntry> {
         let entry = self.entries.get(click.entity).ok()?;
         let pressed = self.pressed.get(click.button)?;
-        let same = pressed.source == entry.source && pressed.stack.same_kind(&entry.stack);
+        let same = pressed.source == entry.source && entry.stack.is(&pressed.stack);
         let counts = click.button != PointerButton::Middle && self.travel.is_click(click.button);
         (same && counts).then_some(entry)
     }
@@ -206,7 +214,7 @@ pub fn sorted_entries(content: &Content, inventory: &Inventory, sort: SortItems)
 /// `wanted` in the order `there` has them, those it doesn't have last.
 fn keep_places(wanted: &mut [ItemStack], there: &[ItemStack]) {
     wanted.sort_by_key(|stack| {
-        let place = there.iter().position(|old| old.same_kind(stack));
+        let place = there.iter().position(|old| stack.is(old));
         place.unwrap_or(there.len())
     });
 }
@@ -427,6 +435,7 @@ pub(super) fn entry_slot(content: &Content, source: ListSource, stack: &ItemStac
         fluid: slot_fluid(content, stack),
         durability: defaria_core::durability::durability(content, stack),
         number: slot_number(content, stack),
+        packed: stack.data.packed.clone(),
         missing: stack.data.missing_name(),
         ..ItemSlot::item(stack.item)
     }

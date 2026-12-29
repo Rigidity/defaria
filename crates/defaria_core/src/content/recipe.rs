@@ -50,7 +50,8 @@ pub struct Recipe {
 
 /// What a repair recipe mends: the most worn copy of any of `items` the
 /// player carries, given back `share` of its durability (see
-/// `durability::repair`).
+/// `durability::repair`). A part that wears (`item_parts`) comes with every
+/// tool that has it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Repair {
     pub items: Vec<ItemState>,
@@ -1083,7 +1084,7 @@ fn bake_repair(
             "`share` is {share}; it must be over 0 and at most 1"
         )));
     }
-    let items = matched_states(
+    let mut items = matched_states(
         &def.item,
         &def.when,
         def.materials.as_ref(),
@@ -1091,15 +1092,20 @@ fn bake_repair(
         values,
         content,
     )?;
-    if let Some(&item) = items.iter().find(|&&item| {
-        content
-            .tool(item)
-            .is_none_or(|tool| tool.durability.is_none())
-    }) {
+    if let Some(&item) = items.iter().find(|&&item| !content.item_wears(item)) {
         return Err(Miss::Fail(format!(
-            "it repairs `{}`, which doesn't wear (no `tool.durability`)",
+            "it repairs `{}`, which doesn't wear (no `tool.durability`, nor is it a tool's \
+             part that does)",
             content.item_name(item).unwrap_or_default()
         )));
+    }
+    // A part is mended on the tools it's fitted to as well.
+    for part in items.clone() {
+        for tool in content.worn_by(part) {
+            if !items.contains(&tool) {
+                items.push(tool);
+            }
+        }
     }
     Ok(Repair { items, share })
 }

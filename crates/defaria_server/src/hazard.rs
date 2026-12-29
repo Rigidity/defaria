@@ -15,8 +15,8 @@
 //!   rain, and whether their eyes are in a fluid. A stat hurts them by its
 //!   own `at_none` and `at_most` (`stats`).
 //!
-//! Both are looked at every [`HAZARD_TICK`], for survival players who
-//! are alive: damage is taken then, a share of a second's, and the stats'
+//! Contact damage starts on the first frame of contact, then at most
+//! once per kind every [`HAZARD_TICK`]. At that same interval the stats'
 //! changes add up in the player's [`HazardChanges`], which `stats`
 //! takes with the stats' own changes as they tick (once a second). What protects from them (gear) is still to
 //! come.
@@ -149,16 +149,45 @@ pub fn contacts<'c>(
     found
 }
 
-/// Every [`HAZARD_TICK`], what survival players touch and their planet's
+/// When each kind may next hurt this player. Stepping back in during
+/// the same interval doesn't charge a second hit.
+#[derive(Component, Reflect, Default)]
+#[reflect(Component)]
+pub(crate) struct ContactHits(Vec<(usize, f64)>);
+
+/// Respawn and stat ticks must agree about the conditions at the eyes.
+#[derive(bevy::ecs::system::SystemParam)]
+pub(crate) struct Air<'w, 's> {
+    time: Option<Res<'w, WorldTime>>,
+    weather: Option<Res<'w, Weather>>,
+    lights: Query<'w, 's, &'static ChunkLight>,
+}
+
+impl Air<'_, '_> {
+    pub(crate) fn at(&self, fluids: &FluidView, feet: DVec3, eye_height: f64) -> Surroundings {
+        let eyes = feet + DVec3::Y * eye_height;
+        let ticks = self.time.as_ref().map_or(0, |time| time.ticks);
+        Surroundings {
+            feet: feet.y,
+            sky_light: sky_light(&fluids.map, &self.lights, eyes.floor().as_ivec3()),
+            time: fluids
+                .content
+                .planet()
+                .map_or(0., |p| p.sky.time_of_day(ticks as f64)),
+            rain: self.weather.as_ref().map_or(0., |weather| weather.rain),
+            submerged: fluids.fluid_at(eyes).is_some(),
+        }
+    }
+}
+
+/// What survival players touch and their planet's
 /// atmosphere hurt them and change their stats.
 fn apply_hazards(
     time: Res<Time>,
     content: Res<Content>,
-    world_time: Option<Res<WorldTime>>,
-    weather: Option<Res<Weather>>,
+    air: Air,
     shapes: WorldShapes,
     fluids: FluidView,
-    lights: Query<&ChunkLight>,
     mut since: Local<f32>,
     mut players: Query<
         (
@@ -166,9 +195,10 @@ fn apply_hazards(
             &Body,
             &Player,
             Option<&mut HazardChanges>,
+            Option<&mut ContactHits>,
             Option<&GameMode>,
         ),
-        Without<Dead>,
+        (Without<Dead>, Without<crate::respawn_point::CheckAir>),
     >,
     mut damage: MessageWriter<Damage>,
     mut commands: Commands,
@@ -179,18 +209,13 @@ fn apply_hazards(
         *since -= HAZARD_TICK;
         ticks += 1;
     }
-    if ticks == 0 {
+    if time.delta_secs() == 0.0 {
         return;
     }
     let seconds = HAZARD_TICK * ticks as f32;
     let planet = content.planet();
     let atmosphere = planet.map_or(&[][..], |planet| &planet.atmosphere[..]);
-    let time_of_day = planet.map_or(0.0, |planet| {
-        let ticks = world_time.as_ref().map_or(0, |time| time.ticks);
-        planet.sky.time_of_day(ticks as f64)
-    });
-    let rain = weather.map_or(0.0, |weather| weather.rain);
-    for (entity, body, player, there, mode) in &mut players {
+    for (entity, body, player, there, hits, mode) in &mut players {
         if mode.is_none_or(|mode| mode.is_creative()) {
             if let Some(mut there) = there {
                 there.set_if_neq(HazardChanges::default());
@@ -198,42 +223,53 @@ fn apply_hazards(
             continue;
         }
         let mut rates = HazardChanges::default();
-        let mut add = |id: &str, rate: f32| rates.add(id, rate * seconds);
-        for (_, contact) in contacts(&content, &shapes, &fluids, body.aabb()) {
-            if contact.damage > 0.0 {
+
+        let now = time.elapsed_secs_f64();
+        let mut new_hits = ContactHits::default();
+        let hits = match hits {
+            Some(hits) => hits.into_inner(),
+            None => &mut new_hits,
+        };
+        hits.0.retain(|(_, until)| *until > now);
+        for (kind, contact) in contacts(&content, &shapes, &fluids, body.aabb()) {
+            if let Some(id) = &contact.empties {
+                rates.empties.push(id.clone());
+            }
+            if contact.damage > 0.0 && !hits.0.iter().any(|(k, _)| *k == kind) {
+                hits.0.push((kind, now + f64::from(HAZARD_TICK)));
                 damage.write(Damage {
                     target: entity,
-                    amount: contact.damage * seconds,
+                    amount: contact.damage * HAZARD_TICK,
                     cause: DamageCause::Contact(contact.death.clone()),
                 });
             }
+            if ticks == 0 {
+                continue;
+            }
             for (id, rate) in &contact.stats {
-                add(id, *rate);
+                rates.add(id, *rate * seconds);
             }
         }
-        if !atmosphere.is_empty() {
-            let eyes = body.position + DVec3::Y * player.eye_height;
-            let around = Surroundings {
-                feet: body.position.y,
-                sky_light: sky_light(&fluids.map, &lights, eyes.floor().as_ivec3()),
-                time: time_of_day,
-                rain,
-                submerged: fluids.fluid_at(eyes.as_vec3()).is_some(),
-            };
+        if !new_hits.0.is_empty() {
+            commands.entity(entity).insert(new_hits);
+        }
+        if ticks > 0 && !atmosphere.is_empty() {
+            let around = air.at(&fluids, body.position, player.eye_height);
             for effect in atmosphere {
                 if effect.when.holds(&around) {
-                    add(&effect.stat, effect.rate);
+                    rates.add(&effect.stat, effect.rate * seconds);
                 }
             }
         }
         // `stats` changes the stats by them, with their own rates, so one
         // a hazard drains reaches none (and hurts) whatever its own rate.
-        if rates.0.is_empty() {
+        if rates.amounts.is_empty() && rates.empties.is_empty() {
             continue;
         }
         match there {
             Some(mut there) => {
-                for (id, amount) in rates.0 {
+                there.empties = rates.empties;
+                for (id, amount) in rates.amounts {
                     there.add(&id, amount);
                 }
             }

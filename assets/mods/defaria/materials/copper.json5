@@ -1,18 +1,12 @@
-// PLACEHOLDER for the content pass: a stand-in ore and metal until the
-// designer decides the first planet's ores (#305). The palette is
-// new-defaria's copper, lightest last.
+// A bright turquoise conductor for long wire runs.
 {
-  name: "Copper",
+  name: "Luma",
   tags: ["metal", "ore"],
-  palette: ["#6a3614", "#6a3614", "#874921", "#925925", "#a0652e", "#c58040", "#f4a760", "#f4a760"],
+  palette: ["#073c47", "#04575b", "#007776", "#0c9892", "#25bdae", "#56dfc4", "#a6f6e2", "#effffb"],
   hardness: 2,
   // What's made of it needs a pickaxe.
   tool: { kind: "pickaxe" },
   weight: 3,
-  // Placeholder numbers, from the test mods' copper, for what's made of
-  // it: conducts best of the metals.
-  // As a tool head, placeholder numbers between stone and iron.
-  // As a drill or chainsaw body, how quickly it heats and cools.
   stats: { conductivity: 1, throughput: 1.25, max_temperature: 1358, tool_damage: 0.85, tool_level: 1, tool_durability: 420, tool_heating: 0.16, tool_cooling: 1.2 },
   sounds: { break: "metal_break", place: "metal", hit: "metal_hit", step: "stone_step" },
 }

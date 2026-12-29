@@ -19,7 +19,7 @@ use bevy::{platform::collections::HashMap, prelude::*};
 use super::{Density, Terrain, density::Band};
 use defaria_core::{
     content::{BlockState, FULL_FLUID},
-    far::{Sides, Tile, TileCells},
+    far::{Sides, Tile, TileCells, cell_fluid},
     world::{CHUNK_SIZE, Chunk, VoxelFluid},
 };
 
@@ -168,6 +168,7 @@ impl Terrain {
         let cell = tile.cell();
         let origin = tile.origin();
         let (sea, deepest) = (self.blocks.sea.level, self.blocks.deepest);
+        let surface = self.blocks.sea.surface();
         let mut chunk = Chunk::default();
         // A cell's middle, by its height in the tile (up to one past the
         // top, and as many as soil needs to be told).
@@ -208,10 +209,12 @@ impl Terrain {
                         };
                         chunk.set_at(local, state);
                     } else if origin.y + y * cell < sea {
-                        // Up to the sea's level, at every level of detail.
-                        let deep = (sea - origin.y - y * cell).min(cell);
-                        let amount = (FULL_FLUID as i32 * deep / cell) as u16;
-                        let fluid = VoxelFluid::of(self.blocks.sea.fluid, amount);
+                        // Up to the sea's surface, at every level of detail,
+                        // or the height it's drawn at under it.
+                        let full = i64::from(FULL_FLUID);
+                        let deep = surface - i64::from(origin.y + y * cell) * full;
+                        let amount = (deep / i64::from(cell)).min(full) as u16;
+                        let fluid = VoxelFluid::of(self.blocks.sea.fluid, cell_fluid(amount, cell));
                         chunk.start_fluid_at(local, fluid, FULL_FLUID);
                     }
                 }
@@ -357,7 +360,7 @@ mod tests {
     use crate::worldgen::TerrainSettings;
     use defaria_core::{
         content::{block, fixture, grass},
-        world::ChunkCoord,
+        world::{ChunkCoord, FLUID_STEPS, fluid_step},
     };
 
     fn terrain() -> Terrain {
@@ -480,13 +483,6 @@ mod tests {
         assert!(open > 0 && ground > 0, "{open} open, {ground} ground");
     }
 
-    /// The base game's terrain, with its trees and caves.
-    fn base() -> (Terrain, defaria_core::content::Content) {
-        let content = defaria_core::content::Content::load(defaria_core::content::MODS_DIR);
-        let terrain = Terrain::new(TerrainSettings::default().seed, content.planet().unwrap());
-        (terrain, content)
-    }
-
     /// The cells of the tiles of `level` in the columns around the start.
     fn cells_around(terrain: &Terrain, level: u8) -> Vec<(Tile, Chunk)> {
         let mut tiles = Vec::new();
@@ -507,11 +503,46 @@ mod tests {
         tiles
     }
 
+    /// Far water is drawn where the near water is, short of the brim as the
+    /// sea's `fill` says, or by less than one of the heights it's drawn at
+    /// below it, never above; and full below.
+    #[test]
+    fn far_water_stands_where_the_sea_does() {
+        let planet = (fixture().planets.iter())
+            .find(|planet| planet.id == "fixture:pools")
+            .unwrap();
+        let seed = TerrainSettings::default().seed;
+        let steps = i64::from(FLUID_STEPS);
+        for generator in [7, defaria_core::save::GENERATOR] {
+            let terrain = Terrain::with_generator(seed, generator, planet);
+            // In sixteenths of a block, as fluid is drawn.
+            let surface = planet.sea_for(generator).surface() * steps / i64::from(FULL_FLUID);
+            for level in 1..=3 {
+                let mut tops = 0;
+                for (tile, cells) in cells_around(&terrain, level) {
+                    for (index, fluid) in cells.fluids() {
+                        let cell = i64::from(tile.cell());
+                        let bottom = tile.origin().y + Chunk::position_of(index).y * tile.cell();
+                        let bottom = i64::from(bottom) * steps;
+                        let top = bottom + i64::from(fluid_step(fluid.amount)) * cell;
+                        assert!(top <= surface, "level {level}: {top} over {surface}");
+                        if bottom + steps * cell >= surface {
+                            assert!(top > surface - cell, "level {level}: {top} of {surface}");
+                            tops += 1;
+                        }
+                    }
+                }
+                assert!(tops > 0, "level {level}");
+            }
+        }
+    }
+
     /// Trees show past level 1 too: a level 2 tile's cells hold leaves
     /// where the forests are.
     #[test]
     fn trees_show_past_level_one() {
-        let (terrain, _) = base();
+        let content = defaria_core::content::Content::load(defaria_core::content::MODS_DIR);
+        let terrain = Terrain::new(TerrainSettings::default().seed, content.planet().unwrap());
         // The planet's and its biomes' trees.
         let leaves: Vec<BlockState> = terrain
             .blocks
@@ -534,18 +565,20 @@ mod tests {
     /// nothing over it but air, and most are open in the chunks too.
     #[test]
     fn caves_open_to_the_sky() {
-        let (terrain, content) = base();
-        let planet = content.planet().unwrap();
-        let without = Terrain::with_generator(
-            TerrainSettings::default().seed,
-            super::super::CAVES_SINCE - 1,
-            planet,
-        );
+        // Change only the caves. Older generators also change the relief,
+        // and trees reaching over a mouth can change the tile's height band.
+        let mut planet = super::super::tests::caved();
+        planet.trees = None;
+        let seed = TerrainSettings::default().seed;
+        let terrain = Terrain::new(seed, &planet);
+        planet.shape.land_mut().unwrap().caves = None;
+        let without = Terrain::new(seed, &planet);
         let (mut mouths, mut open) = (0, 0);
-        for ((tile, cells), (_, before)) in cells_around(&terrain, 1)
+        for ((tile, cells), (other, before)) in cells_around(&terrain, 1)
             .into_iter()
             .zip(cells_around(&without, 1))
         {
+            assert_eq!(tile, other);
             for i in 0..4096 {
                 let at = Chunk::position_of(i);
                 let (now, then) = (cells.at(at), before.at(at));

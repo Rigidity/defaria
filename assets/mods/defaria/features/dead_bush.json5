@@ -1,2 +1,1 @@
-// A dead bush, which grows on the shores' sand.
 { type: "block", block: "dead_bush" }

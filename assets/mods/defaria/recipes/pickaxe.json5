@@ -1,0 +1,12 @@
+// A pickaxe, by hand: a head on a stick, for each material of head and wood of
+// handle. Missing its head, that's made first.
+{
+  tags: ["hand"],
+  materials: { head: ["#wood", "#rock", "#metal"], wood: "#wood" },
+  inputs: [
+    { item: "pickaxe_head", when: { material: "{head}" } },
+    { item: "stick", when: { wood: "{wood}" } },
+  ],
+  outputs: [{ item: "pickaxe", properties: { head: "{head}", handle: "{wood}" } }],
+  time: 0.5,
+}

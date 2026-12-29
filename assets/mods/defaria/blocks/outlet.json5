@@ -2,7 +2,7 @@
 // second, as much as fits in that voxel; flow spreads it from there (see
 // "Fluid networks" in docs/modding.md). It faces you as you place it,
 // so place it from where the fluid should go. Pipes join it on every
-// other side: the iron sockets.
+// other side: the Brindle sockets.
 {
   name: "Outlet",
   properties: {

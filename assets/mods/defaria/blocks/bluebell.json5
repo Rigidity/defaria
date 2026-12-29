@@ -1,7 +1,8 @@
-// A bluebell, drawn as two crossed quads like the grass tuft. It stands on
-// grass, or bare dirt.
 {
-  name: "Bluebell",
+  name: "Duskbell",
+  description: "Press into Glow Paste for a Wick Lantern",
+  tags: ["glow"],
+  light: [6, 3, 9],
   model: "cross",
   render: "cutout",
   textures: { all: "bluebell" },
@@ -12,8 +13,9 @@
   // Building over it replaces it, as it would air.
   replaceable: true,
   category: "natural",
-  // Dirt, grassy or bare, and any soil under grass.
+  // Root on pale sand at the waterline as well as inland.
   support: [
+    { block: "soil", when: { soil: "sand" } },
     { block: "soil", when: { soil: "dirt" } },
     { block: "soil", when: { turf: "grass" } },
   ],

@@ -1,0 +1,8 @@
+{
+  name: "Ochre",
+  tags: ["turf"],
+  palette: ["#85412b", "#b86435", "#d18b4e", "#ebba69"],
+  hardness: 0.6,
+  tool: { kind: "shovel" },
+  weight: 1.5,
+}

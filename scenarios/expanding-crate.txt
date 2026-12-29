@@ -1,0 +1,96 @@
+# A bin, which holds any number of kinds of item up to a weight: its rows
+# with a few things in it, with more than fit on screen, scrolled, and with
+# most of it taken out.
+# Run: cargo headless scenarios/expanding-crate.txt
+mods test-mods
+camera 48.5 82.5 47.5 0 -15
+settle
+fill 44 80 40 52 88 50 air
+fill 44 79 40 52 79 50 stone
+camera 48.5 81.7 47.5 0 -20
+fill 48 80 44 48 80 44 bin
+wait 2
+put 48 80 44 items 40 stone
+put 48 80 44 items 25 planks
+put 48 80 44 items 2 pickaxe
+hold MouseLeft 1                 # lock the cursor
+wait 2
+hold MouseRight 1                # open it
+wait 6
+screenshot target/scenarios/expanding-crate/0-few.png
+wait 1
+put 48 80 44 items 3 log[wood=oak]
+put 48 80 44 items 3 log[wood=birch]
+put 48 80 44 items 3 log[wood=spruce]
+put 48 80 44 items 9 leaves[wood=oak]
+put 48 80 44 items 9 leaves[wood=birch]
+put 48 80 44 items 9 leaves[wood=spruce]
+put 48 80 44 items 12 stick[wood=oak]
+put 48 80 44 items 12 stick[wood=birch]
+put 48 80 44 items 12 stick[wood=spruce]
+put 48 80 44 items 5 planks[wood=birch]
+put 48 80 44 items 5 planks[wood=spruce]
+put 48 80 44 items 4 ingot[metal=iron]
+put 48 80 44 items 4 ingot[metal=copper]
+put 48 80 44 items 4 ingot[metal=gold]
+put 48 80 44 items 4 stained_glass[color=white_glass]
+put 48 80 44 items 4 stained_glass[color=black_glass]
+put 48 80 44 items 4 stained_glass[color=blue_glass]
+put 48 80 44 items 4 stained_glass[color=brown_glass]
+put 48 80 44 items 4 stained_glass[color=cyan_glass]
+put 48 80 44 items 4 stained_glass[color=gray_glass]
+put 48 80 44 items 4 stained_glass[color=green_glass]
+put 48 80 44 items 4 stained_glass[color=orange_glass]
+put 48 80 44 items 4 stained_glass[color=pink_glass]
+put 48 80 44 items 4 stained_glass[color=purple_glass]
+put 48 80 44 items 4 stained_glass[color=red_glass]
+put 48 80 44 items 4 stained_glass[color=yellow_glass]
+put 48 80 44 items 3 cobblestone[rock=stone]
+put 48 80 44 items 3 cobblestone[rock=granite]
+put 48 80 44 items 3 cobblestone[rock=slate]
+put 48 80 44 items 3 cobblestone[rock=shale]
+put 48 80 44 items 3 stone[rock=granite]
+put 48 80 44 items 3 stone[rock=slate]
+put 48 80 44 items 3 stone[rock=shale]
+put 48 80 44 items 2 glass
+put 48 80 44 items 2 mossy_stone
+put 48 80 44 items 2 smooth_stone
+put 48 80 44 items 2 stone_bricks
+put 48 80 44 items 2 thatch
+put 48 80 44 items 2 tuft
+put 48 80 44 items 2 fern
+put 48 80 44 items 2 moss
+put 48 80 44 items 2 mushroom
+put 48 80 44 items 2 bluebell
+put 48 80 44 items 2 daisy
+put 48 80 44 items 2 tulip
+put 48 80 44 items 2 dead_bush
+put 48 80 44 items 2 bedroll
+put 48 80 44 items 2 tank
+put 48 80 44 items 2 battery
+put 48 80 44 items 2 lamp
+put 48 80 44 items 2 wire
+put 48 80 44 items 2 pipe
+put 48 80 44 items 2 tube
+put 48 80 44 items 2 crate
+put 48 80 44 items 2 bin
+put 48 80 44 items 2 soil
+put 48 80 44 items 2 wrench
+put 48 80 44 items 2 axe
+put 48 80 44 items 2 shovel
+wait 6
+screenshot target/scenarios/expanding-crate/1-many.png
+wait 1
+cursor 900 300                   # over its slots
+wait 1
+scroll -20
+wait 20
+screenshot target/scenarios/expanding-crate/2-scrolled.png
+wait 1
+press ShiftLeft
+hold MouseLeft 1                 # take a kind, which leaves its place empty
+wait 2
+release ShiftLeft
+wait 6
+screenshot target/scenarios/expanding-crate/3-one-out.png
+wait 1

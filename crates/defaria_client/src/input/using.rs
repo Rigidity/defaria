@@ -108,14 +108,16 @@ mod tests {
         }
     }
 
-    const STEPS: [UseStep; 8] = [
+    const STEPS: [UseStep; 10] = [
         UseStep::PickUp,
+        UseStep::Lay,
         UseStep::Wrench,
         UseStep::Container,
         UseStep::Block,
         UseStep::Screen,
         UseStep::Item,
         UseStep::Food,
+        UseStep::Wear,
         UseStep::Place,
     ];
 

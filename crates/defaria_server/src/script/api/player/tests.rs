@@ -44,6 +44,9 @@ function on_use(block, player)
     storage.playing = #world.players()
     storage.first = world.players()[1].id == player.id
     player:damage(10, "was zapped")
+    storage.too_far = pcall(function()
+        player:teleport(vector.create(10000001, 205, 0))
+    end)
     player:teleport(vector.create(1.5, 100, 2.5))
     player:tell("well done")
 end
@@ -140,6 +143,7 @@ function on_use(block, player)
     local held = player.item
     storage.held = if held then held.id else "nothing"
     storage.count = if held then held.count else -1
+    storage.broken = held ~= nil and held.broken == true
     player:change_stat("health", 20)
     player:change_stat("fixture:hunger", -25)
     player:learn("fixture:split_planks")
@@ -190,6 +194,16 @@ function on_use(block, player)
 end
 "#;
 
+/// What a player with crates can part with.
+const TRADER: &str = r#"
+function on_use(block, player)
+    storage.hand = if player.item then player.item.count else -1
+    storage.count = player:count("fixture:crate")
+    storage.took = player:take("fixture:crate", 1)
+    storage.again = player:take("fixture:crate", 1)
+end
+"#;
+
 fn mods() -> Vec<defaria_core::content::load::ModFiles> {
     let block = r#"{ model: "fixture:cube", textures: { all: "fixture:lamp" }, script: "SCRIPT" }"#;
     test_mods(&[
@@ -225,6 +239,8 @@ fn mods() -> Vec<defaria_core::content::load::ModFiles> {
         ),
         ("scripts/journal.luau", JOURNAL),
         ("scripts/greedy.luau", GREEDY),
+        ("blocks/trader.json5", &block.replace("SCRIPT", "trader")),
+        ("scripts/trader.luau", TRADER),
         ("blocks/stoker.json5", &block.replace("SCRIPT", "stoker")),
         ("scripts/stoker.luau", STOKER),
         (
@@ -357,6 +373,7 @@ fn scripts_reward_hurt_move_and_tell_a_player() {
     // Hurt, as the frame ended.
     let health = app.world().get::<Stats>(ada).unwrap().health();
     assert_eq!(health, MAX_HEALTH - 10.0);
+    assert_eq!(stored(&app, "too_far"), Plain::Bool(false));
     // Moved there.
     let feet = app.world().get::<Body>(ada).unwrap().position;
     assert!(
@@ -421,9 +438,12 @@ fn journals(app: &App, ada: Entity) -> Vec<Option<crate::script::storage::Table>
 }
 
 fn use_journal(app: &mut App, ada: Entity) {
+    let inventory = app.world().get::<Inventory>(ada).unwrap();
+    let copy = (inventory.latest(journal())).and_then(|stack| stack.data.copy);
     app.world_mut().write_message(crate::script::ItemUsed {
         player: ada,
         item: journal(),
+        copy,
         view: PlayerView {
             id: Some(ADA),
             pos: Vec3::ZERO,
@@ -647,7 +667,7 @@ fn hold(app: &mut App, ada: Entity, stack: ItemStack) {
 /// How worn Ada's copy of `item` is, if she still has one.
 fn wear_of(app: &App, ada: Entity, item: ItemState) -> Option<u32> {
     let inventory = app.world().get::<Inventory>(ada).unwrap();
-    inventory.in_hand(item).map(|stack| stack.data.wear)
+    inventory.latest(item).map(|stack| stack.data.wear)
 }
 
 /// Scripts read what's in a player's hand, whether they've done a quest
@@ -680,6 +700,7 @@ fn scripts_care_for_a_player() {
         assert!(!failed);
         assert_eq!(stored(&app, "held"), Plain::Text("fixture:pickaxe".into()));
         assert_eq!(stored(&app, "count"), Plain::Int(1));
+        assert_eq!(stored(&app, "broken"), Plain::Bool(false));
         assert_eq!(stored(&app, "done"), Plain::Bool(true));
         assert_eq!(stored(&app, "raining"), Plain::Bool(true));
         assert_eq!(stored(&app, "rain"), Plain::Float(0.5));
@@ -708,7 +729,7 @@ fn scripts_care_for_a_player() {
         assert_eq!(wear_of(&app, ada, pickaxe), Some(worn));
         let notices: Vec<(String, String)> = (client.receive().into_iter())
             .filter_map(|message| match message {
-                ServerMessage::Notice { heading, title } => Some((heading, title)),
+                ServerMessage::Notice { heading, title, .. } => Some((heading, title)),
                 _ => None,
             })
             .collect();
@@ -718,8 +739,8 @@ fn scripts_care_for_a_player() {
 }
 
 /// Losing health to a script is being hurt, and dying of it; wearing a
-/// tool past its durability breaks it, saying so. Nothing's in hand, and
-/// nothing to wear, once it has.
+/// tool past its durability breaks it, saying so once. It's still in hand,
+/// broken.
 #[test]
 fn scripts_hurt_a_player_and_break_their_tool() {
     let (mut app, ada, _client) = app();
@@ -734,7 +755,8 @@ fn scripts_hurt_a_player_and_break_their_tool() {
     let health = |app: &App| app.world().get::<Stats>(ada).unwrap().health();
     use_block(&mut app, "test:harmer");
     assert_eq!(health(&app), MAX_HEALTH - 30.0);
-    assert_eq!(wear_of(&app, ada, pickaxe), None);
+    let most = defaria_core::durability::most(content(), pickaxe);
+    assert_eq!(wear_of(&app, ada, pickaxe), most);
     let broke = ToolBroke {
         player: ada,
         item: pickaxe,
@@ -742,7 +764,8 @@ fn scripts_hurt_a_player_and_break_their_tool() {
     assert_eq!(app.world().resource::<Broke>().0, [broke]);
     app.insert_resource(defaria_core::weather::Weather::default());
     use_block(&mut app, "test:carer");
-    assert_eq!(stored(&app, "held"), Plain::Text("nothing".into()));
+    assert_eq!(stored(&app, "held"), Plain::Text("fixture:pickaxe".into()));
+    assert_eq!(stored(&app, "broken"), Plain::Bool(true));
     assert_eq!(app.world().resource::<Broke>().0.len(), 1);
 
     for _ in 0..4 {
@@ -857,4 +880,33 @@ fn scripts_heat_the_tool_in_hand() {
     use_block(&mut app, "test:stoker");
     assert_eq!(told(&mut app), [false]);
     assert!(heat(&app).venting > 0.0);
+}
+
+/// A crate with things in it isn't counted, taken, or what's in a hand that
+/// only means its kind.
+#[test]
+fn scripts_dont_count_or_take_what_has_something_in_it() {
+    let (mut app, ada, _client) = app();
+    let stick = content().default_item("fixture:stick").unwrap();
+    let full = defaria_core::testing::crate_of(content(), &[ItemStack::new(stick, 3)]);
+    let mut inventory = Inventory::new();
+    inventory.add(content(), full.clone());
+    let mut hotbar = Hotbar::default();
+    hotbar.0[0] = Some(full.item);
+    (app.world_mut().entity_mut(ada)).insert((inventory, hotbar, ActiveSlot(0)));
+    use_block(&mut app, "test:trader");
+    assert_eq!(stored(&app, "hand"), Plain::Int(-1));
+    assert_eq!(stored(&app, "count"), Plain::Int(0));
+    assert_eq!(stored(&app, "took"), Plain::Bool(false));
+
+    let mut inventory = app.world_mut().get_mut::<Inventory>(ada).unwrap();
+    inventory.add(content(), ItemStack::one(full.item));
+    set(&mut app, AT, BlockState::AIR);
+    use_block(&mut app, "test:trader");
+    assert_eq!(stored(&app, "hand"), Plain::Int(1));
+    assert_eq!(stored(&app, "count"), Plain::Int(1));
+    assert_eq!(stored(&app, "took"), Plain::Bool(true));
+    assert_eq!(stored(&app, "again"), Plain::Bool(false));
+    let inventory = app.world().get::<Inventory>(ada).unwrap();
+    assert_eq!(inventory.entries(), [full]);
 }

@@ -191,6 +191,11 @@ pub(crate) fn depart(
         .unwrap_or_default();
     let mut file = saved_player(player, world.resource::<Content>());
     // On the new planet, where they arrive as new players do.
+    for stat in &world.resource::<Content>().stats {
+        if stat.reset_on_travel {
+            file.stats.remove(&stat.id);
+        }
+    }
     file.planet = Some(to.clone());
     if later.is_none() {
         file.position = None;

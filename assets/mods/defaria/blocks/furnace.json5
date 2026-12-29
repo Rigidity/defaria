@@ -1,12 +1,12 @@
-// A furnace: burns fuel (logs, planks, sticks, charcoal, coal) from its
+// A furnace: burns fuel (logs, planks, sticks, charcoal, Volcanite) from its
 // fuel slot to smelt what's in its input (`smelting` recipes): two logs into
 // charcoal, sand into glass, cobbles into smooth stone, a lump of ore
-// into an ingot. Metal takes the hotter fire of charcoal or coal.
+// into an ingot. Metal takes the hotter fire of charcoal or Volcanite.
 // It burns only while it has something to smelt, and glows while it
 // works. Its front faces you as you place it.
 {
   name: "Furnace",
-  description: "Use charcoal or coal for metal. Wood works for simpler jobs.",
+  description: "Use charcoal or Volcanite for metal. Wood works for simpler jobs.",
   properties: {
     lit: ["false", "true"],
     // Facing you: the opposite of the way you look. The first is what its

@@ -352,6 +352,15 @@ fn a_failing_main_script_is_disabled_whole() {
 #[test]
 fn players_respawning_are_heard() {
     let mut app = app();
+    app.add_plugins((
+        crate::spawn::SpawnPlugin,
+        crate::respawn_point::RespawnPointPlugin,
+    ));
+    let feet = DVec3::new(32.5, 2., 0.5);
+    app.insert_resource(crate::spawn::Start {
+        feet,
+        look: Default::default(),
+    });
     let (ada, _client) = join(&mut app);
     let die = |app: &mut App, player: Entity| {
         app.world_mut().write_message(Damage {
@@ -373,6 +382,12 @@ fn players_respawning_are_heard() {
     sent(&mut app, Vec::new());
     frames(&mut app, 3);
     assert!(app.world().get::<Dead>(ada).is_none());
+    assert_eq!(stored(&app, "respawned"), None, "still waiting for ground");
+    let mut chunk = Chunk::default();
+    let (coord, local) = defaria_core::world::ChunkCoord::split(IVec3::new(32, 1, 0));
+    chunk.put(local, content().default_state("fixture:stone").unwrap());
+    insert_chunk(&mut app, coord.0, chunk);
+    frames(&mut app, 3);
     assert_eq!(stored(&app, "respawned"), Some(Value::Int(1)));
     let full = Some(Value::Int(MAX_HEALTH as i64));
     assert_eq!(stored(&app, "health"), full);

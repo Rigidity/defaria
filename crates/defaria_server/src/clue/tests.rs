@@ -71,7 +71,7 @@ fn use_at(app: &mut App, player: Entity, target: Option<IVec3>, sneak: bool) {
     app.world_mut()
         .entity_mut(player)
         .insert(UseAction(Some(Use {
-            eyes: Transform::default(),
+            eyes: Transform::default().into(),
             target: target.map(|block| Hit {
                 block,
                 normal: IVec3::Y,

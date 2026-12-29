@@ -135,7 +135,7 @@ pub struct SwimTuning {
     pub pose_height: f64,
     /// How high the eyes are above the feet then.
     pub pose_eye_height: f64,
-    /// Swimming up against a wall, wholly under, goes up it this fast, or
+    /// Swimming up against a wall, wholly under, and sprinting upward both use this speed times the fluid multiplier, or
     /// as fast as a jump if that's slower.
     /// Once some of the body is out it's as fast as a jump, so it climbs
     /// out onto a side as high above the surface as a jump gets up.
@@ -196,14 +196,14 @@ pub const FEEL: Feel = Feel {
         depth: 0.6,
         keep_depth: 0.25,
         sink: 0.9,
-        rise: 3.2,
+        rise: 2.6,
         dive: 3.6,
         response: 0.3,
         sprint: 8.0,
         sprint_response: 0.35,
         pose_height: 0.7,
         pose_eye_height: 0.5,
-        climb: 8.8,
+        climb: 6.0,
     },
 };
 

@@ -21,7 +21,8 @@
 //! - **Placing and breaking:** a voxel set to a different block loses its
 //!   block entity, and gets a new one with the block's defaults if the new
 //!   block has one. Changing only its state (a furnace turning lit) keeps
-//!   it.
+//!   it. What a mined block's holds goes with its item, and is put back as
+//!   it's placed ([`packed`](crate::packed)).
 //! - **Saving:** whenever a part's component changes to something other
 //!   than what's saved, its saved form is written to the block entity's
 //!   [`SavedParts`] (which a loaded one starts with), and its chunk is marked
@@ -42,11 +43,15 @@ use bevy::{
 
 use defaria_core::{
     content::{BlockState, Content},
+    inventory::ItemStack,
     world::{Chunk, ChunkCoord, ChunkMap, RemeshChunks, VoxelChanged},
 };
 
-use crate::script::schedule::ScheduledTicks;
-use defaria_core::block_entity::{BlockEntityData, BlockEntityPart, SavedPart, Value};
+use crate::packed::PlacedContents;
+use crate::{dropped_item::drop_item, script::schedule::ScheduledTicks};
+use defaria_core::block_entity::{
+    BlockEntityData, BlockEntityPart, DATA_KEY, SavedPart, Taking, Value,
+};
 
 pub mod value;
 
@@ -58,6 +63,7 @@ impl Plugin for BlockEntityPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<BlockEntityParts>()
             .init_resource::<BlockEntities>()
+            .init_resource::<PlacedContents>()
             .add_message::<BlockEntityChanged>()
             .add_observer(index_block_entity)
             .add_observer(unindex_block_entity)
@@ -83,7 +89,7 @@ pub struct BlockEntitySystems;
 /// Where changes to parts are noted, after block entities have followed
 /// the blocks.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
-struct NoteChanges;
+pub(crate) struct NoteChanges;
 
 /// A voxel's block entity, while its chunk is loaded: an entity under the
 /// chunk's, with this and a component for each of its parts.
@@ -106,10 +112,15 @@ pub struct SavedParts(pub BTreeMap<String, SavedPart>);
 pub struct BlockEntityParts(Vec<PartFns>);
 
 #[derive(Clone)]
-struct PartFns {
+pub(crate) struct PartFns {
+    pub key: &'static str,
     restores: fn(&SavedPart, BlockState, &Content) -> bool,
-    key: &'static str,
     add: fn(&mut EntityCommands, Option<&SavedPart>, BlockState, &Content),
+    /// Its saved form, if it goes with its block of this state as it's
+    /// broken (`packed`).
+    pub take: fn(EntityRef, BlockState, &Content) -> Option<(Taking, SavedPart)>,
+    /// Makes one that does as a new one is.
+    pub empty: fn(&mut EntityWorldMut, BlockState, &Content),
 }
 
 impl BlockEntityParts {
@@ -126,6 +137,10 @@ impl BlockEntityParts {
                 .iter()
                 .any(|p| p.key == key && (p.restores)(value, state, content))
         })
+    }
+
+    pub(crate) fn iter(&self) -> impl Iterator<Item = &PartFns> {
+        self.0.iter()
     }
 
     fn has(&self, key: &str) -> bool {
@@ -156,6 +171,8 @@ impl RegisterBlockEntityPart for App {
                     && P::load(&saved.value, saved.version, state, content)
                         .is_some_and(|part| part.preserves(&saved.value, content))
             },
+            take: take_part::<P>,
+            empty: empty_part::<P>,
         });
         if P::SAVED {
             self.add_systems(Update, save_changes::<P>.in_set(NoteChanges));
@@ -198,6 +215,39 @@ fn add_part<P: BlockEntityPart>(
     }
 }
 
+fn take_part<P: BlockEntityPart>(
+    entity: EntityRef,
+    state: BlockState,
+    content: &Content,
+) -> Option<(Taking, SavedPart)> {
+    let part = entity.get::<P>().filter(|_| P::SAVED)?;
+    let taking = part.taking();
+    let value = part.save(content);
+    let new = || P::new(state, content).map(|new| new.save(content));
+    (taking != Taking::Left && new().as_ref() != Some(&value)).then_some((
+        taking,
+        SavedPart {
+            version: P::VERSION,
+            value,
+        },
+    ))
+}
+
+fn empty_part<P: BlockEntityPart>(
+    entity: &mut EntityWorldMut,
+    state: BlockState,
+    content: &Content,
+) {
+    let taken = P::SAVED && (entity.get::<P>()).is_some_and(|part| part.taking() != Taking::Left);
+    if !taken {
+        return;
+    }
+    match P::new(state, content) {
+        Some(new) => entity.insert(new),
+        None => entity.remove::<P>(),
+    };
+}
+
 /// A table of plain values a block entity keeps, for whatever wants one:
 /// a block's `block_entity: { data: { ... } }` gives its block entities
 /// one to start with, and scripts keep theirs here.
@@ -206,7 +256,7 @@ fn add_part<P: BlockEntityPart>(
 pub struct BlockData(pub BTreeMap<String, Value>);
 
 impl BlockEntityPart for BlockData {
-    const KEY: &'static str = "data";
+    const KEY: &'static str = DATA_KEY;
 
     /// The block's `data` to start with; an empty table for a scripted
     /// block that has a block entity but no `data`, so its script has
@@ -413,28 +463,53 @@ fn spawn_chunk_block_entities(
 }
 
 /// Removes the block entities of voxels set to a different block, and
-/// gives the new block's its defaults.
+/// gives the new block's its defaults, or what was in the item it was placed
+/// from ([`PlacedContents`]).
 pub(crate) fn follow_block_changes(
     mut changes: MessageReader<VoxelChanged>,
     content: Res<Content>,
     parts: Res<BlockEntityParts>,
     map: Res<ChunkMap>,
     index: Res<BlockEntities>,
+    mut placed: ResMut<PlacedContents>,
     mut commands: Commands,
 ) {
+    let changes: Vec<VoxelChanged> = (changes.read().copied())
+        .filter(|change| {
+            !change.moved && content.state(change.before).block != content.state(change.after).block
+        })
+        .collect();
+    // What was placed with something in it goes to the last block put
+    // there, if that's it.
+    let mut held: HashMap<usize, ItemStack> = HashMap::new();
+    for (pos, stack) in placed.0.drain() {
+        let last = changes.iter().rposition(|change| change.pos == pos);
+        let kept = last.filter(|&last| {
+            let id = &content.block_of(changes[last].after).id;
+            let packed = stack.data.packed.as_ref();
+            packed.is_some_and(|packed| packed.contents.kind == *id)
+        });
+        match kept {
+            Some(last) => {
+                held.insert(last, stack);
+            }
+            // Gone already, or never there.
+            None => {
+                drop_item(&mut commands, stack, pos.as_dvec3() + 0.5, default());
+            }
+        }
+    }
     // What this frame's changes have done so far, ahead of the index,
     // which only catches up when the commands are applied.
     let mut now: HashMap<IVec3, Option<Entity>> = HashMap::new();
-    for change in changes.read().filter(|change| !change.moved) {
-        let (before, after) = (content.state(change.before), content.state(change.after));
-        if before.block == after.block {
-            continue;
-        }
+    for (at, change) in changes.iter().enumerate() {
         let pos = change.pos;
         let current = now.get(&pos).copied().unwrap_or_else(|| index.get(pos));
         if let Some(entity) = current {
             commands.entity(entity).try_despawn();
         }
+        let saved = held.get(&at).and_then(|stack| stack.data.packed.as_ref());
+        let saved = saved.map(|packed| &packed.contents);
         let chunk = map.get(ChunkCoord::split(pos).0);
         let spawned = chunk
             .filter(|_| content.block_of(change.after).has_block_entity())
@@ -446,7 +521,7 @@ pub(crate) fn follow_block_changes(
                     chunk,
                     pos,
                     change.after,
-                    None,
+                    saved,
                 )
             });
         now.insert(pos, spawned);

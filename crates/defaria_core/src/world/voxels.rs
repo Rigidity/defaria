@@ -553,6 +553,16 @@ impl Voxels<'_, '_> {
             // A fluid voxel decides the flow on faces further away than
             // its own neighbours' (see `meshing::scroll`).
             self.redrawn_within(pos, MARGIN, by_flow);
+            if by_flow
+                && fresh
+                && let Some(redraws) = &mut self.flow_redraws
+                && [before, fluid]
+                    .into_iter()
+                    .flatten()
+                    .any(|f| self.content.state(f.kind).is_opaque())
+            {
+                redraws.opaque.insert(coord);
+            }
         }
         self.redraw_above(pos, lay_above, by_flow);
         self.fluid_changes.write(FluidChanged {
@@ -595,7 +605,7 @@ impl Voxels<'_, '_> {
     /// mark within its budget.
     fn redrawn_within(&mut self, pos: IVec3, reach: i32, by_flow: bool) {
         match &mut self.flow_redraws {
-            Some(redraws) if by_flow => redraws.0.extend(ChunkCoord::within(pos, reach)),
+            Some(redraws) if by_flow => redraws.chunks.extend(ChunkCoord::within(pos, reach)),
             _ => self.touched_within(pos, reach),
         }
     }
@@ -887,7 +897,7 @@ mod tests {
             let noted = app
                 .world()
                 .get_resource::<FlowRedraws>()
-                .is_some_and(|redraws| redraws.0.contains(&ChunkCoord(IVec3::ZERO)));
+                .is_some_and(|redraws| redraws.chunks.contains(&ChunkCoord(IVec3::ZERO)));
             assert_eq!((changed, noted), (!budget, budget), "budget: {budget}");
             if budget {
                 app.world_mut().clear_trackers();

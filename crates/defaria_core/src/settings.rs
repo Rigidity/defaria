@@ -68,7 +68,7 @@ pub struct Settings {
     pub simulation_distance: i32,
     /// Whether mining a block that what's in hand can't damage switches to
     /// the first item in the hotbar that can (see [`crate::mining`]).
-    pub switch_tools: bool,
+    pub switch_tools: ToolSwitch,
     /// How big the interface is.
     pub interface_size: InterfaceSize,
     /// How what the player carries is sorted.
@@ -110,6 +110,17 @@ fn keep_readable<T: DeserializeOwned>(
         }
         readable
     });
+}
+
+/// When mining may select a different tool from the hotbar.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Reflect)]
+#[serde(rename_all = "snake_case")]
+pub enum ToolSwitch {
+    /// Only when the player is already holding a tool.
+    #[default]
+    ToolsOnly,
+    Always,
+    Never,
 }
 
 /// How big the interface is: it grows with the window, to a share of what
@@ -187,7 +198,7 @@ impl Default for Settings {
             distant_land: 0,
             render_distance: crate::streaming::StreamingSettings::default().surface,
             simulation_distance: crate::streaming::StreamingSettings::default().simulation,
-            switch_tools: true,
+            switch_tools: ToolSwitch::default(),
             interface_size: InterfaceSize::default(),
             sort_items: SortItems::default(),
             show_frame_rate: false,
@@ -338,7 +349,7 @@ mod tests {
             mouse_sensitivity: 2.5,
             invert_mouse: true,
             distant_land: 2,
-            switch_tools: false,
+            switch_tools: ToolSwitch::Never,
             interface_size: InterfaceSize::Small,
             sort_items: SortItems::Newest,
             show_frame_rate: true,

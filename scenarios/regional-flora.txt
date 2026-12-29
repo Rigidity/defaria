@@ -1,0 +1,58 @@
+# The default seed. The natural forest floor, the shore and both transitions.
+wait 5
+time set noon
+weather clear 100000
+camera 67 21.5 95 0 -32
+settle
+wait 6
+screenshot target/scenarios/regional-flora/understory.png
+wait 1
+camera 64 28 67 177 -16
+settle
+wait 6
+screenshot target/scenarios/regional-flora/treeline.png
+wait 1
+time set midnight
+weather clear 100000
+wait 16
+screenshot target/scenarios/regional-flora/treeline-night.png
+wait 1
+camera 176 17 5 0 -25
+settle
+wait 6
+screenshot target/scenarios/regional-flora/shore.png
+wait 1
+time set sunset
+weather clear 100000
+camera 63 25 -38 176 -14
+settle
+wait 12
+screenshot target/scenarios/regional-flora/dusk.png
+wait 1
+time set midnight
+weather clear 100000
+wait 16
+screenshot target/scenarios/regional-flora/meadow.png
+wait 1
+# Staged sample path on a raised stone platform, away from the flower light.
+camera 62.5 57 23 0 -24
+settle
+fill 55 53 6 69 53 25 stone
+fill 61 53 8 63 53 22 planks[wood=wickwood]
+fill 62 53 10 62 53 10 light_tile
+fill 62 53 15 62 53 15 light_tile
+fill 62 53 20 62 53 20 light_tile
+fill 60 54 10 60 55 10 log[wood=oak]
+fill 60 56 10 60 56 10 wick_lantern
+hotbar 8 none
+wait 24
+screenshot target/scenarios/regional-flora/path.png
+wait 1
+hotbar 8 light_tile
+wait 16
+screenshot target/scenarios/regional-flora/tile.png
+wait 1
+hotbar 8 wick_lantern
+wait 16
+screenshot target/scenarios/regional-flora/lantern.png
+wait 1

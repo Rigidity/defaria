@@ -1,0 +1,6 @@
+{
+  layers: [
+    { image: "tulip_stem", material: "bluish_grass" },
+    { image: "tulip_bloom", palette: ["#048298", "#04ccdf", "#75fbff", "#d5ffff"] },
+  ],
+}

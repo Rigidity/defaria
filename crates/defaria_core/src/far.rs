@@ -19,7 +19,10 @@
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
-use crate::world::{CHUNK_SIZE, ChunkCoord};
+use crate::{
+    content::FULL_FLUID,
+    world::{CHUNK_SIZE, ChunkCoord, FLUID_STEPS},
+};
 
 /// Optional clock for the headless runner's `systems` report. The server
 /// times generating columns and the client meshing tiles. Each task runs
@@ -61,6 +64,24 @@ pub struct Tile {
     /// Its place, in tiles of its level: it starts at block
     /// `coord * 16 * 2^level`.
     pub coord: IVec3,
+}
+
+/// How much fluid a cell of `size` blocks with `amount` in it holds, of
+/// [`FULL_FLUID`]: a height it's drawn at, the next one down, and at least
+/// the lowest. So a coarser cell's surface is never over a finer one's of
+/// the same sea, and the step between them faces away from the player
+/// rather than drawing a line across it. (But for a finer tile kept from
+/// before a jump, further off than a coarser one.)
+pub fn cell_fluid(amount: u16, size: i32) -> u16 {
+    if amount == 0 {
+        return 0;
+    }
+    let (full, steps) = (FULL_FLUID as u32, FLUID_STEPS as u32);
+    // (Not a step down for what rounding lost, or for the few thousandths
+    // of a block flow leaves a sea off its level by.)
+    let amount = amount as u32 + 1 + 4 / size as u32;
+    let step = (amount * steps / full).clamp(1, steps);
+    (step * full / steps) as u16
 }
 
 /// Which cells just outside a tile's six faces are solid: the land beside
@@ -244,6 +265,36 @@ mod tests {
     use super::*;
 
     use bevy::platform::collections::HashSet;
+
+    /// Cells of each level are drawn no higher than those of the finer one,
+    /// for a sea at any height a sixteenth of a block apart, and at the
+    /// first level where the sea is, though flow left it a little lower.
+    #[test]
+    fn coarser_water_is_never_higher() {
+        use crate::world::fluid_step;
+        // The surface's height in a column of 64 blocks, in thousandths.
+        let drawn = |surface: u32, level: u8| {
+            let cell = 1u32 << level;
+            let bottom = (surface - 1) / 1000 / cell * cell;
+            let amount = cell_fluid(((surface - bottom * 1000) / cell) as u16, cell as i32);
+            assert!((1..=FULL_FLUID).contains(&amount));
+            bottom * 16 + fluid_step(amount) as u32 * cell
+        };
+        for sixteenths in 8..1024 {
+            let surface = sixteenths * 1000 / 16;
+            for level in 2..=MAX_LEVELS {
+                let (fine, coarse) = (drawn(surface, level - 1), drawn(surface, level));
+                // (A cell with any in it is drawn a sixteenth full at least.)
+                let lowest = coarse % (16 << level) == 1 << level;
+                assert!(coarse <= fine || lowest, "{surface} at {level}: {coarse}");
+            }
+        }
+        for left in [11_870, 11_875] {
+            assert_eq!(drawn(left, 1), 190, "11.875 blocks");
+        }
+        assert_eq!((cell_fluid(0, 2), cell_fluid(1, 2)), (0, 62));
+        assert_eq!(cell_fluid(FULL_FLUID, 2), FULL_FLUID);
+    }
 
     /// Every chunk column out to the furthest level's reach is covered by
     /// a wanted tile of some level or is one of the land's drawn chunks,

@@ -1,10 +1,1 @@
-// A lump of coal, in lighter shades than coal in the rock, so it shows on
-// a dark slot.
-{
-  layers: [
-    {
-      image: "items/coal",
-      palette: ["#16161c", "#2b2c36", "#40424f", "#5a5d6e", "#7b8098", "#a9b0c8"],
-    },
-  ],
-}
+{ layers: [{ image: "items/coal", material: "coal" }] }

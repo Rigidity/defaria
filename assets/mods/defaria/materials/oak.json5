@@ -1,13 +1,12 @@
-// Warm mid-brown wood. The main palette is sawn boards (planks, tool
-// handles), whose darkest level is the seams between boards.
+// Tall crowns over russet timber.
 {
-  name: "Oak",
+  name: "Sailwood",
   tags: ["wood"],
-  palette: ["#5a3e22", "#8a643a", "#a87e4c", "#be945e"],
+  palette: ["#52232a", "#8e3932", "#b95841", "#e48b60"],
   palettes: {
-    leaves: ["#24401a", "#3a5e24", "#4f7a2e", "#68963a"],
-    bark: ["#2e2014", "#483422", "#5e462e", "#74583a"],
-    heartwood: ["#7a5834", "#9e784a", "#bc9662", "#d2ae78"],
+    leaves: ["#12352e", "#205639", "#488444", "#a6c968"],
+    bark: ["#341d25", "#5f302c", "#8c4633", "#b96447"],
+    heartwood: ["#893b35", "#b7563e", "#dc7750", "#f6ac78"],
   },
   hardness: 1,
   // What's made of it needs an axe.
