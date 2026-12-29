@@ -1,0 +1,12 @@
+{
+  "source": "work/pipe-pieces/end.png",
+  "layers": {
+    "pipe_end": {
+      "key": "p",
+      "levels": [
+        0,
+        6
+      ]
+    }
+  }
+}

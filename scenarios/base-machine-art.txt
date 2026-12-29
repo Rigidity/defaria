@@ -1,0 +1,77 @@
+# The base game's machines and conduits side by side, to look at their
+# art: each machine's front and top, the tank at every level, and wires,
+# pipes and tubes in every joint, in two metals, against machines' ports.
+# Run: cargo headless scenarios/base-machine-art.txt
+time set noon
+camera 31 50 42 0 -28
+settle
+fill 14 40 14 48 58 46 air
+fill 14 45 14 48 45 46 smooth_stone
+fill 21 46 30 21 46 30 crusher[facing=south]
+fill 23 46 30 23 46 30 separator[facing=south]
+fill 25 46 30 25 46 30 electric_furnace[facing=south]
+fill 27 46 30 27 46 30 combustion_generator[facing=south]
+fill 29 46 30 29 46 30 battery[facing=south]
+fill 31 46 30 31 46 30 pump[facing=south]
+fill 33 46 30 33 46 30 outlet[facing=south]
+fill 35 46 30 35 46 30 crate
+fill 37 46 30 37 46 30 solar_panel
+fill 39 46 30 39 46 30 machine_casing
+fill 41 46 30 41 46 30 chunk_loader
+fill 23 46 34 23 46 34 tank
+fill 25 46 34 25 46 34 tank
+fill 27 46 34 27 46 34 tank
+fill 29 46 34 29 46 34 tank
+# A wall of machines, as a base has them.
+fill 34 46 34 39 48 34 machine_casing
+fill 35 47 34 35 47 34 crusher[facing=south]
+fill 36 47 34 36 47 34 battery[facing=south]
+fill 37 47 34 37 47 34 electric_furnace[facing=south]
+fill 38 47 34 38 47 34 pump[facing=south]
+wait 2
+put 25 46 34 fluid 4 water
+put 27 46 34 fluid 8 water
+put 29 46 34 fluid 16 water
+wait 20
+screenshot target/scenarios/base-machine-art/0-machines.png
+wait 1
+camera 24.5 48.5 37 0 -28
+wait 5
+screenshot target/scenarios/base-machine-art/1-tanks-and-fronts.png
+wait 1
+camera 36.5 49 38 0 -20
+wait 5
+screenshot target/scenarios/base-machine-art/2-wall.png
+wait 1
+# Pipes, tubes and wires: a cross, tees, bends, ends and risers.
+fill 14 46 14 48 58 46 air
+fill 20 46 30 26 46 30 pipe
+fill 23 46 27 23 46 33 pipe
+fill 26 46 28 26 46 30 pipe
+fill 20 46 30 20 48 30 pipe
+fill 23 46 34 23 46 34 tank
+fill 28 46 30 34 46 30 tube
+fill 31 46 27 31 46 33 tube
+fill 34 46 28 34 46 30 tube
+fill 28 46 30 28 48 30 tube
+fill 31 47 34 31 47 34 crate
+fill 31 46 34 31 46 34 tube
+fill 36 46 30 42 46 30 wire
+fill 39 46 27 39 46 33 wire
+fill 42 46 28 42 46 30 wire
+fill 39 46 34 39 46 34 battery[facing=south]
+fill 36 46 33 38 46 33 wire[metal=veyrite]
+fill 20 46 33 21 46 33 pipe[metal=luma]
+fill 28 46 33 29 46 33 tube[frame=luma]
+camera 23 49 36 0 -40
+wait 5
+screenshot target/scenarios/base-machine-art/3-pipes.png
+wait 1
+camera 31 49 36 0 -40
+wait 5
+screenshot target/scenarios/base-machine-art/4-tubes.png
+wait 1
+camera 39 49 36 0 -40
+wait 5
+screenshot target/scenarios/base-machine-art/5-wires.png
+wait 1

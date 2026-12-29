@@ -1,6 +1,7 @@
-// A Brindle machine casing face; see images/SOURCES.md.
+// The pump's front: a round Brindle grate in the casing.
 {
   layers: [
     { image: "pump_front", material: "brindle" },
+    { image: "pump_grate", material: "brindle" },
   ],
 }

@@ -1,0 +1,12 @@
+{
+  "source": "drafts/machines/ceramic-tank_3_top.png",
+  "layers": {
+    "tank_end": {
+      "key": "c",
+      "levels": [
+        2,
+        7
+      ]
+    }
+  }
+}

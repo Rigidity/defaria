@@ -3,8 +3,8 @@
 (standing on the floor) and torch_wall.json5 (leaning out from the wall on
 its north side; the block turns it to the other walls).
 
-The torch is a stick 2/16 wide and 10/16 tall. Its sides show the middle two
-columns of the torch's texture from 6/16 down (the flame at the top, then the
+The torch is a stick 2/16 wide and 12/16 tall. Its sides show the middle two
+columns of the torch's texture from 4/16 down (the flame at the top, then the
 stick), its top the flame there and its bottom the stick's end. Run:
 scripts/torch-models.py
 """
@@ -13,10 +13,10 @@ import sys
 
 out = sys.argv[1] if len(sys.argv) > 1 else "assets/mods/defaria/models"
 P = 1 / 16
-W, H = 2 * P, 10 * P
+W, H = 2 * P, 12 * P
 # The tile's columns and rows the faces show.
 U0, U1 = 7 * P, 9 * P
-TOP = 6 * P
+TOP = 4 * P
 
 
 def stick():
@@ -87,7 +87,7 @@ def write(name, comment, place):
         f.write("\n".join(lines))
 
 
-write("torch", ["A torch standing on the floor: a stick 2/16 wide and 10/16 tall in the",
+write("torch", ["A torch standing on the floor: a stick 2/16 wide and 12/16 tall in the",
                 "middle of its block, the flame at its top."], standing)
 write("torch_wall", ["A torch on a wall: the floor torch's stick leaning 22.5 degrees out",
                      "from the block's north side, its foot against the wall 3.5/16 up. The",

@@ -1,0 +1,46 @@
+{
+  "source": "work/short-torch/torch.png",
+  "layers": {
+    "torch_flame": {
+      "key": "f",
+      "colors": [
+        "#00a68e",
+        "#00c29d",
+        "#4effd7",
+        "#d4fffc",
+        "#fbffff"
+      ],
+      "levels": [
+        1,
+        7
+      ]
+    },
+    "torch_binding": {
+      "key": "b",
+      "colors": [
+        "#797b7e",
+        "#797b80",
+        "#a9abb0",
+        "#acadaf"
+      ],
+      "levels": [
+        2,
+        5
+      ]
+    },
+    "torch_stick": {
+      "key": "s",
+      "colors": [
+        "#311f10",
+        "#56361a",
+        "#835326",
+        "#e1a75a",
+        "#f7d48d"
+      ],
+      "levels": [
+        0,
+        7
+      ]
+    }
+  }
+}

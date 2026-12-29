@@ -45,6 +45,9 @@ Settings:
   pixels get; the rest fall between by lightness. [1, 6] by default. Two
   layers of one image can take different ranges, so they stay apart when
   they're made of the same material.
+- `alpha`: optional, how solid the layer's darkest and lightest pixels are,
+  0 to 255, for one that's seen through, such as glass; the rest fall
+  between by level. The image's own by default.
 - `split`: optional corrections, a character per pixel: a layer's key puts
   the pixel in that layer, `-` clears it and `.` leaves it as it was.
 - `shades`: optional corrections to the levels: a digit sets the pixel's
@@ -205,7 +208,7 @@ def check_layers(layers):
         raise Problem("`layers` needs an object with the settings of each layer")
     keys = [layer.get("key") for layer in layers.values()]
     for name, layer in layers.items():
-        only_keys(name, layer, ["key", "colors", "levels"])
+        only_keys(name, layer, ["key", "colors", "levels", "alpha"])
         key = layer.get("key")
         if not isinstance(key, str) or len(key) != 1 or not key.isalpha() or keys.count(key) > 1:
             raise Problem(f"{name} needs a `key`, a letter of its own")
@@ -220,6 +223,13 @@ def check_layers(layers):
             or not 0 <= levels[0] <= levels[1] < LEVELS
         ):
             raise Problem(f"{name}'s `levels` need two whole numbers from 0 to {LEVELS - 1}, darkest first")
+        alpha = layer.get("alpha", [255, 255])
+        if (
+            not isinstance(alpha, list)
+            or [type(value) for value in alpha] != [int, int]
+            or not all(0 < value <= 255 for value in alpha)
+        ):
+            raise Problem(f"{name}'s `alpha` needs two whole numbers from 1 to 255, the darkest pixels' first")
 
 
 def split(rows, settings):
@@ -278,10 +288,18 @@ def layer_images(rows, settings):
     """Each layer's name and its rows of gray pixels, as see-through as the
     image's."""
     keys, levels = split(rows, settings)
+
+    def alpha(layer, x, y):
+        if "alpha" not in layer:
+            return rows[y][x][3]
+        low, high = layer.get("levels", [1, 6])
+        part = min(max((levels[y][x] - low) / (high - low), 0), 1) if high > low else 1
+        return int(layer["alpha"][0] + part * (layer["alpha"][1] - layer["alpha"][0]) + 0.5)
+
     return {
         name: [
             [
-                (*(gray(levels[y][x]),) * 3, rows[y][x][3]) if keys[y][x] == layer["key"] else CLEAR
+                (*(gray(levels[y][x]),) * 3, alpha(layer, x, y)) if keys[y][x] == layer["key"] else CLEAR
                 for x in range(SIZE)
             ]
             for y in range(len(rows))

@@ -1,4 +1,4 @@
-// A pipe seen end-on: a ring around a dark hollow.
+// A pipe seen end-on: a socket, as machines' ports are.
 {
   layers: [
     { image: "pipe_end", material: "$metal" },

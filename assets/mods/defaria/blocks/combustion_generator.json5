@@ -19,7 +19,7 @@
   model: "cube",
   // The cube's north face is the front.
   textures: {
-    side: "combustion_generator_side",
+    side: "energy_port",
     up: "item_port",
     down: "energy_port",
     north: "combustion_generator_front",

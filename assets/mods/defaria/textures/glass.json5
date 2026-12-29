@@ -2,6 +2,9 @@
 // glass around them: the frame round its edge (one pixel) goes where
 // they meet, so a wall of it reads as one sheet.
 {
-  layers: [{ image: "glass", material: "glass" }],
+  layers: [
+    { image: "glass", material: "glass" },
+    { image: "glass_frame", material: "glass" },
+  ],
   connect: { border: 1 },
 }

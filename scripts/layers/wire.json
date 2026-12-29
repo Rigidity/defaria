@@ -1,0 +1,12 @@
+{
+  "source": "drafts/building/copper-mesh_2.png",
+  "layers": {
+    "wire": {
+      "key": "w",
+      "levels": [
+        1,
+        6
+      ]
+    }
+  }
+}

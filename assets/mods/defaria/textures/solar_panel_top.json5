@@ -1,7 +1,8 @@
-// Veyrite cells above the Brindle casing.
+// Veyrite cells in a Brindle grid.
 {
   layers: [
-    { image: "machine_side", material: "brindle" },
+    { image: "solar_frame", material: "brindle" },
+    { image: "solar_grid", material: "brindle" },
     { image: "solar_cell", material: "veyrite" },
   ],
 }

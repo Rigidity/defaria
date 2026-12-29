@@ -1,0 +1,12 @@
+{
+  "source": "work/pipe-pieces/cross.png",
+  "layers": {
+    "pipe_cross": {
+      "key": "p",
+      "levels": [
+        2,
+        7
+      ]
+    }
+  }
+}

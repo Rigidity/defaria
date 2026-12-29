@@ -1,0 +1,12 @@
+{
+  "source": "work/pipe-pieces/bend.png",
+  "layers": {
+    "pipe_bend": {
+      "key": "p",
+      "levels": [
+        2,
+        7
+      ]
+    }
+  }
+}

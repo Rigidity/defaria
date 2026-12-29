@@ -3,7 +3,7 @@
 {
   name: "Crate",
   model: "cube",
-  textures: { side: "crate_side", end: "item_port" },
+  textures: { side: "crate_side", end: "crate_end" },
   hardness: 1.5,
   made_of: "#wood",
   weight: 3,
