@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Exercise the worktree seed with tiny Cargo projects without compiling Rust."""
 from concurrent.futures import ThreadPoolExecutor
+import ctypes
 import os
 from pathlib import Path
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -16,6 +18,16 @@ DEP = Path("debug/build/bevy/hash/out/library")
 def write(path, text=""):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text)
+
+
+def private_bytes(path):
+    # Darwin getattrlist(2), ATTR_CMNEXT_PRIVATESIZE with FSOPT_ATTR_CMN_EXTENDED.
+    # du and st_blocks also count blocks shared with the seed.
+    attrs = struct.pack("=HHIIIII", 5, 0, 0, 0, 0, 0, 0x8)
+    result = ctypes.create_string_buffer(12)
+    if ctypes.CDLL(None).getattrlist(os.fsencode(path), attrs, result, len(result), 0x20):
+        raise unittest.SkipTest("no private size reporting on this volume")
+    return struct.unpack("=IQ", result.raw)[1]
 
 
 class Seed(unittest.TestCase):
@@ -299,6 +311,22 @@ exec /bin/cp "$@"
         self.assertTrue((self.seed / "debug/deps/defaria-stale").is_file())
 
     @unittest.skipUnless(sys.platform == "darwin", "requires macOS tools")
+    def test_relocating_a_library_keeps_most_of_it_shared(self):
+        lib = Path("debug/libexample.dylib")
+        subprocess.run(["cc", "-dynamiclib", "-Wl,-headerpad_max_install_names",
+                        "-x", "c", "-", "-o", self.source / lib],
+                       input=b"const char payload[4 << 20] = {1};", check=True)
+        probe = self.root / "clone"
+        subprocess.run(["cp", "-c", self.source / lib, probe], check=True)
+        if private_bytes(probe) != 0:
+            self.skipTest("no copy-on-write on this volume")
+        self.invoke(save=True)
+        self.invoke()
+        installed = self.target / lib
+        subprocess.run(["codesign", "--verify", installed], check=True)
+        self.assertLess(private_bytes(installed), installed.stat().st_size // 4)
+
+    @unittest.skipUnless(sys.platform == "darwin", "requires macOS tools")
     def test_dylib_is_local_and_signed_before_publication(self):
         # Only the profile's incremental directory is excluded from discovery.
         self.target = self.root / "incremental/target"
@@ -316,6 +344,18 @@ exec /bin/cp "$@"
         for repair in (False, True):
             if repair:
                 shutil.copy2(self.source / lib, self.target / nested)
+                # Kill the relocation helper with its scratch copy still present.
+                before = set(self.target.rglob("*"))
+                self.invoke(fail=True, PATH=self.fake_tool("codesign", 'kill -KILL "$PPID"; exit 1\n'))
+                self.assertEqual(set(self.target.rglob("*")), before)
+                self.assertEqual((self.target / nested).read_bytes(), (self.source / lib).read_bytes())
+                # A rebuild that replaced the file while signing must win.
+                tool = self.fake_tool("codesign", """
+cp -p "$BUILT" "$BUILT.new" && mv "$BUILT.new" "$BUILT" || exit 1
+exec /usr/bin/codesign "$@"
+""")
+                self.invoke(fail=True, PATH=tool, BUILT=self.target / nested)
+                self.assertEqual((self.target / nested).read_bytes(), (self.source / lib).read_bytes())
             self.invoke()
             for path in (lib, nested):
                 installed = self.target / path

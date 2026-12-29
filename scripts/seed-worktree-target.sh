@@ -128,9 +128,50 @@ linked_dylibs() {
     done
 }
 
+# The Apple tools can rewrite the whole library even when only its header
+# and signature change. Run them on a scratch copy, then write just the
+# differing blocks to a clone. Publish atomically even on a repair of an
+# already seeded target, where a failed edit could leave an unsigned dylib.
+relocate_dylib() {
+    python3 - "$1" "$2" "$new" <<'PYTHON'
+import os
+from pathlib import Path
+from subprocess import run
+import sys
+from tempfile import TemporaryDirectory
+
+lib = Path(sys.argv[1])
+original = lib.stat()
+with TemporaryDirectory(dir=sys.argv[3]) as tmp:
+    signed = Path(tmp) / lib.name
+    patched = Path(tmp) / "patched"
+    run(["cp", "-cp", lib, signed], check=True)
+    run(["install_name_tool", "-id", sys.argv[2], signed], check=True)
+    run(["codesign", "--force", "--sign", "-", signed], check=True)
+    run(["cp", "-cp", lib, patched], check=True)
+    with signed.open("rb") as src, patched.open("r+b") as dst:
+        while block := src.read(65536):
+            offset = dst.tell()
+            if dst.read(len(block)) != block:
+                dst.seek(offset)
+                dst.write(block)
+        dst.truncate()
+    os.utime(patched, ns=(original.st_atime_ns, original.st_mtime_ns))
+    current = lib.stat()
+    if not os.path.samestat(original, current) or original.st_mtime_ns != current.st_mtime_ns:
+        sys.exit(f"seed-worktree-target: {lib} changed during repair")
+    os.replace(patched, lib)
+PYTHON
+}
+
 own_dylibs() {
     [ "$(uname)" = Darwin ] || return 0
     libs=$(linked_dylibs "$1")
+    # Keep scratch files out of existing profiles too, even after a kill.
+    if [ "$1" = "$target" ] && [ -n "$libs" ]; then
+        begin_stage
+        mkdir "$new"
+    fi
     while IFS= read -r lib; do
         [ -n "$lib" ] || continue
         dest=$target/${lib#"$1"/}
@@ -141,15 +182,7 @@ own_dylibs() {
         "$dest" | @*) continue ;;
         esac
         [ "${2-}" != --check ] || continue
-        stamp=$(mktemp)
-        touch -r "$lib" "$stamp"
-        if ! install_name_tool -id "$dest" "$lib" ||
-            ! codesign --force --sign - "$lib"; then
-            rm -f "$stamp"
-            exit 1
-        fi
-        touch -r "$stamp" "$lib"
-        rm -f "$stamp"
+        relocate_dylib "$lib" "$dest"
     done <<EOF
 $libs
 EOF
@@ -202,7 +235,7 @@ recover_stage() {
     fi
 }
 
-stage_copy() {
+begin_stage() {
     # A kill just before creating or just after removing the marker leaves
     # an empty directory. Never take over a nonempty unmarked directory.
     if [ -d "$stage" ]; then
@@ -212,6 +245,10 @@ stage_copy() {
     trap finish_stage EXIT
     touch "$stage/.in-progress"
     new=$stage/new
+}
+
+stage_copy() {
+    begin_stage
     if [ -d "$seed" ]; then
         copy "$seed" "$new"
         check_seed
