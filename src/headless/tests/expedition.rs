@@ -2,8 +2,14 @@
 
 use bevy::{ecs::system::RunSystemOnce, prelude::*};
 use defaria_core::{
-    content::Content, inventory::Inventory, machine::Slots, player::Player, quest::QuestLog,
-    ship::trips, world::Voxels,
+    content::Content,
+    game_mode::GameMode,
+    inventory::Inventory,
+    machine::{Slots, Tanks},
+    player::Player,
+    quest::QuestLog,
+    ship::{fuel_litres, trips},
+    world::Voxels,
 };
 use defaria_server::{block_edit::Placed, block_entity::BlockEntities, ship::Ships};
 
@@ -12,14 +18,14 @@ use crate::headless::{Script, run_more, server, test_game};
 #[test]
 fn manufactured_parts_and_a_full_tank_for_the_round_trip() {
     let text = include_str!("../../../scenarios/expedition.txt");
-    let mut app = test_game(Script::parse(text).unwrap());
+    let (setup, launch) = text.split_at(text.find("# Launch with").unwrap());
+    let mut app = test_game(Script::parse(setup).unwrap());
     run_more(&mut app, "wait 2");
     let world = server(&mut app);
     let pilot = world
         .query_filtered::<Entity, With<Player>>()
         .single(world)
         .unwrap();
-    let content = world.resource::<Content>();
     for (x, part) in [
         (56, "ship:thruster"),
         (57, "ship:thruster"),
@@ -27,18 +33,8 @@ fn manufactured_parts_and_a_full_tank_for_the_round_trip() {
     ] {
         check_delivery(world, IVec3::new(x, 70, 89), "output", part, 1);
     }
-    let pack = world.get::<Inventory>(pilot).unwrap();
-    for (id, count) in [
-        ("ship:launch_pad", 16),
-        ("ship:launch_controller", 1),
-        ("defaria:roasted_blooms", 3),
-    ] {
-        assert!(
-            pack.count(content.default_item(id).unwrap()) >= count,
-            "{id}"
-        );
-    }
-    world
+    check_return_kit(world, pilot);
+    let spent = world
         .run_system_once(move |content: Res<Content>, ships: Ships| {
             let report = ships.report(&content, IVec3::new(65, 70, 92), pilot);
             assert_eq!(report.problems, []);
@@ -49,8 +45,43 @@ fn manufactured_parts_and_a_full_tank_for_the_round_trip() {
                 .find(|trip| trip.to.id == "ship:near")
                 .unwrap();
             assert_eq!((near.short, near.over, near.back), (None, None, None));
+            fuel_litres(near.fuel)
         })
         .unwrap();
+
+    run_more(&mut app, launch);
+    let world = server(&mut app);
+    assert_eq!(
+        world.resource::<Content>().planet().unwrap().id,
+        "ship:near"
+    );
+    let pilot = world
+        .query_filtered::<Entity, With<Player>>()
+        .single(world)
+        .unwrap();
+    check_return_kit(world, pilot);
+    let tanks = world.query::<&Tanks>().single(world).unwrap();
+    assert!(spent > 0 && spent < 16_000);
+    assert_eq!(tanks.total("ship:rocket_fuel"), 16_000 - spent);
+}
+
+fn check_return_kit(world: &World, pilot: Entity) {
+    assert_eq!(world.get::<GameMode>(pilot), Some(&GameMode::Survival));
+    let content = world.resource::<Content>();
+    let pack = world.get::<Inventory>(pilot).unwrap();
+    for (id, count) in [
+        ("ship:launch_pad", 16),
+        ("ship:launch_controller", 1),
+        ("defaria:roasted_blooms", 3),
+        ("defaria:axe", 1),
+        ("defaria:pickaxe", 1),
+        ("defaria:shovel", 1),
+    ] {
+        assert!(
+            pack.count(content.default_item(id).unwrap()) >= count,
+            "{id}"
+        );
+    }
 }
 
 #[test]
@@ -225,4 +256,88 @@ fn a_watered_bed_replaces_the_harvest_and_supplies_the_workshop() {
         "defaria:roasted_blooms",
         1,
     );
+}
+
+/// The stocked scene places a cabin and pad. A survival player also
+/// needs to discover and make both sets of hardware from the workshop.
+#[test]
+fn hand_recipes_cover_both_launch_sites_and_the_cabin() {
+    use defaria_core::{
+        crafting::plan_known,
+        recipe_knowledge::{Known, known_recipes},
+    };
+    use std::collections::BTreeMap;
+
+    let mut app = workshop("wait 2");
+    let content = server(&mut app).resource::<Content>();
+    let item = |id| content.default_item(id).unwrap();
+    let mut stock = BTreeMap::from([
+        (item("defaria:alloy_plate"), 22),
+        (item("defaria:smooth_stone"), 8),
+        (item("defaria:planks"), 3),
+        (item("defaria:machine_casing"), 1),
+        (item("defaria:motor"), 1),
+        (item("defaria:pipe"), 2),
+        (item("defaria:circuit"), 1),
+        (item("defaria:glass"), 2),
+        (item("defaria:ribbon_grass"), 4),
+    ]);
+    let known = known_recipes(content, &stock.keys().copied().collect(), &default());
+    for (id, batches, per_batch) in [
+        ("ship:launch_pad", 8, 4),
+        ("ship:ship_seat", 1, 1),
+        ("ship:life_support", 1, 1),
+        ("ship:fuel_mixer", 1, 1),
+    ] {
+        let plan = plan_known(
+            content,
+            &stock,
+            content.recipe(id).unwrap(),
+            batches,
+            Known::Only(&known),
+        );
+        assert_eq!(plan.units, batches, "{id}");
+        let outputs: Vec<_> = plan
+            .steps
+            .iter()
+            .filter(|s| s.last)
+            .flat_map(|s| s.outputs.iter().copied())
+            .collect();
+        assert_eq!(
+            outputs,
+            vec![(item(id), per_batch); batches as usize],
+            "{id}"
+        );
+        for (ingredient, n) in plan.taken() {
+            *stock.get_mut(&ingredient).unwrap() -= n;
+        }
+    }
+    assert!(stock.values().all(|&left| left == 0));
+}
+
+#[test]
+fn a_harvest_still_teaches_dye_and_paste_alongside_food() {
+    use defaria_core::recipe_knowledge::known_recipes;
+    let mut app = workshop("wait 2");
+    let content = server(&mut app).resource::<Content>();
+    let flower = content
+        .item("defaria:cinderbloom")
+        .unwrap()
+        .state(&[("color", "defaria:colors/yellow")])
+        .unwrap();
+    let duskbell = content.default_item("defaria:duskbell").unwrap();
+    let known = known_recipes(content, &[flower, duskbell].into(), &default());
+    for id in [
+        "defaria:dye/bloom[color=defaria:colors/yellow]",
+        "defaria:dye/duskbell",
+        "defaria:glow_paste",
+        "defaria:roasted_blooms",
+    ] {
+        assert!(known.contains(id), "{id}");
+    }
+    // The press also needs Luma wire.
+    let circuit = "defaria:press_glow_circuit";
+    assert!(!known.contains(circuit));
+    let wire = content.default_item("defaria:wire").unwrap();
+    assert!(known_recipes(content, &[wire, duskbell].into(), &default()).contains(circuit));
 }

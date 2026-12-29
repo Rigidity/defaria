@@ -3,10 +3,9 @@
 Playtest proposal for [#819](https://github.com/Rigidity/defaria/issues/819).
 Start a **fresh survival world on Home** with `cargo play -- --mods trial-mods`.
 The first four changes also work in the base game. The trial adds the ship
-parts and destinations. The stack alone ends at the controller's flight
-check. Actual takeoff needs [#761](https://github.com/Rigidity/defaria/pull/761)
-in the same build. Near World is the short flight. It has no supplies
-waiting for you.
+parts and destinations. With [flight](https://github.com/Rigidity/defaria/pull/761)
+on main you can launch from the top branch. Near World is the short
+flight. It has no supplies waiting for you.
 
 With the default controls, **J** opens the tasks. Pick any one and choose
 **Track**. **E** opens inventory and hand crafting. **R** shows the recipes
@@ -96,7 +95,7 @@ least a quarter block deep. Sneak to plant a Duskbell, Cinderbloom,
 Honeybell or Ribbon Grass on neighbouring ground at the same height.
 Leave the parent and keep the bed nearby while working. Growth is random.
 Harvest by hand. Roast two matching blooms for 18 hunger or turn Duskbells
-into Glow Paste for circuits.
+into Glow Paste for circuits or purple dye. Cinderblooms give matching dye.
 
 ## Build for two launches
 
@@ -143,7 +142,7 @@ TK.T        ####        #SL#        #..#        ####
    fuel with your pack on. Two thrusters lift 300 at Home. At weight
    200, Near World takes 6 fuel and the return at the same weight takes
    4.4. Added cargo changes that.
-5. With flight installed choose **Next planet** until **Near World**,
+5. Choose **Next planet** until **Near World**,
    leave the landing point blank and **Launch**. Break through the
    planks to get out. Dig out one layer under the engine row and its
    footprint, fit the second pad there and put the controller beside it.
@@ -163,7 +162,7 @@ name below. Screenshots go under `target/scenarios/`.
 | `growing-beds.txt` | Wet and dry rows, regrowth, food and circuits |
 | `quarry.txt` | Two layers disappear and the crate gets the rock and ore |
 | `field-notes.txt` | Open tasks, an analysed ingot and a running line |
-| `expedition.txt` | Both thruster routes, fuel transfer and a packed cabin |
+| `expedition.txt` | Both thruster routes, fuel transfer, launch and arrival |
 
 For a quick in-game hull inspection in a disposable trial world, use
 `/planet ship:yard` and the westernmost sample. This skips manufacturing.

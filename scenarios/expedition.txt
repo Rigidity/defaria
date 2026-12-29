@@ -1,6 +1,6 @@
 # Stocked workshop and compact ship in the ship trial. Check both
 # thruster recipes, controls and a real batch of fuel before inspecting
-# the completed pad. The base branch can check a ship but cannot fly it.
+# the completed pad. Fly to Near World with the spares in survival.
 mods trial-mods
 camera 63 75 96 0 -21
 settle
@@ -57,13 +57,30 @@ give roasted_blooms 3
 give axe 1
 give pickaxe 1
 give shovel 1
-camera 65.5 73 94.5 0 -50
+camera 65.5 71.6 94.5 0 -28
 wait 5
 hold MouseLeft 1
 wait 2
+hold KeyC 1
+wait 30
 hold MouseRight 1
 wait 20
-camera 69 76 98 25 -24
-wait 10
+cursor 850 504                   # Next planet, past the sample yard
+wait 3
+hold MouseLeft 1
+wait 5
 screenshot target/scenarios/expedition/packed.png
+wait 1
+# Launch with the quoted fuel and the return kit.
+cursor 1197 598
+wait 3
+hold MouseLeft 1
+wait 145
+screenshot target/scenarios/expedition/lift.png
+wait 300
+settle
+wait 15
+inspect Inventory
+inspect Tanks
+screenshot target/scenarios/expedition/arrival.png
 wait 1
