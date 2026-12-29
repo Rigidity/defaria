@@ -39,7 +39,7 @@ use super::{
     hooks::{DropWarning, HookSettings, HookSystems, ScriptIndex},
 };
 use crate::{
-    block_entity::{BlockEntities, BlockEntity},
+    block_entity::{BlockEntities, BlockEntity, BlockEntityChanges},
     catch_up::{CatchUpHooks, CatchUpSystems},
     fluid_network::FluidSystems,
     machine::Ports,
@@ -146,7 +146,12 @@ fn run_machine_ticks(
         (With<MachineActive>, Without<crate::simulation::Frozen>),
     >,
     mut runtime: ResMut<ScriptRuntime>,
-    mut world: ScriptWorld,
+    changes: Res<BlockEntityChanges>,
+    content: Res<Content>,
+    mut access: ParamSet<(
+        Res<Messages<defaria_core::world::VoxelChanged>>,
+        ScriptWorld,
+    )>,
 ) {
     let steps = steps_per_network_tick(&fixed);
     let step = if clock.due {
@@ -164,9 +169,23 @@ fn run_machine_ticks(
         return;
     }
     phase.next.resize(steps as usize, None);
+    // Edits can precede FixedUpdate. Never run a new block's script
+    // on parts that still belong to the old machine, even if the same
+    // block was removed and put back before Update.
+    let replaced: bevy::platform::collections::HashSet<_> = changes
+        .0
+        .clone()
+        .read(&access.p0())
+        .filter(|edit| {
+            content.state(edit.before).block != content.state(edit.after).block
+                && content.machine(edit.before).is_some()
+        })
+        .map(|edit| edit.pos)
+        .collect();
+    let mut world = access.p1();
     let mut due: Vec<(IVec3, &str, u64)> = machines
         .iter()
-        .filter(|(block, _)| tick_slot(block.pos, steps) == step)
+        .filter(|(block, _)| tick_slot(block.pos, steps) == step && !replaced.contains(&block.pos))
         .filter(|(_, ports)| {
             !ports.is_some_and(|ports| {
                 ports

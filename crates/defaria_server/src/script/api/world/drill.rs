@@ -39,8 +39,13 @@ impl Call<'_, '_, '_> {
             Err(reason) => return Ok(reason),
         };
         let stack = ItemStack::new(item, 1);
+        let Some(output) = slots.0.get_mut(drill.slots) else {
+            return Err(mlua::Error::runtime(
+                "the drill is missing its output slot group",
+            ));
+        };
         if !self.content.slot_group_takes(machine, drill.slots, item)
-            || slots.0[drill.slots].room_for(self.content, &stack) == 0
+            || output.room_for(self.content, &stack) == 0
         {
             return Ok("full");
         }
@@ -49,7 +54,7 @@ impl Call<'_, '_, '_> {
         if !self.voxels.set(at, BlockState::AIR) {
             return Ok("unloaded");
         }
-        let left = slots.0[drill.slots].insert(self.content, stack);
+        let left = output.insert(self.content, stack);
         debug_assert!(left.is_none());
         energy.drain(drill.energy);
         if let Some(report) = self.report.as_deref_mut() {

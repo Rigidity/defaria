@@ -1331,3 +1331,30 @@ fn drilling_is_limited_to_one_cut_in_the_machines_own_tick() {
     assert_eq!(bored_voxel(&mut app, at - IVec3::Y * 2), rock);
     assert_eq!(stored(&app, at), 90);
 }
+
+#[test]
+fn drilling_waits_for_the_replacement_machines_own_parts() {
+    let mut app = app();
+    let at = in_slot(v(2, 8, 2), 0, 1)[0];
+    let below = at - IVec3::Y;
+    let stone = block("fixture:stone");
+    set(&mut app, &[(at, block("test:probe")), (below, stone)]);
+    charge_borer(&mut app, at, 100);
+    // Between a voxel edit and the Update that rebuilds its parts.
+    let world = app.world_mut();
+    world
+        .run_system_once(move |mut voxels: Voxels| {
+            assert!(voxels.set(at, block("fixture:borer")));
+        })
+        .unwrap();
+    world.resource_mut::<NetworkClock>().due = true;
+    world.run_system_once(run_machine_ticks).unwrap();
+    assert_eq!(bored_voxel(&mut app, below), stone);
+    assert_eq!(stored(&app, at), 100);
+    app.update();
+    assert_eq!(stored(&app, at), 0);
+    charge_borer(&mut app, at, 100);
+    ticks(&mut app, 3);
+    assert_eq!(bored_voxel(&mut app, below), BlockState::AIR);
+    assert_eq!(stored(&app, at), 0);
+}

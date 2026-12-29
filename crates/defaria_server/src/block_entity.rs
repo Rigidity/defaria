@@ -36,7 +36,7 @@
 use std::collections::BTreeMap;
 
 use bevy::{
-    ecs::system::SystemParam,
+    ecs::{message::MessageCursor, system::SystemParam},
     platform::collections::{HashMap, HashSet},
     prelude::*,
 };
@@ -63,6 +63,7 @@ impl Plugin for BlockEntityPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<BlockEntityParts>()
             .init_resource::<BlockEntities>()
+            .init_resource::<BlockEntityChanges>()
             .init_resource::<PlacedContents>()
             .add_message::<BlockEntityChanged>()
             .add_observer(index_block_entity)
@@ -90,6 +91,11 @@ pub struct BlockEntitySystems;
 /// the blocks.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct NoteChanges;
+
+/// How far block entities have followed voxel edits. Machine ticks can
+/// look ahead without consuming edits that still need their parts rebuilt.
+#[derive(Resource, Default)]
+pub(crate) struct BlockEntityChanges(pub MessageCursor<VoxelChanged>);
 
 /// A voxel's block entity, while its chunk is loaded: an entity under the
 /// chunk's, with this and a component for each of its parts.
@@ -486,7 +492,8 @@ fn spawn_chunk_block_entities(
 /// gives the new block's its defaults, or what was in the item it was placed
 /// from ([`PlacedContents`]).
 pub(crate) fn follow_block_changes(
-    mut changes: MessageReader<VoxelChanged>,
+    mut cursor: ResMut<BlockEntityChanges>,
+    messages: Res<Messages<VoxelChanged>>,
     content: Res<Content>,
     parts: Res<BlockEntityParts>,
     map: Res<ChunkMap>,
@@ -494,7 +501,7 @@ pub(crate) fn follow_block_changes(
     mut placed: ResMut<PlacedContents>,
     mut commands: Commands,
 ) {
-    let changes: Vec<VoxelChanged> = (changes.read().copied())
+    let changes: Vec<VoxelChanged> = (cursor.0.read(&messages).copied())
         .filter(|change| {
             !change.moved && content.state(change.before).block != content.state(change.after).block
         })
