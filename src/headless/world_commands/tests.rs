@@ -554,6 +554,11 @@ fn fill_and_pour_keep_fluid_to_a_blocks_room() {
          fill 5006 -1003 5000 5006 -1003 5000 slab(stone)\n\
          pour 5006 -1003 5000 water 1\n\
          pour 5008 -1003 5000 lava 0.25\n\
+         pour 5010 -1003 5000 water 0.375\n\
+         fill 5010 -1003 5000 5010 -1003 5000 gravestone\n\
+         fill 5012 -1003 5000 5012 -1003 5000 gravestone\n\
+         fill 5014 -1003 5000 5014 -1003 5000 gravestone\n\
+         fill 5014 -1003 5000 5014 -1003 5000 water\n\
          wait 1\n",
     );
     assert_eq!(exit, AppExit::Success);
@@ -578,6 +583,10 @@ fn fill_and_pour_keep_fluid_to_a_blocks_room() {
         (block(5008), fluid_at(&app, at(5008))),
         (BlockState::AIR, 250)
     );
+    let grave = defaria_core::content::block("gravestone");
+    assert_eq!((block(5010), fluid_at(&app, at(5010))), (grave, 375));
+    assert_eq!((block(5012), fluid_at(&app, at(5012))), (grave, 0));
+    assert_eq!((block(5014), fluid_at(&app, at(5014))), (grave, 1000));
 }
 
 /// The `fluids` report counts each fluid in the camera's window: deep

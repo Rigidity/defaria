@@ -1908,6 +1908,7 @@ as much as they can carry; once it's empty, it's gone. It has to be
   model: "gravestone",
   textures: { all: "gravestone" },
   grave: true,
+  fluid_room: 1,
   mineable: false,
   // Only dying makes one.
   item: false,
@@ -1915,7 +1916,9 @@ as much as they can carry; once it's empty, it's gone. It has to be
 ```
 
 It gets a block entity, which keeps what it holds. A shape can't be
-made of it.
+made of it. With [`fluid_room: 1`](#room-for-fluid) it keeps all the fluid
+where it lands. Emptying it leaves that fluid behind. Fluids in a grave
+still react, but the block they would make can't replace the grave.
 
 ### Items put down
 

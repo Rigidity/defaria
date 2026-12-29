@@ -281,9 +281,13 @@ impl Cells for WorldCells<'_, '_> {
     /// The block replaces the voxel's, a waterlogged slab's too. Flow has
     /// already cleared the voxel's fluid, the reaction using it up, so the
     /// block pushes none aside and nothing counts it as displaced. Where
-    /// there's a block no mod defines, nothing forms: it would be lost.
+    /// there's a block no mod defines or a grave, nothing forms. Replacing
+    /// either would lose the missing block or the grave's items.
     fn place(&mut self, pos: IVec3, block: BlockState) {
-        if !self.voxels.kept(pos).is_some_and(KeptVoxel::has_block) {
+        if let Some(state) = self.voxels.get(pos)
+            && !self.content.is_grave(state)
+            && !self.voxels.kept(pos).is_some_and(KeptVoxel::has_block)
+        {
             self.voxels.set(pos, block);
         }
     }
@@ -969,6 +973,21 @@ mod tests {
             (chunk.at(at), chunk.kept_at(at)),
             (BlockState::AIR, Some(&missing))
         );
+    }
+
+    #[test]
+    fn a_reaction_cannot_replace_a_grave() {
+        let mut app = app();
+        let mut chunk = Chunk::filled(block("stone"));
+        let at = IVec3::new(4, 1, 8);
+        let grave = fixture().grave().unwrap();
+        chunk.set_at(at, grave);
+        chunk.fill_fluid_at(at, block("lava"));
+        chunk.set_to_fluid(at + IVec3::Y, block("water"));
+        let chunk = insert_chunk(&mut app, IVec3::ZERO, chunk);
+        run(&mut app, 1.0);
+        assert!(app.world().resource::<FluidStats>().reacted > 0);
+        assert_eq!(app.world().get::<Chunk>(chunk).unwrap().at(at), grave);
     }
 
     /// Every particle effect shown so far.
