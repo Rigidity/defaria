@@ -72,7 +72,9 @@ fn click(button: &str, at: Vec2) -> String {
 
 /// A survival game with the inventory open.
 fn crafting() -> App {
-    let mut app = test_game(Script::parse("camera 64.5 70 92.5 0 0\nwait 2").unwrap());
+    // Stay on solid ground while a longer interaction or craft finishes.
+    let script = "camera 64.5 70 92.5 0 0\nfill 62 67 90 67 67 95 stone\nwait 2";
+    let mut app = test_game(Script::parse(script).unwrap());
     open_crafting(&mut app);
     app
 }
@@ -325,6 +327,10 @@ fn scrolling_a_pressed_choice_away_does_not_freeze_details() {
     assert_eq!(icon.0, Some(result));
     let at = button_at(&mut app, MakeButton::One);
     run_more(&mut app, &click("MouseLeft", at));
+    run_more(&mut app, "wait 3");
+    let queue = &app.world().resource::<CraftQueue>().0;
+    assert_eq!(queue.len(), 1);
+    assert_eq!((queue[0].item, queue[0].count), (result, 1));
     run_more(&mut app, "wait 100");
     assert_eq!(inventory(&mut app).count(result), 1);
 }
