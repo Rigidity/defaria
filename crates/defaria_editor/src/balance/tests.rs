@@ -1426,6 +1426,36 @@ fn typing_goes_on_after_choosing_whose_number_to_use() {
     }
 }
 
+/// But not if the row was only shown while it was typed in.
+#[test]
+fn a_row_the_search_leaves_out_goes_once_its_number_is_chosen() {
+    let mut bench = Bench::demo("chosen-hidden");
+    let ctx = egui::Context::default();
+    let mut state = EditorUi::default();
+    state.view = View::Balance;
+    let (gold, tin) = (row(GOLD), row(TIN));
+    let path = bench.path(&gold);
+    let editor = &mut bench.editor;
+    for _ in 0..3 {
+        frame(&ctx, editor, &mut state, &[]);
+    }
+    let at = state.balance.rect(&gold, "weight").unwrap().center();
+    click(&ctx, editor, &mut state, at);
+    frame(&ctx, editor, &mut state, &[egui::Event::Text("81".into())]);
+    fs::write(&path, "{ name: \"Gold\", weight: 6 }").unwrap();
+    editor.rescan();
+    state.balance.filter("tin");
+    frame(&ctx, editor, &mut state, &[]);
+    assert_eq!(state.balance.rows().len(), 2);
+    let at = find_text(&ctx, editor, &mut state, "Use mine");
+    click(&ctx, editor, &mut state, at);
+    assert!(state.balance.active.is_none());
+    assert_eq!(state.balance.rows(), std::slice::from_ref(&tin));
+    assert_eq!(state.balance.filtered(), "tin");
+    let weight = state.balance.text(&gold, "weight");
+    assert_eq!(weight.as_deref(), Some("81"));
+}
+
 /// Clicking another cell takes what's typed and goes there, whichever is
 /// drawn first, but not away from what can't be taken.
 #[test]

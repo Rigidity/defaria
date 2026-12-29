@@ -85,9 +85,11 @@ pub fn show(
     if let Some(place) = settled {
         // Typing goes on in the cell. Not before it's drawn, or the click on
         // the button would take the keyboard from it.
-        match &mut balance.active {
-            Some(active) => active.focus = true,
-            None => _ = balance.begin(&place),
+        if let Some(active) = &mut balance.active {
+            active.focus = true;
+            balance.reveal = Some(active.place.clone());
+        } else if balance.order.rows.contains(&place.row) && balance.begin(&place) {
+            balance.reveal = Some(place);
         }
         return None;
     }

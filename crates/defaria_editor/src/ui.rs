@@ -152,9 +152,6 @@ pub fn draw(ctx: &Context, editor: &mut Editor, ui_state: &mut EditorUi, now: f6
     if ui_state.view == View::Balance {
         egui::CentralPanel::default_margins()
             .show(&mut root, |ui| balance(ui, editor, ui_state, &errors));
-        // After it, as it takes what's typed as it's drawn, and what comes
-        // before this in the same frame is to be saved too.
-        save_shortcut(ctx, editor, ui_state);
     } else {
         Panel::left("files")
             .resizable(true)
@@ -164,6 +161,9 @@ pub fn draw(ctx: &Context, editor: &mut Editor, ui_state: &mut EditorUi, now: f6
             open_file(ui, editor, ui_state, &errors, now)
         });
     }
+    // The balance table takes what's typed as it's drawn, and what comes
+    // before this in the same frame is to be saved too.
+    save_shortcut(ctx, editor, ui_state);
     rename_window(ctx, editor, ui_state);
     delete_window(ctx, editor, ui_state);
     quit_window(ctx, editor, ui_state);
