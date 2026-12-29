@@ -387,6 +387,62 @@ fn machines_and_wires_and_recipes_have_the_games_numbers() {
     assert!(!bench.set(&sticks, "=takes1", "99999999999"));
 }
 
+/// What a recipe takes and makes shows though no file writes how many, by the
+/// name the game has for just what it asks for.
+#[test]
+fn recipes_say_which_of_an_item_they_take_and_everything_they_make() {
+    let mut bench = Bench::of("entry-names", |root| {
+        crate::headless::copy_folder(&assets_dir().join(TEST_MODS_DIR), root).unwrap();
+        for (path, inputs, outputs) in [
+            (
+                "crack",
+                r##"{ item: "soil", when: { soil: "sand", turf: "none" } }, { item: "soil" }"##,
+                r##"{ item: "ingot", properties: { metal: "iron" } }, { item: "soil" }"##,
+            ),
+            (
+                "pour",
+                r##"{ item: "ingot", when: { metal: "{metal}" } }, { item: "ingot", when: { metal: ["iron", "copper"] } }"##,
+                r##"{ item: "ingot", properties: { metal: "{metal}" } }"##,
+            ),
+        ] {
+            let materials = if path == "pour" {
+                r##"materials: { metal: "#metal" }, "##
+            } else {
+                ""
+            };
+            let text = format!(
+                "{{ tags: [\"hand\"], {materials}inputs: [{inputs}], outputs: [{outputs}], time: 1 }}\n"
+            );
+            fs::write(root.join(format!("fixture/recipes/{path}.json5")), text).unwrap();
+        }
+        // The hungriest is one that does shapes too.
+        let grind = root.join("fixture/recipes/smooth_bricks.json5");
+        let text = (fs::read_to_string(&grind).unwrap())
+            .replace("\"hand\"", "\"smelting\"")
+            .replace(
+                "\"{rock}\" } }],\n  outputs",
+                "\"{rock}\" } }, { energy: 9000 }],\n  outputs",
+            );
+        fs::write(&grind, text).unwrap();
+    });
+    bench.check();
+    bench.show(Group::Recipes);
+    let crack = row("fixture/recipes/crack.json5");
+    assert_eq!(bench.text(&crack, "=takes1"), "1 × sand");
+    assert_eq!(bench.text(&crack, "=takes2"), "1 × soil", "any soil");
+    assert_eq!(bench.text(&crack, "=makes1"), "1 × iron ingot");
+    assert_eq!(bench.text(&crack, "=makes2"), "1 × dirt", "its default");
+    let pour = row("fixture/recipes/pour.json5");
+    for column in ["=takes1", "=takes2", "=makes1"] {
+        assert_eq!(bench.text(&pour, column), "1 × ingot", "{column}");
+    }
+
+    bench.show(Group::Machines);
+    let furnace = row("fixture/blocks/electric_furnace.json5");
+    let draw = bench.value(&furnace, "=draw");
+    assert!(draw.note.ends_with("recipe Smooth bricks"), "{}", draw.note);
+}
+
 /// A number that differs between states a row is for is a range, not the
 /// first one's.
 #[test]

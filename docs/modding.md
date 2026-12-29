@@ -106,7 +106,8 @@ What it doesn't do:
   no file has yet are on the page.
 - Mods define what their stats mean, so a stat has no unit or help.
 - Blocks a shape makes (slabs, stairs) aren't listed: their numbers come
-  from the block they're cut from.
+  from the block they're cut from. A recipe that also makes them (`shapes`)
+  shows only what its file says, which is for whole blocks.
 - A number changed by another mod's patch shows as its own file has it, with
   what the game uses in its hover text.
 - Tools' damage per second is for hits that count in full, by a tool of a

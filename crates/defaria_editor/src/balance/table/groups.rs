@@ -568,7 +568,7 @@ pub fn machines(facts: &Facts) -> Table {
                 .map(|recipe| {
                     let watts = runs.uses(recipe) as f64 * f64::from(TICKS_PER_SECOND)
                         / f64::from(runs.ticks(recipe));
-                    (watts, recipe.template())
+                    (watts, &recipe.file)
                 })
                 .max_by(|a, b| a.0.total_cmp(&b.0))
                 .filter(|(watts, _)| *watts > 0.0);
@@ -1079,7 +1079,8 @@ pub fn recipes(facts: &Facts) -> Table {
         "Energy made over its time",
     );
     table.field(KIND, "min_heat", "Fuel heat needed", "");
-    // As many as the recipe with most has.
+    // As many as the recipe with most has, kept though no file writes how
+    // many: what it takes and makes is worth seeing.
     let things = |list: &str| {
         (facts.sources.of(KIND))
             .filter_map(|(_, source)| Some(entries(source.value.as_ref().ok()?, list).len()))
@@ -1094,6 +1095,7 @@ pub fn recipes(facts: &Facts) -> Table {
             "",
             "How much of each thing it takes",
         );
+        table.always();
     }
     for i in 1..=makes {
         table.worked(
@@ -1102,6 +1104,7 @@ pub fn recipes(facts: &Facts) -> Table {
             "",
             "How much of each thing it gives",
         );
+        table.always();
         table.worked(
             &format!("=chance{i}"),
             &format!("Chance of {i}"),
@@ -1185,14 +1188,18 @@ pub fn recipes(facts: &Facts) -> Table {
                         "amount",
                         format!(
                             "blocks {}",
-                            thing(facts, module, DefKind::Blocks, Some(fluid))
+                            thing(facts, module, DefKind::Blocks, Some(fluid), |_| {
+                                Asked::Usual
+                            })
                         ),
                     ),
                     None => (
                         "count",
                         format!(
                             "× {}",
-                            thing(facts, module, DefKind::Items, entry.get("item"))
+                            thing(facts, module, DefKind::Items, entry.get("item"), |name| {
+                                asked(entry, list, name)
+                            })
                         ),
                     ),
                 };
@@ -1232,26 +1239,71 @@ fn entries<'a>(recipe: &'a Json, list: &str) -> Vec<(usize, &'a Json)> {
     }
 }
 
-/// What a recipe's entry is of, in a few words: what the game calls it,
-/// unless that goes by its material.
-fn thing(facts: &Facts, module: &str, kind: DefKind, named: Option<&Json>) -> String {
+/// What a recipe's entry says of one of its item's properties.
+enum Asked<'a> {
+    /// It's this value.
+    Is(&'a str),
+    /// It can be several, or differs with the recipe's materials.
+    Any,
+    /// The item's own default.
+    Usual,
+}
+
+fn asked<'a>(entry: &'a Json, list: &str, property: &str) -> Asked<'a> {
+    let (field, left_out) = match list {
+        "inputs" => ("when", Asked::Any),
+        _ => ("properties", Asked::Usual),
+    };
+    match entry.get(field).and_then(|values| values.get(property)) {
+        None => left_out,
+        Some(Json::String(value)) if !value.contains(['{', '#']) => Asked::Is(value),
+        Some(_) => Asked::Any,
+    }
+}
+
+/// What a recipe's entry is of, in a few words: what the game calls it, if
+/// everything it can be (as `asked` says of each property) goes by one name.
+fn thing<'a>(
+    facts: &Facts,
+    module: &str,
+    kind: DefKind,
+    named: Option<&Json>,
+    asked: impl Fn(&str) -> Asked<'a>,
+) -> String {
     let Some(Json::String(text)) = named else {
         return "any of several".into();
     };
     if let Some(tag) = text.strip_prefix('#') {
         return format!("any {}", tag.replace('_', " "));
     }
+    let own = facts.refs.namespaces.get(module);
     // The file it's from, or none for a block a shape makes.
     let id = match facts.refs.resolve(RefKind::Def(kind), text, module) {
         Resolved::Found(file) => facts.refs.id_of(&file),
-        _ => (facts.refs.namespaces.get(module)).and_then(|own| qualify(text, own).ok()),
+        _ => own.and_then(|own| qualify(text, own).ok()),
     };
-    let name = id
-        .and_then(|id| {
-            let content = facts.content?;
-            content.item_state(content.default_item(&id)?)
-        })
-        .filter(|item| item.named.is_empty())
-        .map(|item| item.name.clone());
+    let name = id.and_then(|id| {
+        let content = facts.content?;
+        let item = content.item(&id)?;
+        let usual = content.item_state(item.default_state())?;
+        let mut names = (states_of_item(content, item).iter())
+            .filter(|state| {
+                (state.values.iter().zip(&usual.values)).all(|((property, value), (_, usual))| {
+                    match asked(property) {
+                        Asked::Any => true,
+                        Asked::Usual => value == usual,
+                        // A material's id, or a word as it is.
+                        Asked::Is(is) => {
+                            value == is
+                                || (own.and_then(|own| qualify(is, own).ok()))
+                                    .is_some_and(|id| *value == id)
+                        }
+                    }
+                })
+            })
+            .map(|state| &state.name);
+        let first = names.next()?;
+        names.all(|name| name == first).then(|| first.clone())
+    });
     name.unwrap_or_else(|| title_case(text)).to_lowercase()
 }
