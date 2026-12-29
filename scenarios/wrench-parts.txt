@@ -1,0 +1,38 @@
+# The parts of a wrench, which never wears out: a loose head with what it goes
+# on, the wrench with what fits it, and another metal's head fitted.
+# Run: cargo headless scenarios/wrench-parts.txt
+camera 64.5 90.7 92.5 0 0
+fill 60 88 84 68 96 96 air
+fill 60 88 84 68 88 96 stone
+settle
+give wrench 1
+hotbar 1 wrench
+give wrench_head[material=luma] 1
+give stick[wood=hushwood] 2
+wait 2
+hold KeyC 1                      # survival
+wait 2
+hold KeyE 1
+wait 3
+cursor 304 404                   # the loose head
+wait 1
+hold MouseLeft 1
+wait 3
+cursor 564 548                   # Parts
+wait 1
+hold MouseLeft 1
+wait 3
+screenshot target/scenarios/wrench-parts/0-loose.png
+wait 1
+cursor 252 404                   # the wrench
+wait 1
+hold MouseLeft 1
+wait 3
+screenshot target/scenarios/wrench-parts/1-parts.png
+wait 1
+cursor 740 424                   # the other head, onto it
+wait 1
+hold MouseLeft 1
+wait 5
+screenshot target/scenarios/wrench-parts/2-fitted.png
+wait 1

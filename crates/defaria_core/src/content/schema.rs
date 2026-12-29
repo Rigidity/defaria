@@ -4151,7 +4151,7 @@ pub struct ItemDef {
     /// tool's that says which it has: every one of its properties is a
     /// part's. A player takes it apart, and changes its parts for others,
     /// in their inventory. It weighs what they do together, so it has no
-    /// `weight`.
+    /// `weight`, and it's `unique`.
     #[serde(default)]
     pub parts: BTreeMap<String, ItemPartDef>,
     /// What eating it, wearing it out and overheating it sound like,
@@ -4205,7 +4205,7 @@ pub struct WearAddsDef {
     pub max_weight: f32,
 }
 
-/// One of the parts a tool is put together from.
+/// One of the parts an item is put together from.
 #[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct ItemPartDef {
@@ -4215,7 +4215,7 @@ pub struct ItemPartDef {
     pub item: String,
     /// It's what wears out, and the tool with it: `tool.durability` goes by
     /// it alone, and its wear stays with it when it's taken off. One part
-    /// is, whose item is `unique`.
+    /// is, whose item is `unique`; none of an item that never wears out.
     #[serde(default)]
     pub wears: bool,
 }

@@ -2774,12 +2774,15 @@ parts: {
   or anything else that differs from copy to copy except wear. A part
   given `data` by a script can't be fitted, as that would lose the data.
   The tool property's `name` is what players see on the part.
-- **`wears`** marks the part that wears out, one for each tool. Its wear is
-  the tool's: it stays with it when it's taken off, and comes along when it's
-  fitted. So its item is `unique`, and the tool's `tool.durability` has to be
-  the same whatever its other parts are. The part shows how much is left of
-  it as the tool does, and a broken one is broken on any tool.
-- A tool with `parts` has no `weight`: it weighs what they do together.
+- **`wears`** marks the part that wears out: one for each tool with a
+  `tool.durability`, and none for an item without, such as a wrench, which has
+  parts all the same. Its wear is the tool's: it stays with it when it's taken
+  off, and comes along when it's fitted. So its item is `unique`, and the
+  tool's `tool.durability` has to be the same whatever its other parts are.
+  The part shows how much is left of it as the tool does, and a broken one is
+  broken on any tool.
+- A tool with `parts` is `unique`, and has no `weight`: it weighs what they
+  do together.
 - It stays the same copy whatever's fitted to it, with its place in the
   hotbar and its `data`. One with `data` of its own can't be taken apart, as
   that would have nowhere to go, and a tool that's [hot](#tools-that-heat-up)
@@ -3675,9 +3678,6 @@ saying where, by its `type`:
   loose stones on any of them, the Wick Tips on soil. A block with
   no `support` goes only on the `top`; one that can stand on none of the
   ground is an error.
-- **`cells`**: trees, one to a cell of a grid where noise says so (see
-  [Trees](#trees)). Its `feature` is a list of trees to choose among,
-  each `{ feature, from, to }`.
 
   Its `feature` can also be a list of `{ feature, from, to }`, to put
   different things among different [trees](#trees): the base game's Lush
@@ -3693,6 +3693,9 @@ saying where, by its `type`:
     placement: { type: "surface", chance: 0.01 },
   }
   ```
+- **`cells`**: trees, one to a cell of a grid where noise says so (see
+  [Trees](#trees)). Its `feature` is a list of trees to choose among,
+  each `{ feature, from, to }`.
 - **`structures`**: `structure` features, at most one to a cell of a
   grid, standing on the ground (see [Structures](#structures)).
 - **`depth`**: a `vein` feature, a number to a cell of a grid, within a

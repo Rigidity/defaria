@@ -487,7 +487,7 @@ fn the_base_games_machines_are_made_from_ingots() {
         "defaria:wire[metal=defaria:luma]",
         "defaria:pipe[metal=defaria:brindle]",
         "defaria:tube[metal=defaria:brindle]",
-        "defaria:wrench[metal=defaria:brindle,wood=defaria:sailwood]",
+        "defaria:metal_wrench_head[metal=defaria:brindle]",
         "defaria:bucket",
         "defaria:metal_pickaxe_head[metal=defaria:brindle]",
         "defaria:metal_axe_head[metal=defaria:luma]",
@@ -510,6 +510,7 @@ fn the_base_games_machines_are_made_from_ingots() {
         "defaria:pickaxe[head=defaria:brindle,wood=defaria:sailwood]",
         "defaria:axe[head=defaria:luma,wood=defaria:sailwood]",
         "defaria:shovel[head=defaria:stone,wood=defaria:sailwood]",
+        "defaria:wrench[head=defaria:brindle,wood=defaria:sailwood]",
         "defaria:drill[bit=defaria:brindle,body=defaria:brindle]",
         "defaria:chainsaw[body=defaria:brindle,chain=defaria:brindle]",
     ] {
