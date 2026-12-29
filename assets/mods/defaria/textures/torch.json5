@@ -1,5 +1,5 @@
-// The torch: a bound reed with a flame on top. The model shows the middle
-// two columns of the tile (models/torch.json5); its item shows all of it.
+// The torch: a bound reed with a flame on top. The models show the middle
+// of the tile (scripts/torch-models.py); its item shows all of it.
 {
   layers: [
     { image: "torch_stick", palette: ["#2a1a10", "#573820", "#8b5f34", "#bb8544", "#e4b267", "#f7d691"] },
