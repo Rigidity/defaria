@@ -8,7 +8,9 @@
     { feature: "foldleaf", placement: { type: "surface", chance: 0.068 } },
     { feature: "velvet_moss", placement: { type: "surface", chance: 0.048 } },
     { feature: "honeybell", placement: { type: "surface", chance: 0.018 } },
-    { feature: "loose_sailwood_stick", placement: { type: "surface", chance: 0.01 } },
+    // From both of its woods.
+    { feature: "loose_hushwood_stick", placement: { type: "surface", chance: 0.005 } },
+    { feature: "loose_sailwood_stick", placement: { type: "surface", chance: 0.005 } },
     { feature: "milkcap", placement: { type: "surface", chance: 0.002 } },
     { feature: "ribbon_grass", placement: { type: "surface", chance: 0.06 } },
     {

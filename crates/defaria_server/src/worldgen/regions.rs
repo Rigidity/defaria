@@ -263,12 +263,12 @@ fn the_base_game_walk_reaches_the_lantern_and_early_machines() {
         assert_eq!(t.column_at(64, z).biome, b, "z={z}");
     }
     for (x, y, z, id) in [
-        (69, 18, 94, "loose_stick"),
+        (62, 19, 100, "loose_stick"),
         (59, 19, 90, "loose_stone"),
         (68, 19, 88, "loose_stone"),
         (62, 19, 86, "loose_stone"),
         (70, 18, 81, "loose_stone"),
-        (59, 18, 88, "milkcap"),
+        (62, 19, 63, "milkcap"),
         (62, 22, 18, "wick_tip"),
         (65, 21, 19, "ribbon_grass"),
         (60, 22, 18, "ribbon_grass"),
