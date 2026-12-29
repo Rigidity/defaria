@@ -1,15 +1,12 @@
 {
-  "source": "drafts/plants/upright-violet-goblets_4.png",
-  "down": 1,
+  "source": "drafts/plants/airy-violet-upright-bell_4.png",
   "layers": {
     "bluebell_stem": {
       "key": "s",
       "colors": [
-        "#0c3e06",
-        "#0c4006",
-        "#1a730b",
-        "#47bc2b",
-        "#96e35d"
+        "#106b51",
+        "#258059",
+        "#51a763"
       ],
       "levels": [
         2,
@@ -19,11 +16,10 @@
     "bluebell_bloom": {
       "key": "b",
       "colors": [
-        "#340e5b",
-        "#431372",
-        "#4a157c",
-        "#782fcd",
-        "#e1cefb"
+        "#4729a7",
+        "#643ec2",
+        "#8c5fd9",
+        "#ad7ce9"
       ],
       "levels": [
         2,

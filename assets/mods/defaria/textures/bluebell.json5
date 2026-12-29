@@ -1,4 +1,4 @@
-// Three goblets that open to the sky, on stems from one base.
+// A violet cup that opens to the sky, on a thin stem.
 {
   layers: [
     { image: "bluebell_stem", material: "grass" },
