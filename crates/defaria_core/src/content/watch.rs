@@ -44,7 +44,8 @@ pub fn stamp(path: &Path) -> Option<Stamp> {
 pub struct Changed {
     /// The content.
     pub content: bool,
-    /// The images and sounds that changed.
+    /// The images and sounds that changed, or are there now and weren't:
+    /// one deleted and put back may still be in use as it was.
     pub assets: Vec<PathBuf>,
 }
 
@@ -103,11 +104,12 @@ impl FileStamps {
         added || removed_or_changed
     }
 
-    /// The images and sounds here that `newer` has changed.
+    /// The images and sounds of `newer` that these files don't have as they
+    /// are.
     fn changed_assets(&self, newer: &Self) -> Vec<PathBuf> {
         (newer.0.iter())
             .filter(|(path, _)| kind(path).is_some_and(|kind| ASSETS.contains(&kind)))
-            .filter(|(path, stamp)| self.0.get(*path).is_some_and(|old| old != *stamp))
+            .filter(|(path, stamp)| self.0.get(*path) != Some(*stamp))
             .map(|(path, _)| path.clone())
             .collect()
     }
@@ -145,11 +147,11 @@ impl ModWatcher {
     }
 
     /// Looks at the files again, and says what should load again: what
-    /// changed, once they've stayed as they are since the last look. (An editor saving a file, or a mod being
-    /// copied in, may take several writes; this waits for the last.) Once
-    /// it has said so, the files as they are count as loaded. `baked` says
-    /// which images, sounds and scripts, by path, the content is made
-    /// from.
+    /// changed, once they've stayed as they are since the last look. (An
+    /// editor saving a file, or a mod being copied in, may take several
+    /// writes; this waits for the last.) Once it has said so, the files as
+    /// they are count as loaded. `baked` says which images, sounds and
+    /// scripts, by path, the content is made from.
     pub fn poll(&mut self, baked: impl Fn(&Path) -> bool) -> Changed {
         let now = FileStamps::scan(&self.dir);
         let still = now == self.seen;
@@ -259,12 +261,26 @@ mod tests {
     fn an_image_changed_with_a_definition_loads_again_too() {
         let (dir, mut watcher) = mods();
         write(&dir, "a/images/stone.png", "new");
-        write(&dir, "a/images/dirt.png", "added: nothing has loaded it");
         write(&dir, "a/blocks/stone.json5", "{ hardness: 2 }");
         watcher.poll(baked);
         let changed = watcher.poll(baked);
         assert!(changed.content);
         assert_eq!(changed.assets, [dir.join("a/images/stone.png")]);
+    }
+
+    /// An image put back after it was deleted loads again: the content in
+    /// use may be the one from before it went.
+    #[test]
+    fn an_image_put_back_loads_again() {
+        let (dir, mut watcher) = mods();
+        let image = dir.join("a/images/stone.png");
+        fs::remove_file(&image).unwrap();
+        watcher.poll(baked);
+        let gone = watcher.poll(baked);
+        assert!(gone.content && gone.assets.is_empty(), "{gone:?}");
+        write(&dir, "a/images/stone.png", "new");
+        watcher.poll(baked);
+        assert_eq!(watcher.poll(baked).assets, [image]);
     }
 
     #[test]

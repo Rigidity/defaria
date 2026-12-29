@@ -193,8 +193,12 @@ fn a_recipe_that_copies_what_it_keeps_is_one() {
 fn a_recipe_that_gives_a_new_copy_of_a_tool_is_one() {
     assert!(kept(
         "pressing",
-        r#"inputs: [{ item: "fixture:pickaxe", when: { head: "fixture:iron" } }],
-           outputs: [{ item: "fixture:pickaxe", properties: { head: "{to}" } }]"#
+        r#"inputs: [
+               { item: "fixture:pickaxe", when: { head: "fixture:iron", handle: "fixture:oak" } },
+           ],
+           outputs: [
+               { item: "fixture:pickaxe", properties: { head: "{to}", handle: "fixture:oak" } },
+           ]"#
     ));
 }
 

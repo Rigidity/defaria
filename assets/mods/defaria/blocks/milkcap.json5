@@ -1,6 +1,6 @@
 {
   name: "Milkcap",
-  description: "Press into Glow Paste for a Wick Lantern",
+  description: "Press into white dye, or into Glow Paste for a Wick Lantern",
   tags: ["glow"],
   light: [4, 5, 5],
   properties: {

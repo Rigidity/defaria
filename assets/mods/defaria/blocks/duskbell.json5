@@ -1,6 +1,6 @@
 {
   name: "Duskbell",
-  description: "Press into Glow Paste for a Wick Lantern",
+  description: "Press into purple dye, or into Glow Paste for a Wick Lantern",
   tags: ["glow"],
   light: [6, 3, 9],
   // Which way it's turned: the way you look as you plant it, and any way
