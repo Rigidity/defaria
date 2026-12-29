@@ -191,7 +191,7 @@ pub fn grave_spot(content: &Content, voxels: &Voxels, feet: IVec3) -> Option<IVe
             && voxels.kept(pos).is_none()
     };
     // A full voxel of it: a film, or a pool's top that isn't full, the
-    // gravestone goes in, pushing it aside.
+    // gravestone goes in, sharing as much as its fluid room allows.
     let hurts = |pos: IVec3| {
         (voxels.get_with_fluid(pos))
             .and_then(|(_, fluid)| fluid)

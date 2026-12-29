@@ -11,7 +11,7 @@ use defaria_core::{
     streaming::StreamingSettings,
     testing::temp_folder,
     use_action::{Use, UseActionPlugin},
-    world::{Chunk, ChunkCoord, ChunkMap, KeptVoxel},
+    world::{Chunk, ChunkCoord, ChunkMap, KeptVoxel, VoxelFluid},
 };
 
 use super::*;
@@ -273,6 +273,33 @@ fn what_the_crafting_queue_took_goes_in_the_grave_too() {
             .jobs
             .is_empty()
     );
+}
+
+#[test]
+fn a_grave_keeps_the_water_where_it_lands_even_when_emptied() {
+    let mut app = app(None);
+    let water = block("water");
+    let at_grave = |app: &mut App| {
+        app.world_mut()
+            .run_system_once(|voxels: Voxels| voxels.get_with_fluid(GRAVE))
+            .unwrap()
+    };
+    for amount in [0, 375, FULL_FLUID] {
+        let fluid = VoxelFluid::of(water, amount);
+        app.world_mut()
+            .run_system_once(move |mut voxels: Voxels| voxels.set_fluid(GRAVE, fluid))
+            .unwrap();
+        let (dead, _client) = spawn_player(&mut app, ABOVE, &carried());
+        kill(&mut app, dead);
+        assert_eq!(
+            at_grave(&mut app),
+            Some((fixture().grave().unwrap(), fluid))
+        );
+        let (taker, _client) = spawn_player(&mut app, ABOVE + DVec3::X, &[]);
+        use_grave(&mut app, taker, GRAVE);
+        assert_eq!(at_grave(&mut app), Some((BlockState::AIR, fluid)));
+        assert_eq!(totals(&inventory(&app, taker)), totals(&carried()));
+    }
 }
 
 #[test]
