@@ -12,7 +12,9 @@ With the default controls, **J** opens the tasks. Pick any one and choose
 **Track**. **E** opens inventory and hand crafting. **R** shows the recipes
 you've discovered by carrying materials. Use an ingot, a pressed component
 or charcoal in hand away from machines, then open **L** for your notes.
-The tasks all listen from the start. No task unlocks a recipe. An existing
+The return checklist opens after you lay 16 pad blocks and place a controller.
+Other tasks listen from the start. Ticks record past progress. Recheck your
+pack before takeoff. No task unlocks a recipe. An existing
 world can count what you're still carrying, but can't reconstruct past
 actions.
 
@@ -67,7 +69,7 @@ back to the side of the press. Use one job at a time per press.
 | 3 Luma wires | 1 glass or 1 Glow Paste | ¼ | 1 circuit with glass, 2 with paste |
 | 1 Veyrite ingot | 1 glass | ¼ | 4 circuits |
 
-Try feeding one press with plates from above a second one. Route the
+To automate motors, make plates in one press and place a second below it. Route the
 **first press's bottom to the second's back**. Run a crate of Luma wire
 to the second's top and another crate underneath to catch motors. A
 1 kW generator can run both 500 W presses. The task counts seeing a batch
