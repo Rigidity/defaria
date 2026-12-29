@@ -23,7 +23,7 @@ use super::{
         RecipeDef, RecipeInputDef, RecipeOutputDef, RecipeRepairDef, ShapeRecipeDef,
     },
 };
-use crate::{machine::SLOT_SIZE, network::TICKS_PER_SECOND};
+use crate::{inventory::model::is_unique, machine::SLOT_SIZE, network::TICKS_PER_SECOND};
 
 mod shaped;
 
@@ -37,7 +37,7 @@ pub struct Recipe {
     /// Its file's id, and for a templated one its materials:
     /// `defaria:smelt_ore[ore=defaria:brindle]`. One a shape makes has the id
     /// of the block it gives, and one a file's `shapes` makes its shape's
-    /// after the file's (`defaria:dye_wool(defaria:slab)[..]`). What a
+    /// after the file's (`defaria:dyed/wool(defaria:slab)[..]`). What a
     /// machine's progress is saved under.
     pub id: String,
     /// The id of the file it's from, which items teach it by: the start of
@@ -1088,27 +1088,42 @@ fn bake_one(
     }
     // One a file writes out may do that, as a new one in the editor does
     // until it's filled in.
-    let nothing = |output| given_back(output, &recipe.inputs);
     if !values.is_empty()
         && recipe.repair.is_none()
-        && !recipe.outputs.is_empty()
-        && recipe.outputs.iter().all(nothing)
+        && only_gives_back(&recipe.inputs, &recipe.outputs, content)
     {
         return Err(Miss::Skip("it only gives back what it takes".into()));
     }
     Ok(recipe)
 }
 
-/// Whether `output` is an item that `inputs` take as many of, so making it
-/// changes nothing: white wool dyed white.
-fn given_back(output: &RecipeOutput, inputs: &[RecipeInput]) -> bool {
-    let RecipeOutput::Item(output) = output else {
-        return false;
+/// Whether all a recipe gives is items it takes at least as many of, so
+/// making it changes nothing: white wool dyed white. A unique item is never
+/// one it takes: a new copy isn't worn, and holds nothing.
+fn only_gives_back(inputs: &[RecipeInput], outputs: &[RecipeOutput], content: &Content) -> bool {
+    let taken = |item: ItemState| -> u32 {
+        let of_it = |input: &RecipeInput| match input {
+            RecipeInput::Item {
+                items,
+                count,
+                keep: false,
+            } if *items == [item] => *count,
+            _ => 0,
+        };
+        inputs.iter().map(of_it).sum()
     };
-    inputs.iter().any(|input| {
-        matches!(input, RecipeInput::Item { items, count, keep: false }
-            if *items == [output.item] && *count >= output.max)
-    })
+    let given = |item: ItemState| -> u32 {
+        let of_it = |output: &RecipeOutput| match output {
+            RecipeOutput::Item(output) if output.item == item => output.max,
+            _ => 0,
+        };
+        outputs.iter().map(of_it).sum()
+    };
+    let given_back = |output: &RecipeOutput| {
+        matches!(output, RecipeOutput::Item(ItemOutput { item, .. })
+            if !is_unique(content, *item) && given(*item) <= taken(*item))
+    };
+    !outputs.is_empty() && outputs.iter().all(given_back)
 }
 
 /// What a recipe's `repair` mends: the tools its matcher matches, each of

@@ -1,6 +1,6 @@
 {
   name: "Pinlight",
-  description: "Press into Glow Paste for a Wick Lantern",
+  description: "Press into yellow dye, or into Glow Paste for a Wick Lantern",
   tags: ["glow"],
   light: [8, 6, 2],
   // Which way it's turned: the way you look as you plant it, and any way

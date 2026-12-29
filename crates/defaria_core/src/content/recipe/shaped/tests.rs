@@ -183,7 +183,10 @@ fn a_shapes_own_properties_are_any_taken_and_the_default_given() {
         properties: { ore: { values: ["rough", "fine"], default: "fine", item: true } },
         recipe: { tags: "hand", makes: 2, time: 1 } }"##;
     let recipe = r#"{ tags: "hand", time: 1, shapes: true,
-        inputs: [{ item: "fixture:stone", when: { rock: "fixture:stone" } }],
+        inputs: [
+            { item: "fixture:stone", when: { rock: "fixture:stone" } },
+            { item: "fixture:stone", when: { rock: "fixture:stone", ore: "fixture:iron" } },
+        ],
         outputs: [{ item: "fixture:stone", properties: { rock: "fixture:granite" } }] }"#;
     let content = with(recipe, &[("shapes/tile.json5", tile)]);
     assert!(content.errors.is_empty(), "{:#?}", content.errors);
@@ -192,8 +195,34 @@ fn a_shapes_own_properties_are_any_taken_and_the_default_given() {
     let recipe = content.recipe("test:r(test:tile)").unwrap();
     for ore in ["rough", "fine"] {
         assert!(recipe.inputs[0].takes(state("fixture:stone", ore)));
+        // Ore in stone is one of what it leaves out: that stays a block.
+        assert!(!recipe.inputs[1].takes(state("fixture:stone", ore)));
     }
     assert_eq!(recipe.makes(), Some(state("fixture:granite", "fine")));
+}
+
+/// A shape's recipe may give the pieces it takes, as long as it gives more:
+/// all of them together count.
+#[test]
+fn a_shape_that_gives_back_only_what_it_takes_has_no_recipe() {
+    let recipe = |gives: &str| {
+        let ore = r#"when: { rock: "fixture:stone", ore: ["none", "fixture:iron"] }"#;
+        let text = format!(
+            r#"{{ tags: "hand", time: 1, shapes: true,
+                 inputs: [{{ item: "fixture:stone", {ore}, count: 2 }}], outputs: [{gives}] }}"#
+        );
+        let content = with(&text, &[]);
+        (
+            in_shape(&content, "fixture:slab").is_some(),
+            content.errors.join("\n"),
+        )
+    };
+    let one = r#"{ item: "fixture:stone" }"#;
+    let (made, errors) = recipe(&format!("{one}, {one}"));
+    assert!(!made);
+    assert!(errors.contains("`shapes`"), "{errors}");
+    let (made, errors) = recipe(&format!("{one}, {one}, {one}"));
+    assert!(made, "{errors}");
 }
 
 /// An item that teaches the file teaches what it does to every shape.

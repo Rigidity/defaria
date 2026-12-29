@@ -1,0 +1,7 @@
+// Yellow dye, from yellow petals.
+{
+  tags: ["hand"],
+  inputs: [{ item: "pinlight" }],
+  outputs: [{ item: "dye", properties: { color: "colors/yellow" } }],
+  time: 0.5,
+}

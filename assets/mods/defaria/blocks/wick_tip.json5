@@ -1,6 +1,6 @@
 {
   name: "Wick Tip",
-  description: "Press into Glow Paste for a Wick Lantern",
+  description: "Press into cyan dye, or into Glow Paste for a Wick Lantern",
   tags: ["glow"],
   properties: {
     // Which way it's turned: the way you look as you plant it, and any way

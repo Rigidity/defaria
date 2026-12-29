@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use super::*;
 use crate::{content::fixture, inventory::ItemStack, testing::test_content};
 
@@ -406,6 +408,41 @@ fn the_base_games_colors_come_from_plants() {
         craft(&both, "dyed/glass", "orange"),
         Craftable::WithIntermediates
     );
+}
+
+/// Every color of dye can be made by hand from what the wild plants give
+/// when they're picked, and charcoal.
+#[test]
+fn every_base_dye_comes_from_wild_plants_and_charcoal() {
+    let content = Content::load(crate::content::MODS_DIR);
+    let mut have: BTreeSet<ItemState> = [content.default_item("defaria:charcoal").unwrap()].into();
+    let biomes = (content.planets.iter()).flat_map(|planet| &planet.biomes);
+    let features = biomes.flat_map(|biomes| &biomes.list).map(|b| &b.features);
+    for cover in features.flat_map(|features| &features.covers) {
+        for &block in &cover.blocks {
+            have.extend((content.guaranteed_drops(block, None).iter()).map(|&(item, _)| item));
+        }
+    }
+    let hand = [crate::content::HAND.to_owned()];
+    loop {
+        let before = have.len();
+        for recipe in content.recipes_of(&hand) {
+            let had = |input: &RecipeInput| have.iter().any(|&item| input.takes(item));
+            if recipe.inputs.iter().all(had) {
+                have.extend(recipe.sure_outputs().map(|(item, _)| item));
+            }
+        }
+        if have.len() == before {
+            break;
+        }
+    }
+    let dye = content.item("defaria:dye").unwrap();
+    let missing: Vec<&str> = (dye.first_state..dye.first_state + dye.state_count)
+        .map(ItemState)
+        .filter(|item| !have.contains(item))
+        .filter_map(|item| content.item_name(item))
+        .collect();
+    assert!(missing.is_empty(), "{missing:?}");
 }
 
 /// The same metal runs from its ore through smelting to the finished

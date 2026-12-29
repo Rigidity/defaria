@@ -1,7 +1,7 @@
-// White dye.
+// White dye, from a pale cap.
 {
   tags: ["hand"],
-  inputs: [{ item: "pinlight" }],
+  inputs: [{ item: "milkcap" }],
   outputs: [{ item: "dye", properties: { color: "colors/white" } }],
   time: 0.5,
 }

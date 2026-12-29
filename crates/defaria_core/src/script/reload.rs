@@ -1,19 +1,29 @@
 //! Hot reloading scripts in dev builds: every script file also loads
-//! through the asset server, which watches it, and when one changes the
-//! scripts reload with its new text, as images do.
+//! through the asset server, which loads one again when it changes
+//! ([`load_changed_files`]), and the scripts reload with its new text.
 //!
 //! Only files in mod folders on disk are watched, as the runtime has
 //! them: those it loaded at startup, and those of the content it loaded
 //! since (a new script, once the mods are hot reloaded:
 //! `defaria::mod_reload`). A mod a server sent never changes.
 
+use std::{path::PathBuf, time::Duration};
+
 use bevy::{
     asset::{AssetLoader, LoadContext, io::Reader},
-    platform::collections::{HashMap, HashSet},
+    platform::collections::HashMap,
     prelude::*,
+    time::common_conditions::on_real_timer,
 };
 
 use super::{ScriptRuntime, ScriptsReloaded};
+use crate::content::{
+    assets_dir,
+    watch::{Stamp, stamp},
+};
+
+/// How often the files are looked at.
+const POLL_INTERVAL: Duration = Duration::from_millis(500);
 
 /// A script file's text.
 #[derive(Asset, TypePath, Debug)]
@@ -46,17 +56,54 @@ impl AssetLoader for ScriptAssetLoader {
 }
 
 /// The script files being watched, by asset, with their asset paths.
-#[derive(Resource, Default)]
+#[derive(Resource)]
 struct WatchedScripts {
+    /// The folder the asset paths start from.
+    dir: PathBuf,
     files: HashMap<AssetId<ScriptAsset>, String>,
     handles: Vec<Handle<ScriptAsset>>,
-    /// The files watched, to watch each once.
-    watched: HashSet<String>,
+    /// The files watched, each once, with how they are.
+    watched: HashMap<String, WatchedFile>,
+}
+
+impl Default for WatchedScripts {
+    fn default() -> Self {
+        Self {
+            dir: assets_dir(),
+            files: default(),
+            handles: default(),
+            watched: default(),
+        }
+    }
+}
+
+struct WatchedFile {
+    /// As it last loaded.
+    loaded: Option<Stamp>,
+    /// As the last look found it.
+    seen: Option<Stamp>,
+}
+
+impl WatchedFile {
+    /// Whether to load it again now that it's `now`: it's changed, and has
+    /// stayed as it is since the last look, so it's written in full.
+    fn look(&mut self, now: Option<Stamp>) -> bool {
+        let still = now == self.seen;
+        self.seen = now;
+        if !still || now.is_none() || now == self.loaded {
+            return false;
+        }
+        self.loaded = now;
+        true
+    }
 }
 
 impl WatchedScripts {
     fn watch(&mut self, handle: Handle<ScriptAsset>, file: String) {
-        self.watched.insert(file.clone());
+        let now = stamp(&self.dir.join(&file));
+        let (loaded, seen) = (now, now);
+        self.watched
+            .insert(file.clone(), WatchedFile { loaded, seen });
         self.files.insert(handle.id(), file);
         self.handles.push(handle);
     }
@@ -75,7 +122,24 @@ pub(super) fn plugin(app: &mut App) {
                 .run_if(resource_added::<ScriptRuntime>)
                 .before(reload_changed_scripts),
         )
-        .add_systems(Update, reload_changed_scripts);
+        .add_systems(Update, reload_changed_scripts)
+        .add_systems(
+            Update,
+            load_changed_files
+                .run_if(|server: Res<AssetServer>| server.watching_for_changes())
+                .run_if(on_real_timer(POLL_INTERVAL)),
+        );
+}
+
+/// Loads each watched file that has changed again. (Bevy's own file watcher
+/// misses some: see `content::watch`.)
+fn load_changed_files(server: Res<AssetServer>, mut watched: ResMut<WatchedScripts>) {
+    let WatchedScripts { dir, watched, .. } = &mut *watched;
+    for (file, watched) in watched {
+        if watched.look(stamp(&dir.join(file))) {
+            server.reload(file.clone());
+        }
+    }
 }
 
 fn watch_scripts(
@@ -84,7 +148,7 @@ fn watch_scripts(
     mut watched: ResMut<WatchedScripts>,
 ) {
     for source in runtime.sources().sources.values().filter(|s| s.on_disk) {
-        if !watched.watched.contains(&source.file) {
+        if !watched.watched.contains_key(&source.file) {
             watched.watch(server.load(source.file.clone()), source.file.clone());
         }
     }
@@ -200,6 +264,68 @@ mod tests {
         );
         let reloaded = app.world().resource::<Messages<ScriptsReloaded>>();
         assert!(!reloaded.is_empty());
+    }
+
+    /// A file loads again once, when it's changed and stopped changing; not
+    /// while it's gone.
+    #[test]
+    fn a_changed_file_loads_again_once() {
+        let at = |size| Some((None, size));
+        let mut file = WatchedFile {
+            loaded: at(1),
+            seen: at(1),
+        };
+        let looks = [at(1), at(2), at(3), at(3), at(3), None, None, at(3), at(3)];
+        let loads = looks.map(|now| file.look(now));
+        assert_eq!(
+            loads,
+            [false, false, false, true, false, false, false, false, false]
+        );
+    }
+
+    /// A script file that changes loads again without Bevy's own file
+    /// watcher, which has none to watch here: it looks for the folder as
+    /// the app is built, before it's made.
+    #[test]
+    fn a_changed_file_loads_again() {
+        let dir = crate::testing::temp_folder("script-reload-file").join("assets");
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            AssetPlugin {
+                file_path: dir.display().to_string(),
+                watch_for_changes_override: Some(true),
+                ..default()
+            },
+            ScriptRuntimePlugin { side: Side::Server },
+        ))
+        .insert_resource(ScriptSettings::untimed())
+        .insert_resource(ScriptRuntime::new(
+            Side::Server,
+            default(),
+            ScriptSettings::untimed(),
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a.luau"), "return 1").unwrap();
+        let handle = app.world().resource::<AssetServer>().load("a.luau");
+        let mut watched = app.world_mut().resource_mut::<WatchedScripts>();
+        watched.dir = dir.clone();
+        watched.watch(handle.clone(), "a.luau".into());
+        let until = |app: &mut App, text: &str| {
+            let start = std::time::Instant::now();
+            loop {
+                app.update();
+                let loaded = app.world().resource::<Assets<ScriptAsset>>().get(&handle);
+                if loaded.is_some_and(|loaded| loaded.0 == text) {
+                    break;
+                }
+                assert!(start.elapsed() < Duration::from_secs(30), "it never loaded");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        until(&mut app, "return 1");
+        std::fs::write(dir.join("a.luau"), "return 10").unwrap();
+        until(&mut app, "return 10");
     }
 
     /// A runtime put in place of another (other content) has its scripts

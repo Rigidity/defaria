@@ -1703,10 +1703,12 @@ recipes, inventories, the hotbar, scripts' indices, terrain generation.
 twice a second (`content::watch::ModWatcher`: each file's modified time
 and size; no new dependency on a file-watching crate). A changed
 definition, or any file added or removed, loads the whole `Content`
-again (`src/mod_reload.rs`); changed images and scripts are left to the
-asset server. In single player the new content is put in place by
-restarting the world: the server saves it and goes, the client swaps
-the content (`content_swap`, as joining a server does) and re-enters
+again (`src/mod_reload.rs`); a changed image, sound or script loads again
+by itself, through the asset server. (Bevy's own file watcher isn't
+enough: on Linux it misses changes to a mod another mods folder links to,
+as the trial mods link the base game.) In single player the new content is
+put in place by restarting the world: the server saves it and goes, the
+client swaps the content (`content_swap`, as joining a server does) and re-enters
 `Playing`, and a new server starts on the same world folder. Chunks and
 players are saved by name, so the saved world is the remapping: no
 system needs to know the numbering changed. The player's look was added

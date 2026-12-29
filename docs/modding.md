@@ -3231,7 +3231,7 @@ combinations work is an error.
 [shape](#shapes) they're cut into as well, any mod's:
 
 ```json5
-// recipes/dye_wool.json5
+// recipes/dyed/wool.json5
 {
   tags: ["hand"],
   materials: { color: "#color" },
@@ -3256,7 +3256,7 @@ combinations work is an error.
   100, which is all a slot holds, it takes and gives fewer. A shape with
   no `recipe` is left out, as is one that too few blocks are given for.
 - Each shape's is a recipe of its own, with the shape in its id:
-  `defaria:dye_wool(defaria:slab)[color=defaria:red]`. An item that
+  `defaria:dyed/wool(defaria:slab)[color=defaria:colors/red]`. An item that
   `teaches` the file teaches them all.
 - It's an error if no shape is made of both a block it takes and one it
   gives.
@@ -5336,8 +5336,8 @@ the game is playing with).
 In dev builds (`cargo run`), the game watches its mods folder while it
 runs, and editing a mod takes effect without restarting:
 
-- An image or script that changes reloads on its own: the block texture
-  is built again, icons redraw, and every script reloads.
+- An image, sound or script that changes reloads on its own: the block
+  texture is built again, icons redraw, and every script reloads.
 - Anything else (a definition changed, a script that shapes trees, a
   file or a whole mod added or removed) loads every mod again. In single
   player the world restarts with the new content, where you were: it's

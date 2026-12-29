@@ -1,7 +1,7 @@
-// Brown dye.
+// Brown dye, mixed.
 {
   tags: ["hand"],
-  inputs: [{ item: "rattlebrush" }],
-  outputs: [{ item: "dye", properties: { color: "colors/brown" } }],
+  inputs: [{ item: "dye", when: { color: "colors/orange" } }, { item: "dye", when: { color: "colors/black" } }],
+  outputs: [{ item: "dye", properties: { color: "colors/brown" }, count: 2 }],
   time: 0.5,
 }
