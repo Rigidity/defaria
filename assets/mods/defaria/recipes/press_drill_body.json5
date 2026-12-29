@@ -1,0 +1,10 @@
+{
+  tags: ["pressing"],
+  inputs: [
+    { item: "ingot", when: { metal: "brindle" } },
+    { item: "motor" },
+    { energy: 2000 },
+  ],
+  outputs: [{ item: "drill_body", properties: { metal: "brindle" } }],
+  time: 4,
+}

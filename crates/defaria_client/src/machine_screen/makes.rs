@@ -7,7 +7,7 @@
 //! - The one it's making now is marked, and those the player has nothing
 //!   for are dim. What there's enough for as the screen opens is first,
 //!   and rows keep their order from then, so none moves as it's clicked.
-//! - Recipes for the same item (an ingot, of dust or of a chunk of ore)
+//! - Recipes with the same yield (an ingot, of dust or of a chunk of ore)
 //!   are one row that says what each takes, and puts in what one that's
 //!   already in the machine takes, or else what the player has the most for.
 //! - The list scrolls to what the machine makes as it starts on it.
@@ -40,7 +40,7 @@ use defaria_core::{
     crafting::craftable_items,
     game_mode::GameMode,
     inventory::Inventory,
-    machine::Slots,
+    machine::{Slots, exchange::into_machine},
     net::{ClientMessage, Transfer},
     player::LocalPlayer,
     recipe::RecipeProgress,
@@ -147,7 +147,7 @@ pub fn makes_section(half: &mut ChildSpawnerCommands, theme: &UiTheme, machine: 
 }
 
 /// The rows for `machine`: the recipes it can run that the player knows,
-/// in load order, with those for the same item ([`Recipe::makes`]) together,
+/// in load order, with those giving the same primary yield together,
 /// by the file they're from, and of one file's those that give the same.
 fn makes<'a>(content: &'a Content, machine: &Machine, known: Known) -> Vec<Vec<Vec<&'a Recipe>>> {
     let is_way = |way: &Recipe, recipe: &Recipe| {
@@ -163,7 +163,11 @@ fn makes<'a>(content: &'a Content, machine: &Machine, known: Known) -> Vec<Vec<V
         }
         let same = rows.iter_mut().find(|row| {
             let first = row[0][0];
-            recipe.makes_same(first) || is_way(first, recipe)
+            // After the machine takes its inputs, a different way can
+            // become the best match. The row must still quote this yield.
+            (recipe.makes_same(first)
+                && recipe.item_outputs().next() == first.item_outputs().next())
+                || is_way(first, recipe)
         });
         let Some(row) = same else {
             rows.push(vec![vec![recipe]]);
@@ -486,7 +490,7 @@ fn show_enough(
                 let item = (shown.get(at.way)).and_then(|way| *way.get(at.input)?);
                 icon.set_if_neq(ItemIcon(item));
             }
-            // Its ways may not give as many.
+            // Other ways can have different byproducts.
             if let Ok(mut name) = names.get_mut(child) {
                 name.set_if_neq(Text(gives_text(&content, recipe)));
             }
@@ -608,6 +612,45 @@ fn ingredients(
     put
 }
 
+/// Check a click against the same transfers the server will make. A
+/// large stack can otherwise spill into the last slot and leave no room
+/// for the next ingredient. Only probe smaller batches when necessary.
+fn fitting_ingredients(
+    content: &Content,
+    machine: &Machine,
+    slots: &Slots,
+    inventory: &Inventory,
+    recipe: &Recipe,
+    times: u32,
+    there: impl Fn(ItemState) -> bool,
+) -> Vec<Transfer> {
+    let batch = |n| ingredients(inventory, recipe, n, &there);
+    let fits = |put: &[Transfer]| {
+        let mut pack = inventory.clone();
+        let mut target = slots.clone();
+        put.iter().all(|transfer| {
+            let Transfer::IntoMachine { kind, count, .. } = transfer else {
+                return false;
+            };
+            into_machine(content, &mut pack, &mut target, machine, kind, *count) == *count
+        })
+    };
+    let all = batch(times);
+    if all.len() <= 1 || fits(&all) {
+        return all;
+    }
+    let (mut low, mut high) = (0, times);
+    while high - low > 1 {
+        let mid = u32::midpoint(low, high);
+        if fits(&batch(mid)) {
+            low = mid;
+        } else {
+            high = mid;
+        }
+    }
+    if low == 0 { Vec::new() } else { batch(low) }
+}
+
 fn put_in_what_it_takes(
     click: On<PointerClick>,
     keys: Res<ButtonInput<KeyCode>>,
@@ -635,7 +678,12 @@ fn put_in_what_it_takes(
     }
     let times = amount_of(enough, click.button, shift(&keys));
     let there = |item| in_machine.contains(&item);
-    for transfer in ingredients(&inventory, recipe, times, there) {
+    let (Some(machine), Ok(slots)) = (content.machine(screen.state), machines.get(screen.machine))
+    else {
+        return;
+    };
+    for transfer in fitting_ingredients(&content, machine, slots, &inventory, recipe, times, there)
+    {
         to_server.write(ToServer(ClientMessage::Transfer(transfer)));
     }
 }
@@ -730,11 +778,11 @@ mod tests {
         assert!(makes(&content, kiln, Known::Only(&none)).is_empty());
     }
 
-    /// Recipes for the same item are one row whatever their files: it puts
+    /// Recipes for the same yield are one row whatever their files: it puts
     /// in what goes on with what's in the machine, or else what there's
     /// the most for.
     #[test]
-    fn two_recipes_for_an_item_are_one_row() {
+    fn only_matching_yields_share_a_row() {
         let content = test_content(&[
             (
                 "blocks/kiln.json5",
@@ -749,12 +797,18 @@ mod tests {
             (
                 "recipes/b.json5",
                 r#"{ tags: "testing", inputs: [{ item: "fixture:lamp", count: 2 }],
+                     outputs: [{ item: "fixture:glass" }], time: 1 }"#,
+            ),
+            (
+                "recipes/c.json5",
+                r#"{ tags: "testing", inputs: [{ item: "fixture:log" }],
                      outputs: [{ item: "fixture:glass", count: 3 }], time: 1 }"#,
             ),
         ]);
         let kiln = content.default_state("test:kiln").unwrap();
         let rows = makes(&content, content.machine(kiln).unwrap(), Known::All);
-        assert_eq!(rows.len(), 1);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(ids(&rows[1]), ["test:c"]);
         assert_eq!(rows[0].len(), 2, "two ways");
         let ids = ids(&rows[0]);
         assert_eq!(ids, ["test:a", "test:b"]);
@@ -939,5 +993,48 @@ mod tests {
         };
         assert_eq!(put(false), [(knife, 1), (stone, 6)]);
         assert_eq!(put(true), [(stone, 6)]);
+    }
+
+    #[test]
+    fn a_large_batch_leaves_room_for_the_second_ingredient() {
+        use defaria_core::block_entity::BlockEntityPart;
+        let content = test_content(&[
+            (
+                "blocks/kiln.json5",
+                r#"{ name: "Kiln", model: "fixture:cube", textures: { all: "fixture:glass" },
+                     machine: { slots: { input: 1, feed: 1, output: 1 },
+                       recipes: { tags: "testing", inputs: ["input", "feed"], outputs: ["output"] } } }"#,
+            ),
+            (
+                "recipes/combine.json5",
+                r#"{ tags: "testing", inputs: [{ item: "fixture:stick", count: 3 }, { item: "fixture:glass" }],
+                     outputs: [{ item: "fixture:lamp" }], time: 1 }"#,
+            ),
+        ]);
+        let kiln = content.default_state("test:kiln").unwrap();
+        let machine = content.machine(kiln).unwrap();
+        let recipe = content.recipe("test:combine").unwrap();
+        let mut slots = Slots::new(kiln, &content).unwrap();
+        let stick = content.default_item("fixture:stick").unwrap();
+        let glass = content.default_item("fixture:glass").unwrap();
+        let mut pack = Inventory::new();
+        pack.add(&content, ItemStack::new(stick, 102));
+        pack.add(&content, ItemStack::new(glass, 34));
+        let batch = |pack: &Inventory, slots: &Slots, times| {
+            fitting_ingredients(&content, machine, slots, pack, recipe, times, |_| false)
+        };
+        for transfer in batch(&pack, &slots, 34) {
+            let Transfer::IntoMachine { kind, count, .. } = transfer else {
+                panic!()
+            };
+            assert_eq!(
+                into_machine(&content, &mut pack, &mut slots, machine, &kind, count),
+                count
+            );
+        }
+        assert_eq!((pack.count(stick), pack.count(glass)), (3, 1));
+        assert_eq!(slots.group("input").unwrap().total(), 99);
+        assert_eq!(slots.group("feed").unwrap().total(), 33);
+        assert!(batch(&pack, &slots, 1).is_empty());
     }
 }

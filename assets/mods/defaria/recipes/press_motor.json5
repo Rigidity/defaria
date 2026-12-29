@@ -1,0 +1,10 @@
+{
+  tags: ["pressing"],
+  inputs: [
+    { item: "wire", when: { metal: "luma" }, count: 3 },
+    { item: "alloy_plate" },
+    { energy: 2000 },
+  ],
+  outputs: [{ item: "motor" }],
+  time: 4,
+}

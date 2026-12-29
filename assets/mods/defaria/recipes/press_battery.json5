@@ -1,0 +1,10 @@
+{
+  tags: ["pressing"],
+  inputs: [
+    { item: "machine_casing" },
+    { item: "circuit" },
+    { energy: 2000 },
+  ],
+  outputs: [{ item: "battery" }],
+  time: 4,
+}

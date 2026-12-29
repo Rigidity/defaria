@@ -1,0 +1,8 @@
+{
+  name: "Alloy Plate",
+  description: "Press Brindle with Volcanite, or save metal by pressing Brindle and Veyrite dust together.",
+  texture: "machine_side",
+  upright_in_hand: true,
+  weight: 0.6,
+  category: "materials",
+}

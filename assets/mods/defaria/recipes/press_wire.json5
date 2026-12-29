@@ -1,0 +1,11 @@
+// Eight instead of six, and one press can supply the windings of another.
+{
+  tags: ["pressing"],
+  inputs: [
+    { item: "ingot", when: { metal: "luma" } },
+    { fluid: "water", amount: 0.25 },
+    { energy: 1500 },
+  ],
+  outputs: [{ item: "wire", properties: { metal: "luma" }, count: 8 }],
+  time: 3,
+}

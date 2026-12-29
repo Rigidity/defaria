@@ -1,0 +1,70 @@
+# Run: cargo headless scenarios/industry.txt
+# Two presses share a 1 kW generator. One turns Brindle and Volcanite
+# into wet-pressed plates. The second adds Luma wire to make motors.
+# A mixed crate feeds both item ports on the first press. The second
+# gets both ingredients through one network too, from separate sources.
+camera 49 85 53 0 -5
+settle
+time set noon
+weather clear
+fill 41 80 38 56 80 54 stone
+fill 41 81 38 56 92 54 air
+
+# A pump in a pond wall supplies the first press from the side.
+fill 43 84 39 47 85 44 stone
+fill 44 85 40 46 85 43 water
+fill 46 85 44 46 85 44 pump[facing=north]
+fill 47 85 44 47 85 44 pipe
+fill 48 85 44 48 85 44 press[facing=south]
+fill 48 87 44 48 87 44 crate
+fill 48 86 43 48 86 44 tube
+fill 48 85 43 48 85 43 tube
+
+# Plates out below. Another crate adds wire to the same line.
+fill 48 84 44 50 84 44 tube
+fill 50 83 43 50 84 43 tube
+fill 50 85 44 50 85 44 crate
+fill 50 83 44 50 83 44 press[facing=south]
+fill 50 82 44 50 82 44 tube
+fill 50 81 44 50 81 44 crate
+
+# Power up the pillar behind the tubes, to the sides of both presses.
+fill 49 81 42 49 85 42 stone
+fill 49 82 44 49 82 44 combustion_generator[facing=south]
+fill 49 83 43 49 85 43 wire[on=north]
+fill 49 83 44 49 83 44 wire[on=east]
+fill 49 85 44 49 85 44 wire[on=west]
+wait 5
+put 49 82 44 fuel 4 log
+put 48 87 44 items 4 ingot[metal=brindle]
+put 48 87 44 items 2 volcanite
+put 50 85 44 items 12 wire[metal=luma]
+wait 540
+network 49 84 43
+network 47 85 44
+network 48 86 44
+network 49 84 44
+inspect RecipeProgress
+inspect Tanks
+screenshot target/scenarios/industry/line.png
+wait 1
+camera 48.5 85.5 47.5 0 0
+hold MouseLeft 1
+wait 2
+hold MouseRight 1
+wait 8
+screenshot target/scenarios/industry/press.png
+wait 1
+hold KeyE 1
+wait 2
+
+# Four motors in the bottom crate, nothing left on the line.
+camera 50.5 81.5 47.5 0 0
+wait 1250
+inspect Slots
+hold MouseRight 1
+wait 8
+screenshot target/scenarios/industry/motors.png
+wait 1
+hold KeyE 1
+wait 2

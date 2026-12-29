@@ -1,0 +1,10 @@
+{
+  tags: ["pressing"],
+  inputs: [
+    { item: "ingot", when: { metal: "brindle" } },
+    { item: "alloy_plate", count: 3 },
+    { energy: 2000 },
+  ],
+  outputs: [{ item: "machine_casing" }],
+  time: 4,
+}

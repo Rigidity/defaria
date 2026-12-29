@@ -1,0 +1,11 @@
+{
+  tags: ["pressing"],
+  inputs: [
+    { item: "ingot", when: { metal: "veyrite" } },
+    { item: "glass" },
+    { fluid: "water", amount: 0.25 },
+    { energy: 4000 },
+  ],
+  outputs: [{ item: "circuit", count: 4 }],
+  time: 8,
+}

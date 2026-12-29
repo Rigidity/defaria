@@ -1,0 +1,59 @@
+// Give the two ingredients their own slots, even on one shared tube.
+// The top takes the metal stock, the back everything else the recipe
+// takes. Loading by hand works in either order.
+{
+  name: "Press",
+  description: "Feed both top and back by tube. Add water by bucket or side pipe. Collect below.",
+  properties: {
+    lit: ["false", "true"],
+    facing: {
+      values: ["south", "north", "east", "west"],
+      place: { from: "look", values: { north: "south", south: "north", east: "west", west: "east" } },
+    },
+  },
+  model: "cube",
+  // Reuse the lamp's panel as a work light on the front.
+  textures: {
+    side: "fluid_port",
+    up: "item_port",
+    down: "item_port",
+    south: "item_port",
+    north: "powered_lamp",
+  },
+  variants: [
+    { when: { lit: "true" }, textures: { north: "powered_lamp_lit" }, light: [6, 5, 4], glows: { north: 8 } },
+    { when: { facing: "south" }, rotate: [0, 180, 0] },
+    { when: { facing: "east" }, rotate: [0, 270, 0] },
+    { when: { facing: "west" }, rotate: [0, 90, 0] },
+  ],
+  hardness: 2,
+  made_of: "brindle",
+  weight: 4,
+  category: "machines",
+  machine: {
+    facing: "facing",
+    ports: [
+      { faces: ["front", "back", "left", "right", "up", "down"], network: "electric", role: "consume" },
+      { faces: ["left", "right"], network: "fluid", role: "input" },
+      {
+        faces: ["up"], network: "item", role: "input", slots: "input",
+        filter: ["ingot", "wire", "machine_casing", { item: "metal_dust", when: { metal: "brindle" } }],
+      },
+      {
+        faces: ["back"], network: "item", role: "input", slots: "feed",
+        filter: { not: ["ingot", "wire", "machine_casing", { item: "metal_dust", when: { metal: "brindle" } }] },
+      },
+      { faces: ["down"], network: "item", role: "output", slots: "output" },
+    ],
+    energy: { capacity: 10000, max_in: 1000 },
+    slots: {
+      input: { count: 1, label: "Top" },
+      feed: { count: 1, label: "Back" },
+      output: 1,
+    },
+    tanks: { water: { capacity: 4, accepts: "water" } },
+    recipes: { tags: "pressing", inputs: ["input", "feed", "water"], outputs: ["output"] },
+    active_state: { lit: "true" },
+    sound: "loops/machine",
+  },
+}
