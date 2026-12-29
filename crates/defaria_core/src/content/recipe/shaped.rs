@@ -2,7 +2,7 @@
 //! [shape](crate::content::shaped_id) of it too, so one that dyes wool dyes
 //! its slabs and stairs.
 
-use super::{ItemState, Recipe, RecipeInput, RecipeOutput, check_shape_recipe};
+use super::{ItemState, Recipe, RecipeInput, RecipeOutput, check_shape_recipe, only_gives_back};
 use crate::{
     content::{Content, schema::BlockShapeDef, shaped_id},
     machine::SLOT_SIZE,
@@ -119,11 +119,6 @@ impl Shape<'_> {
             let Some(piece) = self.piece(output.item) else {
                 continue;
             };
-            // It only changes what the shape leaves out.
-            let same = |input: &RecipeInput| matches!(input, RecipeInput::Item { items, .. } if *items == [piece]);
-            if inputs.iter().any(same) {
-                return None;
-            }
             output.item = piece;
             output.min = output.min * least / blocks;
             output.max = output.max * least / blocks;
@@ -132,6 +127,10 @@ impl Shape<'_> {
                 return None;
             }
             gives = true;
+        }
+        // It only changes what the shape leaves out.
+        if only_gives_back(&inputs, &outputs, self.content) {
+            return None;
         }
         let materials = &recipe.id[recipe.template().len()..];
         gives.then(|| Recipe {

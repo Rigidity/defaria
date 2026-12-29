@@ -136,6 +136,68 @@ fn a_recipe_that_only_gives_back_what_it_takes_is_none() {
     assert!(errors.iter().any(|e| e.contains(why)), "{errors:#?}");
 }
 
+/// What a templated recipe `r` of the test mods' makes, its combination of
+/// iron (or the first material listed), if it isn't skipped.
+fn kept(tags: &str, rest: &str) -> bool {
+    let text = format!(
+        r##"{{ tags: "{tags}", time: 1, materials: {{ to: ["fixture:gold", "fixture:iron"] }}, {rest} }}"##
+    );
+    let content = with(&[("recipes/r.json5", &text)]);
+    let made = content.recipe("test:r[to=fixture:iron]").is_some();
+    let other = content.recipe("test:r[to=fixture:gold]").is_some();
+    assert!(other, "{rest}: {:#?}", content.errors);
+    made
+}
+
+/// All that a recipe gives of an item counts against all it takes of it: one
+/// that may give more than it takes isn't one that gives back what it takes.
+#[test]
+fn what_a_recipe_gives_back_is_added_up() {
+    let iron = r#"{ item: "fixture:ingot", when: { metal: "fixture:iron" } }"#;
+    let to = r#"item: "fixture:ingot", properties: { metal: "{to}" }"#;
+    let makes = |inputs: &str, outputs: &str| {
+        kept(
+            "pressing",
+            &format!("inputs: [{inputs}], outputs: [{outputs}]"),
+        )
+    };
+    let (one, maybe) = (format!("{{ {to} }}"), format!("{{ {to}, chance: 0.5 }}"));
+    assert!(!makes(iron, &one));
+    assert!(makes(iron, &format!("{one}, {maybe}")));
+    assert!(makes(iron, &format!("{one}, {one}")));
+    let two = r#"{ item: "fixture:ingot", when: { metal: "fixture:iron" }, count: 2 }"#;
+    assert!(!makes(two, &format!("{one}, {maybe}")));
+    assert!(!makes(two, &format!("{one}, {one}")));
+    assert!(!makes(&format!("{iron}, {iron}"), &format!("{one}, {one}")));
+}
+
+/// What a recipe keeps isn't taken, so giving another like it makes one more.
+#[test]
+fn a_recipe_that_copies_what_it_keeps_is_one() {
+    let inputs = |keep: bool| {
+        format!(
+            r#"inputs: [
+                {{ item: "fixture:ingot", when: {{ metal: "fixture:iron" }}, keep: {keep} }},
+                {{ item: "fixture:planks", when: {{ wood: "fixture:oak" }} }},
+            ],
+            outputs: [{{ item: "fixture:ingot", properties: {{ metal: "{{to}}" }} }}]"#
+        )
+    };
+    assert!(kept("hand", &inputs(true)));
+    assert!(!kept("hand", &inputs(false)));
+}
+
+/// A machine can make a worn tool new again: the copy it gives isn't the
+/// one it took.
+#[test]
+fn a_recipe_that_gives_a_new_copy_of_a_tool_is_one() {
+    assert!(kept(
+        "pressing",
+        r#"inputs: [{ item: "fixture:pickaxe", when: { head: "fixture:iron" } }],
+           outputs: [{ item: "fixture:pickaxe", properties: { head: "{to}" } }]"#
+    ));
+}
+
 /// A recipe's materials can be listed, and a combination that names no
 /// state is skipped while the rest load.
 #[test]
