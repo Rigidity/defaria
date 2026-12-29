@@ -796,6 +796,37 @@ fn a_local_comment_survives_a_numeric_disk_change_and_drafts_stay_put() {
 }
 
 #[test]
+fn either_choice_keeps_a_local_comment_and_an_independent_disk_edit() {
+    for mine in [true, false] {
+        let mut bench = Bench::demo("choice-comment");
+        let gold = row(GOLD);
+        bench.show(Group::Materials);
+        assert!(bench.set(&gold, "hardness", "3"));
+        bench.editor.open(&gold.file).unwrap();
+        let doc = bench.editor.current().unwrap();
+        let local = doc.text().replace("Soft.", "My comment.");
+        assert!(local.contains("My comment."));
+        doc.type_json(local.clone(), 1.0);
+        bench.outside(&gold, "1.50", "7");
+        bench.outside(&gold, "weight: 5", "weight: 9");
+        let disk = bench.on_disk(&gold);
+        assert!(bench.editor.save_all().is_err());
+        assert_eq!(bench.on_disk(&gold), disk);
+        let combined = local.replace("weight: 5", "weight: 9");
+        assert_eq!(bench.editor.docs[&gold.file].text(), combined);
+        bench.editor.resolve_number(&gold.file, mine).unwrap();
+        assert_eq!(bench.on_disk(&gold), disk);
+        bench.editor.save_all().unwrap();
+        let expected = if mine {
+            combined
+        } else {
+            combined.replace("hardness: 3", "hardness: 7")
+        };
+        assert_eq!(bench.on_disk(&gold), expected);
+    }
+}
+
+#[test]
 fn a_moved_ingredient_is_not_replaced_by_an_unsaved_count() {
     let mut bench = Bench::demo("moved");
     let swap = row("demo/recipes/swap.json5");
@@ -1084,6 +1115,15 @@ fn typing_the_disk_number_settles_a_choice_and_keeps_the_disk_spelling() {
     bench.refresh();
     assert!(bench.editor.number_conflict(&gold.file).is_some());
     assert!(bench.set(&gold, "hardness", "7"));
+    assert!(!bench.editor.any_dirty());
+    assert!(
+        bench
+            .editor
+            .status
+            .as_deref()
+            .unwrap()
+            .ends_with("is now 7")
+    );
     assert!(bench.editor.conflicts.is_empty());
     bench.editor.save_all().unwrap();
     assert!(bench.on_disk(&gold).contains("hardness: 7.00"));

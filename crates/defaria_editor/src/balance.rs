@@ -375,7 +375,7 @@ impl Balance {
         );
         match edited {
             Ok(edit) => {
-                editor.status = Some(format!("{} is now {said}, not saved yet", active.label));
+                editor.status = Some(format!("{} is now {said}", active.label));
                 if let Some(edit) = edit {
                     self.undo.push(Edited {
                         place: active.place.clone(),
