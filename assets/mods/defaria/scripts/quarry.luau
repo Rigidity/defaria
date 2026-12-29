@@ -9,14 +9,13 @@ local messages = {
 
 function on_tick(m)
 	-- A successful cut gets a full second of cooldown. When stalled,
-	-- retry on a clock phase by position, without writing a new timer
-	-- to the chunk every second. Timers can go backwards between worlds.
+	-- spread retries by position without writing idle timers to disk.
+	-- Other planets sample the clock once per frame, so allow a full
+	-- frame (up to five ticks) to pass without missing the window.
 	local now = world.time().ticks
 	local data = m.data
 	if now >= data.last and now - data.last < 20 then return end
-	if m.status and m.status ~= messages.mined then
-		if (now + m.pos.x + 3 * m.pos.z) % 20 ~= 0 then return end
-	end
+	if not m.active and (now + m.pos.x + 3 * m.pos.z) % 20 >= 6 then return end
 	local result = m:drill()
 	if result == "mined" then data.last = now end
 	m:set_active(result == "mined")
