@@ -5,7 +5,7 @@
 use bevy::{platform::collections::HashMap, prelude::*};
 use defaria_core::{
     content::Content,
-    player::LocalPlayer,
+    player::{DrawnFeet, LocalPlayer},
     streaming::StreamingStatus,
     world::{CHUNK_SIZE, Chunk, ChunkCoord, ChunkMap},
 };
@@ -98,8 +98,9 @@ impl Exploring {
     }
 
     fn line_up(&mut self, around: IVec2) {
-        let within =
-            |column: IVec2| (column - around).length_squared() <= EXPLORE_RADIUS * EXPLORE_RADIUS;
+        let within = |column: IVec2| {
+            (column - around).as_i64vec2().length_squared() <= i64::from(EXPLORE_RADIUS).pow(2)
+        };
         self.queue = (self.columns.iter())
             .filter(|&(&column, known)| known.waiting && within(column))
             .map(|(&column, _)| column)
@@ -130,7 +131,7 @@ pub fn explore(
     chunk_map: Res<ChunkMap>,
     chunks: Query<(&Chunk, Has<UnderTheLand>)>,
     status: Res<StreamingStatus>,
-    player: Option<Single<&Transform, With<LocalPlayer>>>,
+    player: Option<Single<&DrawnFeet, With<LocalPlayer>>>,
 ) {
     if content.is_changed() || tiles.is_changed() {
         *looks = Looks::default();
@@ -140,7 +141,7 @@ pub fn explore(
     let (false, Some(player)) = (tiles.0.is_empty(), player) else {
         return;
     };
-    let (chunk, _) = ChunkCoord::split(player.translation.floor().as_ivec3());
+    let (chunk, _) = ChunkCoord::split(player.0.floor().as_ivec3());
     let around = chunk.0.xz();
     if exploring.around != Some(around) {
         exploring.move_to(around, |chunk| chunk_map.get(ChunkCoord(chunk)).is_some());
@@ -228,7 +229,7 @@ mod tests {
             .init_resource::<StreamingStatus>()
             .add_message::<ChunkReceived>()
             .add_systems(Update, (note_chunks, explore).chain());
-        app.world_mut().spawn((LocalPlayer, Transform::default()));
+        app.world_mut().spawn((LocalPlayer, DrawnFeet(default())));
         app
     }
 
@@ -277,9 +278,9 @@ mod tests {
         assert_eq!(height(&app, IVec2::new(EXPLORE_RADIUS, 0)), Some(0));
         assert_eq!(height(&app, IVec2::new(far, 0)), None);
         // Until they're nearer.
-        let mut players = app.world_mut().query::<&mut Transform>();
+        let mut players = app.world_mut().query::<&mut DrawnFeet>();
         for mut player in players.iter_mut(app.world_mut()) {
-            player.translation.x = 40.0;
+            player.0.x = 40.0;
         }
         app.update();
         app.update();
@@ -312,5 +313,17 @@ mod tests {
         assert_eq!(height(&app, IVec2::ZERO), Some(32));
         send(&mut app, high, false);
         assert_eq!(height(&app, IVec2::ZERO), Some(0));
+    }
+
+    #[test]
+    fn a_far_teleport_leaves_the_old_columns_out_of_the_queue() {
+        let mut exploring = Exploring::default();
+        for x in [-62500, 0, 62500] {
+            exploring.note(IVec3::splat(x));
+        }
+        for x in [-62500, 62500] {
+            exploring.line_up(IVec2::splat(x));
+            assert_eq!(exploring.queue, [IVec2::splat(x)]);
+        }
     }
 }

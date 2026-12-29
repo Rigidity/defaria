@@ -1,0 +1,72 @@
+# A fluid's side over a shallower opaque fluid beside it. Two pits a block
+# deep, half of each full of a fluid and the other half two fifths full of
+# oil: water in the left one, lava in the right one. Its side shows from the
+# oil's surface up, the whole way along, with no dark gap.
+# Run: cargo headless scenarios/fluid-sides.txt --radius 4
+mods test-mods                                            # the engine's test content
+camera 56.5 46.6 34.5 0 -38
+settle
+time set noon
+hotbar 1 none
+fill 40 40 18 74 70 44 air
+fill 47 38 24 66 44 34 stone
+fill 49 44 27 55 44 31 air
+fill 58 44 27 64 44 31 air
+# (All on one frame, before any of it flows.)
+fill 49 44 27 55 44 28 water
+fill 58 44 27 64 44 28 lava
+pour 49 44 29 oil 0.4
+pour 49 44 30 oil 0.4
+pour 49 44 31 oil 0.4
+pour 50 44 29 oil 0.4
+pour 50 44 30 oil 0.4
+pour 50 44 31 oil 0.4
+pour 51 44 29 oil 0.4
+pour 51 44 30 oil 0.4
+pour 51 44 31 oil 0.4
+pour 52 44 29 oil 0.4
+pour 52 44 30 oil 0.4
+pour 52 44 31 oil 0.4
+pour 53 44 29 oil 0.4
+pour 53 44 30 oil 0.4
+pour 53 44 31 oil 0.4
+pour 54 44 29 oil 0.4
+pour 54 44 30 oil 0.4
+pour 54 44 31 oil 0.4
+pour 55 44 29 oil 0.4
+pour 55 44 30 oil 0.4
+pour 55 44 31 oil 0.4
+pour 58 44 29 oil 0.4
+pour 58 44 30 oil 0.4
+pour 58 44 31 oil 0.4
+pour 59 44 29 oil 0.4
+pour 59 44 30 oil 0.4
+pour 59 44 31 oil 0.4
+pour 60 44 29 oil 0.4
+pour 60 44 30 oil 0.4
+pour 60 44 31 oil 0.4
+pour 61 44 29 oil 0.4
+pour 61 44 30 oil 0.4
+pour 61 44 31 oil 0.4
+pour 62 44 29 oil 0.4
+pour 62 44 30 oil 0.4
+pour 62 44 31 oil 0.4
+pour 63 44 29 oil 0.4
+pour 63 44 30 oil 0.4
+pour 63 44 31 oil 0.4
+pour 64 44 29 oil 0.4
+pour 64 44 30 oil 0.4
+pour 64 44 31 oil 0.4
+wait 120
+fluids 49 44 27 55 44 31
+fluids 58 44 27 64 44 31
+screenshot target/scenarios/fluid-sides/both.png
+wait 1
+camera 52.5 45.9 32.6 0 -35
+wait 10
+screenshot target/scenarios/fluid-sides/water.png
+wait 1
+camera 61.5 45.9 32.6 0 -35
+wait 10
+screenshot target/scenarios/fluid-sides/lava.png
+wait 1

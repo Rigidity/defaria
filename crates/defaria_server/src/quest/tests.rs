@@ -89,9 +89,9 @@ fn only_open_quests_count() {
         place(&mut app, ada, "fixture:planks[wood=fixture:oak]");
     }
     app.world_mut()
-        .get_mut::<Transform>(ada)
+        .get_mut::<defaria_core::physics::Body>(ada)
         .unwrap()
-        .translation
+        .position
         .y = -10.0;
     app.update();
     app.update();
@@ -131,9 +131,9 @@ fn the_quest_line_plays_through() {
     assert_eq!(inventory.count(item("fixture:stick[wood=fixture:oak]")), 4);
     // Down, below height 0.
     app.world_mut()
-        .get_mut::<Transform>(ada)
+        .get_mut::<defaria_core::physics::Body>(ada)
         .unwrap()
-        .translation
+        .position
         .y = -0.5;
     app.update();
     assert!(done(&app, ada, "fixture:descend"));

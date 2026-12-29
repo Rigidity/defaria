@@ -26,6 +26,22 @@ use crate::{
     testing::{HOME, move_loader, world_app},
 };
 
+#[test]
+fn a_far_loader_on_the_last_voxel_holds_its_own_chunk() {
+    let mut world = World::new();
+    for x in [8_388_623, -8_388_625] {
+        let pos = IVec3::X * x;
+        let entity = spawn_loader(&mut world.commands(), pos, Reach::round(0));
+        world.flush();
+        let loader = world.get::<ChunkLoader>(entity).unwrap();
+        let transform = world.get::<GlobalTransform>(entity).unwrap();
+        assert_eq!(
+            crate::streaming::loader_chunk(transform, loader),
+            ChunkCoord::split(pos).0.0
+        );
+    }
+}
+
 /// Where the tests put a loader: in the player's world, by [`HOME`].
 const LOADER: IVec3 = IVec3::new(8, 40, 8);
 /// 100 chunks east: far enough that nothing of the player's area reaches

@@ -387,7 +387,7 @@ impl Call<'_, '_, '_> {
             }
             Op::Drop => return Ok(Value::Boolean(self.drop(lua, pos, args)?)),
             Op::PlaySound | Op::ShowParticles => {
-                self.show(lua, op, args)?;
+                self.show(lua, op, pos, args)?;
                 return Ok(Value::Nil);
             }
             Op::Player => {
@@ -736,7 +736,7 @@ impl Call<'_, '_, '_> {
     /// where the world isn't loaded, nor none of it.
     fn drop(&mut self, lua: &Lua, voxel: IVec3, args: MultiValue) -> mlua::Result<bool> {
         let mut args = args.into_iter();
-        let at = place(args.next());
+        let at = place(voxel, args.next());
         let id = args.next().unwrap_or(Value::Nil);
         let count = match args.next().unwrap_or(Value::Nil) {
             Value::Nil => Value::Integer(1),
@@ -750,15 +750,15 @@ impl Call<'_, '_, '_> {
         if stack.count == 0 || self.map.get(ChunkCoord::split(voxel).0).is_none() {
             return Ok(false);
         }
-        drop_item(self.commands, stack, at.as_dvec3(), default());
+        drop_item(self.commands, stack, at, default());
         Ok(true)
     }
 
     /// `world.play_sound(id, at)` and `world.show_particles(id, at)`: heard
     /// or seen at `at` by the players who have the world there.
-    fn show(&mut self, lua: &Lua, op: Op, args: MultiValue) -> mlua::Result<()> {
+    fn show(&mut self, lua: &Lua, op: Op, voxel: IVec3, args: MultiValue) -> mlua::Result<()> {
         let mut args = args.into_iter();
-        let at = place(args.next());
+        let at = place(voxel, args.next());
         let id: String = lua.unpack(args.next().unwrap_or(Value::Nil))?;
         let content = self.content;
         let missing = |what| mlua::Error::runtime(format!("there's no {what} `{id}`"));
@@ -1055,9 +1055,10 @@ impl Call<'_, '_, '_> {
 }
 
 /// The place `world.drop` and the like send first of their arguments.
-fn place(arg: Option<Value>) -> Vec3 {
+fn place(voxel: IVec3, arg: Option<Value>) -> bevy::math::DVec3 {
     match arg {
-        Some(Value::Vector(at)) => Vec3::new(at.x(), at.y(), at.z()),
+        Some(Value::Vector(at)) => Vec3::new(at.x(), at.y(), at.z()).as_dvec3(),
+        Some(Value::Nil) => voxel.as_dvec3() + 0.5,
         _ => unreachable!("the `world` global sends a place"),
     }
 }

@@ -385,7 +385,7 @@ pub(super) fn save_structure(
 /// Puts `count` of an item in the world as a dropped item at `at` (the
 /// middle of the bottom of its box), to be picked up at once.
 pub(super) fn drop_items(
-    In((at, name, count)): In<(Vec3, String, u32)>,
+    In((at, name, count)): In<(bevy::math::DVec3, String, u32)>,
     content: Res<Content>,
     mut commands: Commands,
 ) -> Result<(), String> {
@@ -400,20 +400,24 @@ pub(super) fn drop_items(
         vec![ItemStack::new(item, count)]
     };
     for stack in stacks {
-        crate::dropped_item::drop_item(&mut commands, stack, at.as_dvec3(), default());
+        crate::dropped_item::drop_item(&mut commands, stack, at, default());
     }
     Ok(())
 }
 
 /// Puts `player`'s eyes at `eyes`, standing (and flying, so it stays
 /// there). Its client learns it from the next move it's told of.
-pub(super) fn teleport(world: &mut World, player: Entity, eyes: Vec3) -> Result<(), String> {
+pub(super) fn teleport(
+    world: &mut World,
+    player: Entity,
+    eyes: bevy::math::DVec3,
+) -> Result<(), String> {
     let mut entity = world
         .get_entity_mut(player)
         .ok()
         .filter(|entity| entity.contains::<Player>())
         .ok_or("tp: there's no player")?;
-    let feet = feet_below(eyes.as_dvec3(), EYE_HEIGHT);
+    let feet = feet_below(eyes, EYE_HEIGHT);
     crate::spawn::put_player(&mut entity, feet, true, None);
     Ok(())
 }

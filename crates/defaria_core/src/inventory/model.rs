@@ -351,6 +351,16 @@ impl Inventory {
         Some(Self::spare_of(self.max_weight?, self.weight(content)))
     }
 
+    /// How much weight to free for a delivery, or `None` if it fits.
+    /// Refunds can put the player over the limit. In that case freeing
+    /// just the delivery's weight wouldn't be enough.
+    pub fn weight_to_free(&self, content: &Content, delivery: f32) -> Option<f32> {
+        let max = self.max_weight?;
+        let carried = self.weight(content);
+        let spare = Self::spare_of(max, carried);
+        (delivery > spare).then_some(delivery - spare + (carried - max).max(0.0))
+    }
+
     /// How much more goes in what holds `weight` of `max`, with a little
     /// over for rounding.
     pub(crate) fn spare_of(max: f32, weight: f32) -> f32 {

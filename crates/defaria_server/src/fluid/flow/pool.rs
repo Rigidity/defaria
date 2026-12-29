@@ -37,7 +37,7 @@ use bevy::prelude::*;
 use defaria_core::content::{BlockState, FULL_FLUID, Fluid};
 
 use super::stack::{Plan, bottom_of, partial, room_of};
-use super::{Cell, CellView, SIDES};
+use super::{Cell, CellView, NEAR_SIDES, SIDES};
 
 const UNIT: i64 = FULL_FLUID as i64;
 
@@ -853,7 +853,8 @@ pub struct Levelled {
     pub into_seas: u64,
     /// Stacks of bodies left alone this step (see [`Calm`]), to step again.
     pub waiting: Vec<IVec3>,
-    /// The cells of `writes` inside their bodies (see [`Moved::inside`]):
+    /// The cells of `writes` inside their bodies (see [`Moved::inside`]),
+    /// but those left empty near a film they're now a drop for ([`by_film`]):
     /// nothing but levelling moves fluid there, so setting them wakes
     /// nothing. (Waking them filled the next step with a whole lake's
     /// surface, which spread it over many ticks: a big lake filled a
@@ -1292,7 +1293,7 @@ impl LevelJob {
                     };
                     if cell != Some(now) {
                         done.writes.push((pos, now));
-                        if inside {
+                        if inside && (amount > 0 || !by_film(cells, pos)) {
                             done.quiet.insert(pos);
                         }
                         if sea {
@@ -1309,6 +1310,14 @@ impl LevelJob {
         }
         done
     }
+}
+
+/// Whether there's fluid on what stands two steps from the cell at `pos`
+/// (see [`NEAR_SIDES`]): once that's empty, a film there is beside a drop,
+/// which it may run off.
+fn by_film(cells: &impl CellView, pos: IVec3) -> bool {
+    (NEAR_SIDES.into_iter())
+        .any(|offset| matches!(cells.cell(pos + offset + IVec3::Y), Some(Cell::Fluid(..))))
 }
 
 /// Whether `found`, a column of `kind`, is still as it was: the same

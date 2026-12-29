@@ -1937,6 +1937,7 @@ as much as they can carry; once it's empty, it's gone. It has to be
   model: "gravestone",
   textures: { all: "gravestone" },
   grave: true,
+  fluid_room: 1,
   mineable: false,
   // Only dying makes one.
   item: false,
@@ -1944,7 +1945,9 @@ as much as they can carry; once it's empty, it's gone. It has to be
 ```
 
 It gets a block entity, which keeps what it holds. A shape can't be
-made of it.
+made of it. With [`fluid_room: 1`](#room-for-fluid) it keeps all the fluid
+where it lands. Emptying it leaves that fluid behind. Fluids in a grave
+still react, but the block they would make can't replace the grave.
 
 ### Items put down
 
@@ -3355,8 +3358,10 @@ its outputs as it finishes. A step giving items to the player waits for
 room for its largest possible result, so waiting can't reveal a roll
 while the player can still cancel. The queue shows the guaranteed count
 of the first item and, on hover, the possible range for the remaining
-crafts. Hovering a recipe says which inputs it keeps and each output's
-count and chance.
+crafts. When a step waits, the queue shows how much more weight to free
+for that delivery, including by-products and any leftovers and kept
+inputs due back with it. Hovering a recipe says which inputs it keeps
+and each output's count and chance.
 
 ### Repairing
 
@@ -3618,6 +3623,11 @@ ledge has a top, and the underside of an overhang is `rock`. Ground
 high up (`shape.rock_line`) and on cliffs (`shape.cliff`) is `rock` to
 the top. Hollows below `sea.level` fill
 with `sea.fluid`, which must be a fluid (`fluid` in its block).
+`sea.fill` (optional, more than 0, up to 1) is how full the voxels at its
+surface are, in blocks: `0.875` leaves its shores standing an eighth of a
+block (two pixels) out of it, and left out it's full to the brim. The sea
+stands at that height ever after: a channel dug from it fills no higher.
+Worlds made before generator 8 keep theirs full.
 `sea.area` (at least 1) is how many columns of sea the world is taken to
 have: what the sea gives (to a cut breached from it, a pump) and takes
 in moves its level by that much spread over them (4096 by 4096 columns:
@@ -4566,6 +4576,7 @@ sunk into the land.
   depth: [2, 5],               // how deep each lobe is, 1 to 8
   lobes: [2, 4],               // optional: how many lobes, 1 to 6 (default [1, 3])
   gap: [0, 2],                 // optional: air over a pocket's fluid, 0 to 8 (default none)
+  fill: 0.875,                 // optional: how full the voxels at its surface start, up to 1 (the default, to the brim)
   rim: { block: "stone" },     // what closes it where the ground beside it isn't solid
 }
 ```
@@ -4598,6 +4609,11 @@ places them with a `pools` placement in its `features`:
   above that is cleared to the sky, a basin. It's left out on a slope
   where the ground's top rises more than 4 blocks across it, and where
   its fluid would be under the sea's level. No tree grows in it.
+
+`fill` leaves the pool's surface under its banks, by as much all the way
+across it: `0.875`, an eighth of a block. It's only how the pool starts:
+filled up by a player, it stays full. Worlds made before generator 8 have
+full ones.
 
 Wherever a pool's fluid would get out (beside it or under it the
 ground isn't solid: a cave, air down a slope, a plant; or over it, below

@@ -12,9 +12,9 @@ use std::ops::Range;
 use bevy::prelude::*;
 
 use super::{
-    BlockState, Content, block_state,
+    BlockState, Content, FULL_FLUID, block_state,
     climate::{Climate, bake_climate},
-    feature::{Feature, Pool, Rock, StructureFeature, Tree, Vein},
+    feature::{Feature, Pool, Rock, StructureFeature, Tree, Vein, bake_fill},
     player::PlayerRules,
     qualify,
     schema::{
@@ -296,6 +296,16 @@ pub struct Sea {
     /// what the sea gives or takes in moves its level by that much spread
     /// over them.
     pub area: u64,
+    /// How much of the fluid each voxel at its surface has, just under
+    /// `level`, in [`FULL_FLUID`] units: 1 to all of it.
+    pub fill: u16,
+}
+
+impl Sea {
+    /// The height of its surface, in [`FULL_FLUID`] units from y = 0.
+    pub fn surface(&self) -> i64 {
+        (self.level as i64 - 1) * FULL_FLUID as i64 + self.fill as i64
+    }
 }
 
 /// What grows or lies here and there on the ground.
@@ -804,6 +814,7 @@ pub fn bake_planet(
                 0 => return Err("`sea.area` of 0: it's at least 1".into()),
                 area => area,
             },
+            fill: bake_fill(def.sea.fill).map_err(|error| format!("`sea`: {error}"))?,
         },
         covers,
         shape,
@@ -2105,6 +2116,14 @@ mod tests {
                 ),
                 "`gap` of 0 to 9: it's within 0 to 8",
             ),
+            (
+                pool("fixture:lava", "fixture:stone", &format!("{ok}, fill: 0")),
+                "`fill` of 0: it's more than 0, up to 1",
+            ),
+            (
+                pool("fixture:lava", "fixture:stone", &format!("{ok}, fill: 1.5")),
+                "`fill` of 1.5: it's more than 0, up to 1",
+            ),
         ] {
             let content = Content::from_mods(test_mods(&[("features/mine.json5", &text)]));
             assert!(
@@ -2113,6 +2132,31 @@ mod tests {
                 content.errors
             );
             assert!(content.feature("test:mine").is_none());
+        }
+    }
+
+    /// A sea's and a pool's `fill` is baked to thousandths, full where it's
+    /// left out, and a sea's is checked as a pool's is.
+    #[test]
+    fn a_fill_is_how_full_a_surface_starts() {
+        let planet = |id: &str| fixture().planets.iter().find(|p| p.id == id).unwrap();
+        let (home, pools) = (planet("fixture:home"), planet("fixture:pools"));
+        assert_eq!((home.sea.fill, pools.sea.fill), (FULL_FLUID, 875));
+        assert_eq!((home.sea.surface(), pools.sea.surface()), (12_000, 11_875));
+        assert!(pools.pools.iter().all(|pools| pools.pool.fill == 875));
+        let text = planet_with_features("[]");
+        assert!(text.contains("area: 16777216,"));
+        for bad in ["0", "-0.5", "1.01", "NaN"] {
+            let fill = format!("area: 16777216, fill: {bad},");
+            let content = load(&text.replace("area: 16777216,", &fill));
+            assert!(
+                content
+                    .errors
+                    .iter()
+                    .any(|e| e.contains("`sea`: `fill` of ")),
+                "{bad}: {:#?}",
+                content.errors
+            );
         }
     }
 

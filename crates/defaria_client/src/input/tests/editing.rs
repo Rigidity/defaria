@@ -193,7 +193,7 @@ fn aimed(app: &mut App) -> Option<defaria_core::mining::Aimed> {
     app.world_mut()
         .run_system_cached_with(
             |eyes: In<Transform>, content: Res<Content>, voxels: Voxels| {
-                defaria_core::mining::aim(&content, &eyes, &voxels)
+                defaria_core::mining::aim(&content, &eyes.0.into(), &voxels)
             },
             eyes,
         )
@@ -1132,7 +1132,7 @@ fn a_block_placed_beside_another_replaces_the_plant_there() {
     let mut voxels = bevy::ecs::system::SystemState::<(Res<Content>, Voxels)>::new(app.world_mut());
     let eyes = Transform::from_xyz(11.5, 1.95, 5.5).looking_to(Vec3::X, Vec3::Y);
     let (content, voxels) = voxels.get_mut(app.world_mut()).unwrap();
-    let hit = crosshair_target(&eyes, &content, &voxels).unwrap();
+    let hit = crosshair_target(&eyes.into(), &content, &voxels).unwrap();
     assert_eq!(hit.block, IVec3::new(14, 1, 5), "past the tuft");
     click(&mut app, MouseButton::Right);
     assert_eq!(voxel(&app, left, 13, 1, 5), block("stone"));
