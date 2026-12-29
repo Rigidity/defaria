@@ -1,4 +1,4 @@
-// A violet cup that opens to the sky, on a thin stem.
+// A violet crown of petals that opens to the sky, on a thin stem.
 {
   layers: [
     { image: "bluebell_stem", material: "grass" },
