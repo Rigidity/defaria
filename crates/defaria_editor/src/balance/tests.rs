@@ -1209,20 +1209,70 @@ fn table_redo_cannot_replay_a_pending_choice_after_a_file_page_edit() {
 }
 
 #[test]
+fn table_undo_cannot_revive_a_discarded_or_unresolved_predecessor() {
+    for pending in [false, true] {
+        let mut bench = Bench::demo("undo-predecessor");
+        let gold = row(GOLD);
+        bench.show(Group::Materials);
+        assert!(bench.set(&gold, "hardness", "3"));
+        if !pending {
+            assert!(bench.set(&gold, "hardness", "4"));
+        }
+        bench.outside(&gold, "1.50", "7");
+        bench.editor.rescan();
+        bench.refresh();
+        if pending {
+            assert!(bench.set(&gold, "hardness", "4"));
+        }
+        bench.editor.resolve_number(&gold.file, true).unwrap();
+        if pending {
+            bench.editor.open(&gold.file).unwrap();
+            bench
+                .editor
+                .set(
+                    &crate::value::parse_path("weight"),
+                    Json::parse("6").unwrap(),
+                )
+                .unwrap();
+        }
+        assert!(!bench.balance.undo(&mut bench.editor));
+        assert!(bench.editor.docs[&gold.file].text().contains("hardness: 4"));
+        assert!(bench.on_disk(&gold).contains("hardness: 7"));
+    }
+}
+
+#[test]
 fn file_redo_of_a_saved_balance_step_still_accepts_independent_disk_edits() {
-    let mut bench = Bench::demo("saved-redo");
-    let gold = row(GOLD);
-    bench.show(Group::Materials);
-    assert!(bench.set(&gold, "hardness", "3"));
-    bench.editor.save_all().unwrap();
-    bench.editor.open(&gold.file).unwrap();
-    assert!(bench.editor.undo());
-    bench.editor.save_all().unwrap();
-    assert!(bench.editor.redo());
-    bench.outside(&gold, "weight: 5", "weight: 9");
-    bench.editor.save_all().unwrap();
-    assert!(bench.on_disk(&gold).contains("weight: 9"));
-    assert!(bench.on_disk(&gold).contains("hardness: 3"));
+    for mixed in [false, true] {
+        let mut bench = Bench::demo("saved-redo");
+        let gold = row(GOLD);
+        bench.show(Group::Materials);
+        assert!(bench.set(&gold, "hardness", "3"));
+        bench.editor.open(&gold.file).unwrap();
+        if mixed {
+            bench
+                .editor
+                .set(
+                    &crate::value::parse_path("weight"),
+                    Json::parse("6").unwrap(),
+                )
+                .unwrap();
+        }
+        bench.editor.save_all().unwrap();
+        assert!(bench.editor.undo());
+        if mixed {
+            assert!(bench.editor.undo());
+        }
+        bench.editor.save_all().unwrap();
+        assert!(bench.editor.redo());
+        if mixed {
+            assert!(bench.editor.redo());
+        }
+        bench.outside(&gold, "tool_damage: 0", "tool_damage: 9");
+        bench.editor.save_all().unwrap();
+        assert!(bench.on_disk(&gold).contains("tool_damage: 9"));
+        assert!(bench.on_disk(&gold).contains("hardness: 3"));
+    }
 }
 
 #[test]

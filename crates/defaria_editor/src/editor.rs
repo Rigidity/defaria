@@ -330,10 +330,13 @@ impl Document {
         let Some(next) = self.redo.pop() else {
             return false;
         };
-        self.undo.push(std::mem::replace(&mut self.current, next));
-        if self.current.balance_step.is_some() && self.current.balance == BalanceState::None {
+        let previous = std::mem::replace(&mut self.current, next);
+        if (self.current.balance_step.is_some() || previous.balance == BalanceState::Edited)
+            && self.current.balance == BalanceState::None
+        {
             self.current.balance = BalanceState::Edited;
         }
+        self.undo.push(previous);
         self.value = Json::parse(&self.current.source);
         self.refresh_conflicts();
         self.last_edit = None;
@@ -468,7 +471,6 @@ pub struct BalanceEdit {
     step: u64,
     before: Option<Json>,
     after: Option<Json>,
-    needs_history: bool,
 }
 
 /// The editor.
@@ -576,10 +578,9 @@ impl Editor {
             c.path == path
                 && crate::balance::table::same_number(file, path, new.as_ref(), c.disk.as_ref())
         });
-        let resolved = if let Some(index) = choice.filter(|_| doc.dirty()) {
+        if let Some(index) = choice.filter(|_| doc.dirty()) {
             self.resolve_number_at(file, index, false)
                 .map_err(EditError::Refused)?;
-            true
         } else {
             doc.edit(None, |json| match new {
                 Some(new) => json.set(path, new),
@@ -590,8 +591,7 @@ impl Editor {
             })
             .map_err(EditError::Refused)?;
             self.generation += 1;
-            false
-        };
+        }
         let doc = self.docs.get_mut(file).unwrap();
         if doc.current.source == before {
             return Ok(None);
@@ -604,7 +604,6 @@ impl Editor {
             step: self.generation,
             before: expected.cloned(),
             after: doc.value.as_ref().ok().and_then(|v| v.at(guard)).cloned(),
-            needs_history: resolved,
         }))
     }
 
@@ -635,9 +634,6 @@ impl Editor {
         {
             return false;
         }
-        // If either side of this step has a pending choice, replaying
-        // just the number after losing the history would skip that choice.
-        edit.needs_history |= doc.current.number_conflicts.iter().any(|c| c.path == path);
         if step.is_some_and(|s| s.balance_step == Some(edit.step))
             && (if back { doc.undo() } else { doc.redo() })
         {
@@ -646,13 +642,30 @@ impl Editor {
             if back {
                 edit.before = doc.value.as_ref().ok().and_then(|v| v.at(guard)).cloned();
             }
-            edit.needs_history |= doc.current.number_conflicts.iter().any(|c| c.path == path);
             self.generation += 1;
             return true;
         }
-        // After an intervening file-page edit only this cell can be
-        // replayed. Never turn a conflict decision into an ordinary edit.
-        if edit.needs_history {
+        // An intervening file-page edit can leave the cell unchanged.
+        // Only replay it if the original step and its predecessor survived
+        // reconciliation, with the same values and no choice to restore.
+        let Some(pair) = doc
+            .undo
+            .windows(2)
+            .rev()
+            .find(|pair| pair[1].balance_step == Some(edit.step))
+        else {
+            return false;
+        };
+        let matches = |snapshot: &Snapshot, expected: &Option<Json>| {
+            snapshot.balance != BalanceState::NeedsReview
+                && snapshot.draft.is_none()
+                && !snapshot.number_conflicts.iter().any(|c| c.path == path)
+                && Json::parse(&snapshot.source).is_ok_and(|v| v.at(guard) == expected.as_ref())
+        };
+        if doc.current.number_conflicts.iter().any(|c| c.path == path)
+            || !matches(&pair[0], &edit.before)
+            || !matches(&pair[1], &edit.after)
+        {
             return false;
         }
         let new = to
