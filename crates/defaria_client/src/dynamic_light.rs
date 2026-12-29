@@ -287,6 +287,7 @@ impl Kept {
     fn refresh(
         &mut self,
         drawn: &[(Entity, DynamicLight, Vec3)],
+        offset: IVec3,
         content: &Res<Content>,
         map: &ChunkMap,
         chunks: &Query<Ref<Chunk>>,
@@ -307,7 +308,7 @@ impl Kept {
         self.chunks.retain(|&chunk, _| current(chunk));
         let mut wanted_now = Vec::new();
         for (entity, light, position) in drawn {
-            let at = in_parts(*position);
+            let at = in_parts(*position) + offset * PARTS;
             let voxel = at.div_euclid(IVec3::splat(PARTS));
             let levels = light.levels.max_element().clamp(0.0, 255.0).ceil() as u8;
             let basis = Basis {
@@ -474,6 +475,7 @@ impl Spreading {
 /// buffers the chunk materials are lit from, with where each reaches, when
 /// they've changed.
 fn update_lighting(
+    origin: crate::origin::Origin,
     sky: Res<SkyLight>,
     content: Res<Content>,
     lights: Query<(Entity, &DynamicLight, &GlobalTransform)>,
@@ -493,7 +495,7 @@ fn update_lighting(
             .iter()
             .map(|(entity, light, transform)| (entity, *light, transform.translation())),
     );
-    kept.refresh(&drawn, &content, &map, &chunks);
+    kept.refresh(&drawn, origin.offset(), &content, &map, &chunks);
     let spreads: Vec<&Spread> = drawn
         .iter()
         .map(|(entity, ..)| &kept.spreads[entity])
@@ -503,7 +505,9 @@ fn update_lighting(
         drawn
             .iter()
             .zip(&spreads)
-            .map(|((_, light, position), spread)| (*light, *position, spread.reach.origin)),
+            .map(|((_, light, position), spread)| {
+                (*light, *position, spread.reach.origin - origin.offset())
+            }),
     );
     // Where the loaded land ends: distant land's water turns opaque past
     // it (see `voxel.wesl`).

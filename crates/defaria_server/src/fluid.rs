@@ -292,7 +292,7 @@ impl Cells for WorldCells<'_, '_> {
     fn reacted(&mut self, pos: IVec3, reaction: &flow::Reaction) {
         if let (Some(effect), Some(particles)) = (reaction.particles, &mut self.particles) {
             particles.write(ParticlesAt {
-                at: pos.as_vec3() + Vec3::splat(0.5),
+                at: pos.as_dvec3() + 0.5,
                 effect,
             });
         }
@@ -1003,7 +1003,7 @@ mod tests {
         assert_eq!(
             shown,
             &[ParticlesAt {
-                at: Vec3::new(10.5, 0.5, 8.5),
+                at: bevy::math::DVec3::new(10.5, 0.5, 8.5),
                 effect: steam,
             }]
         );

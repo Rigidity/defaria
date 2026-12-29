@@ -122,7 +122,7 @@ impl Plugin for PlayerPlugin {
 /// The local player, standing with its feet at `feet` and looking along
 /// `look`.
 pub fn local_player(feet: DVec3, look: Look) -> impl Bundle {
-    (LocalPlayer, player(feet, look))
+    (LocalPlayer, DrawnFeet(feet), player(feet, look))
 }
 
 /// A player, standing with its feet at `feet` and looking along `look`.
@@ -339,6 +339,8 @@ pub struct Teleported;
 /// Where a player's eyes are and which way they look: what it aims from.
 #[derive(QueryData)]
 pub struct Eyes {
+    drawn: Option<&'static DrawnFeet>,
+    body: Option<&'static Body>,
     transform: &'static Transform,
     player: &'static Player,
     look: &'static Look,
@@ -347,8 +349,46 @@ pub struct Eyes {
 impl EyesItem<'_, '_> {
     /// The eyes, in the world: at the eye height drawn this frame above the
     /// feet, looking along the [`Look`].
-    pub fn transform(&self) -> Transform {
-        eyes(self.transform, self.player, self.look)
+    pub fn transform(&self) -> EyePose {
+        // On the server an input-driven player's authoritative feet are
+        // the body's. Only the local view interpolates and smooths them.
+        let feet = self
+            .drawn
+            .map(|feet| feet.0)
+            .or_else(|| self.body.map(|body| body.position))
+            .unwrap_or_else(|| self.transform.translation.as_dvec3());
+        EyePose {
+            translation: feet + DVec3::Y * self.player.drawn_eye_height,
+            rotation: self.look.rotation(),
+        }
+    }
+}
+
+/// The client's interpolated, corrected feet in absolute world coordinates.
+#[derive(Component, Reflect, Debug, Clone, Copy)]
+#[reflect(Component)]
+pub struct DrawnFeet(pub DVec3);
+
+/// A world-space aim, including the position at the instant of a click.
+/// A renderer's Transform would lose sub-block offsets far from spawn.
+#[derive(Reflect, Debug, Default, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct EyePose {
+    pub translation: DVec3,
+    pub rotation: Quat,
+}
+
+impl EyePose {
+    pub fn forward(&self) -> Dir3 {
+        Transform::from_rotation(self.rotation).forward()
+    }
+}
+
+impl From<Transform> for EyePose {
+    fn from(value: Transform) -> Self {
+        Self {
+            translation: value.translation.as_dvec3(),
+            rotation: value.rotation,
+        }
     }
 }
 
@@ -763,13 +803,20 @@ fn ease_eye_height(dt: f64, player: &mut Player) {
 /// whatever the frame rate.
 fn place_the_player(
     time: Res<Time<Fixed>>,
-    mut players: Query<(&Body, &mut Player, &mut Transform), Without<MovedByInputs>>,
+    mut players: Query<
+        (&Body, &mut Player, &mut Transform, Option<&mut DrawnFeet>),
+        Without<MovedByInputs>,
+    >,
 ) {
     let fraction = time.overstep_fraction_f64();
-    for (body, mut player, mut transform) in &mut players {
+    for (body, mut player, mut transform, drawn) in &mut players {
         player.drawn_eye_height = player.previous_eye_height
             + (player.eye_height - player.previous_eye_height) * fraction;
-        transform.translation = body.interpolated(fraction).as_vec3();
+        let feet = body.interpolated(fraction);
+        if let Some(mut drawn) = drawn {
+            drawn.0 = feet;
+        }
+        transform.translation = feet.as_vec3();
     }
 }
 
@@ -866,6 +913,9 @@ pub mod tests {
         entity.insert(Look::from_rotation(eyes.rotation));
         let height = entity.get::<Player>().unwrap().drawn_eye_height;
         let eyes = eyes.translation.as_dvec3();
+        if let Some(mut drawn) = entity.get_mut::<DrawnFeet>() {
+            drawn.0 = feet_below(eyes, height);
+        }
         let mut transform = *entity.get::<Transform>().unwrap();
         match entity.get_mut::<Body>() {
             Some(mut body) => super::put_eyes(eyes, height, &mut body, &mut transform),

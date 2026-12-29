@@ -108,6 +108,12 @@ fn reach_holds_where_every_part_does() {
     assert!(reach.contains(Vec3::new(0.0, -1.0, 0.0)));
     assert!(!reach.contains(Vec3::new(0.0, 0.0, 0.0)));
     assert!(!reach.contains(Vec3::new(0.0, -6.0, 0.0)));
+    let far = Reach {
+        near: Some((Vec3::X * 1_000_000.0, 1.0)),
+        below: None,
+        above: None,
+    };
+    assert!(!far.contains(bevy::math::DVec3::X * 1_000_001.01));
 }
 
 /// Each mistake is reported, naming what's wrong, and the quest is left

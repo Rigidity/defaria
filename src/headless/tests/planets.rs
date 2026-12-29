@@ -1188,3 +1188,27 @@ fn a_planet_transfer_resets_only_local_reserves() {
     go(&mut app, HOME);
     assert_eq!(values(&mut app), (100., 40.));
 }
+
+/// Saving must retain the world pose, including the fraction which would
+/// round into the next chunk in a single-precision transform.
+#[test]
+fn a_far_teleport_survives_rejoining() {
+    let folder = temp_folder("far-rejoin");
+    let mut app = game(&folder);
+    run_more(
+        &mut app,
+        "tp 999999.999 205.25 -1000000.007\nwait 10\nsettle",
+    );
+    let target = DVec3::new(
+        999999.999,
+        205.25 - defaria_core::player::EYE_HEIGHT,
+        -1000000.007,
+    );
+    assert!(feet(&mut app).distance(target) < 1e-7);
+    app.world_mut().write_message(AppExit::Success);
+    app.update();
+    drop(app);
+    let mut app = game(&folder);
+    assert!(feet(&mut app).distance(target) < 1e-7);
+    assert!(client_feet(&mut app).distance(target) < 1e-7);
+}

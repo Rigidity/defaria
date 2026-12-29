@@ -175,6 +175,7 @@ pub fn spawn_minimap(
 
 /// The minimap follows the player, while its setting's on.
 pub fn follow_the_player(
+    origin: crate::origin::Origin,
     settings: Res<PlayerSettings>,
     player: Option<Single<&Transform, With<LocalPlayer>>>,
     mut minimaps: Query<&mut MapView, With<Minimap>>,
@@ -186,7 +187,7 @@ pub fn follow_the_player(
     }
     for mut view in &mut minimaps {
         if let Some(player) = &shown {
-            let center = player.translation.xz().as_dvec2();
+            let center = origin.world(player.translation).xz();
             view.set_if_neq(MapView { center, ..*view });
         }
     }
@@ -195,6 +196,7 @@ pub fn follow_the_player(
 /// Keeps the player's arrow on every map where they are, facing as they
 /// do.
 pub fn point_the_arrows(
+    origin: crate::origin::Origin,
     player: Option<Single<(&Transform, &Look), With<LocalPlayer>>>,
     mut arrows: Query<(&mut OnMap, &mut UiTransform), With<PlayerArrow>>,
 ) {
@@ -203,7 +205,7 @@ pub fn point_the_arrows(
     };
     let (at, look) = *player;
     for (mut on_map, mut transform) in &mut arrows {
-        on_map.set_if_neq(OnMap(at.translation.xz().as_dvec2()));
+        on_map.set_if_neq(OnMap(origin.world(at.translation).xz()));
         let turn = arrow_turn(look.yaw);
         if transform.rotation != turn {
             transform.rotation = turn;

@@ -98,7 +98,7 @@ pub(super) fn rain(
     settings: Res<RainSettings>,
     mut rainfall: ResMut<Rainfall>,
     mut stats: ResMut<FluidStats>,
-    players: Query<&Transform, With<Player>>,
+    players: Query<&defaria_core::physics::Body, With<Player>>,
     content: Res<Content>,
     map: Res<ChunkMap>,
     lights: Query<&ChunkLight>,
@@ -126,7 +126,7 @@ pub(super) fn rain(
         / f64::from(settings.drop.max(1));
     let around: Vec<IVec3> = players
         .iter()
-        .map(|transform| transform.translation.floor().as_ivec3())
+        .map(|body| body.position.floor().as_ivec3())
         .collect();
     if around.is_empty() {
         return;
@@ -326,9 +326,9 @@ mod tests {
             (wake_around_edits, note_loaded_chunks, wake_loaded_chunks).chain(),
         )
         .add_systems(FixedUpdate, (super::rain, wake_rained, run_flow).chain());
-        app.world_mut().spawn((
-            Player::default(),
-            Transform::from_translation(player.as_vec3() + 0.5),
+        app.world_mut().spawn(defaria_core::player::player(
+            player.as_dvec3() + 0.5,
+            default(),
         ));
         app
     }

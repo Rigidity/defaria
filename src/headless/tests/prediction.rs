@@ -476,3 +476,54 @@ fn flying_through_blocks_agrees_with_the_server() {
     );
     assert_eq!(corrections(&game), before, "the client was put right");
 }
+
+/// Watch every frame of real flight across a shift, including the frame
+/// that crosses the chunk boundary. A one-frame mismatch between the
+/// camera, stationary light and chunk would move one by 128 blocks.
+#[test]
+fn crossing_the_render_origin_keeps_the_scene_together() {
+    use defaria_client::{
+        fly_camera::EyeView,
+        origin::{Anchor, Origin},
+    };
+    use defaria_core::{player::Eyes, world::ChunkCoord};
+    let mut game = test_multiplayer(1);
+    game.settle();
+    for (base, direction, key) in [(1000000, 1, "KeyD"), (-1000000, -1, "KeyA")] {
+        game.run(0, &format!("camera {base} 205 0 0 0\nwait 3\nsettle"));
+        let boundary = base + direction * 128;
+        let start = f64::from(boundary) - f64::from(direction) * 0.1;
+        game.run(
+            0,
+            &format!(
+                "camera {start} 205 0 0 0\nlight {boundary}.125 205 0 15 14 13\nwait 3\nsettle"
+            ),
+        );
+        let mut offsets = Vec::new();
+        let mut last = start;
+        game.run_watching(0, &format!("hold {key} 12\nwait 3"), |game| {
+            let (offset, x) = game.clients[0].world_mut().run_system_once(
+                |origin: Origin, eyes: Query<Eyes, With<LocalPlayer>>, view: Query<&GlobalTransform, With<EyeView>>, anchors: Query<(&Anchor, &GlobalTransform, Option<&ChunkCoord>)>| {
+                    let eye = eyes.single().unwrap().transform().translation;
+                    let camera = origin.world(view.single().unwrap().translation());
+                    assert!(camera.distance(eye) < 2e-5, "{camera} {eye}");
+                    let mut seen = (false, false);
+                    for (anchor, at, chunk) in &anchors {
+                        if anchor.0.distance(eye) < 40.0 {
+                            assert!(origin.world(at.translation()).distance(anchor.0) < 2e-5);
+                            if chunk.is_some() { seen.0 = true; } else { seen.1 = true; }
+                        }
+                    }
+                    assert_eq!(seen, (true, true));
+                    (origin.offset().x, camera.x)
+                }).unwrap();
+            let step = (x - last) * f64::from(direction);
+            assert!((-0.00002..0.5).contains(&step), "{step}");
+            last = x;
+            offsets.push(offset);
+        });
+        offsets.dedup();
+        assert_eq!(offsets, [base, boundary]);
+        game.run(0, "light off\nwait 1");
+    }
+}

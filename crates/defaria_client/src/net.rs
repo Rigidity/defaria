@@ -137,9 +137,9 @@ struct ServerSettled(Option<IVec3>);
 
 /// The chunk a player's eyes are in, worked out as the server's chunk
 /// loader (a child of the player at eye height) works out its own.
-fn eye_chunk(player: &GlobalTransform) -> IVec3 {
-    let eyes = player.mul_transform(Transform::from_xyz(0.0, EYE_HEIGHT as f32, 0.0));
-    ChunkCoord::split(eyes.translation().floor().as_ivec3()).0.0
+fn eye_chunk(body: &defaria_core::physics::Body) -> IVec3 {
+    let eyes = body.position + bevy::math::DVec3::Y * EYE_HEIGHT;
+    ChunkCoord::split(eyes.floor().as_ivec3()).0.0
 }
 
 /// A world left: the next one's server starts afresh.
@@ -196,7 +196,7 @@ fn receive(
             Option<&mut Hotbar>,
             Option<&mut ActiveSlot>,
             Option<&mut Mining>,
-            &GlobalTransform,
+            &defaria_core::physics::Body,
         ),
         With<LocalPlayer>,
     >,
@@ -232,7 +232,11 @@ fn receive(
                     &mut map,
                     coord,
                     chunk,
-                    (light, DespawnOnExit(GameState::Playing)),
+                    (
+                        light,
+                        crate::origin::Anchor(coord.origin().as_dvec3()),
+                        DespawnOnExit(GameState::Playing),
+                    ),
                 );
                 if under_the_land {
                     commands.entity(entity).insert(UnderTheLand);
@@ -316,7 +320,7 @@ fn receive(
         && settled.0.is_some_and(|around| {
             player
                 .single()
-                .is_ok_and(|(.., transform)| eye_chunk(transform) == around)
+                .is_ok_and(|(.., body)| eye_chunk(body) == around)
         });
     commands.insert_resource(Touched(std::mem::take(&mut *touched)));
 }
@@ -576,7 +580,7 @@ mod tests {
         app.world_mut()
             .entity_mut(player)
             .insert(UseAction(Some(Use {
-                eyes: Transform::from_xyz(0.5, 1.5, 0.5),
+                eyes: Transform::from_xyz(0.5, 1.5, 0.5).into(),
                 target: Some(Hit {
                     block: IVec3::new(3, 0, 0),
                     normal: IVec3::Y,
@@ -832,7 +836,7 @@ mod tests {
         let (mut app, mut server) = client();
         server.receive();
         let using = Use {
-            eyes: Transform::default(),
+            eyes: Transform::default().into(),
             target: None,
             sneak: true,
             on_item: false,

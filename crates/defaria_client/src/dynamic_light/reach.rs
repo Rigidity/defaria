@@ -104,10 +104,10 @@ impl Reach {
         if floods.clone().next().is_none() {
             return blend;
         }
-        let at = at.as_vec3() / PARTS as f32;
+        let at = (at - blend.origin * PARTS).as_vec3() / PARTS as f32;
         let middle: Vec3 = floods
             .clone()
-            .map(|(flood, share)| (flood.from.as_vec3() - at + 0.5) * share)
+            .map(|(flood, share)| ((flood.from - blend.origin).as_vec3() - at + 0.5) * share)
             .sum();
         let back = middle.abs().element_sum();
         let (rows, _) = blend.detours.as_chunks_mut::<REACH_SIZE>();
@@ -135,7 +135,7 @@ impl Reach {
                 if missing[x] > 0.999 {
                     continue;
                 }
-                let pos = blend.origin + corner + IVec3::X * x as i32;
+                let pos = corner + IVec3::X * x as i32;
                 let away = (pos.as_vec3() + 0.5 - at).abs();
                 // Where it's dark whatever the detour.
                 let dark = reach + SLACK - away.length();
@@ -391,6 +391,22 @@ mod tests {
     /// `levels` as a detour's kept.
     fn levels(levels: u8) -> u8 {
         levels * PARTS as u8
+    }
+
+    #[test]
+    fn a_fractional_light_casts_the_same_shadow_far_from_spawn() {
+        let table = table();
+        let at = IVec3::new(3, 5, 13);
+        let shadow = |offset: IVec3| {
+            let wall = HashMap::from([(offset + IVec3::X, block("stone"))]);
+            spread(&table, offset * PARTS + at, 14.0, world(&wall, &[]))
+        };
+        let near = shadow(IVec3::ZERO);
+        for offset in [IVec3::splat(9_999_900), IVec3::splat(-9_999_900)] {
+            let far = shadow(offset);
+            assert_eq!(far.origin, near.origin + offset);
+            assert!(near.detours == far.detours);
+        }
     }
 
     /// In the open there's no detour anywhere the light reaches, and it

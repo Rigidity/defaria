@@ -177,7 +177,9 @@ fn nearby_stacks_of_a_kind_merge() {
 /// A use this frame by `player`, its eyes at `eyes` looking at `at`,
 /// with the block under its crosshair as a client finds it.
 fn use_at(app: &mut App, player: Entity, eyes: Vec3, at: Vec3) {
-    let eyes = Transform::from_translation(eyes).looking_at(at, Vec3::Y);
+    let eyes = Transform::from_translation(eyes)
+        .looking_at(at, Vec3::Y)
+        .into();
     let target = app
         .world_mut()
         .run_system_once(move |content: Res<Content>, voxels: Voxels| {

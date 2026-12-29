@@ -791,7 +791,7 @@ fn send_chunks(
             continue;
         };
         let connection = &mut *connection;
-        let center = loader_chunk(transform);
+        let center = loader_chunk(transform, loader);
         let reach = loader.reach_with(&settings);
         // Start this visit before even the first loading report. The
         // chunks themselves may have to wait for the network.
@@ -1137,12 +1137,12 @@ fn send_particles(
 /// a kind per voxel, and at most [`SHOWN_PER_FRAME`], the nearest its
 /// player first (so its tool breaking comes before what's farther off).
 fn send_nearest<T: Copy>(
-    things: impl Iterator<Item = (Vec3, u32, T)>,
+    things: impl Iterator<Item = (bevy::math::DVec3, u32, T)>,
     mut connections: Query<(&mut Connection, Option<&Body>)>,
     message: impl Fn(T) -> ServerMessage,
 ) {
     let mut seen = HashSet::new();
-    let things: Vec<(Vec3, T)> = things
+    let things: Vec<(bevy::math::DVec3, T)> = things
         .filter(|&(at, kind, _)| seen.insert((at.floor().as_ivec3(), kind)))
         .map(|(at, _, thing)| (at, thing))
         .collect();
@@ -1150,12 +1150,12 @@ fn send_nearest<T: Copy>(
         return;
     }
     for (mut connection, body) in &mut connections {
-        let chunk = |at: Vec3| ChunkCoord::split(at.floor().as_ivec3()).0.0;
-        let mut shown: Vec<&(Vec3, T)> = (things.iter())
+        let chunk = |at: bevy::math::DVec3| ChunkCoord::split(at.floor().as_ivec3()).0.0;
+        let mut shown: Vec<&(bevy::math::DVec3, T)> = (things.iter())
             .filter(|(at, _)| connection.sent.contains(&chunk(*at)))
             .collect();
         if let Some(body) = body {
-            let distance = |at: Vec3| at.as_dvec3().distance_squared(body.position);
+            let distance = |at: bevy::math::DVec3| at.distance_squared(body.position);
             shown.sort_by(|(a, _), (b, _)| distance(*a).total_cmp(&distance(*b)));
         }
         for &&(_, thing) in shown.iter().take(SHOWN_PER_FRAME) {
@@ -1256,7 +1256,7 @@ mod tests {
         // kind.
         let voxels = (0..25).rev().map(|i| (i * 2, 0));
         for (x, kind) in voxels.chain([(6, 0), (-1, 0), (0, 1)]) {
-            let at = Vec3::new(x as f32 + 0.5, 0.5, 0.5);
+            let at = bevy::math::DVec3::new(x as f64 + 0.5, 0.5, 0.5);
             app.world_mut()
                 .write_message(ParticlesAt { at, effect: kind });
             app.world_mut().write_message(SoundAt { at, sound: kind });
@@ -2157,7 +2157,7 @@ mod tests {
             .add_systems(Update, take_uses);
         let (_client, server) = link();
         let using = |sneak| Use {
-            eyes: Transform::default(),
+            eyes: Transform::default().into(),
             target: None,
             sneak,
             on_item: false,

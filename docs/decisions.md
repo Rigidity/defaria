@@ -5299,36 +5299,37 @@ into the player's rules too.
 low gaps matters, or when a planet should move the player in some way
 gravity alone doesn't.
 
-## Physics is precise far away, but drawing isn't (2026-11-24)
+## Keep world positions precise and draw around a nearby origin (2026-12-28)
 
-**Context.** The player is a box that collides with block shapes
-(`crates/defaria_core/src/physics.rs`, `crates/defaria_core/src/player.rs`). Its position is an `f64` and boxes are
-compared with a tolerance, so walking, standing and sliding work the same
-millions of blocks out. The camera's `Transform`, the chunk meshes'
-positions and the shaders are `f32`, as Bevy's are.
+**Context.** A single-precision position advances in steps of 1/128 block
+at 100,000 blocks, and 1/16 at a million. Physics already uses doubles.
+Converting the interpolated feet to a Bevy transform in world coordinates
+lost the fraction before the camera, outlines and aiming could use it.
 
-**Decision.** Keep drawing in `f32` world coordinates for now; only the
-physics is exact far out. The one exception is the hand in first person,
-a tenth of a block from the eyes, where it already jittered by pixels a few
-hundred blocks out (2026-12-26): it's drawn from the eyes, with no world
-position (`crates/defaria_client/src/hand/material.rs`).
+**Decision.** Keep the world grid integral and positions in doubles. Each
+client draws relative to its own whole-block origin (see
+`crates/defaria_client/src/origin.rs`). A shift moves the view and the
+scene together before transform propagation. Between shifts stationary
+chunks stay put. The camera's children and the meshes under a chunk
+inherit their parent's move once. In Update, read the previous origin
+with a GlobalTransform, and the current one with a Transform. After
+propagation both use the current origin.
 
-**What's wrong with it.** `f32` has about 7 significant digits. By our
-sums, a block two blocks away jumps by up to a pixel or two (of 1440 down
-the screen) as the view turns ten thousand blocks out, and by twenty a
-hundred thousand out, where the outline drifts off its block too; around
-16 million blocks out, a block is smaller than the gap between two `f32`
-values. The crosshair's raycast is `f32` too.
+Aiming starts at the absolute eyes, including interpolation and prediction
+smoothing on the client. Step the ray in doubles and only convert to floats
+inside each block for its model boxes. Clicks, particle effects and sounds
+carry absolute positions. Each server loader follows its own player.
 
-**What should replace it.** Camera-relative drawing: keep positions in
-`f64` (or chunk plus offset), and each frame move the world, not the
-camera, so the camera stays at the origin and nearby meshes are drawn with
-small coordinates. Bevy's big-space crate does this. The raycast should take
-the `f64` eye position and step in chunk-local coordinates.
+**Alternatives.** Doubles alone would still round at Bevy's transforms
+and the GPU. Shifting the simulation would make two distant players,
+persistent chunks and shared voxel lookups need different coordinate
+systems. Moving every mesh every frame would also make stationary
+terrain look changed to the renderer.
 
-**When to revisit.** When anyone plays thousands of blocks out, or before
-adding anything that sends the player a long way (teleports, long travel),
-or anything else that's drawn as close to the eyes as the hand.
+**Limits.** This keeps the existing ten-million-block teleport limit on
+each axis. Terrain noise and Luau vectors still use single precision.
+Revisit those separately if finer procedural detail or sub-block script
+coordinates are needed there.
 
 ## Sky light comes in where nothing above stops it, loaded or not (2026-11-24, 2026-12-01)
 

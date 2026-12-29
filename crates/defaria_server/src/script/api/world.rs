@@ -768,11 +768,17 @@ impl Call<'_, '_, '_> {
         self.shown += 1;
         if op == Op::PlaySound {
             let sound = content.sound(&id).ok_or_else(|| missing("sound"))?;
-            self.sounds.write(SoundAt { at, sound });
+            self.sounds.write(SoundAt {
+                at: at.as_dvec3(),
+                sound,
+            });
         } else {
             let effect =
                 (content.particle_effect(&id)).ok_or_else(|| missing("particle effect"))?;
-            self.particles.write(ParticlesAt { at, effect });
+            self.particles.write(ParticlesAt {
+                at: at.as_dvec3(),
+                effect,
+            });
         }
         Ok(())
     }

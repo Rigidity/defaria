@@ -36,7 +36,7 @@ pub enum Command {
         command: ServerCommand,
     },
     Camera {
-        position: Vec3,
+        position: bevy::math::DVec3,
         /// Degrees left of north.
         yaw: f32,
         /// Degrees up.
@@ -73,7 +73,7 @@ pub enum Command {
     /// Put a light of these red, green and blue levels at a position in
     /// the world, standing still, beside any others; or, with none, take
     /// them all away.
-    Light(Option<(Vec3, Vec3)>),
+    Light(Option<(bevy::math::DVec3, Vec3)>),
     /// Draw this many levels of distant land, whatever the settings say.
     DistantLand(u8),
 }
@@ -231,7 +231,7 @@ fn parse_line(line: &str, commands: &mut Vec<Command>) -> Result<(), String> {
         "camera" => {
             expect(5)?;
             commands.push(Command::Camera {
-                position: Vec3::new(
+                position: bevy::math::DVec3::new(
                     parse_number(args[0])?,
                     parse_number(args[1])?,
                     parse_number(args[2])?,
@@ -322,7 +322,7 @@ fn parse_line(line: &str, commands: &mut Vec<Command>) -> Result<(), String> {
             let light = match args {
                 ["off"] => None,
                 [x, y, z, r, g, b] => Some((
-                    Vec3::new(parse_number(x)?, parse_number(y)?, parse_number(z)?),
+                    bevy::math::DVec3::new(parse_number(x)?, parse_number(y)?, parse_number(z)?),
                     parse_levels([r, g, b], line)?,
                 )),
                 _ => {
@@ -497,7 +497,7 @@ mod tests {
                 Command::Inspect("Transform".into()),
                 server("fill 3 9 -2 1 4 5 red_lamp"),
                 Command::Camera {
-                    position: Vec3::new(1.0, 2.5, 3.0),
+                    position: bevy::math::DVec3::new(1.0, 2.5, 3.0),
                     yaw: 90.0,
                     pitch: -45.0,
                 },
@@ -527,7 +527,7 @@ mod tests {
                 Command::PlayerLight(None),
                 Command::DistantLand(2),
                 Command::Light(Some((
-                    Vec3::new(1.5, 2.0, -3.0),
+                    bevy::math::DVec3::new(1.5, 2.0, -3.0),
                     Vec3::new(14.0, 12.0, 8.0)
                 ))),
                 Command::Light(None),

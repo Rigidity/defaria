@@ -72,7 +72,7 @@ pub struct Burst {
     /// into the open, rather than on through the blocks beside it: for what
     /// blocks give off, which would rise through floors.
     pub kept_in: bool,
-    /// The middle of the box they start in.
+    /// The middle of the box they start in, in this frame’s render space.
     pub at: Vec3,
     /// Half the size of that box, each way.
     pub spread: Vec3,
@@ -188,6 +188,7 @@ pub fn block_colors(
 /// Chips fly off a block hit and bits off one broken, a block placed
 /// puffs, and a mod's particle effect shows as it says.
 fn show_block_effects(
+    origin: crate::origin::Origin,
     mut messages: MessageReader<FromServer>,
     content: Res<Content>,
     tiles: Res<BlockTiles>,
@@ -196,17 +197,21 @@ fn show_block_effects(
     mut rng: Local<Dice>,
 ) {
     let rng = &mut *rng;
-    let eye = (players.iter().next()).map_or(Vec3::ZERO, |eyes| eyes.transform().translation);
+    let eye = (players.iter().next()).map_or(Vec3::ZERO, |eyes| {
+        origin.local(eyes.transform().translation)
+    });
     for FromServer(message) in messages.read() {
         match message {
             ServerMessage::BlockEffect(effect) => {
-                if let Some(burst) = block_burst(&content, &tiles.0, effect, eye, rng) {
+                if let Some(burst) =
+                    block_burst(&content, &tiles.0, effect, eye, origin.offset(), rng)
+                {
                     bursts.write(burst);
                 }
             }
             ServerMessage::Particles(shown) => {
                 if let Some(effect) = content.particles.get(shown.effect as usize) {
-                    bursts.write(effect_burst(effect, shown.at));
+                    bursts.write(effect_burst(effect, origin.local(shown.at)));
                 }
             }
             _ => {}
@@ -256,9 +261,10 @@ fn block_burst(
     tiles: &[Vec<u8>],
     effect: &BlockEffect,
     eye: Vec3,
+    offset: IVec3,
     rng: &mut Dice,
 ) -> Option<Burst> {
-    let middle = effect.pos.as_vec3() + Vec3::splat(0.5);
+    let middle = (effect.pos - offset).as_vec3() + Vec3::splat(0.5);
     let own = content.state(effect.state).particles;
     let own = match effect.kind {
         BlockEffectKind::Hit => own.hit,
@@ -339,6 +345,7 @@ fn block_burst(
 /// starts, and
 /// lets the oldest particles go past [`MAX_PARTICLES`].
 fn spawn_bursts(
+    origin: crate::origin::Origin,
     mut commands: Commands,
     mut bursts: MessageReader<Burst>,
     mut looks: ResMut<ParticleLooks>,
@@ -409,7 +416,7 @@ fn spawn_bursts(
                 kept_in: burst.kept_in,
             };
             let start = burst.at + offset;
-            let lit = lit_color(sky, light_near(start.floor().as_ivec3(), light_at)).to_linear();
+            let lit = lit_color(sky, light_near(origin.voxel(start), light_at)).to_linear();
             let mut entity = commands.spawn((
                 Name::new("Particle"),
                 particle,
@@ -503,6 +510,7 @@ impl ParticleLooks {
 /// Particles fly and fall, stop against solid blocks they meet, shrink
 /// away at the end and go.
 fn move_particles(
+    origin: crate::origin::Origin,
     time: Res<Time>,
     mut commands: Commands,
     content: Res<Content>,
@@ -512,7 +520,7 @@ fn move_particles(
 ) {
     let dt = time.delta_secs();
     let solid = |at: Vec3| {
-        let (coord, local) = ChunkCoord::split(at.floor().as_ivec3());
+        let (coord, local) = ChunkCoord::split(origin.voxel(at));
         map.get(coord)
             .and_then(|chunk| chunks.get(chunk).ok())
             .is_some_and(|chunk| content.state(chunk.at(local)).is_opaque())

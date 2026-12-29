@@ -70,11 +70,12 @@ pub struct Reach {
 
 impl Reach {
     /// Whether feet at `feet` are there.
-    pub fn contains(&self, feet: Vec3) -> bool {
-        self.near
-            .is_none_or(|(point, within)| feet.distance_squared(point) <= within * within)
-            && self.below.is_none_or(|below| feet.y < below)
-            && self.above.is_none_or(|above| feet.y > above)
+    pub fn contains(&self, feet: impl Into<bevy::math::DVec3>) -> bool {
+        let feet = feet.into();
+        self.near.is_none_or(|(point, within)| {
+            feet.distance_squared(point.as_dvec3()) <= f64::from(within).powi(2)
+        }) && self.below.is_none_or(|below| feet.y < f64::from(below))
+            && self.above.is_none_or(|above| feet.y > f64::from(above))
     }
 }
 

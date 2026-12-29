@@ -893,14 +893,14 @@ fn scripts_play_sounds_and_show_particles() {
         .map(|line| line.message)
         .collect();
     assert_eq!(logged.last().map(String::as_str), Some("false false false"));
-    let middle = AT.as_vec3() + Vec3::splat(0.5);
+    let middle = AT.as_dvec3() + 0.5;
     let shown = app.world().resource::<Shown>();
     let sound = content().sound("fixture:stone").unwrap();
     assert_eq!(shown.sounds, vec![SoundAt { at: middle, sound }; 13]);
     let [steam] = shown.particles[..] else {
         panic!("{:?}", shown.particles)
     };
-    assert_eq!(steam.at, middle + Vec3::Y * 0.5);
+    assert_eq!(steam.at, middle + bevy::math::DVec3::Y * 0.5);
     let effect = &content().particles[steam.effect as usize];
     assert_eq!(effect.id, "fixture:steam");
 }

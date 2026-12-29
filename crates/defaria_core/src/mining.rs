@@ -254,7 +254,7 @@ pub struct Aimed {
 }
 
 /// The block under the crosshair of a player with these eyes.
-pub fn aim(content: &Content, eyes: &Transform, voxels: &Voxels) -> Option<Aimed> {
+pub fn aim(content: &Content, eyes: &crate::player::EyePose, voxels: &Voxels) -> Option<Aimed> {
     aimed_at(voxels, crosshair_target(eyes, content, voxels)?)
 }
 

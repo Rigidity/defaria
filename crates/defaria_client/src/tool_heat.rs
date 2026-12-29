@@ -245,6 +245,7 @@ fn show_heat(
 /// Particles come off the tool in hand as it overheats, and then every so
 /// often while it vents, as its look says.
 fn vent(
+    origin: crate::origin::Origin,
     time: Res<Time>,
     content: Res<Content>,
     players: Query<(Holding, &ToolHeats), With<LocalPlayer>>,
@@ -278,7 +279,8 @@ fn vent(
         }
     };
     if let Some(effect) = effect.and_then(|effect| content.particles.get(effect as usize)) {
-        let at = eyes.translation() + eyes.forward() * 0.7 + eyes.right() * 0.35 - eyes.up() * 0.25;
+        let at = origin.local(origin.previous(eyes)) + eyes.forward() * 0.7 + eyes.right() * 0.35
+            - eyes.up() * 0.25;
         bursts.write(effect_burst(effect, at));
     }
 }

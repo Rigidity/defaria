@@ -150,7 +150,7 @@ fn use_grave(app: &mut App, player: Entity, pos: IVec3) {
     app.world_mut()
         .entity_mut(player)
         .insert(UseAction(Some(Use {
-            eyes: Transform::default(),
+            eyes: Transform::default().into(),
             target: Some(Hit {
                 block: pos,
                 normal: IVec3::Y,
@@ -344,7 +344,7 @@ fn a_grave_cant_be_placed_against_or_used_sneaking() {
     app.world_mut()
         .entity_mut(other)
         .insert(UseAction(Some(Use {
-            eyes: Transform::default(),
+            eyes: Transform::default().into(),
             target: Some(Hit {
                 block: GRAVE,
                 normal: IVec3::Y,

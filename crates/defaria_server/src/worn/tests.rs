@@ -59,7 +59,7 @@ fn ask(app: &mut App, player: Entity, changes: &[WearChange]) {
 /// A right click at nothing.
 fn using(sneak: bool) -> UseAction {
     UseAction(Some(Use {
-        eyes: Transform::default(),
+        eyes: Transform::default().into(),
         target: None,
         sneak,
         on_item: false,

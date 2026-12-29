@@ -3,7 +3,7 @@
 //! on, so nothing pops in where it can be seen; and once the world has
 //! loaded, the fog stays open.
 
-use bevy::prelude::*;
+use bevy::{ecs::system::RunSystemOnce, prelude::*};
 use defaria_client::{
     fly_camera::EyeView,
     fog::{ChunkFog, FogShape, LoadedLand},
@@ -42,12 +42,17 @@ fn players_reach(app: &mut App) -> Reach {
 /// land too, which can't be seen from there.
 fn undrawn_in_fog(app: &mut App) -> Vec<IVec3> {
     let settings = app.world().resource::<StreamingSettings>().clone();
-    let camera = app
+    let local = app
         .world_mut()
         .query_filtered::<&GlobalTransform, With<EyeView>>()
         .single(app.world())
         .unwrap()
         .translation();
+    let camera = app
+        .world_mut()
+        .run_system_once(move |origin: defaria_client::origin::Origin| origin.world(local))
+        .unwrap();
+
     let fog = *app.world().resource::<ChunkFog>();
     let end = fog.scale * fog.shape.sideways;
     let center = ChunkCoord::split(camera.floor().as_ivec3()).0.0;
@@ -67,7 +72,7 @@ fn undrawn_in_fog(app: &mut App) -> Vec<IVec3> {
         .resource::<Chunks>()
         .player_window(reach, center);
     let wanted: bevy::platform::collections::HashSet<IVec3> = window.iter().copied().collect();
-    let size = CHUNK_SIZE as f32;
+    let size = CHUNK_SIZE as f64;
     let world = app.world();
     let map = world.resource::<ChunkMap>();
     let under_the_land = |chunk: IVec3| {
@@ -88,9 +93,9 @@ fn undrawn_in_fog(app: &mut App) -> Vec<IVec3> {
         })
         .filter(|&chunk| !(above_the_land && under_the_land(chunk)))
         .filter(|chunk| {
-            let low = chunk.xz().as_vec2() * size;
+            let low = chunk.xz().as_dvec2() * size;
             let nearest = camera.xz().clamp(low, low + size);
-            nearest.distance(camera.xz()) < end
+            nearest.distance(camera.xz()) < f64::from(end)
         })
         .filter(|&chunk| {
             let Some(entity) = map.get(ChunkCoord(chunk)) else {

@@ -98,8 +98,9 @@ impl Exploring {
     }
 
     fn line_up(&mut self, around: IVec2) {
-        let within =
-            |column: IVec2| (column - around).length_squared() <= EXPLORE_RADIUS * EXPLORE_RADIUS;
+        let within = |column: IVec2| {
+            (column - around).as_i64vec2().length_squared() <= i64::from(EXPLORE_RADIUS).pow(2)
+        };
         self.queue = (self.columns.iter())
             .filter(|&(&column, known)| known.waiting && within(column))
             .map(|(&column, _)| column)
@@ -122,6 +123,7 @@ pub fn note_chunks(mut received: MessageReader<ChunkReceived>, mut exploring: Re
 
 /// Works out the next few columns.
 pub fn explore(
+    origin: crate::origin::Origin,
     mut exploring: ResMut<Exploring>,
     mut map: ResMut<WorldMap>,
     mut looks: Local<Looks>,
@@ -140,7 +142,7 @@ pub fn explore(
     let (false, Some(player)) = (tiles.0.is_empty(), player) else {
         return;
     };
-    let (chunk, _) = ChunkCoord::split(player.translation.floor().as_ivec3());
+    let (chunk, _) = ChunkCoord::split(origin.voxel(player.translation));
     let around = chunk.0.xz();
     if exploring.around != Some(around) {
         exploring.move_to(around, |chunk| chunk_map.get(ChunkCoord(chunk)).is_some());
@@ -312,5 +314,17 @@ mod tests {
         assert_eq!(height(&app, IVec2::ZERO), Some(32));
         send(&mut app, high, false);
         assert_eq!(height(&app, IVec2::ZERO), Some(0));
+    }
+
+    #[test]
+    fn a_far_teleport_leaves_the_old_columns_out_of_the_queue() {
+        let mut exploring = Exploring::default();
+        for x in [-62500, 0, 62500] {
+            exploring.note(IVec3::splat(x));
+        }
+        for x in [-62500, 62500] {
+            exploring.line_up(IVec2::splat(x));
+            assert_eq!(exploring.queue, [IVec2::splat(x)]);
+        }
     }
 }

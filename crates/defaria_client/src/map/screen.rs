@@ -101,6 +101,7 @@ fn zoomed(view: MapView, zoom: f32, offset: Vec2) -> MapView {
 }
 
 pub fn toggle_map(
+    origin: crate::origin::Origin,
     mut commands: Commands,
     actions: Actions,
     open: Query<Entity, With<MapScreen>>,
@@ -124,7 +125,7 @@ pub fn toggle_map(
         && screens.is_empty()
     {
         let view = MapView {
-            center: player.translation.xz().as_dvec2(),
+            center: origin.world(player.translation).xz(),
             zoom: ZOOMS[zoom.0],
         };
         let title = FrameTitle {
@@ -373,11 +374,12 @@ fn zoom_button(
 
 fn centre_on_the_player(
     click: On<PointerClick>,
+    origin: crate::origin::Origin,
     player: Single<&Transform, With<LocalPlayer>>,
     mut view: Single<&mut MapView, With<MapCanvas>>,
 ) {
     if click.button == PointerButton::Primary {
-        view.center = player.translation.xz().as_dvec2();
+        view.center = origin.world(player.translation).xz();
     }
 }
 

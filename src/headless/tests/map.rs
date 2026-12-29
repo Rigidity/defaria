@@ -355,7 +355,7 @@ fn the_map_goes_by_the_interfaces_pixels() {
     let mut cameras =
         (app.world_mut()).query_filtered::<(&Camera, &GlobalTransform), With<EyeView>>();
     let (camera, eyes) = cameras.single(app.world()).unwrap();
-    let place = camera.world_to_viewport(eyes, at).unwrap() / 2.0;
+    let place = camera.world_to_viewport(eyes, at.as_vec3()).unwrap() / 2.0;
     let (Val::Px(x), Val::Px(y)) = (shown.x, shown.y) else {
         panic!("{shown:?}");
     };

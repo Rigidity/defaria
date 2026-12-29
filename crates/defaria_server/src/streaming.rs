@@ -102,6 +102,10 @@ impl Plugin for StreamingPlugin {
             .add_message::<ChunkUnloaded>()
             .add_message::<SurfaceMoved>()
             .add_observer(load_around_the_player)
+            .add_systems(
+                PostUpdate,
+                track_player_chunks.after(bevy::transform::TransformSystems::Propagate),
+            )
             .add_systems(Startup, open_world)
             .add_systems(
                 Update,
@@ -276,7 +280,10 @@ pub struct BeforeChunkSave;
 pub struct UnloadChunks;
 
 /// The chunk a [`ChunkLoader`] at `transform` loads around.
-pub fn loader_chunk(transform: &GlobalTransform) -> IVec3 {
+pub fn loader_chunk(transform: &GlobalTransform, loader: &ChunkLoader) -> IVec3 {
+    if let Some(chunk) = loader.player_chunk {
+        return chunk;
+    }
     ChunkCoord::split(transform.translation().floor().as_ivec3())
         .0
         .0
@@ -316,6 +323,9 @@ pub struct ChunkUnloaded(pub ChunkCoord);
 #[reflect(Component)]
 #[require(Transform)]
 pub struct ChunkLoader {
+    /// A player's exact chunk at transform propagation. Independent loaders
+    /// have no player and go by their own transform.
+    player_chunk: Option<IVec3>,
     /// How far it loads; none for the settings' reach, as a player's
     /// loader does (and follows them when they change).
     pub reach: Option<Reach>,
@@ -334,6 +344,7 @@ impl Default for ChunkLoader {
             reach: None,
             drawn: true,
             underground: false,
+            player_chunk: None,
         }
     }
 }
@@ -345,6 +356,7 @@ impl ChunkLoader {
             reach: Some(reach),
             drawn: false,
             underground: false,
+            player_chunk: None,
         }
     }
 
@@ -470,6 +482,24 @@ fn load_around_the_player(add: On<Add<Player>>, mut commands: Commands) {
         Transform::from_xyz(0.0, EYE_HEIGHT as f32, 0.0),
         ChildOf(add.entity),
     ));
+}
+
+/// Keep the same frame as GlobalTransform for all the streaming systems,
+/// but split before rounding. A position just shy of a chunk edge can
+/// round into the next chunk in a single-precision transform.
+fn track_player_chunks(
+    players: Query<&defaria_core::physics::Body, With<Player>>,
+    mut loaders: Query<(&ChildOf, &mut ChunkLoader)>,
+) {
+    for (parent, mut loader) in &mut loaders {
+        let chunk = players.get(parent.parent()).ok().map(|body| {
+            let eyes = body.position + bevy::math::DVec3::Y * EYE_HEIGHT;
+            ChunkCoord::split(eyes.floor().as_ivec3()).0.0
+        });
+        if loader.player_chunk != chunk {
+            loader.player_chunk = chunk;
+        }
+    }
 }
 
 /// Where chunks come from: the save, and the terrain for chunks that have
@@ -901,7 +931,7 @@ fn plan_chunks(
     let mut centers: Vec<Center> = loaders
         .iter()
         .map(|(transform, loader)| Center {
-            chunk: loader_chunk(transform),
+            chunk: loader_chunk(transform, loader),
             reach: loader.reach_with(&settings),
             drawn: loader.drawn,
         })
@@ -2532,7 +2562,11 @@ mod tests {
 
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, TransformPlugin))
-            .add_observer(load_around_the_player);
+            .add_observer(load_around_the_player)
+            .add_systems(
+                PostUpdate,
+                track_player_chunks.after(bevy::transform::TransformSystems::Propagate),
+            );
         let at = Vec3::new(3.5, 40.0, -7.5);
         app.world_mut()
             .spawn(local_player_at(Transform::from_translation(at)));
@@ -2543,13 +2577,13 @@ mod tests {
             .single(world)
             .unwrap()
             .transform();
-        assert!(eyes.translation.distance(at) < 1e-4, "{eyes:?}");
+        assert!(eyes.translation.distance(at.as_dvec3()) < 1e-4, "{eyes:?}");
         let loader = *world
             .query_filtered::<&GlobalTransform, With<ChunkLoader>>()
             .single(world)
             .unwrap();
         assert!(
-            loader.translation().distance(eyes.translation) < 1e-4,
+            loader.translation().as_dvec3().distance(eyes.translation) < 1e-4,
             "{loader:?} {eyes:?}"
         );
     }
