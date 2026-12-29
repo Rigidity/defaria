@@ -971,39 +971,48 @@ fn a_pending_choice_cannot_follow_an_index_to_a_different_ingredient() {
 
 #[test]
 fn undo_after_reloading_another_ingredient_requires_whole_file_review() {
-    let mut bench = Bench::demo("reload-move");
-    let swap = row("demo/recipes/swap.json5");
-    fs::create_dir_all(bench.path(&swap).parent().unwrap()).unwrap();
-    fs::write(
-        bench.path(&swap),
-        "{ inputs: [{ item: 'a', count: 2 }], outputs: [{ item: 'c' }], time: 1 }",
-    )
-    .unwrap();
-    bench.editor.rescan();
-    bench.show(Group::Recipes);
-    assert!(bench.set(&swap, "=takes1", "5"));
-    bench.outside(&swap, "count: 2", "count: 7");
-    bench.editor.rescan();
-    assert!(bench.editor.number_conflict(&swap.file).is_some());
-    bench.editor.open(&swap.file).unwrap();
-    bench.outside(&swap, "'a', count: 7", "'d', count: 8");
-    bench.outside(&swap, "time: 1", "time: 2");
-    let disk = bench.on_disk(&swap);
-    bench.editor.reload(&swap.file).unwrap();
-    assert!(bench.editor.undo());
-    bench.editor.rescan();
-    assert!(
-        bench.editor.docs[&swap.file]
-            .text()
-            .contains("'a', count: 5")
-    );
-    assert!(bench.editor.conflicts.contains_key(&swap.file));
-    assert!(bench.editor.number_conflict(&swap.file).is_none());
-    assert!(bench.editor.resolve_number(&swap.file, false).is_err());
-    assert!(bench.editor.save_all().is_err());
-    assert_eq!(bench.on_disk(&swap), disk);
-    assert!(bench.editor.redo());
-    assert_eq!(bench.editor.docs[&swap.file].text(), disk);
+    for conflict in [false, true] {
+        let mut bench = Bench::demo("reload-move");
+        let swap = row("demo/recipes/swap.json5");
+        fs::create_dir_all(bench.path(&swap).parent().unwrap()).unwrap();
+        fs::write(
+            bench.path(&swap),
+            "{ inputs: [{ item: 'a', count: 2 }], outputs: [{ item: 'c' }], time: 1 }",
+        )
+        .unwrap();
+        bench.editor.rescan();
+        bench.show(Group::Recipes);
+        assert!(bench.set(&swap, "=takes1", "5"));
+        if conflict {
+            bench.outside(&swap, "count: 2", "count: 7");
+            bench.editor.rescan();
+            assert!(bench.editor.number_conflict(&swap.file).is_some());
+        }
+        bench.editor.open(&swap.file).unwrap();
+        let original = if conflict {
+            "'a', count: 7"
+        } else {
+            "'a', count: 2"
+        };
+        bench.outside(&swap, original, "'d', count: 8");
+        bench.outside(&swap, "time: 1", "time: 2");
+        let disk = bench.on_disk(&swap);
+        bench.editor.reload(&swap.file).unwrap();
+        assert!(bench.editor.undo());
+        bench.editor.rescan();
+        assert!(
+            bench.editor.docs[&swap.file]
+                .text()
+                .contains("'a', count: 5")
+        );
+        assert!(bench.editor.conflicts.contains_key(&swap.file));
+        assert!(bench.editor.number_conflict(&swap.file).is_none());
+        assert!(bench.editor.resolve_number(&swap.file, false).is_err());
+        assert!(bench.editor.save_all().is_err());
+        assert_eq!(bench.on_disk(&swap), disk);
+        assert!(bench.editor.redo());
+        assert_eq!(bench.editor.docs[&swap.file].text(), disk);
+    }
 }
 
 #[test]
@@ -1067,6 +1076,44 @@ fn typing_the_disk_number_settles_a_choice_and_keeps_the_disk_spelling() {
     assert!(bench.editor.conflicts.is_empty());
     bench.editor.save_all().unwrap();
     assert!(bench.on_disk(&gold).contains("hardness: 7.00"));
+}
+
+#[test]
+fn table_undo_restores_the_pending_choice_after_an_unrelated_reload() {
+    let mut bench = Bench::demo("table-choice");
+    let gold = row(GOLD);
+    bench.show(Group::Materials);
+    assert!(bench.set(&gold, "hardness", "3"));
+    bench.outside(&gold, "1.50", "7");
+    bench.editor.rescan();
+    bench.refresh();
+    assert!(bench.set(&gold, "hardness", "7"));
+    assert!(!bench.editor.any_dirty());
+    bench.outside(&gold, "weight: 5", "weight: 9");
+    let disk = bench.on_disk(&gold);
+    assert!(bench.balance.undo(&mut bench.editor));
+    assert!(bench.editor.save_all().is_err());
+    assert!(bench.editor.number_conflict(&gold.file).is_some());
+    assert_eq!(bench.on_disk(&gold), disk);
+    assert!(bench.balance.redo(&mut bench.editor));
+    assert_eq!(bench.editor.docs[&gold.file].text(), disk);
+}
+
+#[test]
+fn table_undo_restores_literal_spelling_and_absent_maps_after_a_reload() {
+    let mut bench = Bench::demo("table-spelling");
+    bench.show(Group::Materials);
+    for (file, field, weight) in [
+        (GOLD, "hardness", "weight: 5"),
+        (TIN, "stats.tool_damage", "weight: 2"),
+    ] {
+        let key = row(file);
+        assert!(bench.set(&key, field, "3"));
+        bench.outside(&key, weight, "weight : 9 /* disk */");
+        assert!(bench.balance.undo(&mut bench.editor));
+        assert_eq!(bench.editor.docs[&key.file].text(), bench.on_disk(&key));
+        assert!(!bench.editor.any_dirty());
+    }
 }
 
 #[test]

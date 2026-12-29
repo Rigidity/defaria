@@ -79,6 +79,8 @@ struct Snapshot {
     // Drafts in history can only be patched once their syntax is valid.
     pending: Vec<PendingRename>,
     balance: BalanceState,
+    // Identifies this edit even after its text has been rebased.
+    balance_step: Option<u64>,
     // Undoing a conflict must not silently authorize redoing it later.
     number_conflicts: Vec<reconcile::NumberConflict>,
 }
@@ -142,6 +144,7 @@ impl Document {
                 draft: None,
                 pending: vec![],
                 balance: BalanceState::None,
+                balance_step: None,
                 number_conflicts: vec![],
             },
             disk_text: text,
@@ -166,10 +169,11 @@ impl Document {
         !self.redo.is_empty()
     }
 
-    fn record(&mut self, next: Snapshot, now: Option<f64>) {
+    fn record(&mut self, mut next: Snapshot, now: Option<f64>) {
         if next == self.current {
             return;
         }
+        next.balance_step = None;
         let grouped = self
             .last_edit
             .zip(now)
@@ -216,6 +220,7 @@ impl Document {
                         draft: None,
                         pending: vec![],
                         balance: self.current.balance,
+                        balance_step: self.current.balance_step,
                         number_conflicts: self.current.number_conflicts.clone(),
                     },
                     Some(now),
@@ -232,6 +237,7 @@ impl Document {
                             draft: Some(text),
                             pending: vec![],
                             balance: self.current.balance,
+                            balance_step: self.current.balance_step,
                             number_conflicts: self.current.number_conflicts.clone(),
                         },
                         None,
@@ -249,6 +255,7 @@ impl Document {
                 draft: None,
                 pending: vec![],
                 balance: BalanceState::None,
+                balance_step: None,
                 number_conflicts: vec![],
             },
             None,
@@ -270,6 +277,7 @@ impl Document {
                         draft: None,
                         pending: vec![],
                         balance: self.current.balance,
+                        balance_step: self.current.balance_step,
                         number_conflicts: self.current.number_conflicts.clone(),
                     },
                     now,
@@ -448,6 +456,15 @@ pub enum EditError {
     Refused(String),
 }
 
+/// The document step and the guarded values on either side of a cell edit.
+#[derive(Debug, Clone)]
+pub struct BalanceEdit {
+    step: u64,
+    before: Option<Json>,
+    after: Option<Json>,
+    resolved: bool,
+}
+
 /// The editor.
 #[derive(Resource)]
 pub struct Editor {
@@ -527,8 +544,7 @@ impl Editor {
     /// Sets (or removes) one value of `file`, shown or not, as an undo step
     /// of its own, if what it's an edit of is still there: `expected`, at
     /// `guard`. The folder is read again first, so an edit is never made
-    /// over a change that hasn't been seen. Returns the file's text before
-    /// and after.
+    /// over a change that hasn't been seen. Returns the undo step, if any.
     pub fn edit_value(
         &mut self,
         file: &FileRef,
@@ -536,7 +552,7 @@ impl Editor {
         new: Option<Json>,
         guard: &[Step],
         expected: Option<&Json>,
-    ) -> Result<(String, String), EditError> {
+    ) -> Result<Option<BalanceEdit>, EditError> {
         self.rescan();
         self.read(file).map_err(EditError::Refused)?;
         let doc = self
@@ -550,67 +566,89 @@ impl Editor {
         }
         let before = doc.text();
         // Typing the disk number has the same effect as choosing it.
-        if doc.dirty()
-            && let Some(index) = doc.current.number_conflicts.iter().position(|c| {
-                c.path == path
-                    && crate::balance::table::same_number(file, path, new.as_ref(), c.disk.as_ref())
-            })
-        {
+        let choice = doc.current.number_conflicts.iter().position(|c| {
+            c.path == path
+                && crate::balance::table::same_number(file, path, new.as_ref(), c.disk.as_ref())
+        });
+        let resolved = if let Some(index) = choice.filter(|_| doc.dirty()) {
             self.resolve_number_at(file, index, false)
                 .map_err(EditError::Refused)?;
-            return Ok((before, self.docs[file].text()));
-        }
-        doc.edit(None, |json| match new {
-            Some(new) => json.set(path, new),
-            None => json
-                .remove(path)
-                .map(drop)
-                .ok_or_else(|| format!("nothing at {}", crate::value::path_text(path))),
-        })
-        .map_err(EditError::Refused)?;
-        let after = doc.text();
-        if before != after && doc.current.balance == BalanceState::None {
-            doc.current.balance = BalanceState::Edited;
-        }
-        self.generation += 1;
-        Ok((before, after))
-    }
-
-    /// Undoes the last edit of `file` if that's the one that made its text
-    /// `after` of `before`.
-    pub fn step_back(&mut self, file: &FileRef, after: &str, before: &str) -> bool {
-        self.step(file, after, before, Document::undo, Document::redo)
-    }
-
-    /// Redoes the last edit of `file` undone, if that's the one that made
-    /// its text `after` of `before`.
-    pub fn step_forward(&mut self, file: &FileRef, before: &str, after: &str) -> bool {
-        self.step(file, before, after, Document::redo, Document::undo)
-    }
-
-    fn step(
-        &mut self,
-        file: &FileRef,
-        from: &str,
-        to: &str,
-        step: fn(&mut Document) -> bool,
-        back: fn(&mut Document) -> bool,
-    ) -> bool {
-        let Some(doc) = self.docs.get_mut(file) else {
-            return false;
+            true
+        } else {
+            doc.edit(None, |json| match new {
+                Some(new) => json.set(path, new),
+                None => json
+                    .remove(path)
+                    .map(drop)
+                    .ok_or_else(|| format!("nothing at {}", crate::value::path_text(path))),
+            })
+            .map_err(EditError::Refused)?;
+            self.generation += 1;
+            false
         };
-        if doc.text() != from || !step(doc) {
-            return false;
-        }
-        if doc.text() != to {
-            back(doc);
-            return false;
+        let doc = self.docs.get_mut(file).unwrap();
+        if doc.current.source == before {
+            return Ok(None);
         }
         if doc.current.balance == BalanceState::None {
             doc.current.balance = BalanceState::Edited;
         }
-        self.generation += 1;
-        true
+        doc.current.balance_step = Some(self.generation);
+        Ok(Some(BalanceEdit {
+            step: self.generation,
+            before: expected.cloned(),
+            after: doc.value.as_ref().ok().and_then(|v| v.at(guard)).cloned(),
+            resolved,
+        }))
+    }
+
+    /// Prefer the file's own step, which also restores spelling and pending
+    /// choices. A rescan can have changed both snapshots' unrelated fields.
+    pub fn step_balance(
+        &mut self,
+        file: &FileRef,
+        path: &[Step],
+        guard: &[Step],
+        edit: &BalanceEdit,
+        back: bool,
+    ) -> bool {
+        self.rescan();
+        let Some(doc) = self.docs.get_mut(file) else {
+            return false;
+        };
+        let (from, to, step) = if back {
+            (&edit.after, &edit.before, Some(&doc.current))
+        } else {
+            (&edit.before, &edit.after, doc.redo.last())
+        };
+        if doc.has_draft()
+            || !doc
+                .value
+                .as_ref()
+                .is_ok_and(|v| v.at(guard) == from.as_ref())
+        {
+            return false;
+        }
+        if step.is_some_and(|s| s.balance_step == Some(edit.step))
+            && (if back { doc.undo() } else { doc.redo() })
+        {
+            if doc.current.balance == BalanceState::None {
+                doc.current.balance = BalanceState::Edited;
+            }
+            self.generation += 1;
+            return true;
+        }
+        // After an intervening file-page edit only this cell can be
+        // replayed. Never turn a conflict decision into an ordinary edit.
+        if edit.resolved || doc.current.number_conflicts.iter().any(|c| c.path == path) {
+            return false;
+        }
+        let new = to
+            .as_ref()
+            .and_then(|v| v.at(&path[guard.len()..]))
+            .cloned();
+        self.edit_value(file, path, new, guard, from.as_ref())
+            .is_ok()
     }
 
     /// The open image.
