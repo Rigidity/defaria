@@ -289,6 +289,14 @@ fn scrolling_a_pressed_choice_away_does_not_freeze_details() {
     );
     run_more(&mut app, "scroll -6\nwait 4\nrelease MouseLeft\nwait 3");
     assert!(app.world().get::<ScrollPosition>(list).unwrap().y > 40.0);
+    let world = app.world_mut();
+    assert!(
+        world
+            .query_filtered::<&VariantButton, With<bevy::ui::Pressed>>()
+            .iter(world)
+            .next()
+            .is_none()
+    );
     assert_eq!(
         app.world().resource::<PickedRecipe>().current.as_deref(),
         Some(planks)
@@ -319,6 +327,38 @@ fn scrolling_a_pressed_choice_away_does_not_freeze_details() {
     run_more(&mut app, &click("MouseLeft", at));
     run_more(&mut app, "wait 100");
     assert_eq!(inventory(&mut app).count(result), 1);
+}
+
+/// A second mouse button can change the selection while a swatch is held.
+/// The old swatch must disappear before Make can target the new recipe.
+#[test]
+fn a_new_selection_supersedes_a_held_choice() {
+    let mut app = crafting();
+    run_more(&mut app, "give log[wood=fixture:spruce] 1\nwait 5");
+    let at = recipe_at(&mut app, "fixture:planks[wood=fixture:oak]");
+    run_more(&mut app, &click("MouseLeft", at));
+    run_more(&mut app, "wait 3");
+    let choice = VariantButton("fixture:planks[wood=fixture:spruce]".into());
+    let at = button_at(&mut app, choice);
+    run_more(
+        &mut app,
+        &format!("cursor {} {}\nwait 2\npress MouseRight\nwait 2", at.x, at.y),
+    );
+    let at = recipe_at(&mut app, PICKAXE);
+    run_more(&mut app, &click("MouseLeft", at));
+    run_more(&mut app, "wait 3");
+    assert_eq!(
+        app.world().resource::<PickedRecipe>().current.as_deref(),
+        Some(PICKAXE)
+    );
+    let world = app.world_mut();
+    assert!(
+        world
+            .query::<&Text>()
+            .iter(world)
+            .any(|text| text.0 == "Stone Pickaxe (Handle: Oak)")
+    );
+    run_more(&mut app, "release MouseRight\nwait 2");
 }
 
 /// Clicking the picked recipe again makes one, and a button over the grid

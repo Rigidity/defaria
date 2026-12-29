@@ -14,7 +14,10 @@
 use std::collections::BTreeMap;
 
 use bevy::{
-    picking::events::PointerState, prelude::*, ui::InteractionDisabled, ui_widgets::Activate,
+    picking::events::PointerState,
+    prelude::*,
+    ui::{InteractionDisabled, Pressed},
+    ui_widgets::Activate,
 };
 
 use super::{
@@ -763,7 +766,7 @@ fn show_details(
     player: Option<Single<Ref<Inventory>, With<LocalPlayer>>>,
     mut bodies: Query<(Entity, &mut DetailsBody)>,
     mut scroll: Query<&mut ScrollPosition, With<DetailsScroll>>,
-    variants: Query<(), With<VariantButton>>,
+    pressed: Query<Entity, (With<VariantButton>, With<Pressed>)>,
     pointers: Option<Res<PointerState>>,
     mut pending: Local<bool>,
     mut rows: Query<&mut Visibility, With<MakeRow>>,
@@ -774,24 +777,30 @@ fn show_details(
     let Some(inventory) = player else {
         return;
     };
+    // Scrolling a swatch away without moving the pointer can leave its
+    // Pressed marker behind. The pointer itself always ends the press.
+    let mut held = false;
+    for entity in &pressed {
+        if pointers.as_ref().is_some_and(|state| {
+            state
+                .pointer_buttons
+                .values()
+                .any(|button| button.pressing.contains_key(&entity))
+        }) {
+            held = true;
+        } else {
+            commands.entity(entity).remove::<Pressed>();
+        }
+    }
     let new = bodies.iter().any(|(_, body)| body.0.is_none());
     let changed =
         picked.is_changed() || inventory.is_changed() || known.is_changed() || content.is_changed();
     if bodies.is_empty() || !(new || changed || *pending) {
         return;
     }
-    // Rebuilding the body would remove the pressed button before Bevy
-    // delivers its click. Hold it through a pickup or a queued craft.
-    // A stationary pointer can scroll off a button before release, leaving
-    // its Pressed marker behind. The pointer itself always ends the press.
-    *pending = pointers.is_some_and(|state| {
-        state.pointer_buttons.values().any(|button| {
-            button
-                .pressing
-                .keys()
-                .any(|&entity| variants.contains(entity))
-        })
-    });
+    // Keep a held button alive through a pickup or queued craft so it
+    // can still click. A new selection must always match the Make buttons.
+    *pending = held && !picked.is_changed();
     if *pending {
         return;
     }
