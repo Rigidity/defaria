@@ -563,6 +563,17 @@ impl Voxels<'_, '_> {
             {
                 redraws.opaque.insert(coord);
             }
+        } else if let Some((a, b)) = before.zip(fluid) {
+            // The client follows the same light paths as the server. A
+            // filter step can change within one drawn step (e.g. water
+            // from 249 to 250). Send the new amount even in that case.
+            let filter = self.content.state(a.kind).light_filter;
+            let dim = |amount| crate::light::part_full_dim(filter, amount, room);
+            if filter != 0
+                && ((a.amount == room) != (b.amount == room) || dim(a.amount) != dim(b.amount))
+            {
+                self.touched_within(pos, 0);
+            }
         }
         self.redraw_above(pos, lay_above, by_flow);
         self.fluid_changes.write(FluidChanged {
@@ -1096,11 +1107,10 @@ mod tests {
         assert_eq!(set(&mut app, below, 900), [IVec3::ZERO, IVec3::Y]);
     }
 
-    /// Setting a voxel's fluid remeshes the chunks that show it only when
-    /// its drawn height changes, and across a chunk edge, its neighbour's
-    /// too.
+    /// A new drawn height redraws the neighbours too. A filter change
+    /// alone sends just the fluid's chunk.
     #[test]
-    fn fluid_changes_remesh_only_when_the_height_changes() {
+    fn fluid_changes_remesh_only_for_a_new_height_or_filter() {
         let edge = IVec3::new(15, 5, 5);
         let mut chunk = Chunk::default();
         chunk.fill_fluid_at(edge, block("water"));
@@ -1129,6 +1139,9 @@ mod tests {
         assert_eq!(set_fluid(&mut app, 500), [IVec3::ZERO, IVec3::X]);
         assert_eq!(set_fluid(&mut app, 490), Vec::<IVec3>::new());
         assert_eq!(set_fluid(&mut app, 400), [IVec3::ZERO, IVec3::X]);
+        assert_eq!(set_fluid(&mut app, 249), [IVec3::ZERO, IVec3::X]);
+        assert_eq!(set_fluid(&mut app, 250), [IVec3::ZERO]);
+        assert!(set_fluid(&mut app, 251).is_empty());
     }
 
     /// A voxel keeps as much of its fluid as each block set in it leaves

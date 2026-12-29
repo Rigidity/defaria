@@ -2305,7 +2305,7 @@ fn a_lamp_directly_over_a_film_lights_exposed_stones() {
     for (p, normal, v, _) in block_vertices(&mesh) {
         if v.voxel == A.as_uvec3() && normal == Vec3::Y {
             let exposed = p.y >= A.y as f32 + 0.125;
-            assert_eq!(v.light, if exposed { [0, 238, 221, 187] } else { [0; 4] });
+            assert_eq!(v.light, if exposed { [0, 238, 221, 188] } else { [0; 4] });
             assert_eq!(v.openings, 0);
             tops += 1;
         }

@@ -69,7 +69,9 @@ impl Plugin for ParticlePlugin {
                     (emitters::find, emitters::choose, emitters::give_off)
                         .chain()
                         .run_if(in_state(GameState::Playing)),
-                    spawn_bursts.in_set(SpawnBursts),
+                    spawn_bursts
+                        .in_set(SpawnBursts)
+                        .after(crate::meshing::RemeshChunks),
                     (move_particles, face_the_camera).chain(),
                 )
                     .chain(),

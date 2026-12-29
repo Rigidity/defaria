@@ -18,7 +18,7 @@ use defaria_core::light::Light;
 use defaria_core::{
     content::Content,
     light::{DIRECTIONS, LightTable, Lit, MAX_LIGHT, opposite, part_full_dim},
-    world::{CHUNK_SIZE, CHUNK_VOLUME, Chunk, ChunkCoord, FLUID_STEPS, MARGIN},
+    world::{CHUNK_SIZE, CHUNK_VOLUME, Chunk, ChunkArray, ChunkCoord, FLUID_STEPS, MARGIN},
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -123,30 +123,41 @@ impl Colors {
         }
     }
 
+    fn row(&self, row: usize) -> Option<&[Rgb; CHUNK_SIZE]> {
+        let index = self.rows[row].checked_sub(1)?;
+        Some(&self.values[index as usize])
+    }
+
     fn changed(
         before: Option<&Self>,
         after: Option<&Self>,
         coord: ChunkCoord,
+        margin: i32,
         dirty: &mut HashSet<ChunkCoord>,
     ) {
         let mut seen = 0u32;
+        let dry =
+            before.is_none_or(|c| c.under.is_empty()) && after.is_none_or(|c| c.under.is_empty());
         for row in 0..CHUNK_VOLUME / CHUNK_SIZE {
-            let values = |c: &Self| c.rows[row] as usize;
-            if before.is_none_or(|c| values(c) == 0) && after.is_none_or(|c| values(c) == 0) {
+            let old = before.and_then(|c| c.row(row));
+            let new = after.and_then(|c| c.row(row));
+            if (dry && old == new) || (old.is_none() && new.is_none()) {
                 continue;
             }
-            for i in row * CHUNK_SIZE..(row + 1) * CHUNK_SIZE {
-                if before.map_or_else(Extra::default, |c| c.at(i))
-                    == after.map_or_else(Extra::default, |c| c.at(i))
+            for x in 0..CHUNK_SIZE {
+                let i = row * CHUNK_SIZE + x;
+                if old.map_or([0; 3], |r| r[x]) == new.map_or([0; 3], |r| r[x])
+                    && (dry
+                        || before.map_or_else(Extra::default, |c| c.at(i)).under
+                            == after.map_or_else(Extra::default, |c| c.at(i)).under)
                 {
                     continue;
                 }
                 let p = Chunk::position_of(i);
-                // The normal margin and one more sample for a thin fall.
                 let edge = p.map(|v| {
-                    if v <= MARGIN {
+                    if v < margin {
                         0
-                    } else if v >= CHUNK_SIZE as i32 - 1 - MARGIN {
+                    } else if v >= CHUNK_SIZE as i32 - margin {
                         2
                     } else {
                         1
@@ -155,7 +166,7 @@ impl Colors {
                 let bit = 1 << (edge.x + 3 * edge.y + 9 * edge.z);
                 if seen & bit == 0 {
                     seen |= bit;
-                    dirty.extend(ChunkCoord::within(coord.origin() + p, MARGIN + 1));
+                    dirty.extend(ChunkCoord::within(coord.origin() + p, margin));
                 }
             }
         }
@@ -239,7 +250,22 @@ impl Tints {
         for coord in affected {
             let before = self.field.remove(&coord);
             let after = next.remove(&coord);
-            Colors::changed(before.as_ref(), after.as_ref(), coord, dirty);
+            if before.is_none() && after.is_none() {
+                continue;
+            }
+            // Dry faces only sample the adjacent layer. Fluids can
+            // sample out to the normal margin plus a thin fall.
+            let wet = coord.around(1).any(|c| {
+                read(c).is_some_and(|chunk|
+                !matches!(chunk.fluid_layer(), ChunkArray::Uniform((f,_)) if f.is_air()))
+            });
+            Colors::changed(
+                before.as_ref(),
+                after.as_ref(),
+                coord,
+                if wet { MARGIN + 1 } else { 1 },
+                dirty,
+            );
             if let Some(colors) = after {
                 self.field.insert(coord, colors);
             }
@@ -254,10 +280,26 @@ struct Ray {
     strength: u8,
 }
 
+fn unit(rgb: Rgb) -> Rgb {
+    tint(Vec3::from_array(rgb.map(f32::from)))
+        .truncate()
+        .to_array()
+        .map(|v| (v * 255.).round() as u8)
+}
+
+/// Light escaping a closed face directly onto an exposed film.
+pub(crate) fn one_step(rgb: Rgb) -> Rgb {
+    let peak = rgb[0].max(rgb[1]).max(rgb[2]);
+    if peak <= 1 {
+        return [0; 3];
+    }
+    faded(unit(rgb), peak - 1)
+}
+
 fn emitters(content: &Content, chunk: &Chunk) -> Vec<Ray> {
     let mut rays = Vec::new();
-    if let defaria_core::world::ChunkArray::Uniform(block) = chunk.voxels()
-        && let defaria_core::world::ChunkArray::Uniform((fluid, _)) = chunk.fluid_layer()
+    if let ChunkArray::Uniform(block) = chunk.voxels()
+        && let ChunkArray::Uniform((fluid, _)) = chunk.fluid_layer()
         && content.state(*block).light == [0; 3]
         && content.state(*fluid).light == [0; 3]
     {
@@ -273,10 +315,9 @@ fn emitters(content: &Content, chunk: &Chunk) -> Vec<Ray> {
             let rgb = content.state(*state).light;
             let peak = rgb[0].max(rgb[1]).max(rgb[2]);
             if rgb.iter().any(|&c| c > 0 && c < peak) {
-                let unit = tint(Vec3::from_array(rgb.map(f32::from)));
                 rays.push(Ray {
                     address: (13 * CHUNK_VOLUME + index) as u32,
-                    color: unit.truncate().to_array().map(|v| (v * 255.).round() as u8),
+                    color: unit(rgb),
                     strength: peak,
                 });
             }
@@ -353,8 +394,7 @@ impl Flood {
             let (coord, _, write) = chunks[i]?;
             if write { out.remove(&coord) } else { None }
         });
-        self.best.resize(27 * CHUNK_VOLUME, [0; 3]);
-        self.best.fill([0; 3]);
+
         // Process by the level offered to neighbours, after the cost
         // of leaving. All offers to a given cell then encounter the
         // same entry filter, so they also arrive brightest first.
@@ -386,12 +426,32 @@ impl Flood {
                 buckets[offer as usize].push(ray);
             }
         };
-        let Some((_, center, _)) = chunks[13] else {
+        let Some((center_coord, center, write_center)) = chunks[13] else {
             return;
         };
         for &lamp in lamps {
+            // A lamp outside the changed region only matters if its
+            // shortest unobstructed path could reach a rewritten chunk.
+            if !write_center {
+                let p = Chunk::position_of(lamp.address as usize % CHUNK_VOLUME);
+                let origin = center_coord.origin();
+                if !chunks.iter().flatten().any(|&(coord, _, write)| {
+                    if !write {
+                        return false;
+                    }
+                    let min = coord.origin() - origin;
+                    let closest = p.clamp(min, min + IVec3::splat(CHUNK_SIZE as i32 - 1));
+                    (p - closest).abs().element_sum() < i32::from(lamp.strength)
+                }) {
+                    continue;
+                }
+            }
             let voxel = Lit::at(center, lamp.address as usize % CHUNK_VOLUME);
             enter(lamp, voxel, lamp.strength, &mut self.buckets);
+        }
+        if self.buckets.iter().any(|b| !b.is_empty()) {
+            self.best.resize(27 * CHUNK_VOLUME, [0; 3]);
+            self.best.fill([0; 3]);
         }
         for offer in (1..MAX_LIGHT).rev() {
             while let Some(ray) = self.buckets[offer as usize].pop() {

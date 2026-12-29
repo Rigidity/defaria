@@ -632,3 +632,86 @@ fn check_pool_wall(local: IVec3, wet_slab: bool, fall_direction: Option<IVec3>) 
         assert_eq!(seen, 4);
     }
 }
+
+#[test]
+fn tint_filters_reload_even_if_content_changes_while_the_map_is_empty() {
+    let mut app = App::new();
+    app.add_plugins(MinimalPlugins)
+        .insert_resource(fixture().clone())
+        .add_plugins((AssetPlugin::default(), WorldPlugin));
+    with_meshing(&mut app);
+    let coord = ChunkCoord(IVec3::ZERO);
+    let at = IVec3::splat(8);
+    let glass = block("glass");
+    let load = |app: &mut App, open| {
+        let mut chunk = Chunk::filled(block("stone"));
+        chunk.put(at, block("red_lamp"));
+        chunk.put(at + IVec3::X, glass);
+        let entity = app
+            .world_mut()
+            .spawn((coord, chunk, ChunkLight::default(), AwaitingNeighbours))
+            .id();
+        app.world_mut()
+            .resource_mut::<ChunkMap>()
+            .insert(coord, entity);
+        app.update();
+        let colors = app.world().resource::<Tints>().get(coord);
+        let sample = crate::lighting::placed::Sample::at(
+            defaria_core::light::Light::DARK,
+            colors,
+            at + IVec3::X,
+        );
+        assert_eq!(sample.levels(0)[1] != 0, open);
+        entity
+    };
+    let entity = load(&mut app, true);
+    app.world_mut().resource_mut::<ChunkMap>().remove(coord);
+    app.world_mut().despawn(entity);
+    app.update();
+    let mut content = fixture().clone();
+    content.states[glass.0 as usize] = content.state(block("stone")).clone();
+    app.insert_resource(content);
+    app.update();
+    load(&mut app, false);
+}
+
+#[test]
+fn tint_alone_remeshes_a_wall_across_a_border() {
+    let mut content = fixture().clone();
+    let lamps = [block("red_lamp"), block("blue_lamp")];
+    content.states[lamps[0].0 as usize].light = [15, 6, 1];
+    content.states[lamps[1].0 as usize].light = [15, 1, 6];
+    let mut app = defaria_server::testing::patch_app(content);
+    with_meshing(&mut app);
+    finish_meshing(&mut app);
+    let coord = ChunkCoord(IVec3::new(1, 3, 2));
+    let wall = coord.origin() + IVec3::new(12, 8, 8);
+    set_voxel(&mut app, wall, block("stone"));
+    let sample = |app: &mut App, lamp| {
+        set_voxel(app, wall + 10 * IVec3::X, lamp);
+        let entity = app.world().resource::<ChunkMap>().get(coord).unwrap();
+        let id = mesh_of(app, coord.0).unwrap();
+        let mesh = app.world().resource::<Assets<Mesh>>().get(id).unwrap();
+        let Some(bevy::mesh::VertexAttributeValues::Uint32x4(words)) =
+            mesh.attribute(ATTRIBUTE_PACKED)
+        else {
+            panic!("missing packed vertices")
+        };
+        let brightest = words
+            .iter()
+            .copied()
+            .map(packed::Vertex::unpack)
+            .map(|v| v.light)
+            .max_by_key(|v| v[1])
+            .unwrap();
+        (
+            app.world().get::<ChunkLight>(entity).unwrap().clone(),
+            brightest,
+        )
+    };
+    let (before, [_, r, g, b]) = sample(&mut app, lamps[0]);
+    let (after, [_, r2, g2, b2]) = sample(&mut app, lamps[1]);
+    assert_eq!(before, after);
+    assert!(r > g && g > b);
+    assert_eq!([r, g, b], [r2, b2, g2]);
+}

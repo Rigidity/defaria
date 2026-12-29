@@ -169,7 +169,7 @@ impl Plugin for HandPlugin {
                 (
                     (swing, start_swings).chain(),
                     (shape_the_hand, hold_the_item, show_the_hand).chain(),
-                    light_the_hand,
+                    light_the_hand.after(crate::meshing::RemeshChunks),
                 ),
             );
     }

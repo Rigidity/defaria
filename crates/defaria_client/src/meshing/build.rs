@@ -1123,8 +1123,12 @@ impl Neighborhood {
                     .into_iter()
                     .flatten()
                 {
-                    for (level, emitted) in light.emission.iter_mut().zip(source.light) {
-                        *level = (*level).max(emitted.saturating_sub(1));
+                    for (level, emitted) in light
+                        .emission
+                        .iter_mut()
+                        .zip(crate::lighting::placed::one_step(source.light))
+                    {
+                        *level = (*level).max(emitted);
                     }
                 }
             }
@@ -1177,10 +1181,8 @@ impl Neighborhood {
                 let mut lit = if exposure.light.openings != 0 && exposure.light.emission == [0; 3] {
                     CornerShading::default()
                 } else {
-                    CornerShading::from_light(
-                        Sample::from(Light::new(0, exposure.light.emission)).levels(0),
-                        OPEN,
-                    )
+                    let [r, g, b] = exposure.light.emission;
+                    CornerShading::from_light([0, r, g, b], OPEN)
                 };
                 for (i, side) in SIDES.into_iter().chain([IVec3::Y]).enumerate() {
                     if exposure.light.openings & (1 << i) != 0 {

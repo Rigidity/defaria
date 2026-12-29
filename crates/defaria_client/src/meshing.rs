@@ -195,7 +195,7 @@ pub(crate) fn remesh_changed_chunks(
         if content.is_changed() || chunk.is_changed() {
             changed.insert(*coord);
         }
-        if chunk.is_changed() || light.is_changed() {
+        if content.is_changed() || chunk.is_changed() || light.is_changed() {
             dirty.insert(*coord);
         }
         if chunk.is_added() {
@@ -230,7 +230,7 @@ pub(crate) fn remesh_changed_chunks(
             }
         }
     }
-    if !changed.is_empty() || map.is_changed() {
+    if content.is_changed() || !changed.is_empty() || map.is_changed() {
         tints.refresh(
             &content,
             content.is_changed(),
@@ -244,6 +244,20 @@ pub(crate) fn remesh_changed_chunks(
     }
     let mut now = Vec::new();
     let mut later = Vec::new();
+    // Gather the padded block and fractional light samples on the same
+    // workers that mesh edits. First meshes still take an owned copy
+    // before their task can outlive this frame.
+    let gather = |coord: ChunkCoord| {
+        let around = |offset| {
+            let (_, _, chunk, light, ..) =
+                chunks.get(map.get(ChunkCoord(coord.0 + offset))?).ok()?;
+            Some((chunk.into_inner(), light.into_inner()))
+        };
+        let colors = |offset| tints.get(ChunkCoord(coord.0 + offset));
+        let mut neighborhood = Neighborhood::gather_tinted(around, colors);
+        neighborhood.gather_tinted_falls(&content, around, colors);
+        neighborhood
+    };
     for coord in dirty {
         let Some(entity) = map.get(coord) else {
             continue;
@@ -254,18 +268,10 @@ pub(crate) fn remesh_changed_chunks(
         if awaiting {
             continue;
         }
-        let around = |offset| {
-            let (_, _, chunk, light, ..) =
-                chunks.get(map.get(ChunkCoord(coord.0 + offset))?).ok()?;
-            Some((chunk.into_inner(), light.into_inner()))
-        };
-        let colors = |offset| tints.get(ChunkCoord(coord.0 + offset));
-        let mut neighborhood = Neighborhood::gather_tinted(around, colors);
-        neighborhood.gather_tinted_falls(&content, around, colors);
         if meshed && !background.contains(&coord) {
-            now.push((entity, coord, neighborhood));
+            now.push((entity, coord));
         } else {
-            later.push((entity, neighborhood));
+            later.push((entity, gather(coord)));
         }
     }
 
@@ -284,11 +290,12 @@ pub(crate) fn remesh_changed_chunks(
     }
 
     let built = ComputeTaskPool::get().scope(|scope| {
-        for (entity, coord, neighborhood) in now {
+        for (entity, coord) in now {
+            let gather = &gather;
             let (content, faces) = (&content, &faces.index);
             scope.spawn(async move {
                 let _time = profile::part("meshing a changed chunk", Area::Meshing);
-                (entity, coord, neighborhood.build(content, faces))
+                (entity, coord, gather(coord).build(content, faces))
             });
         }
     });

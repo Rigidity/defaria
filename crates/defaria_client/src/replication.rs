@@ -90,7 +90,13 @@ impl Plugin for ReplicationPlugin {
             .add_systems(OnExit(GameState::Playing), forget)
             .add_systems(
                 Update,
-                (take_entities, shape_items, play_back, light_items).chain(),
+                (
+                    take_entities,
+                    shape_items,
+                    play_back,
+                    light_items.after(crate::meshing::RemeshChunks),
+                )
+                    .chain(),
             );
     }
 }

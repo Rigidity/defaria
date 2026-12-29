@@ -2129,6 +2129,32 @@ mod tests {
         assert_eq!(chunk.at(local), block("stone"));
     }
 
+    #[test]
+    fn a_filter_change_reaches_clients_at_the_same_drawn_height() {
+        use defaria_core::world::VoxelFluid;
+        let (mut app, mut client, _) = server();
+        app.init_resource::<FlowRedraws>();
+        let pos = START_POSITION.floor().as_ivec3() + IVec3::Y;
+        let (here, local) = ChunkCoord::split(pos);
+        let water = |amount| VoxelFluid::of(block("water"), amount);
+        app.world_mut()
+            .run_system_once(move |mut voxels: Voxels| {
+                assert!(voxels.set_fluid(pos, water(249)));
+            })
+            .unwrap();
+        app.update();
+        client.receive();
+        app.world_mut()
+            .run_system_once(move |mut voxels: Voxels| {
+                assert!(voxels.flow_fluid(pos, water(250)));
+            })
+            .unwrap();
+        app.update();
+        assert!(client.receive().iter().any(|message| matches!(message,
+            ServerMessage::ChunkChanged { coord, chunk, .. } if *coord == here && chunk.fluid_at(local) == water(250)
+        )));
+    }
+
     /// A relit border is sampled on both sides. While one chunk waits
     /// for flow, the wall next door still needs that light this frame.
     #[test]

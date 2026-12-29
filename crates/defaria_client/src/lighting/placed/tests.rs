@@ -120,3 +120,39 @@ fn a_covered_tunnel_stops_color_and_partial_water_filters_before_mixing() {
     assert!(read(&tints, AT + IVec3::X).levels(0)[1] < 2 * 17);
     assert_eq!(read(&tints, AT + IVec3::Y).levels(0), [255, 0, 0, 0]);
 }
+
+#[test]
+fn refreshing_a_border_keeps_light_from_two_chunks_away() {
+    let far = ChunkCoord(2 * IVec3::X);
+    let mut chunks = [Chunk::default(), Chunk::default(), Chunk::default()];
+    chunks[0].put(AT, block("red_lamp"));
+    chunks[2].put(AT - 7 * IVec3::X, block("blue_lamp"));
+    let mut tints = Tints::default();
+    let mut draw = |changed, chunks: &[Chunk; 3]| {
+        tints.refresh(
+            fixture(),
+            false,
+            changed,
+            |c| match c {
+                HERE => Some(&chunks[0]),
+                NEXT => Some(&chunks[1]),
+                c if c == far => Some(&chunks[2]),
+                _ => None,
+            },
+            &mut HashSet::new(),
+        );
+        let sample = read(&tints, NEXT.origin() + AT - 3 * IVec3::X);
+        assert_eq!(
+            super::super::sampled_color(LinearRgba::WHITE, sample).to_linear(),
+            LinearRgba::WHITE
+        );
+        sample.levels(0)
+    };
+    let both = draw([HERE, NEXT, far].into_iter().collect(), &chunks);
+    chunks[0].put(AT, BlockState::AIR);
+    let blue = draw([HERE].into_iter().collect(), &chunks);
+    assert!(both[1] > blue[1]);
+    assert!(both[3] > 0);
+    assert_eq!(both[3], blue[3]);
+    assert_eq!(blue, draw([HERE, NEXT, far].into_iter().collect(), &chunks));
+}
