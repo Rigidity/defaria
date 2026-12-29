@@ -2,6 +2,7 @@
 // any of several petal colors. It stands on grass, or bare dirt.
 {
   name: "{color} Cinderbloom",
+  tags: ["bed_crop"],
   properties: {
     color: { materials: "#color", default: "colors/red" },
     // Which way it's turned: the way you look as you plant it, and any way
@@ -26,6 +27,7 @@
   category: "natural",
   // Dirt, grassy or bare, and any soil under grass.
   support: [
+    { block: "growing_bed" },
     { block: "soil", when: { soil: "dirt" } },
     { block: "soil", when: { turf: "grass" } },
   ],

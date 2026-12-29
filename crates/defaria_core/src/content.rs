@@ -2546,7 +2546,7 @@ mod tests {
             }
             let needs = match whole {
                 "gravestone" => continue,
-                "soil" | "colored_sand" => Some("shovel"),
+                "soil" | "colored_sand" | "growing_bed" => Some("shovel"),
                 _ if axe.contains(&whole) => Some("axe"),
                 _ if hand.contains(&whole) => None,
                 _ => Some("pickaxe"),

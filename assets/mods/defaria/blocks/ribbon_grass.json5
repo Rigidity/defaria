@@ -1,5 +1,7 @@
 {
   name: "Ribbon Grass",
+  description: "Bundle four into Thatch for a Growing Bed",
+  tags: ["bed_crop"],
   properties: {
     // Which way it's turned: the way you look as you plant it, and any way
     // in the wild (`features/`).
@@ -22,6 +24,7 @@
   category: "natural",
   // Dirt, grassy or bare, and any soil under grass.
   support: [
+    { block: "growing_bed" },
     { block: "soil", when: { soil: "dirt" } },
     { block: "soil", when: { turf: "grass" } },
   ],

@@ -1,7 +1,7 @@
 {
   name: "Duskbell",
-  description: "Press into purple dye, or into Glow Paste for a Wick Lantern",
-  tags: ["glow"],
+  description: "Make purple dye or Glow Paste for lanterns and circuits",
+  tags: ["glow", "bed_crop"],
   light: [6, 3, 9],
   // Which way it's turned: the way you look as you plant it, and any way
   // in the wild (`features/`).
@@ -23,6 +23,7 @@
   category: "natural",
   // Root on pale sand at the waterline as well as inland.
   support: [
+    { block: "growing_bed" },
     { block: "soil", when: { soil: "sand" } },
     { block: "soil", when: { soil: "dirt" } },
     { block: "soil", when: { turf: "grass" } },

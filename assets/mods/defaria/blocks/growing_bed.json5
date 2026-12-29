@@ -1,0 +1,17 @@
+// A layer of straw over dirt. A bed grows a neighbouring crop in the
+// space above it. Only beds spread plants, so the rows stop at the edge.
+{
+  name: "Growing Bed",
+  description: "Put water at least a quarter block deep against a side. Edible flowers and Ribbon Grass spread onto empty beds.",
+  model: "cube",
+  textures: {
+    all: { texture: "soil", materials: { soil: "dirt" } },
+    up: "thatch",
+  },
+  made_of: "dirt",
+  hardness: 0.5,
+  weight: 1.8,
+  category: "natural",
+  sounds: { all: "soil", hit: "soil_hit", step: "soil_step" },
+  script: "growing_bed",
+}
