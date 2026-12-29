@@ -16,7 +16,7 @@ use crate::{
     settings::PlayerSettings,
     ui::UiTheme,
 };
-use defaria_core::player::{LocalPlayer, Look};
+use defaria_core::player::{DrawnFeet, LocalPlayer, Look};
 
 /// How wide the minimap is, in logical pixels: a pixel a block.
 const SIZE: f32 = 160.0;
@@ -176,7 +176,7 @@ pub fn spawn_minimap(
 /// The minimap follows the player, while its setting's on.
 pub fn follow_the_player(
     settings: Res<PlayerSettings>,
-    player: Option<Single<&Transform, With<LocalPlayer>>>,
+    player: Option<Single<&DrawnFeet, With<LocalPlayer>>>,
     mut minimaps: Query<&mut MapView, With<Minimap>>,
     mut rings: Query<&mut Node, With<MinimapRing>>,
 ) {
@@ -186,7 +186,7 @@ pub fn follow_the_player(
     }
     for mut view in &mut minimaps {
         if let Some(player) = &shown {
-            let center = player.translation.xz().as_dvec2();
+            let center = player.0.xz();
             view.set_if_neq(MapView { center, ..*view });
         }
     }
@@ -195,7 +195,7 @@ pub fn follow_the_player(
 /// Keeps the player's arrow on every map where they are, facing as they
 /// do.
 pub fn point_the_arrows(
-    player: Option<Single<(&Transform, &Look), With<LocalPlayer>>>,
+    player: Option<Single<(&DrawnFeet, &Look), With<LocalPlayer>>>,
     mut arrows: Query<(&mut OnMap, &mut UiTransform), With<PlayerArrow>>,
 ) {
     let Some(player) = player else {
@@ -203,7 +203,7 @@ pub fn point_the_arrows(
     };
     let (at, look) = *player;
     for (mut on_map, mut transform) in &mut arrows {
-        on_map.set_if_neq(OnMap(at.translation.xz().as_dvec2()));
+        on_map.set_if_neq(OnMap(at.0.xz()));
         let turn = arrow_turn(look.yaw);
         if transform.rotation != turn {
             transform.rotation = turn;

@@ -22,7 +22,7 @@ use defaria_core::{
     durability::{WEAR_PER_USE, wear_units},
     script::{
         Caller, ScriptRuntime,
-        api::{handle_pos, place, vector},
+        api::{place, vector},
         hook::{ON_FELL, ON_TREE_FELL},
     },
 };
@@ -125,9 +125,7 @@ enum Said {
 
 /// Where the log a hook named is: a block handle, or a position.
 fn log_pos(log: Value) -> mlua::Result<IVec3> {
-    // A handle's middle would be rounded far from the origin.
-    let handle = log.as_userdata().and_then(handle_pos);
-    handle.map_or_else(|| Ok(place(log)?.floor().as_ivec3()), Ok)
+    Ok(place(log)?.0)
 }
 
 /// What `said`, returned by a hook, makes of `fell`, or why it can't be.

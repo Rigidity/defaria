@@ -7,5 +7,7 @@
   depth: [3, 6],
   lobes: [2, 5],
   gap: [0, 1],
+  // Two pixels short of its banks.
+  fill: 0.875,
   rim: { block: "stone" },
 }

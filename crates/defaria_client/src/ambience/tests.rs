@@ -125,7 +125,10 @@ fn a_chunk_finds_its_machines_working_and_its_fluid_flowing() {
     let coord = ChunkCoord(IVec3::new(0, 0, 0));
     let sounds = chunk_sounds(content, coord, &chunk, reader(&chunk));
     assert_eq!(sounds.machines, [(IVec3::new(9, 1, 9), hum)]);
-    assert_eq!(sounds.flowing, [(flow, 2, Vec3::new(2.5, 5.5, 2.5))]);
+    assert_eq!(
+        sounds.flowing,
+        [(flow, 2, bevy::math::DVec3::new(2.5, 5.5, 2.5))]
+    );
     // Elsewhere, at its own place in the world.
     let far = ChunkCoord(IVec3::new(1, 0, 0));
     let read = |pos: IVec3| reader(&chunk)(pos - IVec3::new(16, 0, 0));
@@ -143,11 +146,14 @@ fn the_nearest_loops_in_range_play() {
     let sounds = ChunkSounds {
         machines: (0..12).map(|i| (IVec3::new(i * 2, 0, 0), 7)).collect(),
         flowing: vec![
-            (3, 3, Vec3::new(-0.5, 0.5, 0.5)),
-            (3, 40, Vec3::new(0.5, 30.5, 0.5)),
+            (3, 3, bevy::math::DVec3::new(-0.5, 0.5, 0.5)),
+            (3, 40, bevy::math::DVec3::new(0.5, 30.5, 0.5)),
         ],
     };
-    let wanted = nearest(Vec3::splat(0.5), [(IVec3::ZERO, &sounds)].into_iter());
+    let wanted = nearest(
+        bevy::math::DVec3::splat(0.5),
+        [(IVec3::ZERO, &sounds)].into_iter(),
+    );
     assert_eq!(wanted.len(), MAX_LOOPS);
     assert_eq!(wanted[0].key, LoopKey::Machine(IVec3::ZERO));
     assert_eq!(
@@ -187,7 +193,7 @@ fn loops_start_once_and_fade_in_and_out() {
     let wanted = [Wanted {
         key,
         sound: hum,
-        at: Some(Vec3::ONE),
+        at: Some(bevy::math::DVec3::ONE),
         volume: 1.0,
     }];
     want(&mut loops, &wanted, content, &mut log);

@@ -141,7 +141,7 @@ fn freeze_and_thaw(
         ..default()
     };
     for (loader, transform) in &loaders {
-        let center = loader_chunk(transform);
+        let center = loader_chunk(transform, loader);
         match (loader.drawn, loader.reach) {
             (false, Some(reach)) => areas.patches.push((center, reach)),
             _ => areas.players.push(center),

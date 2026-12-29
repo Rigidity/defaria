@@ -162,7 +162,7 @@ pub(crate) fn take_from(world: &mut World, pos: IVec3) {
 
 /// How many quarter turns something laid by someone looking the way `eyes`
 /// do is turned, so its top is away from them.
-fn turn_for(eyes: &Transform) -> u8 {
+fn turn_for(eyes: &defaria_core::player::EyePose) -> u8 {
     let quarters = (Look::from_rotation(eyes.rotation).yaw / FRAC_PI_2).round();
     quarters.rem_euclid(4.0) as u8
 }

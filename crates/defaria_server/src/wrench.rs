@@ -33,7 +33,7 @@ use crate::{
     server::{Connection, sides::OpenSides},
 };
 use defaria_core::{
-    block_edit::{Hit, ray_box, target_at},
+    block_edit::{Hit, WorldRay, ray_box, target_at},
     content::{Content, Direction, ItemAction, Target},
     game_mode::GameMode,
     hotbar::{ActiveSlot, Hotbar},
@@ -66,9 +66,9 @@ fn is_wrench(content: &Content, hotbar: &Hotbar, active: ActiveSlot) -> bool {
 /// the part of the box it hits first reaches (an arm's), or, for a box
 /// whose part reaches none (a core, a whole block), the face it went in
 /// through. `None` if the ray started inside the block.
-pub fn wrench_side(target: &Target, ray: Ray3d, hit: Hit) -> Option<Direction> {
+pub fn wrench_side(target: &Target, ray: WorldRay, hit: Hit) -> Option<Direction> {
     let face = Direction::from_normal(hit.normal)?;
-    let local = ray.origin - hit.block.as_vec3();
+    let local = (ray.origin - hit.block.as_dvec3()).as_vec3();
     let first = target
         .boxes
         .iter()
@@ -98,7 +98,7 @@ fn wrench_target(
     content: &Content,
     voxels: &Voxels,
     blocked: impl Fn(IVec3) -> BlockedFaces,
-    ray: Ray3d,
+    ray: WorldRay,
     hit: Hit,
 ) -> Option<(IVec3, Direction)> {
     let state = voxels.get(hit.block)?;
@@ -124,11 +124,19 @@ fn wrench_target(
 
 /// The view can turn between physics inputs. Use the aim at the instant
 /// of the click, but always check the ray from the server's eye position.
-fn aimed_at(origin: Vec3, aim: Quat, content: &Content, voxels: &Voxels) -> Option<Hit> {
+fn aimed_at(
+    origin: bevy::math::DVec3,
+    aim: Quat,
+    content: &Content,
+    voxels: &Voxels,
+) -> Option<Hit> {
     if !aim.is_finite() || !aim.is_normalized() {
         return None;
     }
-    let eyes = Transform::from_translation(origin).with_rotation(aim.normalize());
+    let eyes = defaria_core::player::EyePose {
+        translation: origin,
+        rotation: aim.normalize(),
+    };
     defaria_core::block_edit::crosshair_target(&eyes, content, voxels)
 }
 
@@ -196,7 +204,7 @@ fn use_wrench(
             }
             continue;
         }
-        let ray = Ray3d::new(using.eyes.translation, using.eyes.forward());
+        let ray = WorldRay::new(using.eyes.translation, using.eyes.forward());
         let at = |pos| blocked.at(pos);
         let Some((pos, side)) = wrench_target(&content, &voxels, at, ray, hit) else {
             continue;

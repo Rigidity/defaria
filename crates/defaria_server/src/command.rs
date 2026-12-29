@@ -345,12 +345,15 @@ fn execute(
             format!("teleported to {} {} {}", eyes.x, eyes.y, eyes.z)
         }
         ServerCommand::Loader { at, radius } => {
+            // A loader needs only the voxel. Round down before converting,
+            // or a position just short of a boundary can load the next chunk.
+            let voxel = at.floor().as_vec3();
             world.spawn((
                 Name::new("Chunk Loader (command)"),
                 crate::streaming::ChunkLoader::patch(defaria_core::streaming::Reach::round(radius)),
-                Transform::from_translation(at),
+                Transform::from_translation(voxel),
                 // Or it plans around the origin for a frame.
-                GlobalTransform::from_translation(at),
+                GlobalTransform::from_translation(voxel),
             ));
             format!(
                 "loading {radius} chunks around {} {} {}, undrawn",

@@ -794,6 +794,10 @@ fn fluid_mesh(blocks: &[(IVec3, &str, Option<u16>)]) -> Mesh {
 
 /// The same, standing on a `floor` just under them.
 fn fluid_mesh_on(floor: BlockState, blocks: &[(IVec3, &str, Option<u16>)]) -> Mesh {
+    fluid_meshes_on(floor, blocks).translucent
+}
+
+fn fluid_meshes_on(floor: BlockState, blocks: &[(IVec3, &str, Option<u16>)]) -> ChunkMeshes {
     let lowest = blocks.iter().map(|(pos, ..)| pos.y).min().unwrap();
     Neighborhood::with_fluid(|pos| {
         let empty = if pos.y == lowest - 1 {
@@ -810,7 +814,6 @@ fn fluid_mesh_on(floor: BlockState, blocks: &[(IVec3, &str, Option<u16>)]) -> Me
         )
     })
     .meshes(fixture())
-    .translucent
 }
 
 fn positions(mesh: &Mesh) -> Vec<Vec3> {
@@ -1047,6 +1050,102 @@ fn fluid_in_a_block_hides_faces_as_alone() {
         2 * 5,
         "water's face against the lava goes"
     );
+}
+
+/// A fluid beside a lower one that's opaque is drawn from that one's
+/// surface up: you see its side over it, not through it.
+#[test]
+fn a_fluids_side_shows_over_a_lower_one() {
+    let side = |water: u16, lava: u16| -> Vec<f32> {
+        let blocks = [(A, "water", Some(water)), (B, "lava", Some(lava))];
+        let mesh = fluid_mesh_on(block("stone"), &blocks);
+        let mut heights: Vec<f32> = (positions(&mesh).chunks(4))
+            .filter(|quad| quad.iter().all(|p| p.x == B.x as f32))
+            .flat_map(|quad| quad.iter().map(|p| p.y - A.y as f32))
+            .collect();
+        heights.sort_by(f32::total_cmp);
+        heights.dedup();
+        heights
+    };
+    // Held lights reach it in the water, not in the lava.
+    let blocks = [(A, "water", None), (B, "lava", Some(250))];
+    let mesh = fluid_mesh_on(block("stone"), &blocks);
+    let strip = (lit_from_front(&mesh).into_iter())
+        .find(|(quad, _)| quad.iter().all(|p| p.x == B.x as f32));
+    assert!(!strip.expect("a strip").1);
+    // And the light of the air over the lava, where it's dark in it.
+    // Under a roof, that of the water.
+    for roof in [false, true] {
+        let lit = Neighborhood::with_fluid(|pos| {
+            let fluid = match pos {
+                A => VoxelFluid::of(block("water"), FULL_FLUID),
+                B => VoxelFluid::of(block("lava"), 250),
+                _ => None,
+            };
+            let solid = pos.y < A.y || roof && pos.y > A.y;
+            let sky = if (pos.y > A.y) != roof { 15 } else { 0 };
+            let around = if solid {
+                block("stone")
+            } else {
+                BlockState::AIR
+            };
+            (around, Light::new(sky, [0; 3]), fluid)
+        })
+        .meshes(fixture());
+        let strip = face_light(&lit.translucent, Vec3::X);
+        assert!(strip.iter().all(|&sky| sky > 0), "{roof}: {strip:?}");
+    }
+    assert_eq!(side(FULL_FLUID, 250), [0.25, 1.0]);
+    assert_eq!(side(750, 500), [0.5, 0.75]);
+    assert_eq!(side(500, 500), [0.0; 0]);
+    assert_eq!(side(250, FULL_FLUID), [0.0; 0]);
+    assert_eq!(side(FULL_FLUID, FULL_FLUID), [0.0; 0]);
+}
+
+/// Lava's side shows over shallower oil too, though both are opaque.
+#[test]
+fn lavas_side_shows_over_lower_oil() {
+    let blocks = [(A, "lava", None), (B, "oil", Some(250))];
+    let mesh = fluid_meshes_on(block("stone"), &blocks).opaque;
+    // Each face between the two, by its lowest corner and its highest.
+    let between: Vec<[f32; 2]> = (positions(&mesh).chunks(4))
+        .filter(|quad| quad.iter().all(|p| p.x == B.x as f32))
+        .map(|quad| {
+            let heights = quad.iter().map(|p| p.y - A.y as f32);
+            [
+                heights.clone().fold(f32::INFINITY, f32::min),
+                heights.fold(f32::NEG_INFINITY, f32::max),
+            ]
+        })
+        .collect();
+    assert!(between.contains(&[0.25, 1.0]), "{between:?}");
+}
+
+/// Where the lower fluid's surface slopes, the side over it starts from it
+/// at each end, on either side of it.
+#[test]
+fn a_fluids_side_starts_from_the_lower_ones_slope() {
+    for (water, lava) in [(A, B), (B, A)] {
+        let out = lava - water;
+        // The lava is lower behind, and lower still at one end.
+        let blocks = [
+            (water, "water", None),
+            (lava, "lava", Some(750)),
+            (lava + out, "lava", Some(250)),
+            (lava + IVec3::Z, "lava", Some(250)),
+        ];
+        let mesh = fluid_mesh_on(block("stone"), &blocks);
+        let foot = |z: i32| {
+            (positions(&mesh).chunks(4))
+                .filter(|quad| quad.iter().all(|p| p.x == B.x as f32))
+                .flatten()
+                .filter(|p| p.z == z as f32)
+                .map(|p| p.y - A.y as f32)
+                .fold(f32::INFINITY, f32::min)
+        };
+        let feet = [foot(A.z), foot(A.z + 1)];
+        assert_eq!(feet, [0.75, 0.5], "water at {water}");
+    }
 }
 
 /// A sliver of water on a pond's surface is drawn on top of it, and the
@@ -2209,4 +2308,102 @@ fn a_lamp_directly_over_a_film_lights_exposed_stones() {
         }
     }
     assert_eq!(tops, 16);
+}
+
+/// The baked ground models must match the image layers, even after an art
+/// edit. Compare every exposed patch (a pixel across, an eighth high)
+/// with the drawn faces, including the colour, winding and hidden bottoms.
+#[test]
+fn solid_ground_models_follow_their_tiles() {
+    use crate::block_texture::tests::tiles_on_disk;
+    use defaria_core::content::MODS_DIR;
+    let content = Content::load(MODS_DIR);
+    let tiles = tiles_on_disk(&content);
+    let moss = content.default_state("defaria:velvet_moss").unwrap();
+    let stick = content.default_state("defaria:loose_stick").unwrap();
+    let layers = |name| content.texture(name).unwrap();
+    let moss_layers = [
+        (layers("defaria:velvet_moss_low"), 3),
+        (layers("defaria:velvet_moss_mid"), 6),
+        (layers("defaria:velvet_moss_top"), 8),
+    ];
+    let item = content.default_item("defaria:stick").unwrap();
+    let stick_layer = [(content.item_state(item).unwrap().texture.unwrap(), 8)];
+    for (block, layers) in [(moss, &moss_layers[..]), (stick, &stick_layer[..])] {
+        let state = content.state(block);
+        assert!(!state.double_sided);
+        let pixel = |layer: u32, x: i32, z: i32| {
+            let index = (z * 16 + x) as usize * 4;
+            &tiles[layer as usize][index..index + 4]
+        };
+        let mut solid = HashMap::new();
+        for &(layer, height) in layers {
+            for z in 0..16 {
+                for x in 0..16 {
+                    let color = pixel(layer, x, z);
+                    if color[3] >= 128 {
+                        for y in 0..height {
+                            solid.insert(IVec3::new(x, y, z), color);
+                        }
+                    }
+                }
+            }
+        }
+        let mut exposed = HashMap::new();
+        for (&at, &color) in &solid {
+            for side in Direction::ALL {
+                let n = side.normal();
+                if !solid.contains_key(&(at + n)) {
+                    exposed.insert((at, n), color);
+                }
+            }
+        }
+        // Without merging, each column needs its top and one wall
+        // for each lower neighbour, regardless of how tall that wall is.
+        let unmerged = exposed
+            .keys()
+            .filter(|&&(at, n)| n != IVec3::NEG_Y && !solid.contains_key(&(at + IVec3::Y)))
+            .count();
+        for face in &state.faces {
+            let n = face.normal.round().as_ivec3();
+            assert_eq!(face.cull, (n == IVec3::NEG_Y).then_some(Direction::Down));
+            let uv = face.vertices[0].uv * 16.;
+            let color = pixel(face.layer, uv.x as i32, uv.y as i32);
+            let mut lo = IVec3::MAX;
+            let mut hi = IVec3::MIN;
+            for v in &face.vertices {
+                assert_eq!(v.uv * 16., uv);
+                let p = v.pos * Vec3::new(16., 128., 16.);
+                assert_eq!(p, p.round());
+                lo = lo.min(p.as_ivec3());
+                hi = hi.max(p.as_ivec3());
+            }
+            lo -= n.max(IVec3::ZERO);
+            hi -= n.min(IVec3::ZERO);
+            for x in lo.x..hi.x {
+                for y in lo.y..hi.y {
+                    for z in lo.z..hi.z {
+                        let patch = (IVec3::new(x, y, z), n);
+                        assert_eq!(exposed.remove(&patch), Some(color), "{patch:?}");
+                    }
+                }
+            }
+        }
+        assert!(exposed.is_empty(), "missing {} patches", exposed.len());
+        let floor = content.default_state("defaria:stone").unwrap();
+        let ground = Neighborhood::with_steps(|pos| {
+            let at = match pos {
+                IVec3::ZERO => block,
+                IVec3::NEG_Y => floor,
+                _ => BlockState::AIR,
+            };
+            (at, OPEN_SKY, (None, 0))
+        });
+        let visible = faces(&ground.meshes(&content).cutout);
+        assert_eq!(
+            visible,
+            state.faces.iter().filter(|f| f.cull.is_none()).count()
+        );
+        assert!(visible < unmerged, "merge neighbouring faces");
+    }
 }

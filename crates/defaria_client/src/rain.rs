@@ -76,6 +76,7 @@ fn rain_look(content: &Content) -> Option<RainLook> {
 /// through the box around the camera. Should the rain's look change (other
 /// content, another planet), those of the old one go and new ones come.
 fn spawn_drops(
+    origin: crate::origin::Origin,
     mut commands: Commands,
     clouds: Res<Clouds>,
     content: Res<Content>,
@@ -96,7 +97,11 @@ fn spawn_drops(
     for drop in &drops {
         commands.entity(drop).despawn();
     }
-    let Some(camera) = cameras.iter().next().map(GlobalTransform::translation) else {
+    let Some(camera) = cameras
+        .iter()
+        .next()
+        .map(|camera| origin.local(origin.previous(camera)))
+    else {
         return;
     };
     let looks = meshes.zip(materials).map(|(mut meshes, mut materials)| {
@@ -134,6 +139,7 @@ fn spawn_drops(
 /// out of the box, keeps the rest around the camera as it moves, and shows
 /// as many as the rain calls for of those under open sky.
 fn fall(
+    origin: crate::origin::Origin,
     time: Res<Time>,
     clouds: Res<Clouds>,
     look: Option<Res<DropLook>>,
@@ -144,14 +150,17 @@ fn fall(
     mut dice: Local<Dice>,
 ) {
     let (Some(camera), Some(look)) = (
-        cameras.iter().next().map(GlobalTransform::translation),
+        cameras
+            .iter()
+            .next()
+            .map(|camera| origin.local(origin.previous(camera))),
         look.map(|spawned| spawned.look),
     ) else {
         return;
     };
     let shown = (clouds.rain * look.count as f32).round() as usize;
     let open_sky = |at: Vec3| {
-        let (coord, local) = ChunkCoord::split(at.floor().as_ivec3());
+        let (coord, local) = ChunkCoord::split(origin.voxel(at));
         map.get(coord)
             .and_then(|chunk| lights.get(chunk).ok())
             .is_none_or(|light| light.at(local).get(SKY) == MAX_LIGHT)

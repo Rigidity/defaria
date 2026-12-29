@@ -13,7 +13,7 @@
 //! player's rules have `pickup`, the server also has them collect the
 //! items they walk near.
 
-use bevy::{math::DVec3, prelude::*};
+use bevy::math::DVec3;
 
 use crate::{block_edit::Hit, content::Content, physics::Aabb};
 
@@ -65,10 +65,10 @@ pub fn ray_meets(origin: DVec3, direction: DVec3, aabb: Aabb) -> Option<f64> {
 
 /// How far from the eyes the crosshair's block hit is, if any: where it
 /// met the block.
-fn block_distance(eyes: &Transform, block: Option<&Hit>) -> f64 {
+fn block_distance(eyes: &crate::player::EyePose, block: Option<&Hit>) -> f64 {
     block.map_or(f64::INFINITY, |hit| {
-        let at = hit.block.as_vec3() + hit.at;
-        eyes.translation.distance(at) as f64
+        let at = hit.block.as_dvec3() + hit.at.as_dvec3();
+        eyes.translation.distance(at)
     })
 }
 
@@ -79,11 +79,11 @@ fn block_distance(eyes: &Transform, block: Option<&Hit>) -> f64 {
 /// ([`solid_target`](crate::block_edit::solid_target)).
 pub fn targeted_item<T>(
     content: &Content,
-    eyes: &Transform,
+    eyes: &crate::player::EyePose,
     block: Option<&Hit>,
     items: impl IntoIterator<Item = (T, DVec3)>,
 ) -> Option<T> {
-    let origin = eyes.translation.as_dvec3();
+    let origin = eyes.translation;
     let direction = eyes.forward().as_dvec3();
     let limit = block_distance(eyes, block).min(content.player_rules().reach.into());
     items
@@ -100,9 +100,12 @@ pub fn targeted_item<T>(
 mod tests {
     use super::*;
     use crate::content::fixture;
+    use bevy::prelude::*;
 
-    fn eyes_at(at: Vec3, looking: Vec3) -> Transform {
-        Transform::from_translation(at).looking_at(at + looking, Vec3::Y)
+    fn eyes_at(at: Vec3, looking: Vec3) -> crate::player::EyePose {
+        Transform::from_translation(at)
+            .looking_at(at + looking, Vec3::Y)
+            .into()
     }
 
     #[test]

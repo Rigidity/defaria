@@ -32,7 +32,7 @@ use defaria_core::{
     identity::PlayerId,
     inventory::{Inventory, ItemStack, model::Held},
     net::ServerMessage,
-    player::{Look, Player, eyes},
+    player::{Look, Player, WORLD_LIMIT, eyes, within_world},
     quest::QuestLog,
     recipe_knowledge::RecipeKnowledge,
     script::api::matcher_from_lua,
@@ -401,10 +401,10 @@ impl ScriptPlayers<'_, '_> {
                     return Err(mlua::Error::runtime("`player:teleport` takes a vector"));
                 };
                 let feet = DVec3::new(pos.x() as f64, pos.y() as f64, pos.z() as f64);
-                if !feet.is_finite() || feet.abs().max_element() > (1 << 30) as f64 {
-                    return Err(mlua::Error::runtime(
-                        "`player:teleport` takes a position at most 2^30 from the origin",
-                    ));
+                if !within_world(feet) {
+                    return Err(mlua::Error::runtime(format!(
+                        "`player:teleport` takes a position at most {WORLD_LIMIT} blocks from the origin on each axis"
+                    )));
                 }
                 self.act(entity, PlayerAction::Teleport(feet))?
             }

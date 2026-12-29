@@ -203,6 +203,7 @@ fn scripted() -> App {
 
 /// `player` right clicks, looking the way `eyes` do.
 fn click(app: &mut App, player: Entity, eyes: Transform, sneak: bool) {
+    let eyes = eyes.into();
     let target = (app.world_mut())
         .run_system_once(move |content: Res<Content>, voxels: Voxels| {
             crosshair_target(&eyes, &content, &voxels)

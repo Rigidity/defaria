@@ -21,7 +21,7 @@ hold KeyC 1                      # survival
 wait 40
 screenshot target/scenarios/loose-sticks/1-close-up.png
 wait 1
-camera 65 101.5 66.6 0 -14       # low down, where its slices would show if they were too far apart
+camera 65 101.5 66.6 0 -14       # low down, to see the walls around the outline
 wait 2
 screenshot target/scenarios/loose-sticks/1-low.png
 wait 1

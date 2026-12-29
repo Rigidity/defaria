@@ -80,7 +80,7 @@ and is told why, and one saved there starts on the world's first planet.
 {
   format: 8,          // this file's format
   seed: 233808922,    // the terrain's seed, every planet's
-  generator: 7,       // the version of the terrain generator that made it
+  generator: 8,       // the version of the terrain generator that made it
   planet: "defaria:home",  // the planet it starts on, by id
   time: 52000,        // the world's time, once it's been played
 }
