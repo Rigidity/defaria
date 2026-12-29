@@ -655,13 +655,18 @@ fn body(panel: &mut ChildSpawnerCommands, theme: &UiTheme, details: &Details) {
                 ..default()
             };
             heading.spawn(words).with_children(|words| {
-                words.spawn((
+                let mut title = words.spawn((
                     Text::new(&details.makes),
                     theme.title_font(),
                     TextColor(theme.text),
                 ));
                 if let Some(about) = &details.about {
-                    words.spawn(dim(about.clone()));
+                    // Two rows of choices need the space for both ingredients.
+                    if details.variants.len() > 1 {
+                        title.insert(Tooltip(about.clone()));
+                    } else {
+                        words.spawn(dim(about.clone()));
+                    }
                 }
             });
             let numbers = Node {

@@ -136,7 +136,10 @@ fn picking_a_recipe_and_its_button_craft_it() {
 fn selecting_another_handle_makes_that_pickaxe() {
     let mut app = crafting();
     // One stick teaches this handle, but the recipe requires two.
-    run_more(&mut app, "give stick[wood=fixture:spruce] 1\nwait 5");
+    run_more(
+        &mut app,
+        "give stick[wood=fixture:spruce] 1\ngive stone[rock=fixture:granite] 1\nwait 5",
+    );
     let at = recipe_at(&mut app, PICKAXE);
     run_more(&mut app, &click("MouseLeft", at));
     run_more(&mut app, "wait 3");
@@ -155,6 +158,10 @@ fn selecting_another_handle_makes_that_pickaxe() {
         app.world().resource::<PickedRecipe>().current.as_deref(),
         Some(other)
     );
+    // Both material rows and both ingredients fit at the default size.
+    let world = app.world_mut();
+    let list = details_list(world);
+    assert_eq!(max_scroll(world.get::<ComputedNode>(list).unwrap()), 0.0);
     let mut buttons = app
         .world_mut()
         .query::<(&MakeButton, Has<bevy::ui::InteractionDisabled>)>();
@@ -445,6 +452,16 @@ fn four_rows_of_recipes_show() {
     assert!(shown >= rows, "{shown} of {rows}");
 }
 
+fn details_list(world: &mut World) -> Entity {
+    let mut details = world.query_filtered::<Entity, With<RecipeDetails>>();
+    let details = details.single(world).unwrap();
+    let mut children = world.query::<&Children>();
+    let children = children.query(world);
+    (children.iter_descendants(details))
+        .find(|&entity| world.get::<Scrollable>(entity).is_some())
+        .expect("what it takes")
+}
+
 /// Three things a recipe takes all show, without scrolling, under what it
 /// makes with a description two lines long.
 #[test]
@@ -470,13 +487,9 @@ fn what_a_recipe_takes_shows_whole() {
     app.world_mut().resource_mut::<PickedRecipe>().current = Some("test:thing".into());
     run_more(&mut app, "wait 3");
     let world = app.world_mut();
-    let mut details = world.query_filtered::<Entity, With<RecipeDetails>>();
-    let details = details.single(world).unwrap();
+    let list = details_list(world);
     let mut children = world.query::<&Children>();
     let children = children.query(world);
-    let list = (children.iter_descendants(details))
-        .find(|&entity| world.get::<Scrollable>(entity).is_some())
-        .expect("what it takes");
     let ingredients = children
         .iter_descendants(list)
         .filter_map(|entity| world.get::<Text>(entity))
