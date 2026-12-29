@@ -84,7 +84,7 @@ impl Plugin for ClientPlugin {
             content::ContentPlugin,
             ui::UiPlugin,
             hotbar::HotbarPlugin,
-            fly_camera::FlyCameraPlugin,
+            (origin::OriginPlugin, fly_camera::FlyCameraPlugin),
             physics::PhysicsPlugin,
             player::PlayerPlugin,
             view_bob::ViewBobPlugin,

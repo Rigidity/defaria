@@ -4,6 +4,7 @@
 use std::path::PathBuf;
 
 use bevy::prelude::*;
+use defaria_core::player::{EYE_HEIGHT, feet_below, within_world};
 pub use defaria_server::command::ServerCommand;
 
 /// A parsed script. See the module docs for the format.
@@ -36,7 +37,7 @@ pub enum Command {
         command: ServerCommand,
     },
     Camera {
-        position: Vec3,
+        position: bevy::math::DVec3,
         /// Degrees left of north.
         yaw: f32,
         /// Degrees up.
@@ -73,7 +74,7 @@ pub enum Command {
     /// Put a light of these red, green and blue levels at a position in
     /// the world, standing still, beside any others; or, with none, take
     /// them all away.
-    Light(Option<(Vec3, Vec3)>),
+    Light(Option<(bevy::math::DVec3, Vec3)>),
     /// Draw this many levels of distant land, whatever the settings say.
     DistantLand(u8),
 }
@@ -230,12 +231,15 @@ fn parse_line(line: &str, commands: &mut Vec<Command>) -> Result<(), String> {
         }
         "camera" => {
             expect(5)?;
+            let position = parse_place([&args[0], &args[1], &args[2]], line)?;
+            // The server checks the feet in the client's teleport.
+            if !within_world(feet_below(position, EYE_HEIGHT)) {
+                return Err(format!(
+                    "camera would put the player outside the world: {line}"
+                ));
+            }
             commands.push(Command::Camera {
-                position: Vec3::new(
-                    parse_number(args[0])?,
-                    parse_number(args[1])?,
-                    parse_number(args[2])?,
-                ),
+                position,
                 yaw: parse_number(args[3])?,
                 pitch: parse_number(args[4])?,
             });
@@ -322,7 +326,7 @@ fn parse_line(line: &str, commands: &mut Vec<Command>) -> Result<(), String> {
             let light = match args {
                 ["off"] => None,
                 [x, y, z, r, g, b] => Some((
-                    Vec3::new(parse_number(x)?, parse_number(y)?, parse_number(z)?),
+                    parse_place([x, y, z], line)?,
                     parse_levels([r, g, b], line)?,
                 )),
                 _ => {
@@ -354,6 +358,16 @@ fn parse_box(args: &[&str]) -> Result<(IVec3, IVec3), String> {
     };
     let (a, b) = (corner(0)?, corner(3)?);
     Ok((a.min(b), a.max(b)))
+}
+
+/// Like a server teleport, a camera or placed light must fit the world
+/// before any system converts it to an integer coordinate.
+fn parse_place([x, y, z]: [&&str; 3], line: &str) -> Result<bevy::math::DVec3, String> {
+    let at = bevy::math::DVec3::new(parse_number(x)?, parse_number(y)?, parse_number(z)?);
+    if !within_world(at) {
+        return Err(format!("position outside the world: {line}"));
+    }
+    Ok(at)
 }
 
 /// Three light levels, red, green and blue, each 0 to `MAX_LIGHT`.
@@ -497,7 +511,7 @@ mod tests {
                 Command::Inspect("Transform".into()),
                 server("fill 3 9 -2 1 4 5 red_lamp"),
                 Command::Camera {
-                    position: Vec3::new(1.0, 2.5, 3.0),
+                    position: bevy::math::DVec3::new(1.0, 2.5, 3.0),
                     yaw: 90.0,
                     pitch: -45.0,
                 },
@@ -527,7 +541,7 @@ mod tests {
                 Command::PlayerLight(None),
                 Command::DistantLand(2),
                 Command::Light(Some((
-                    Vec3::new(1.5, 2.0, -3.0),
+                    bevy::math::DVec3::new(1.5, 2.0, -3.0),
                     Vec3::new(14.0, 12.0, 8.0)
                 ))),
                 Command::Light(None),
@@ -576,6 +590,14 @@ mod tests {
         assert!(Script::parse("command").is_err());
         assert!(Script::parse("fill 1 2 3 4 5 x stone").is_err());
         assert!(Script::parse("camera 1 2 3 4").is_err());
+        for x in ["2147483633", "-10000000.01", "NaN", "inf"] {
+            assert!(Script::parse(&format!("camera {x} 205 0.5 0 0")).is_err());
+            assert!(Script::parse(&format!("light {x} 205 0.5 1 2 3")).is_err());
+        }
+        assert!(Script::parse("camera -10000000 0 10000000 0 0").is_ok());
+        assert!(Script::parse("camera 0 -9999998.45 0 0 0").is_err());
+        assert!(Script::parse("camera 0 -9999998.44 0 0 0").is_ok());
+        assert!(Script::parse("light 0 -10000000 0 1 2 3").is_ok());
         assert!(Script::parse("timing now").is_err());
         assert!(Script::parse("settle 5").is_err());
         assert!(Script::parse("cursor 4").is_err());

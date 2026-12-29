@@ -6,6 +6,22 @@ use bevy::prelude::*;
 use defaria_client::meshing::Meshed;
 use defaria_core::world::{ChunkCoord, ChunkMap};
 
+/// Just short of the next chunk in doubles, inside it in floats.
+#[test]
+fn a_loader_just_inside_a_far_chunk_loads_that_chunk() {
+    let mut app = crate::headless::test_game(crate::headless::Script::parse("settle\n").unwrap());
+    crate::headless::settle(&mut app);
+    crate::headless::run_more(&mut app, "loader 999999.999 56 8 0\nwait 1\n");
+    for _ in 0..2000 {
+        let map = crate::headless::server_world(&app).resource::<ChunkMap>();
+        if map.get(ChunkCoord(IVec3::new(62499, 3, 0))).is_some() {
+            return;
+        }
+        app.update();
+    }
+    panic!("the loader missed the last voxel of chunk 62499");
+}
+
 /// The middle of the patch: 2000 blocks east, 125 chunks.
 const PATCH: IVec3 = IVec3::new(125, 3, 0);
 

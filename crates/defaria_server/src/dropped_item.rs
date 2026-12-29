@@ -331,13 +331,13 @@ fn throw(
             // From a little below the eyes, inside the player's own box
             // (which is clear), out in front as far as nothing's in the
             // way, so it can't start inside a wall and pass through it.
-            let start = eyes.translation.as_dvec3() - DVec3::Y * (0.3 + SIZE / 2.0);
+            let start = eyes.translation - DVec3::Y * (0.3 + SIZE / 2.0);
             let mut body = Body::new(start, DVec3::splat(SIZE), 0.0);
             body.advance(forward * 0.4, DVec3::ZERO, &shapes);
             let velocity = forward * THROW_SPEED + DVec3::Y * THROW_LIFT;
             let item = drop_item(&mut commands, stack, body.position, velocity);
             commands.entity(item).insert(LeftBy::thrower(player, wait));
-            let at = body.position.as_vec3();
+            let at = body.position;
             sounds.write_batch(SoundAt::game(&content, GameSound::Drop, at));
         }
     }
@@ -441,13 +441,7 @@ fn pick_up(
             continue;
         };
         let reach = f64::from(content.player_rules().reach) + 1.0;
-        if eyes
-            .transform()
-            .translation
-            .as_dvec3()
-            .distance(body.position)
-            > reach
-        {
+        if eyes.transform().translation.distance(body.position) > reach {
             continue;
         }
         let at = body.position;
@@ -474,7 +468,7 @@ fn take(
     }
     let left = inventory.add(content, item.stack.clone());
     item.stack.count = left.map_or(0, |left| left.count);
-    sounds.write_batch(SoundAt::game(content, GameSound::Pickup, at.as_vec3()));
+    sounds.write_batch(SoundAt::game(content, GameSound::Pickup, at));
 }
 
 /// Writes each chunk being saved's items into its [`SavedEntities`], and

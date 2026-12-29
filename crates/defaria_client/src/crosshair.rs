@@ -56,6 +56,7 @@ pub struct BlockOutlineSystems;
 /// Outlines the block under the crosshair while the cursor is locked: or,
 /// with a fluid container in hand, the fluid or block it aims at.
 fn outline_target(
+    origin: crate::origin::Origin,
     mut gizmos: Gizmos,
     cursor: Single<&CursorOptions, With<PrimaryWindow>>,
     eyes: Single<Eyes, With<LocalPlayer>>,
@@ -96,8 +97,8 @@ fn outline_target(
         // A little out from the shape, so it isn't hidden in its faces.
         let out = edge.out * 0.002;
         gizmos.line(
-            pos.as_vec3() + edge.from + out,
-            pos.as_vec3() + edge.to + out,
+            (pos - origin.offset()).as_vec3() + edge.from + out,
+            (pos - origin.offset()).as_vec3() + edge.to + out,
             Color::srgba(0.05, 0.05, 0.05, 0.8),
         );
     }

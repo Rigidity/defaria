@@ -39,6 +39,15 @@ fn inventory(content: &Content) -> Inventory {
     inventory
 }
 
+/// The inventory allows a millionth of its limit for rounding.
+fn assert_waiting(view: &CraftView, expected: f32) {
+    let shortfall = view.weight_to_free.expect("waiting for room");
+    assert!(
+        (shortfall - expected).abs() < 1e-4,
+        "{shortfall} vs {expected}"
+    );
+}
+
 /// Ticks the queue until it's empty, at most `limit` times; returns how
 /// many it took.
 fn run(queue: &mut CraftingQueue, content: &Content, inventory: &mut Inventory, limit: u32) -> u32 {
@@ -183,12 +192,21 @@ fn random_crafts_roll_once_per_finished_unit() {
     for _ in 0..10 {
         assert!(!queue.tick(&content, &mut inventory, &mut made, &mut rng));
     }
-    assert!(queue.views(&content)[0].blocked);
+    assert_waiting(
+        &queue.views(&content)[0],
+        ItemStack::one(glass).weight(&content),
+    );
     assert_eq!(rng, 3);
     assert!(made.is_empty());
     assert_eq!(queue.refund(), [(stone, 5)]);
     assert!(queue.cancel(&content, &mut inventory, id, false));
     assert_eq!(inventory.count(stone), 1);
+    assert!(!queue.tick(&content, &mut inventory, &mut made, &mut rng));
+    assert_waiting(
+        &queue.views(&content)[0],
+        ItemStack::one(glass).weight(&content) + inventory.weight(&content),
+    );
+    assert_eq!(rng, 3);
     inventory.max_weight =
         Some(inventory.weight(&content) + ItemStack::new(glass, 4).weight(&content));
     let mut expected_rng = rng;
@@ -201,6 +219,7 @@ fn random_crafts_roll_once_per_finished_unit() {
     assert_eq!(made, expected);
     let view = &queue.views(&content)[0];
     assert_eq!((view.count, view.max_count), (6, 12));
+    assert_eq!(view.weight_to_free, None);
     assert_eq!(queue.refund(), [(stone, 3)]);
     assert!(queue.cancel(&content, &mut inventory, id, true));
     assert_eq!(inventory.count(stone), 4);
@@ -224,6 +243,36 @@ fn a_chance_output_does_not_choose_the_item_being_made() {
     let view = &queue.views(&content)[0];
     assert_eq!((view.item, view.making), (knife, knife));
     assert_eq!((view.count, view.max_count), (0, 2));
+}
+
+/// Even when nothing is guaranteed, freeing some room updates the
+/// shortfall without rolling anything the player could cancel.
+#[test]
+fn an_optional_output_waits_for_its_maximum() {
+    let content = defaria_core::testing::test_content(&[(
+        "recipes/split.json5",
+        r#"{ tags: "hand", time: 0.1, inputs: [{ item: "fixture:stone" }],
+             outputs: [{ item: "fixture:glass", count: 2, chance: 0.5 }] }"#,
+    )]);
+    let stone = items(&content).stone;
+    let mut inventory = Inventory::new();
+    inventory.add(&content, ItemStack::new(stone, 3));
+    let mut queue = CraftingQueue::default();
+    assert_eq!(queue.request(&content, &mut inventory, "test:split", 1), 1);
+    inventory.max_weight = Some(4.0);
+    let mut rng = 7;
+    for _ in 0..2 {
+        assert!(!queue.tick(&content, &mut inventory, &mut Vec::new(), &mut rng));
+    }
+    let view = &queue.views(&content)[0];
+    assert_eq!((view.count, view.max_count), (0, 2));
+    assert_waiting(view, 4.0);
+    assert!(inventory.remove(stone, 1));
+    assert!(!queue.tick(&content, &mut inventory, &mut Vec::new(), &mut rng));
+    assert_waiting(&queue.views(&content)[0], 2.0);
+    assert_eq!(rng, 7);
+    assert!(queue.cancel(&content, &mut inventory, view.id, true));
+    assert_eq!(inventory.count(stone), 2);
 }
 
 /// Cancelling after an intermediate step returns what it actually made,
@@ -280,7 +329,10 @@ fn the_item_waits_for_room() {
     for _ in 0..30 {
         assert!(!queue.tick(content, &mut inventory, &mut Vec::new(), &mut 0));
     }
-    assert!(queue.views(content)[0].blocked);
+    assert_waiting(
+        &queue.views(content)[0],
+        ItemStack::new(items.planks, 4).weight(content),
+    );
     inventory.max_weight = None;
     let mut made = Vec::new();
     assert!(queue.tick(content, &mut inventory, &mut made, &mut 0));
@@ -363,7 +415,11 @@ fn leftovers_wait_for_room_too() {
     for _ in 0..100 {
         queue.tick(content, &mut inventory, &mut Vec::new(), &mut 0);
     }
-    assert!(queue.views(content)[0].blocked);
+    assert_waiting(
+        &queue.views(content)[0],
+        ItemStack::new(items.planks, 2).weight(content)
+            + ItemStack::new(items.sticks, 2).weight(content),
+    );
     assert_eq!(inventory.count(items.pickaxe), 0);
     inventory.max_weight = None;
     queue.tick(content, &mut inventory, &mut Vec::new(), &mut 0);
@@ -488,7 +544,17 @@ fn a_kept_input_comes_back_when_the_job_is_done() {
     assert_eq!(queue.request(&content, &mut inventory, "test:carve", 3), 3);
     // Taken while it works.
     assert_eq!(inventory.count(knife), 0);
-    run(&mut queue, &content, &mut inventory, 200);
+    // The six sticks fit, but the last two come with the knife.
+    inventory.max_weight = Some(ItemStack::new(items.sticks, 6).weight(&content));
+    for _ in 0..60 {
+        queue.tick(&content, &mut inventory, &mut Vec::new(), &mut 0);
+    }
+    assert_waiting(
+        &queue.views(&content)[0],
+        ItemStack::one(knife).weight(&content),
+    );
+    inventory.max_weight = None;
+    run(&mut queue, &content, &mut inventory, 1);
     assert_eq!(inventory.count(knife), 1);
     assert_eq!(inventory.count(items.planks), 0);
     assert_eq!(inventory.count(items.sticks), 6);
@@ -683,14 +749,14 @@ fn an_item_waits_for_room_for_its_by_product() {
     for _ in 0..60 {
         assert!(!queue.tick(&content, &mut inventory, &mut Vec::new(), &mut 0));
     }
-    assert!(queue.views(&content)[0].blocked);
+    assert_waiting(&queue.views(&content)[0], 0.1);
     assert_eq!((inventory.count(ingot), inventory.count(rock)), (0, 0));
     // Room for the first ore's exactly; the second's then waits.
     inventory.max_weight = Some(both);
     for _ in 0..60 {
         queue.tick(&content, &mut inventory, &mut Vec::new(), &mut 0);
     }
-    assert!(queue.views(&content)[0].blocked);
+    assert_waiting(&queue.views(&content)[0], both);
     assert_eq!((inventory.count(ingot), inventory.count(rock)), (1, 1));
     // Cancelled while it waits, it's still ore.
     let id = queue.jobs[0].id;

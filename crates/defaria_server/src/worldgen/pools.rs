@@ -437,6 +437,7 @@ mod tests {
             depth: (1, MAX_POOL_SIZE),
             lobes: (6, 6),
             gap: (0, 2),
+            fill: 1000,
             rim: BlockState::AIR,
         };
         let pools = Pools {

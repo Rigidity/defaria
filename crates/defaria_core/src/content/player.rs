@@ -400,7 +400,9 @@ mod tests {
             chunk.set(5, 5, 5, block("stone"));
             crate::testing::insert_chunk(&mut app, IVec3::ZERO, chunk);
             // 5 blocks from the stone's near face.
-            let eyes = Transform::from_xyz(5.5, 5.5, 11.0).looking_to(Vec3::NEG_Z, Vec3::Y);
+            let eyes = Transform::from_xyz(5.5, 5.5, 11.0)
+                .looking_to(Vec3::NEG_Z, Vec3::Y)
+                .into();
             let hits = app
                 .world_mut()
                 .run_system_once(move |content: Res<Content>, voxels: Voxels| {

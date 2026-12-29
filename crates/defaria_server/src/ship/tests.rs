@@ -350,7 +350,7 @@ fn use_block(app: &mut App, player: Entity, pos: IVec3, sneak: bool) {
     app.world_mut()
         .entity_mut(player)
         .insert(UseAction(Some(Use {
-            eyes: Transform::default(),
+            eyes: Transform::default().into(),
             target: Some(defaria_core::block_edit::Hit {
                 block: PAD + pos,
                 normal: IVec3::Y,

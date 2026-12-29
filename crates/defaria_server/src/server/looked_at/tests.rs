@@ -95,11 +95,14 @@ fn look_at_height(
 ) -> Option<Option<LookedAt>> {
     let at = pos.as_vec3() + Vec3::new(0.5, height, 0.5);
     let from = at + Vec3::new(0.0, 1.5, 2.0);
-    let mut players = (app.world_mut())
-        .query_filtered::<(&mut Transform, &mut Look, &defaria_core::player::Player), With<Connection>>();
+    let mut players = (app.world_mut()).query_filtered::<(
+        &mut defaria_core::physics::Body,
+        &mut Look,
+        &defaria_core::player::Player,
+    ), With<Connection>>();
     let (mut feet, mut look, player) = players.single_mut(app.world_mut()).unwrap();
     let height = eyes(&Transform::IDENTITY, player, &look).translation;
-    feet.translation = from - height;
+    feet.teleport((from - height).as_dvec3());
     *look = Look::from_rotation(
         Transform::from_translation(from)
             .looking_at(at, Vec3::Y)

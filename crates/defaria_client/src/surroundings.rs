@@ -15,6 +15,7 @@ use defaria_core::{
 /// The world around the local player.
 #[derive(SystemParam)]
 pub struct AroundPlayer<'w, 's> {
+    origin: crate::origin::Origin<'w>,
     fluids: FluidView<'w, 's>,
     lights: Query<'w, 's, &'static ChunkLight>,
     clock: Res<'w, SkyClock>,
@@ -30,9 +31,14 @@ impl AroundPlayer<'_, '_> {
 
     /// What's around the player, on `planet`, with their eyes at `eyes`;
     /// `None` while there's no local player.
-    pub fn read(&self, eyes: Vec3, planet: &Planet) -> Option<Surroundings> {
+    pub fn read(
+        &self,
+        eyes: impl Into<bevy::math::DVec3>,
+        planet: &Planet,
+    ) -> Option<Surroundings> {
+        let eyes = eyes.into();
         Some(Surroundings {
-            feet: f64::from(self.players.single().ok()?.translation.y),
+            feet: self.origin.world(self.players.single().ok()?.translation).y,
             sky_light: self.sky_light(eyes.floor().as_ivec3()),
             time: self.clock.time_of_day(&planet.sky),
             // As the server says it, not as it's eased in, so a `when`

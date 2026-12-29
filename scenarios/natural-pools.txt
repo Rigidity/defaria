@@ -1,0 +1,41 @@
+# Pools the land is made with, close to their banks: lava, oil and water
+# start two pixels short of the ground around them, level across chunk
+# borders and still. A trench dug from a lake fills to the lake's level and
+# no further, beside a basin built and filled to its rim, which stays full.
+# Then the lava pool is filled to its brim, and stays so.
+# Run: cargo headless scenarios/natural-pools.txt --radius 4
+time set noon
+hotbar 1 none
+camera 503 18 -14 0 -30            # over the edge of a lava pool
+settle
+fluids
+screenshot target/scenarios/natural-pools/0-lava.png
+wait 1
+fill 502 13 -19 505 13 -18 lava    # what it lacks, poured on top
+camera 498 16 1 150 -28            # along the shore of a lake
+wait 30
+screenshot target/scenarios/natural-pools/1-shore.png
+wait 1
+fill 488 11 6 502 14 7 air         # a trench inland,
+fill 494 12 1 498 13 5 stone       # and a basin beside it
+fill 495 13 2 497 13 4 water
+wait 240
+fluids 488 11 6 502 11 7
+camera 491 17 11 -60 -35           # both, with the lake behind
+wait 5
+screenshot target/scenarios/natural-pools/2-trench-and-basin.png
+wait 1
+camera 501.5 13.4 7 90 -14         # low, down the trench to the lake
+wait 5
+screenshot target/scenarios/natural-pools/3-trench.png
+wait 1
+camera 145.5 17.8 -113.5 -90 -16   # low, over an oil seep
+settle
+fluids
+screenshot target/scenarios/natural-pools/4-oil.png
+wait 1
+camera 503 18 -14 0 -30            # the lava pool again, full now
+settle
+wait 300
+screenshot target/scenarios/natural-pools/5-filled.png
+wait 1
