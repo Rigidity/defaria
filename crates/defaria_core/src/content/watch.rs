@@ -5,10 +5,15 @@
 //! definitions (`.json5`), images (`.png`), sounds (`.ogg`) and scripts
 //! (`.luau`) that loading reads ([`super::load`]), with when each last
 //! changed and its size. A changed definition, or a file added or
-//! removed, takes loading the content again. A changed image, sound or
-//! script doesn't: the asset server already reloads those on its own
-//! (`voxel_material`, `sound`, `script::reload`), but for the scripts the
-//! content itself keeps, those that shape trees (`script::shape`).
+//! removed, takes loading the content again. A changed image or sound only
+//! takes loading that file again, which it says ([`Changed::assets`]), and a
+//! script reloads on its own (`script::reload`), but for those the content
+//! itself keeps, which shape trees (`script::shape`).
+//!
+//! Bevy's own file watcher can't be left to it: on Linux it names a folder
+//! that links lead to by only one of its paths, so a mod that's also linked
+//! into another mods folder (the base game, in the trial mods) seemed never
+//! to change.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -19,13 +24,34 @@ use std::{
 
 /// What loading the content reads.
 const DEFINITION: &str = "json5";
-/// What the asset server reloads on its own when one changes.
-const RELOADED_BY_ASSETS: [&str; 3] = ["png", "ogg", crate::script::source::EXTENSION];
+/// What the asset server loads: images and sounds.
+const ASSETS: [&str; 2] = ["png", "ogg"];
+/// What scripts are, which reload on their own.
+const SCRIPT: &str = crate::script::source::EXTENSION;
+
+/// When a file last changed, and its size.
+pub type Stamp = (Option<SystemTime>, u64);
+
+/// The [`Stamp`] of the file at `path` now, or of what it links to. None if
+/// it can't be read.
+pub fn stamp(path: &Path) -> Option<Stamp> {
+    let metadata = fs::metadata(path).ok()?;
+    Some((metadata.modified().ok(), metadata.len()))
+}
+
+/// What a look at the files found to load again.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Changed {
+    /// The content.
+    pub content: bool,
+    /// The images and sounds that changed.
+    pub assets: Vec<PathBuf>,
+}
 
 /// The files under a mods folder that loading reads, with when each last
 /// changed and its size.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct FileStamps(BTreeMap<PathBuf, (Option<SystemTime>, u64)>);
+pub struct FileStamps(BTreeMap<PathBuf, Stamp>);
 
 impl FileStamps {
     /// The files under `dir` now. A folder that can't be read has none.
@@ -54,22 +80,19 @@ impl FileStamps {
             if entry.file_name().to_string_lossy().starts_with('.') {
                 continue;
             }
-            // The link's target's, not the link's own.
-            let Ok(metadata) = fs::metadata(&path) else {
-                continue;
-            };
-            if metadata.is_dir() {
+            if path.is_dir() {
                 self.add(&path, seen);
-            } else if kind(&path).is_some() {
-                self.0
-                    .insert(path, (metadata.modified().ok(), metadata.len()));
+            } else if kind(&path).is_some()
+                && let Some(stamp) = stamp(&path)
+            {
+                self.0.insert(path, stamp);
             }
         }
     }
 
     /// Whether going from these files to `newer` takes loading the content
-    /// again, rather than only what the asset server reloads itself.
-    /// `baked` says which of the latter the content is made from too.
+    /// again, rather than only the files that changed. `baked` says which
+    /// images, sounds and scripts the content is made from too.
     pub fn needs_reload(&self, newer: &Self, baked: impl Fn(&Path) -> bool) -> bool {
         let changed = |path: &PathBuf, stamp| newer.0.get(path) != Some(stamp);
         let added = newer.0.keys().any(|path| !self.0.contains_key(path));
@@ -79,22 +102,32 @@ impl FileStamps {
         });
         added || removed_or_changed
     }
+
+    /// The images and sounds here that `newer` has changed.
+    fn changed_assets(&self, newer: &Self) -> Vec<PathBuf> {
+        (newer.0.iter())
+            .filter(|(path, _)| kind(path).is_some_and(|kind| ASSETS.contains(&kind)))
+            .filter(|(path, stamp)| self.0.get(*path).is_some_and(|old| old != *stamp))
+            .map(|(path, _)| path.clone())
+            .collect()
+    }
 }
 
 /// A file's kind, if it's one loading reads.
 fn kind(path: &Path) -> Option<&'static str> {
     let extension = path.extension()?.to_str()?;
-    std::iter::once(DEFINITION)
-        .chain(RELOADED_BY_ASSETS)
+    [DEFINITION, SCRIPT]
+        .into_iter()
+        .chain(ASSETS)
         .find(|kind| *kind == extension)
 }
 
-/// Watches a mods folder for changes that take loading its content again.
+/// Watches a mods folder for changes that take loading its content, or some
+/// of its files, again.
 #[derive(Debug, Clone)]
 pub struct ModWatcher {
     dir: PathBuf,
-    /// The files as the content in use was loaded from (or as the last
-    /// change that didn't need loading left them).
+    /// The files as the last change that was acted on left them.
     applied: FileStamps,
     /// The files as the last look found them.
     seen: FileStamps,
@@ -111,23 +144,25 @@ impl ModWatcher {
         }
     }
 
-    /// Looks at the files again, and says whether the content should load
-    /// again: they changed in a way that takes it, and have stayed as they
-    /// are since the last look. (An editor saving a file, or a mod being
+    /// Looks at the files again, and says what should load again: what
+    /// changed, once they've stayed as they are since the last look. (An editor saving a file, or a mod being
     /// copied in, may take several writes; this waits for the last.) Once
     /// it has said so, the files as they are count as loaded. `baked` says
     /// which images, sounds and scripts, by path, the content is made
     /// from.
-    pub fn poll(&mut self, baked: impl Fn(&Path) -> bool) -> bool {
+    pub fn poll(&mut self, baked: impl Fn(&Path) -> bool) -> Changed {
         let now = FileStamps::scan(&self.dir);
         let still = now == self.seen;
         self.seen = now;
         if !still || self.seen == self.applied {
-            return false;
+            return Changed::default();
         }
-        let reload = self.applied.needs_reload(&self.seen, baked);
+        let changed = Changed {
+            content: self.applied.needs_reload(&self.seen, baked),
+            assets: self.applied.changed_assets(&self.seen),
+        };
         self.applied = self.seen.clone();
-        reload
+        changed
     }
 }
 
@@ -156,7 +191,7 @@ mod tests {
     /// Polls until the watcher has had a look with nothing changing
     /// since, and returns whether it said to reload.
     fn settle(watcher: &mut ModWatcher) -> bool {
-        watcher.poll(baked) | watcher.poll(baked)
+        watcher.poll(baked).content | watcher.poll(baked).content
     }
 
     fn mods() -> (PathBuf, ModWatcher) {
@@ -196,17 +231,40 @@ mod tests {
     fn it_waits_for_the_files_to_stay_put() {
         let (dir, mut watcher) = mods();
         write(&dir, "a/blocks/stone.json5", "{ hardness: 2 }");
-        assert!(!watcher.poll(baked), "it changed since the last look");
-        assert!(watcher.poll(baked), "and has stayed as it is since");
+        assert!(
+            !watcher.poll(baked).content,
+            "it changed since the last look"
+        );
+        assert!(watcher.poll(baked).content, "and has stayed as it is since");
     }
 
     #[test]
-    fn changed_images_and_scripts_reload_themselves() {
+    fn changed_images_and_sounds_load_again_alone() {
         let (dir, mut watcher) = mods();
         write(&dir, "a/images/stone.png", "new");
         write(&dir, "a/scripts/door.luau", "return {}");
         write(&dir, "a/sounds/thud.ogg", "OggS");
-        assert!(!settle(&mut watcher));
+        assert_eq!(watcher.poll(baked), Changed::default(), "just changed");
+        let changed = watcher.poll(baked);
+        assert!(!changed.content);
+        // Not the script, which reloads on its own.
+        let files = ["a/images/stone.png", "a/sounds/thud.ogg"];
+        assert_eq!(changed.assets, files.map(|file| dir.join(file)));
+        assert_eq!(watcher.poll(baked), Changed::default(), "once");
+    }
+
+    /// An image changed with a definition loads again as well, or the
+    /// content would come back with the old one.
+    #[test]
+    fn an_image_changed_with_a_definition_loads_again_too() {
+        let (dir, mut watcher) = mods();
+        write(&dir, "a/images/stone.png", "new");
+        write(&dir, "a/images/dirt.png", "added: nothing has loaded it");
+        write(&dir, "a/blocks/stone.json5", "{ hardness: 2 }");
+        watcher.poll(baked);
+        let changed = watcher.poll(baked);
+        assert!(changed.content);
+        assert_eq!(changed.assets, [dir.join("a/images/stone.png")]);
     }
 
     #[test]

@@ -119,9 +119,8 @@ fn main() -> AppExit {
         if let Some(mods) = cli.mods.clone() {
             app.insert_resource(ModsFolder(mods));
         }
-        // In dev builds, mods hot reload as they're edited (images and
-        // scripts reload through the asset server's file watcher, which
-        // only dev builds have).
+        // In dev builds, mods hot reload as they're edited (scripts only
+        // where the asset server watches for changes, as it does in them).
         #[cfg(feature = "dev")]
         app.insert_resource(defaria::mod_reload::WatchMods);
         if cli.no_vsync {

@@ -1,9 +1,10 @@
 //! Hot reloading mods: when a mod's files change, the game loads its
 //! content again and plays on with it, without restarting.
 //!
-//! [`ModWatcher`] looks at the client's mods folder twice a second. Images
-//! and scripts that change reload on their own, through the asset server
-//! (but the scripts that shape trees, which the terrain keeps);
+//! [`ModWatcher`] looks at the client's mods folder twice a second. An image
+//! or sound that changes loads again by itself, and so do scripts
+//! (`defaria_core::script::reload`; but for those that shape trees, which
+//! the terrain keeps);
 //! anything else (a definition changed, a file added or removed, a mod
 //! added) loads the whole [`Content`] again, and [`reload_content`] puts
 //! it in place:
@@ -90,7 +91,11 @@ pub struct WatchMods;
 
 /// The client's mods folder, being watched.
 #[derive(Resource)]
-struct Watching(ModWatcher);
+struct Watching {
+    mods: ModWatcher,
+    /// The folder the asset server's paths start from.
+    assets: PathBuf,
+}
 
 /// Play is about to start again with this content (the mods were hot
 /// reloaded), in this world; or, if the client goes to the menu instead,
@@ -107,7 +112,9 @@ pub struct ReloadWith {
 
 fn start_watching(mut commands: Commands, folder: Option<Res<ModsFolder>>) {
     let folder = folder.map(|folder| folder.clone()).unwrap_or_default();
-    commands.insert_resource(Watching(ModWatcher::new(assets_dir().join(folder.0))));
+    let assets = assets_dir();
+    let mods = ModWatcher::new(assets.join(folder.0));
+    commands.insert_resource(Watching { mods, assets });
 }
 
 fn poll_mods(world: &mut World) {
@@ -117,7 +124,18 @@ fn poll_mods(world: &mut World) {
         .map(|file| assets_dir().join(file))
         .collect();
     let baked = |path: &Path| shaping.iter().any(|file| file == path);
-    if world.resource_mut::<Watching>().0.poll(baked) {
+    let mut watching = world.resource_mut::<Watching>();
+    let changed = watching.mods.poll(baked);
+    // (Mods outside the assets folder have no images the game loads.)
+    let assets: Vec<PathBuf> = (changed.assets.iter())
+        .filter_map(|file| file.strip_prefix(&watching.assets).ok())
+        .map(Path::to_owned)
+        .collect();
+    for file in assets {
+        info!("{} changed: loading it again", file.display());
+        world.resource::<AssetServer>().reload(file);
+    }
+    if changed.content {
         let _ = reload_mods(world);
     }
 }
@@ -358,6 +376,78 @@ mod tests {
     use defaria_core::testing::test_content;
 
     use super::*;
+
+    /// An image's bytes, as they load.
+    #[derive(Asset, TypePath)]
+    struct Bytes(Vec<u8>);
+
+    #[derive(Default, TypePath)]
+    struct BytesLoader;
+
+    impl bevy::asset::AssetLoader for BytesLoader {
+        type Asset = Bytes;
+        type Settings = ();
+        type Error = std::io::Error;
+
+        async fn load(
+            &self,
+            reader: &mut dyn bevy::asset::io::Reader,
+            _: &(),
+            _: &mut bevy::asset::LoadContext<'_>,
+        ) -> std::io::Result<Bytes> {
+            let mut bytes = Vec::new();
+            reader.read_to_end(&mut bytes).await?;
+            Ok(Bytes(bytes))
+        }
+
+        fn extensions(&self) -> &[&str] {
+            &["png"]
+        }
+    }
+
+    /// An image that changes loads again without Bevy's own file watcher,
+    /// which misses changes to a mod that another mods folder links to.
+    #[test]
+    fn a_changed_image_loads_again() {
+        let assets = defaria_core::testing::temp_folder("mod-reload-image");
+        let image = assets.join("mods/a/images/stone.png");
+        std::fs::create_dir_all(image.parent().unwrap()).unwrap();
+        std::fs::write(&image, "old").unwrap();
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            AssetPlugin {
+                file_path: assets.display().to_string(),
+                watch_for_changes_override: Some(false),
+                ..default()
+            },
+        ))
+        .init_asset::<Bytes>()
+        .init_asset_loader::<BytesLoader>()
+        .insert_resource(test_content(&[]))
+        .insert_resource(Watching {
+            mods: ModWatcher::new(assets.join("mods")),
+            assets,
+        });
+        let handle: Handle<Bytes> =
+            (app.world().resource::<AssetServer>()).load("mods/a/images/stone.png");
+        let until = |app: &mut App, bytes: &[u8]| {
+            let start = std::time::Instant::now();
+            loop {
+                app.update();
+                poll_mods(app.world_mut());
+                let loaded = app.world().resource::<Assets<Bytes>>().get(&handle);
+                if loaded.is_some_and(|loaded| loaded.0 == bytes) {
+                    break;
+                }
+                assert!(start.elapsed() < Duration::from_secs(30), "it never loaded");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        until(&mut app, b"old");
+        std::fs::write(&image, "newer").unwrap();
+        until(&mut app, b"newer");
+    }
 
     #[test]
     fn removed_blocks_and_items_are_named_once() {
