@@ -1455,11 +1455,12 @@ Missing ingredients another hand recipe makes are made first, choosing
 the first such recipe in load order that the player can make,
 backtracking to the next when it can't; a request takes everything it
 needs at once and joins the player's queue (`defaria_server::crafting`),
-and cancelling gives it back. The screen shows one slot per recipe file,
-its combinations the player can make, so a pickaxe templated over every
-rock and wood doesn't fill the grid. The queue's weight prompt, like
-its cancellation and time labels, lives in the client until the UI
-has a shared catalogue of translatable strings.
+and cancelling gives it back. The screen shows one slot per first output
+item, with choices for each property that varies among its known states.
+Only recipes producing the same exact state are alternate ways to make
+it. A repair stays separate. The variant count and empty material label,
+like the queue's weight prompt, cancellation and time labels, live in
+the client until the UI has a shared catalogue of translatable strings.
 
 **What's wrong with it.**
 - Which recipe makes a missing ingredient is load order, not the

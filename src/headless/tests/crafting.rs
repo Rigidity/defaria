@@ -6,7 +6,7 @@
 use bevy::{prelude::*, ui::UiGlobalTransform};
 use defaria_client::inventory_screen::{
     crafting::{CraftQueue, QueueSlot, RecipeEntry, RecipeGrid, ShowButton, ShowRecipes},
-    recipe_details::{MakeButton, PickedRecipe, RecipeDetails, WayButton},
+    recipe_details::{MakeButton, PickedRecipe, RecipeDetails, VariantButton, WayButton},
 };
 use defaria_client::ui::{
     Faded, Prominent, UiTheme,
@@ -72,7 +72,9 @@ fn click(button: &str, at: Vec2) -> String {
 
 /// A survival game with the inventory open.
 fn crafting() -> App {
-    let mut app = test_game(Script::parse("camera 64.5 70 92.5 0 0\nwait 2").unwrap());
+    // Stay on solid ground while a longer interaction or craft finishes.
+    let script = "camera 64.5 70 92.5 0 0\nfill 62 67 90 67 67 95 stone\nwait 2";
+    let mut app = test_game(Script::parse(script).unwrap());
     open_crafting(&mut app);
     app
 }
@@ -104,7 +106,7 @@ fn picking_a_recipe_and_its_button_craft_it() {
     let at = recipe_at(&mut app, PICKAXE);
     run_more(&mut app, &click("MouseLeft", at));
     run_more(&mut app, "wait 3");
-    let picked = app.world().resource::<PickedRecipe>().0.clone();
+    let picked = app.world().resource::<PickedRecipe>().current.clone();
     assert_eq!(picked.as_deref(), Some(PICKAXE));
     assert_eq!(inventory(&mut app), before, "only picked");
     let at = button_at(&mut app, MakeButton::One);
@@ -128,6 +130,241 @@ fn picking_a_recipe_and_its_button_craft_it() {
         .unwrap();
     assert_eq!(bar.0[..2], [Some(pickaxe), Some(sticks)]);
     assert!(app.world().resource::<CraftQueue>().0.is_empty());
+}
+
+/// A dim handle can be inspected. Supplying the missing material enables
+/// Make for exactly that combination, including after reopening the pack.
+#[test]
+fn selecting_another_handle_makes_that_pickaxe() {
+    let mut app = crafting();
+    // One stick teaches this handle, but the recipe requires two.
+    run_more(
+        &mut app,
+        "give stick[wood=fixture:spruce] 1\ngive stone[rock=fixture:granite] 1\nwait 5",
+    );
+    let at = recipe_at(&mut app, PICKAXE);
+    run_more(&mut app, &click("MouseLeft", at));
+    run_more(&mut app, "wait 3");
+    let other = "fixture:rock_pickaxe[rock=fixture:stone,wood=fixture:spruce]";
+    let button = VariantButton(other.into());
+    let mut variants = app.world_mut().query::<(&VariantButton, Has<Faded>)>();
+    assert!(
+        variants
+            .iter(app.world())
+            .any(|(b, faded)| b == &button && faded)
+    );
+    let at = button_at(&mut app, button);
+    run_more(&mut app, &click("MouseLeft", at));
+    run_more(&mut app, "wait 3");
+    assert_eq!(
+        app.world().resource::<PickedRecipe>().current.as_deref(),
+        Some(other)
+    );
+    // Both material rows and both ingredients fit at the default size.
+    let world = app.world_mut();
+    let list = details_list(world);
+    assert_eq!(max_scroll(world.get::<ComputedNode>(list).unwrap()), 0.0);
+    let mut buttons = app
+        .world_mut()
+        .query::<(&MakeButton, Has<bevy::ui::InteractionDisabled>)>();
+    assert_eq!(
+        buttons
+            .iter(app.world())
+            .filter(|(_, disabled)| *disabled)
+            .count(),
+        3
+    );
+    let mut variants = app.world_mut().query::<&VariantButton>();
+    assert_eq!(
+        variants.iter(app.world()).count(),
+        4,
+        "two heads and two handles"
+    );
+    let mut children = app.world_mut().query::<&Children>();
+    let world = app.world();
+    let icons = children
+        .query(world)
+        .iter_descendants(list)
+        .filter(|&e| world.get::<defaria_client::ui::ItemIcon>(e).is_some())
+        .count();
+    assert_eq!(icons, 3, "the result and two ingredients");
+    run_more(
+        &mut app,
+        "hold KeyE 1\nwait 3\ngive stick[wood=fixture:spruce] 2\nwait 3\nhold KeyE 1\nwait 4",
+    );
+    recipe_at(&mut app, other);
+    let at = button_at(&mut app, MakeButton::One);
+    run_more(&mut app, &click("MouseLeft", at));
+    run_more(&mut app, "wait 80");
+    let result = item(
+        &app,
+        "fixture:pickaxe",
+        &[("head", "fixture:stone"), ("handle", "fixture:spruce")],
+    );
+    assert_eq!(inventory(&mut app).count(result), 1);
+}
+
+/// Picking up materials while holding down a choice must not eat the click.
+#[test]
+fn a_variant_press_survives_an_inventory_change() {
+    let mut app = crafting();
+    run_more(&mut app, "give stick[wood=fixture:spruce] 1\nwait 5");
+    let at = recipe_at(&mut app, PICKAXE);
+    run_more(&mut app, &click("MouseLeft", at));
+    run_more(&mut app, "wait 3");
+    let other = "fixture:rock_pickaxe[rock=fixture:stone,wood=fixture:spruce]";
+    // Move off the button before release. The pick stays put but the
+    // deferred inventory refresh must still make the other handle bright.
+    let at = button_at(&mut app, VariantButton(other.into()));
+    run_more(
+        &mut app,
+        &format!(
+            "cursor {} {}\nwait 2\npress MouseLeft\nwait 2\ngive stick[wood=fixture:spruce] 2\nwait 5\ncursor 20 20\nwait 2\nrelease MouseLeft\nwait 3",
+            at.x, at.y
+        ),
+    );
+    assert_eq!(
+        app.world().resource::<PickedRecipe>().current.as_deref(),
+        Some(PICKAXE)
+    );
+    let mut variants = app.world_mut().query::<(&VariantButton, Has<Faded>)>();
+    assert!(
+        variants
+            .iter(app.world())
+            .any(|(b, faded)| b.0 == other && !faded)
+    );
+
+    // A release over the same button, on the other hand, should pick it.
+    let at = button_at(&mut app, VariantButton(other.into()));
+    run_more(
+        &mut app,
+        &format!(
+            "cursor {} {}\nwait 2\npress MouseLeft\nwait 2\ngive stick[wood=fixture:oak] 2\nwait 5\nrelease MouseLeft\nwait 3",
+            at.x, at.y
+        ),
+    );
+    assert_eq!(
+        app.world().resource::<PickedRecipe>().current.as_deref(),
+        Some(other)
+    );
+    let mut buttons = app
+        .world_mut()
+        .query::<(&MakeButton, Has<bevy::ui::InteractionDisabled>)>();
+    assert!(
+        buttons
+            .iter(app.world())
+            .any(|(button, disabled)| *button == MakeButton::One && !disabled)
+    );
+}
+
+/// A wheel event can move a pressed choice away without moving the
+/// pointer. The next normal selection must update both details and Make.
+#[test]
+fn scrolling_a_pressed_choice_away_does_not_freeze_details() {
+    let mut app = crafting();
+    run_more(&mut app, "give log[wood=fixture:spruce] 1\nwait 5");
+    let planks = "fixture:planks[wood=fixture:oak]";
+    let at = recipe_at(&mut app, planks);
+    run_more(&mut app, &click("MouseLeft", at));
+    run_more(&mut app, "wait 3");
+
+    // Give the list the overflow of a long mod recipe.
+    let list = details_list(app.world_mut());
+    app.world_mut().entity_mut(list).with_child(Node {
+        height: px(200),
+        flex_shrink: 0.0,
+        ..default()
+    });
+    run_more(&mut app, "wait 3");
+    let choice = VariantButton("fixture:planks[wood=fixture:spruce]".into());
+    let at = button_at(&mut app, choice);
+    run_more(
+        &mut app,
+        &format!("cursor {} {}\nwait 2\npress MouseLeft\nwait 2", at.x, at.y),
+    );
+    let world = app.world_mut();
+    assert!(
+        world
+            .query_filtered::<&VariantButton, With<bevy::ui::Pressed>>()
+            .iter(world)
+            .any(|b| b.0 == "fixture:planks[wood=fixture:spruce]")
+    );
+    run_more(&mut app, "scroll -6\nwait 4\nrelease MouseLeft\nwait 3");
+    assert!(app.world().get::<ScrollPosition>(list).unwrap().y > 40.0);
+    let world = app.world_mut();
+    assert!(
+        world
+            .query_filtered::<&VariantButton, With<bevy::ui::Pressed>>()
+            .iter(world)
+            .next()
+            .is_none()
+    );
+    assert_eq!(
+        app.world().resource::<PickedRecipe>().current.as_deref(),
+        Some(planks)
+    );
+
+    let at = recipe_at(&mut app, PICKAXE);
+    run_more(&mut app, &click("MouseLeft", at));
+    run_more(&mut app, "wait 3");
+    assert_eq!(
+        app.world().resource::<PickedRecipe>().current.as_deref(),
+        Some(PICKAXE)
+    );
+    assert_eq!(app.world().get::<ScrollPosition>(list).unwrap().y, 0.0);
+    let result = item(
+        &app,
+        "fixture:pickaxe",
+        &[("head", "fixture:stone"), ("handle", "fixture:oak")],
+    );
+    let mut children = app.world_mut().query::<&Children>();
+    let world = app.world();
+    let icon = children
+        .query(world)
+        .iter_descendants(list)
+        .find_map(|e| world.get::<defaria_client::ui::ItemIcon>(e))
+        .unwrap();
+    assert_eq!(icon.0, Some(result));
+    let at = button_at(&mut app, MakeButton::One);
+    run_more(&mut app, &click("MouseLeft", at));
+    run_more(&mut app, "wait 3");
+    let queue = &app.world().resource::<CraftQueue>().0;
+    assert_eq!(queue.len(), 1);
+    assert_eq!((queue[0].item, queue[0].count), (result, 1));
+    run_more(&mut app, "wait 100");
+    assert_eq!(inventory(&mut app).count(result), 1);
+}
+
+/// A second mouse button can change the selection while a swatch is held.
+/// The old swatch must disappear before Make can target the new recipe.
+#[test]
+fn a_new_selection_supersedes_a_held_choice() {
+    let mut app = crafting();
+    run_more(&mut app, "give log[wood=fixture:spruce] 1\nwait 5");
+    let at = recipe_at(&mut app, "fixture:planks[wood=fixture:oak]");
+    run_more(&mut app, &click("MouseLeft", at));
+    run_more(&mut app, "wait 3");
+    let choice = VariantButton("fixture:planks[wood=fixture:spruce]".into());
+    let at = button_at(&mut app, choice);
+    run_more(
+        &mut app,
+        &format!("cursor {} {}\nwait 2\npress MouseRight\nwait 2", at.x, at.y),
+    );
+    let at = recipe_at(&mut app, PICKAXE);
+    run_more(&mut app, &click("MouseLeft", at));
+    run_more(&mut app, "wait 3");
+    assert_eq!(
+        app.world().resource::<PickedRecipe>().current.as_deref(),
+        Some(PICKAXE)
+    );
+    let world = app.world_mut();
+    assert!(
+        world
+            .query::<&Text>()
+            .iter(world)
+            .any(|text| text.0 == "Stone Pickaxe (Handle: Oak)")
+    );
+    run_more(&mut app, "release MouseRight\nwait 2");
 }
 
 /// Clicking the picked recipe again makes one, and a button over the grid
@@ -359,7 +596,7 @@ fn a_button_picks_another_way_to_make_it() {
     let at = button_at(&mut app, WayButton(SPLIT.to_owned()));
     run_more(&mut app, &click("MouseLeft", at));
     run_more(&mut app, "wait 3");
-    let picked = app.world().resource::<PickedRecipe>().0.clone();
+    let picked = app.world().resource::<PickedRecipe>().current.clone();
     assert_eq!(picked.as_deref(), Some(SPLIT));
     assert_eq!(
         buttons(&mut app),
@@ -400,6 +637,16 @@ fn four_rows_of_recipes_show() {
     assert!(shown >= rows, "{shown} of {rows}");
 }
 
+fn details_list(world: &mut World) -> Entity {
+    let mut details = world.query_filtered::<Entity, With<RecipeDetails>>();
+    let details = details.single(world).unwrap();
+    let mut children = world.query::<&Children>();
+    let children = children.query(world);
+    (children.iter_descendants(details))
+        .find(|&entity| world.get::<Scrollable>(entity).is_some())
+        .expect("what it takes")
+}
+
 /// Three things a recipe takes all show, without scrolling, under what it
 /// makes with a description two lines long.
 #[test]
@@ -422,17 +669,18 @@ fn what_a_recipe_takes_shows_whole() {
     let mut app = test_game(Script::parse("camera 64.5 70 92.5 0 0\nwait 2").unwrap());
     app.insert_resource(content);
     open_crafting(&mut app);
-    app.insert_resource(PickedRecipe(Some("test:thing".into())));
+    app.world_mut().resource_mut::<PickedRecipe>().current = Some("test:thing".into());
     run_more(&mut app, "wait 3");
     let world = app.world_mut();
-    let mut details = world.query_filtered::<Entity, With<RecipeDetails>>();
-    let details = details.single(world).unwrap();
+    let list = details_list(world);
     let mut children = world.query::<&Children>();
     let children = children.query(world);
-    let list = (children.iter_descendants(details))
-        .find(|&entity| world.get::<Scrollable>(entity).is_some())
-        .expect("what it takes");
-    assert_eq!(world.get::<Children>(list).unwrap().len(), 3);
+    let ingredients = children
+        .iter_descendants(list)
+        .filter_map(|entity| world.get::<Text>(entity))
+        .filter(|text| text.0 == "1")
+        .count();
+    assert_eq!(ingredients, 3);
     assert_eq!(max_scroll(world.get::<ComputedNode>(list).unwrap()), 0.0);
 }
 

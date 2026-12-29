@@ -105,7 +105,7 @@ pub struct SortButton(pub SortItems);
 
 /// The row of the picked item, hidden while there's none.
 #[derive(Component, Debug, Clone, Copy)]
-struct PickedRow;
+struct PickedRow(ItemUse);
 
 /// What shows in its place then.
 #[derive(Component, Debug, Clone, Copy)]
@@ -213,7 +213,7 @@ fn picked_row(bottom: &mut ChildSpawnerCommands, theme: &UiTheme, does: ItemUse)
     };
     bottom
         .spawn((
-            PickedRow,
+            PickedRow(does),
             Node {
                 display: Display::None,
                 width: percent(100),
@@ -399,6 +399,24 @@ pub(super) fn full_name(content: &Content, stack: &ItemStack) -> String {
         .unwrap_or_default()
 }
 
+/// Leave room beside Parts by putting the extra properties with the weight.
+fn picked_lines(content: &Content, stack: &ItemStack, does: ItemUse) -> (String, String) {
+    let full = full_name(content, stack);
+    let amount = amount_text(content, stack);
+    // On a machine, Put buttons use the right side of both lines.
+    if buttons_under(does)
+        && stack.data.missing.is_none()
+        && content
+            .item_of(stack.item)
+            .is_some_and(|item| !item.parts.is_empty())
+        && let Some(name) = content.item_name(stack.item)
+        && let Some(extra) = full.strip_prefix(name).filter(|s| !s.is_empty())
+    {
+        return (name.to_owned(), format!("{}  {amount}", extra.trim()));
+    }
+    (full, amount)
+}
+
 /// The player's stack of the kind picked, if they still have any.
 pub(super) fn picked_stack<'a>(
     picked: &PickedItem,
@@ -441,12 +459,15 @@ fn show_picked(
     for mut icon in &mut icons {
         icon.set_if_neq(ItemIcon(Some(stack.item)));
     }
-    let name = full_name(&content, stack);
+    let Some((row, _)) = rows.iter().next() else {
+        return;
+    };
+    let (name, amount) = picked_lines(&content, stack, row.0);
     for mut text in &mut names {
         text.set_if_neq(Text(name.clone()));
     }
     for mut text in &mut amounts {
-        text.set_if_neq(Text(amount_text(&content, stack)));
+        text.set_if_neq(Text(amount.clone()));
     }
 }
 
@@ -480,6 +501,22 @@ fn use_picked(
 mod tests {
     use super::*;
     use defaria_core::content::fixture;
+
+    #[test]
+    fn a_tools_extra_properties_go_with_its_weight() {
+        let content = fixture();
+        let stack = ItemStack::one(content.default_item("fixture:mallet").unwrap());
+        let (name, amount) = picked_lines(content, &stack, ItemUse::Drop);
+        assert_eq!(
+            picked_lines(content, &stack, ItemUse::Put).1,
+            amount_text(content, &stack)
+        );
+        assert_eq!(name, "Iron Mallet");
+        assert_eq!(
+            amount,
+            format!("(Handle: Oak)  {}", amount_text(content, &stack))
+        );
+    }
 
     /// Only the inventory screen's row can trash: a machine's puts in.
     #[test]

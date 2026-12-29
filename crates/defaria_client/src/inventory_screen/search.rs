@@ -23,7 +23,7 @@ use bevy::{prelude::*, ui_widgets::ValueChange};
 use super::list::ListFilter;
 use crate::ui::UiScreen;
 use defaria_core::{
-    content::{Content, ItemState},
+    content::{Content, ItemState, NONE},
     inventory::ItemStack,
 };
 
@@ -118,14 +118,41 @@ impl ItemQuery {
             && self.words.iter().all(|word| name.contains(word.as_str()))
     }
 
+    /// The crafting grid groups item states, so allow searching for the
+    /// values listed beside the name as well as those in the name itself.
+    pub(super) fn matches_recipe(&self, content: &Content, item: ItemState) -> bool {
+        if self.words.is_empty() {
+            return self.matches_filters(content, item);
+        }
+        let Some(mut name) = content.item_full_name(item) else {
+            return false;
+        };
+        // The name omits absent materials, which the picker calls None.
+        if let Some(info) = content.item_state(item)
+            && info.values.iter().any(|(_, value)| value == NONE)
+        {
+            name.push(' ');
+            name.push_str(NONE);
+        }
+        self.matches_name(&name) && self.matches_filters(content, item)
+    }
+
     pub fn matches(&self, content: &Content, item: ItemState) -> bool {
+        content
+            .item_name(item)
+            .is_some_and(|name| self.matches_name(name))
+            && self.matches_filters(content, item)
+    }
+
+    fn matches_name(&self, name: &str) -> bool {
+        let name = name.to_lowercase();
+        self.words.iter().all(|word| name.contains(word.as_str()))
+    }
+
+    fn matches_filters(&self, content: &Content, item: ItemState) -> bool {
         let Some(info) = content.item_state(item) else {
             return false;
         };
-        let name = info.name.to_lowercase();
-        if !self.words.iter().all(|word| name.contains(word.as_str())) {
-            return false;
-        }
         let category = content.item_category(item);
         let in_category = |wanted: &String| {
             category.is_some_and(|category| {
@@ -190,6 +217,18 @@ mod tests {
             .filter(|&item| query.matches(content, item))
             .map(|item| content.item_name(item).unwrap().to_owned())
             .collect()
+    }
+
+    #[test]
+    fn crafting_can_find_the_absent_material_choice() {
+        let content = fixture();
+        let stone = content.item("fixture:stone").unwrap();
+        let plain = stone.state(&[]).unwrap();
+        let ore = stone.state(&[("ore", "fixture:iron")]).unwrap();
+        let query = ItemQuery::parse("none stone");
+        assert!(query.matches_recipe(content, plain));
+        assert!(!query.matches_recipe(content, ore));
+        assert!(!query.matches(content, plain));
     }
 
     #[test]
