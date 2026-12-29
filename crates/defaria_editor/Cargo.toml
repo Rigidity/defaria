@@ -19,6 +19,10 @@ schemars = { workspace = true }
 # Reading and writing layer images: the version and features Bevy builds.
 image = { version = "0.25", default-features = false, features = ["png"] }
 
+# Atomic exchange with the original, using the version and features already built.
+[target.'cfg(any(target_os = "macos", target_os = "linux"))'.dependencies]
+rustix = { version = "1.1.6", default-features = false, features = ["fs"] }
+
 [dev-dependencies]
 # Not used here: they keep this crate's tests on the shared Bevy.
 jsonschema = { workspace = true }
