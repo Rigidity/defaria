@@ -1,7 +1,7 @@
 //! Reapply unsaved numbers to the latest JSON5, without treating either
 //! editor's comments or whitespace as disposable.
 
-use super::{Document, Editor, FileRef, Json, Step, fs, write};
+use super::{BalanceState, Document, Editor, FileRef, Json, Step, fs, write};
 use crate::balance::table::same_number;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -218,6 +218,16 @@ impl Document {
             return;
         }
         if let (Ok(disk), Ok(here)) = (Json::parse(&self.disk_text), &self.value) {
+            if self
+                .current
+                .number_conflicts
+                .iter()
+                .any(|c| !c.still_at(&disk))
+            {
+                self.current.balance = BalanceState::NeedsReview;
+                self.current.number_conflicts.clear();
+                return;
+            }
             self.current.number_conflicts.retain_mut(|c| {
                 c.disk = disk.at(&c.path).cloned();
                 !c.agreed(&self.file, here)
@@ -226,7 +236,7 @@ impl Document {
     }
 
     pub(super) fn reconcile(&mut self, text: &str) -> Option<()> {
-        if self.has_draft() {
+        if self.has_draft() || self.current.balance == BalanceState::NeedsReview {
             return None;
         }
         let base = Json::parse(&self.disk_text).ok()?;
@@ -292,7 +302,11 @@ impl Editor {
     /// Run both on scans and before encoding a save. The final byte
     /// comparison before writing is still required.
     pub(super) fn reconcile_numbers(&mut self, file: &FileRef) -> bool {
-        let Some(doc) = self.docs.get_mut(file).filter(|d| d.balance_edit) else {
+        let Some(doc) = self
+            .docs
+            .get_mut(file)
+            .filter(|d| d.current.balance == BalanceState::Edited)
+        else {
             return false;
         };
         let Ok(text) = fs::read_to_string(self.project.path_of(file)) else {

@@ -56,11 +56,18 @@ pub struct Document {
     /// What it holds, or why it doesn't read.
     pub value: Result<Json, String>,
     current: Snapshot,
-    /// The balance table has edits in this file since the last save.
-    balance_edit: bool,
     undo: Vec<Snapshot>,
     redo: Vec<Snapshot>,
     last_edit: Option<f64>,
+}
+
+/// Undo can restore a Balance edit even after a file-page Revert.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum BalanceState {
+    None,
+    Edited,
+    /// The previous document couldn't be replayed on the reloaded file.
+    NeedsReview,
 }
 
 /// Keep the exact source at each step. An incomplete draft sits over the
@@ -71,6 +78,7 @@ struct Snapshot {
     draft: Option<String>,
     // Drafts in history can only be patched once their syntax is valid.
     pending: Vec<PendingRename>,
+    balance: BalanceState,
     // Undoing a conflict must not silently authorize redoing it later.
     number_conflicts: Vec<reconcile::NumberConflict>,
 }
@@ -133,10 +141,10 @@ impl Document {
                 source: text.clone(),
                 draft: None,
                 pending: vec![],
+                balance: BalanceState::None,
                 number_conflicts: vec![],
             },
             disk_text: text,
-            balance_edit: false,
             undo: Vec::new(),
             redo: Vec::new(),
             last_edit: None,
@@ -207,6 +215,7 @@ impl Document {
                         source: text,
                         draft: None,
                         pending: vec![],
+                        balance: self.current.balance,
                         number_conflicts: self.current.number_conflicts.clone(),
                     },
                     Some(now),
@@ -222,6 +231,7 @@ impl Document {
                             source: self.current.source.clone(),
                             draft: Some(text),
                             pending: vec![],
+                            balance: self.current.balance,
                             number_conflicts: self.current.number_conflicts.clone(),
                         },
                         None,
@@ -238,6 +248,7 @@ impl Document {
                 source: self.disk_text.clone(),
                 draft: None,
                 pending: vec![],
+                balance: BalanceState::None,
                 number_conflicts: vec![],
             },
             None,
@@ -258,6 +269,7 @@ impl Document {
                         source,
                         draft: None,
                         pending: vec![],
+                        balance: self.current.balance,
                         number_conflicts: self.current.number_conflicts.clone(),
                     },
                     now,
@@ -557,7 +569,9 @@ impl Editor {
         })
         .map_err(EditError::Refused)?;
         let after = doc.text();
-        doc.balance_edit |= before != after;
+        if before != after && doc.current.balance == BalanceState::None {
+            doc.current.balance = BalanceState::Edited;
+        }
         self.generation += 1;
         Ok((before, after))
     }
@@ -592,7 +606,9 @@ impl Editor {
             back(doc);
             return false;
         }
-        doc.balance_edit = true;
+        if doc.current.balance == BalanceState::None {
+            doc.current.balance = BalanceState::Edited;
+        }
         self.generation += 1;
         true
     }
@@ -701,7 +717,11 @@ impl Editor {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
             Err(error) => return Err(format!("{file}: {error}")),
         };
-        if disk.as_deref() == Some(baseline) {
+        let needs_review = self
+            .docs
+            .get(file)
+            .is_some_and(|doc| doc.current.balance == BalanceState::NeedsReview);
+        if disk.as_deref() == Some(baseline) && !needs_review {
             if let Some(doc) = self.docs.get_mut(file) {
                 doc.current
                     .number_conflicts
@@ -731,11 +751,9 @@ impl Editor {
             ));
         }
         // Creation or deletion changes both the warning and the controls.
-        if self
-            .conflicts
-            .get(file)
-            .is_none_or(|old| old.is_some() != disk.is_some() || old.as_deref() == Some(baseline))
-        {
+        if self.conflicts.get(file).is_none_or(|old| {
+            old.is_some() != disk.is_some() || (!needs_review && old.as_deref() == Some(baseline))
+        }) {
             self.conflicts.insert(file.clone(), disk);
         }
         Err(format!(
@@ -776,11 +794,18 @@ impl Editor {
         } else {
             let text = fs::read_to_string(path).map_err(|e| format!("{file}: {e}"))?;
             if let Some(doc) = self.docs.get_mut(file) {
-                if doc.balance_edit && doc.disk_text != text {
-                    // Keep undo of Revert based on the latest disk version.
-                    doc.reconcile(&text);
+                if doc.disk_text != text
+                    && (doc.current.balance != BalanceState::None
+                        || doc.undo.iter().any(|s| s.balance != BalanceState::None))
+                    && doc.reconcile(&text).is_none()
+                {
+                    // Undo can still recover the exact text, but only an
+                    // explicit whole-file decision can overwrite this version.
+                    for step in doc.undo.iter_mut().chain([&mut doc.current]) {
+                        step.balance = BalanceState::NeedsReview;
+                        step.number_conflicts.clear();
+                    }
                 }
-                doc.balance_edit = false;
                 doc.disk_text = text;
                 doc.revert();
             } else if let Some(script) = self.scripts.get_mut(file) {
@@ -840,7 +865,7 @@ impl Editor {
         } else if let Some(doc) = self.docs.get_mut(file) {
             doc.last_edit = None;
             doc.disk_text.clone_from(&doc.current.source);
-            doc.balance_edit = false;
+            doc.current.balance = BalanceState::None;
             doc.current.number_conflicts.clear();
         }
         self.conflicts.remove(file);
@@ -1312,6 +1337,9 @@ impl Editor {
             // The file page may have matched the disk version exactly.
             // Only this snapshot is clean. Undo may restore a choice.
             doc.current.number_conflicts.clear();
+            if doc.current.balance == BalanceState::NeedsReview {
+                doc.current.balance = BalanceState::None;
+            }
             let Ok(text) = fs::read_to_string(project.path_of(&doc.file)) else {
                 continue;
             };

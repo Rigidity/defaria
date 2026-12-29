@@ -843,7 +843,10 @@ fn choosing_disk_restores_its_exact_text_and_reload_clears_a_conflict() {
     assert!(bench.editor.conflicts.is_empty());
     bench.editor.open(&gold.file).unwrap();
     assert!(bench.editor.undo());
+    bench.outside(&gold, "weight: 5", "weight: 8");
     assert!(bench.editor.save_all().is_err());
+    assert!(bench.editor.number_conflict(&gold.file).is_some());
+    assert!(bench.editor.docs[&gold.file].text().contains("weight: 8"));
     assert!(bench.on_disk(&gold).contains("hardness: 7 /* disk */"));
     assert!(bench.editor.redo());
     bench.editor.rescan();
@@ -964,6 +967,43 @@ fn a_pending_choice_cannot_follow_an_index_to_a_different_ingredient() {
     assert!(bench.editor.docs[&swap.file].text().contains("count: 5"));
     assert!(bench.editor.save_all().is_err());
     assert!(bench.on_disk(&swap).contains("item: 'a', count: 7"));
+}
+
+#[test]
+fn undo_after_reloading_another_ingredient_requires_whole_file_review() {
+    let mut bench = Bench::demo("reload-move");
+    let swap = row("demo/recipes/swap.json5");
+    fs::create_dir_all(bench.path(&swap).parent().unwrap()).unwrap();
+    fs::write(
+        bench.path(&swap),
+        "{ inputs: [{ item: 'a', count: 2 }], outputs: [{ item: 'c' }], time: 1 }",
+    )
+    .unwrap();
+    bench.editor.rescan();
+    bench.show(Group::Recipes);
+    assert!(bench.set(&swap, "=takes1", "5"));
+    bench.outside(&swap, "count: 2", "count: 7");
+    bench.editor.rescan();
+    assert!(bench.editor.number_conflict(&swap.file).is_some());
+    bench.editor.open(&swap.file).unwrap();
+    bench.outside(&swap, "'a', count: 7", "'d', count: 8");
+    bench.outside(&swap, "time: 1", "time: 2");
+    let disk = bench.on_disk(&swap);
+    bench.editor.reload(&swap.file).unwrap();
+    assert!(bench.editor.undo());
+    bench.editor.rescan();
+    assert!(
+        bench.editor.docs[&swap.file]
+            .text()
+            .contains("'a', count: 5")
+    );
+    assert!(bench.editor.conflicts.contains_key(&swap.file));
+    assert!(bench.editor.number_conflict(&swap.file).is_none());
+    assert!(bench.editor.resolve_number(&swap.file, false).is_err());
+    assert!(bench.editor.save_all().is_err());
+    assert_eq!(bench.on_disk(&swap), disk);
+    assert!(bench.editor.redo());
+    assert_eq!(bench.editor.docs[&swap.file].text(), disk);
 }
 
 #[test]
