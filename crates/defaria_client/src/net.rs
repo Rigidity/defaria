@@ -23,7 +23,7 @@ use defaria_core::{
     mending::MendClock,
     mining::Mining,
     net::{ClientLink, ClientMessage, PlayerState, ServerMessage},
-    player::{EYE_HEIGHT, LocalPlayer, Look},
+    player::{LocalPlayer, Look, eye_chunk},
     streaming::{StreamingSettings, StreamingStatus},
     use_action::{HoldingUse, UseAction},
     world::{AwaitingNeighbours, Chunk, ChunkCoord, ChunkMap, spawn_chunk},
@@ -134,13 +134,6 @@ impl Joined {
 /// in (drawing then unsettles it while chunks wait to be meshed).
 #[derive(Resource, Debug, Default)]
 struct ServerSettled(Option<IVec3>);
-
-/// The chunk a player's eyes are in, worked out as the server's chunk
-/// loader (a child of the player at eye height) works out its own.
-fn eye_chunk(body: &defaria_core::physics::Body) -> IVec3 {
-    let eyes = body.position + bevy::math::DVec3::Y * EYE_HEIGHT;
-    ChunkCoord::split(eyes.floor().as_ivec3()).0.0
-}
 
 /// A world left: the next one's server starts afresh.
 fn forget_the_server(

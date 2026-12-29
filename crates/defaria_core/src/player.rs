@@ -135,6 +135,13 @@ pub fn player(feet: DVec3, look: Look) -> impl Bundle {
     )
 }
 
+/// The chunk the server loads around and the client waits for. A
+/// player's loader stays at standing eye height even when crouched.
+pub fn eye_chunk(body: &Body) -> IVec3 {
+    let eyes = body.position + DVec3::Y * EYE_HEIGHT;
+    crate::world::ChunkCoord::split(eyes.floor().as_ivec3()).0.0
+}
+
 /// Where players start, and respawn: their feet, and which way they look
 /// (from [`START_POSITION`] at [`START_TARGET`]).
 pub fn start_pose() -> (DVec3, Look) {
@@ -309,7 +316,12 @@ impl Motion {
 
     /// Whether `other` is this one, but for rounding.
     pub fn matches(&self, other: &Motion) -> bool {
+        // Even a tiny correction can change a block or chunk. Loading
+        // uses standing eye height, aiming uses the current eye height.
         self.feet.distance(other.feet) <= MOTION_TOLERANCE
+            && self.feet.floor() == other.feet.floor()
+            && (self.feet.y + EYE_HEIGHT).floor() == (other.feet.y + EYE_HEIGHT).floor()
+            && (self.feet.y + self.eye_height).floor() == (other.feet.y + other.eye_height).floor()
             && self.velocity.distance(other.velocity) <= MOTION_TOLERANCE
             && (self.eye_height - other.eye_height).abs() <= MOTION_TOLERANCE
             && (

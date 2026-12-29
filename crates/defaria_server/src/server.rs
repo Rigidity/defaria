@@ -852,7 +852,8 @@ fn send_chunks(
         );
         // Held back, the nearest go first.
         if backlog.room() != usize::MAX && moved {
-            candidates.sort_by_key(|&coord| (coord - center).length_squared());
+            // The surface can be millions of blocks below the player.
+            candidates.sort_by_key(|&coord| (coord - center).as_i64vec3().length_squared());
         }
         // Each once: what's held back and the windows can overlap.
         let mut seen = HashSet::new();
@@ -1478,6 +1479,24 @@ mod tests {
             .filter(|&c| map.get(ChunkCoord(c)).is_some() && !sent.contains(&c))
             .collect();
         assert!(missing.is_empty(), "never sent: {missing:?}");
+
+        // A budgeted connection sorts the surface and the player's box
+        // together, even when they're more than 46340 chunks apart.
+        client.backlog().set_budget(1000);
+        let player = the_player(&mut app);
+        let mut body = app.world_mut().get_mut::<Body>(player).unwrap();
+        body.position.y = 1_000_000.0;
+        app.update();
+        app.update();
+        assert_eq!(
+            app.world()
+                .get::<Connection>(player)
+                .unwrap()
+                .center
+                .unwrap()
+                .y,
+            62500
+        );
     }
 
     /// A joining player's client is told which chunks are under the land:

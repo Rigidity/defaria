@@ -1197,7 +1197,7 @@ fn a_far_teleport_survives_rejoining() {
     let mut app = game(&folder);
     run_more(
         &mut app,
-        "tp 999999.999 205.25 -1000000.007\nwait 10\nsettle",
+        "tp 999999.999 205.25 -1000000.007\nwait 10\nsettle\nsave\nwait 2",
     );
     let target = DVec3::new(
         999999.999,
@@ -1205,6 +1205,10 @@ fn a_far_teleport_survives_rejoining() {
         -1000000.007,
     );
     assert!(feet(&mut app).distance(target) < 1e-7);
+    finish_saving(&mut app);
+    let saved = file::read(&folder, player_id(&mut app)).unwrap().unwrap();
+    let written = DVec3::from_array(saved.position.unwrap().feet);
+    assert!(written.distance(target) < 1e-7, "{written} {target}");
     app.world_mut().write_message(AppExit::Success);
     app.update();
     drop(app);

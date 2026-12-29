@@ -1,5 +1,3 @@
-use bevy::math::Vec3;
-
 use super::*;
 use crate::{
     content::fixture,
@@ -94,26 +92,29 @@ fn line_defaults_to_the_mods_name() {
 #[test]
 fn reach_holds_where_every_part_does() {
     let reach = Reach {
-        near: Some((Vec3::new(0.0, 10.0, 0.0), 4.0)),
+        near: Some((DVec3::new(0.0, 10.0, 0.0), 4.0)),
         below: Some(12.0),
         above: None,
     };
-    assert!(reach.contains(Vec3::new(0.0, 10.0, 3.9)));
-    assert!(!reach.contains(Vec3::new(0.0, 10.0, 4.1)));
+    assert!(reach.contains(DVec3::new(0.0, 10.0, 3.9)));
+    assert!(!reach.contains(DVec3::new(0.0, 10.0, 4.1)));
     let reach = Reach {
-        near: Some((Vec3::ZERO, 100.0)),
+        near: Some((DVec3::ZERO, 100.0)),
         below: Some(0.0),
         above: Some(-5.0),
     };
-    assert!(reach.contains(Vec3::new(0.0, -1.0, 0.0)));
-    assert!(!reach.contains(Vec3::new(0.0, 0.0, 0.0)));
-    assert!(!reach.contains(Vec3::new(0.0, -6.0, 0.0)));
-    let far = Reach {
-        near: Some((Vec3::X * 1_000_000.0, 1.0)),
+    assert!(reach.contains(DVec3::new(0.0, -1.0, 0.0)));
+    assert!(!reach.contains(DVec3::new(0.0, 0.0, 0.0)));
+    assert!(!reach.contains(DVec3::new(0.0, -6.0, 0.0)));
+    let far = bake_reach(&ReachDef {
+        near: Some([9_999_999.5, 0.0, 0.0]),
+        within: Some(0.25),
         below: None,
         above: None,
-    };
-    assert!(!far.contains(bevy::math::DVec3::X * 1_000_001.01));
+    })
+    .unwrap();
+    assert!(far.contains(DVec3::X * 9_999_999.5));
+    assert!(!far.contains(DVec3::X * 9_999_999.76));
 }
 
 /// Each mistake is reported, naming what's wrong, and the quest is left

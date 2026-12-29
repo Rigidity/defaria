@@ -492,10 +492,10 @@ fn track_player_chunks(
     mut loaders: Query<(&ChildOf, &mut ChunkLoader)>,
 ) {
     for (parent, mut loader) in &mut loaders {
-        let chunk = players.get(parent.parent()).ok().map(|body| {
-            let eyes = body.position + bevy::math::DVec3::Y * EYE_HEIGHT;
-            ChunkCoord::split(eyes.floor().as_ivec3()).0.0
-        });
+        let chunk = players
+            .get(parent.parent())
+            .ok()
+            .map(defaria_core::player::eye_chunk);
         if loader.player_chunk != chunk {
             loader.player_chunk = chunk;
         }

@@ -3,7 +3,7 @@
 //! `crate::quest::QuestLog`; the server moves it on
 //! (`defaria_server::quest`).
 
-use bevy::{math::Vec3, platform::collections::HashMap};
+use bevy::{math::DVec3, platform::collections::HashMap};
 
 use super::{
     BlockState, Content, ItemState,
@@ -63,19 +63,18 @@ pub enum GoalKind {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Reach {
     /// A point, and how near it.
-    pub near: Option<(Vec3, f32)>,
-    pub below: Option<f32>,
-    pub above: Option<f32>,
+    pub near: Option<(DVec3, f64)>,
+    pub below: Option<f64>,
+    pub above: Option<f64>,
 }
 
 impl Reach {
     /// Whether feet at `feet` are there.
-    pub fn contains(&self, feet: impl Into<bevy::math::DVec3>) -> bool {
-        let feet = feet.into();
-        self.near.is_none_or(|(point, within)| {
-            feet.distance_squared(point.as_dvec3()) <= f64::from(within).powi(2)
-        }) && self.below.is_none_or(|below| feet.y < f64::from(below))
-            && self.above.is_none_or(|above| feet.y > f64::from(above))
+    pub fn contains(&self, feet: DVec3) -> bool {
+        self.near
+            .is_none_or(|(point, within)| feet.distance_squared(point) <= within * within)
+            && self.below.is_none_or(|below| feet.y < below)
+            && self.above.is_none_or(|above| feet.y > above)
     }
 }
 
@@ -328,13 +327,13 @@ fn block_names<'a>(states: &[BlockState], content: &'a Content) -> Vec<&'a str> 
 }
 
 /// How near a `reach` goal's `near` the player must be, unless it says.
-const DEFAULT_WITHIN: f32 = 4.0;
+const DEFAULT_WITHIN: f64 = 4.0;
 
 fn bake_reach(def: &ReachDef) -> Result<Reach, String> {
     if def.near.is_none() && def.below.is_none() && def.above.is_none() {
         return Err("`reach` needs `near`, `below` or `above`".into());
     }
-    let finite = |value: f32, name: &str| {
+    let finite = |value: f64, name: &str| {
         if value.is_finite() {
             Ok(value)
         } else {
@@ -350,7 +349,7 @@ fn bake_reach(def: &ReachDef) -> Result<Reach, String> {
             if !(within.is_finite() && within > 0.0) {
                 return Err(format!("`reach.within` must be more than 0, not {within}"));
             }
-            Some((Vec3::from_array(point), within))
+            Some((DVec3::from_array(point), within))
         }
         None if def.within.is_some() => {
             return Err("`reach.within` goes with `near`".into());

@@ -72,7 +72,10 @@ fn dying_leaves_a_grave_to_take_back() {
             .collect::<Vec<_>>()
     };
     let over = GRAVE.as_vec3() + Vec3::new(0.5, 1.0, 0.5);
-    assert_eq!(marked(&mut app), [("Gravestone".to_string(), over.as_dvec3())]);
+    assert_eq!(
+        marked(&mut app),
+        [("Gravestone".to_string(), over.as_dvec3())]
+    );
 
     // Respawn, far off at the start, then back to stand on the grave,
     // looking down at it, and take it all.

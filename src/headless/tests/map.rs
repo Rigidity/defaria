@@ -216,9 +216,9 @@ fn the_minimap_follows_the_player_and_its_setting() {
         let ring = rings.single(app.world()).unwrap();
         (ring.display != Display::None).then_some(center)
     };
-    run_more(&mut app, "camera 40.5 90 -12.5 0 0\nwait 5");
+    run_more(&mut app, "camera 1000040.5 90 -1000012.5 0 0\nwait 5");
     let center = minimap(&mut app).expect("on unless it's turned off");
-    assert!(center.abs_diff_eq(DVec2::new(40.5, -12.5), 0.01));
+    assert!(center.abs_diff_eq(DVec2::new(1000040.5, -1000012.5), 0.01));
     (app.world_mut().resource_mut::<PlayerSettings>().0).show_minimap = false;
     run_more(&mut app, "wait 2");
     assert_eq!(minimap(&mut app), None);
@@ -345,17 +345,22 @@ fn the_map_goes_by_the_interfaces_pixels() {
     window.resolution.set_physical_resolution(2560, 1440);
     run_more(
         &mut app,
-        "camera 40.5 90 -12.5 0 0\nhold MouseLeft 1\nwait 2\nhold KeyP 1\nwait 3\n\
-         type Home\nwait 3\nhold Enter 1\nwait 3\ncamera 46.5 93 10.5 0 0\nwait 3",
+        "camera 1000040.5 90 -1000012.5 0 0\nhold MouseLeft 1\nwait 2\nhold KeyP 1\nwait 3\n\
+         type Home\nwait 3\nhold Enter 1\nwait 3\ncamera 1000046.5 93 -999989.5 0 0\nwait 3",
     );
     assert_eq!(app.world().resource::<UiScale>().0, 2.0);
     let mut markers = app.world_mut().query::<(&InWorld, &UiTransform)>();
     let (marker, shown) = markers.single(app.world()).unwrap();
     let (at, shown) = (marker.at, shown.translation);
+    use bevy::ecs::system::RunSystemOnce;
+    let at = app
+        .world_mut()
+        .run_system_once(move |origin: defaria_client::origin::Origin| origin.local(at))
+        .unwrap();
     let mut cameras =
         (app.world_mut()).query_filtered::<(&Camera, &GlobalTransform), With<EyeView>>();
     let (camera, eyes) = cameras.single(app.world()).unwrap();
-    let place = camera.world_to_viewport(eyes, at.as_vec3()).unwrap() / 2.0;
+    let place = camera.world_to_viewport(eyes, at).unwrap() / 2.0;
     let (Val::Px(x), Val::Px(y)) = (shown.x, shown.y) else {
         panic!("{shown:?}");
     };

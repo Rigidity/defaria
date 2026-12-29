@@ -40,6 +40,10 @@ const LONGEST_LIFE: f32 = 1.5;
 /// forgotten (each colour in each light is one).
 const MAX_MATERIALS: usize = 512;
 
+/// All render-space bursts must be consumed before the next origin shift.
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) struct SpawnBursts;
+
 pub struct ParticlePlugin;
 
 impl Plugin for ParticlePlugin {
@@ -57,7 +61,7 @@ impl Plugin for ParticlePlugin {
                     (emitters::find, emitters::choose, emitters::give_off)
                         .chain()
                         .run_if(in_state(GameState::Playing)),
-                    spawn_bursts,
+                    spawn_bursts.in_set(SpawnBursts),
                     (move_particles, face_the_camera).chain(),
                 )
                     .chain(),

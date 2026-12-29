@@ -45,7 +45,11 @@ impl Plugin for ToolHeatPlugin {
             .add_systems(OnEnter(GameState::Playing), spawn_bar)
             .add_systems(
                 Update,
-                (take_heat, cool_tools, (show_heat, vent).after(HotbarInput))
+                (
+                    take_heat,
+                    cool_tools,
+                    (show_heat, vent.before(crate::particles::SpawnBursts)).after(HotbarInput),
+                )
                     .chain()
                     .run_if(in_state(GameState::Playing)),
             );
