@@ -1,4 +1,4 @@
-//! The ship trial's manufacturing example and the supplies for a second launch.
+//! The base game's manufacturing example and the supplies for a second launch.
 
 use bevy::{ecs::system::RunSystemOnce, prelude::*};
 use defaria_core::{
@@ -27,9 +27,9 @@ fn manufactured_parts_and_a_full_tank_for_the_round_trip() {
         .single(world)
         .unwrap();
     for (x, part) in [
-        (56, "ship:thruster"),
-        (57, "ship:thruster"),
-        (58, "ship:launch_controller"),
+        (56, "defaria:thruster"),
+        (57, "defaria:thruster"),
+        (58, "defaria:launch_controller"),
     ] {
         check_delivery(world, IVec3::new(x, 70, 89), "output", part, 1);
     }
@@ -42,7 +42,7 @@ fn manufactured_parts_and_a_full_tank_for_the_round_trip() {
             assert_eq!(stats.fuel, 16.0);
             let near = trips(&content, &stats)
                 .into_iter()
-                .find(|trip| trip.to.id == "ship:near")
+                .find(|trip| trip.to.id == "defaria:near")
                 .unwrap();
             assert_eq!((near.short, near.over, near.back), (None, None, None));
             fuel_litres(near.fuel)
@@ -54,7 +54,7 @@ fn manufactured_parts_and_a_full_tank_for_the_round_trip() {
     let world = server(&mut app);
     assert_eq!(
         world.resource::<Content>().planet().unwrap().id,
-        "ship:near"
+        "defaria:near"
     );
     let pilot = world
         .query_filtered::<Entity, With<Player>>()
@@ -63,7 +63,7 @@ fn manufactured_parts_and_a_full_tank_for_the_round_trip() {
     check_return_kit(world, pilot);
     let tanks = world.query::<&Tanks>().single(world).unwrap();
     assert!(spent > 0 && spent < 16_000);
-    assert_eq!(tanks.total("ship:rocket_fuel"), 16_000 - spent);
+    assert_eq!(tanks.total("defaria:rocket_fuel"), 16_000 - spent);
 }
 
 fn check_return_kit(world: &World, pilot: Entity) {
@@ -71,8 +71,8 @@ fn check_return_kit(world: &World, pilot: Entity) {
     let content = world.resource::<Content>();
     let pack = world.get::<Inventory>(pilot).unwrap();
     for (id, count) in [
-        ("ship:launch_pad", 16),
-        ("ship:launch_controller", 1),
+        ("defaria:launch_pad", 16),
+        ("defaria:launch_controller", 1),
         ("defaria:roasted_blooms", 3),
         ("defaria:axe", 1),
         ("defaria:pickaxe", 1),
@@ -89,7 +89,7 @@ fn check_return_kit(world: &World, pilot: Entity) {
 fn the_first_launch_site_does_not_count_as_spares() {
     let mut app = test_game(
         Script::parse(
-            "mods trial-mods\ngive ship:launch_pad 16\ngive ship:launch_controller 1\nwait 5",
+            "mods mods\ngive defaria:launch_pad 16\ngive defaria:launch_controller 1\nwait 5",
         )
         .unwrap(),
     );
@@ -100,8 +100,8 @@ fn the_first_launch_site_does_not_count_as_spares() {
         .single(world)
         .unwrap();
     let content = world.resource::<Content>();
-    let pad = content.default_state("ship:launch_pad").unwrap();
-    let controls = content.default_state("ship:launch_controller").unwrap();
+    let pad = content.default_state("defaria:launch_pad").unwrap();
+    let controls = content.default_state("defaria:launch_controller").unwrap();
     // Spend the entire first set and report its placements to the quest system.
     *world.get_mut::<Inventory>(player).unwrap() = Inventory::new();
     for i in 0..16 {
@@ -118,25 +118,25 @@ fn the_first_launch_site_does_not_count_as_spares() {
     });
     run_more(&mut app, "give roasted_blooms 1\nwait 5");
     let log = server(&mut app).get::<QuestLog>(player).unwrap();
-    assert!(log.done.contains("ship:01_pad"), "{log:?}");
-    assert!(!log.done.contains("ship:04_return"), "{log:?}");
+    assert!(log.done.contains("defaria:11_pad"), "{log:?}");
+    assert!(!log.done.contains("defaria:14_return"), "{log:?}");
     run_more(
         &mut app,
-        "give ship:launch_pad 16\ngive ship:launch_controller 1\nwait 5",
+        "give defaria:launch_pad 16\ngive defaria:launch_controller 1\nwait 5",
     );
     assert!(
         server(&mut app)
             .get::<QuestLog>(player)
             .unwrap()
             .done
-            .contains("ship:04_return")
+            .contains("defaria:14_return")
     );
 }
 
-// Keep checks of the trial's supply chain here with its other examples.
+// Keep checks of the base game's supply chain here with its other examples.
 // The engine's own tests use the frozen fixtures.
 fn workshop(scene: &str) -> App {
-    let mut app = test_game(Script::parse(&format!("mods trial-mods\n{scene}")).unwrap());
+    let mut app = test_game(Script::parse(&format!("mods mods\n{scene}")).unwrap());
     run_more(&mut app, "wait 2");
     app
 }
@@ -301,7 +301,7 @@ fn a_watered_bed_replaces_the_harvest_and_supplies_the_workshop() {
 
 fn wait_for_near_world(app: &mut App) {
     for _ in 0..1500 {
-        if app.world().resource::<Content>().planet().unwrap().id == "ship:near" {
+        if app.world().resource::<Content>().planet().unwrap().id == "defaria:near" {
             run_more(app, "wait 10\nsettle");
             return;
         }
@@ -313,7 +313,7 @@ fn wait_for_near_world(app: &mut App) {
 #[test]
 fn stalled_quarries_restart_even_when_the_planet_clock_skips_ticks() {
     let mut app = workshop("wait 5");
-    run_more(&mut app, "command planet ship:near\nwait 3");
+    run_more(&mut app, "command planet defaria:near\nwait 3");
     wait_for_near_world(&mut app);
     // A second planet copies the clock once a frame. At 125 ms a
     // frame it sees just two of the five possible tick residues.

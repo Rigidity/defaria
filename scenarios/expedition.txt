@@ -1,17 +1,17 @@
-# Stocked workshop and compact ship in the ship trial. Check both
+# Stocked workshop and compact ship in the base game. Check both
 # thruster recipes, controls and a real batch of fuel before inspecting
 # the completed pad. Fly to Near World with the spares in survival.
-mods trial-mods
+mods mods
 camera 63 75 96 0 -21
 settle
 time set noon
 weather clear
 fill 49 68 79 75 84 101 air
 fill 51 69 82 72 69 99 stone
-fill 62 70 88 65 70 91 ship:launch_pad
+fill 62 70 88 65 70 91 defaria:launch_pad
 fill 63 71 89 63 71 89 tank
 fill 63 72 89 63 72 89 pipe
-fill 63 73 89 63 73 89 ship:fuel_mixer
+fill 63 73 89 63 73 89 defaria:fuel_mixer
 fill 62 73 89 62 73 89 wire[on=east]
 fill 61 73 89 61 73 89 combustion_generator
 # Three separate presses on the same wire. No competing jobs.
@@ -41,18 +41,18 @@ network 63 72 89
 inspect Tanks
 # Disconnect the mixer and close the cabin. The tank stays in place.
 fill 61 72 89 63 73 89 air
-fill 62 71 89 62 71 89 ship:thruster
-fill 65 71 89 65 71 89 ship:thruster
+fill 62 71 89 62 71 89 defaria:thruster
+fill 65 71 89 65 71 89 defaria:thruster
 fill 62 72 88 65 75 91 planks
 fill 63 73 89 64 74 90 air
 fill 63 74 91 64 74 91 glass
-fill 63 73 89 63 73 89 ship:ship_seat
-fill 64 73 89 64 73 89 ship:life_support
+fill 63 73 89 63 73 89 defaria:ship_seat
+fill 64 73 89 64 73 89 defaria:life_support
 fill 63 73 90 63 73 90 crate
-fill 65 70 92 65 70 92 ship:launch_controller[facing=south]
+fill 65 70 92 65 70 92 defaria:launch_controller[facing=south]
 # Carry the return hardware and provisions so the report includes them.
-give ship:launch_pad 16
-give ship:launch_controller 1
+give defaria:launch_pad 16
+give defaria:launch_controller 1
 give roasted_blooms 3
 give axe 1
 give pickaxe 1
@@ -65,10 +65,6 @@ hold KeyC 1
 wait 30
 hold MouseRight 1
 wait 20
-cursor 850 504                   # Next planet, past the sample yard
-wait 3
-hold MouseLeft 1
-wait 5
 screenshot target/scenarios/expedition/packed.png
 wait 1
 # Launch with the quoted fuel and the return kit.

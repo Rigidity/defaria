@@ -1,11 +1,10 @@
 # From loose stones to a return ticket
 
 Playtest proposal for [#819](https://github.com/Rigidity/defaria/issues/819).
-Start a **fresh survival world on Home** with `cargo play -- --mods trial-mods`.
-The first four changes also work in the base game. The trial adds the ship
-parts and destinations. With [flight](https://github.com/Rigidity/defaria/pull/761)
-on main you can launch from the top branch. Near World is the short
-flight. It has no supplies waiting for you.
+Start a **fresh survival world on Home** with `cargo play`. The base game
+includes the ship parts and a short flight to Near World. Bring everything
+you need for the trip back. There are only dunes and rock at the landing
+site. Ships in older trial saves use different block and fuel IDs.
 
 With the default controls, **J** opens the tasks. Pick any one and choose
 **Track**. **E** opens inventory and hand crafting. **R** shows the recipes
@@ -142,8 +141,8 @@ TK.T        ####        #SL#        #..#        ####
    fuel with your pack on. Two thrusters lift 300 at Home. At weight
    200, Near World takes 6 fuel and the return at the same weight takes
    4.4. Added cargo changes that.
-5. Choose **Next planet** until **Near World**,
-   leave the landing point blank and **Launch**. Break through the
+5. Check the destination says **Near World**, leave the landing point
+   blank and **Launch**. Break through the
    planks to get out. Dig out one layer under the engine row and its
    footprint, fit the second pad there and put the controller beside it.
    Clear touching terrain from the ship, close the cabin and check Home
@@ -164,8 +163,10 @@ name below. Screenshots go under `target/scenarios/`.
 | `field-notes.txt` | Open tasks, an analysed ingot and a running line |
 | `expedition.txt` | Both thruster routes, fuel transfer, launch and arrival |
 
-For a quick in-game hull inspection in a disposable trial world, use
-`/planet ship:yard` and the westernmost sample. This skips manufacturing.
+To skip manufacturing and inspect example hulls, run
+`cargo play -- --mods trial-mods` in a separate fresh world. Use
+`/planet ship:yard` and the westernmost sample. Choose **Next planet**
+until the controls show Near World.
 
 ## Feedback
 

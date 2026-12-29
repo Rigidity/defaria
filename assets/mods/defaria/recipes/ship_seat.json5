@@ -1,0 +1,9 @@
+{
+  tags: ["hand"],
+  inputs: [
+    { item: "alloy_plate", count: 2 },
+    { item: "planks", count: 3 },
+  ],
+  outputs: [{ item: "ship_seat" }],
+  time: 3,
+}

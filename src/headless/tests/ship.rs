@@ -1660,14 +1660,14 @@ mod flight {
         click(&mut app, next);
         assert!(text_shown(
             &mut app,
-            "Near World (placeholder)\nEnter three whole numbers"
+            "Near World\nEnter three whole numbers"
         ));
         click(&mut app, field);
         run_more(&mut app, "hold End 1\nhold Backspace 1\nwait 3");
         let launch = button_at(&mut app, "Launch");
         click(&mut app, launch);
         wait_for(&mut app, |app| {
-            app.world().resource::<Content>().planet().unwrap().id == "ship:near"
+            app.world().resource::<Content>().planet().unwrap().id == "defaria:near"
         });
         run_more(&mut app, "wait 10\nsettle");
         let pos = landed_tank(&mut app);

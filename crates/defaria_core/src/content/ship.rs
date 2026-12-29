@@ -276,31 +276,33 @@ mod tests {
         assert!(content.default_state("test:both").is_none());
     }
 
-    /// The trial ships load on top of the base game with no errors, a new
-    /// world still starts at home, and the base game alone has none of it.
     #[test]
-    fn the_trial_ships_load_cleanly_and_leave_the_base_game_alone() {
+    fn home_and_near_world_share_a_chart_and_only_the_trial_has_sample_ships() {
         use crate::content::{MODS_DIR, TRIAL_MODS_DIR};
-        let trial = Content::load(TRIAL_MODS_DIR);
+        let mut base = Content::load(MODS_DIR);
+        assert!(base.errors.is_empty(), "{:#?}", base.errors);
+        assert_eq!(base.planet().unwrap().id, "defaria:home");
+        let chart = base.star_system().unwrap().id.clone();
+        assert!(base.default_state("defaria:thruster").is_some());
+        for id in ["defaria:home", "defaria:near"] {
+            base.set_planet(id).unwrap();
+            assert!(base.planet().unwrap().space.is_some());
+            assert_eq!(base.star_system().unwrap().id, chart);
+        }
+        let mut trial = Content::load(TRIAL_MODS_DIR);
         assert!(trial.errors.is_empty(), "{:#?}", trial.errors);
         assert_eq!(trial.planet().unwrap().id, "defaria:home");
-        let ours: Vec<&str> = (trial.planets.iter())
-            .map(|planet| planet.id.as_str())
-            .filter(|id| id.starts_with("ship:"))
-            .collect();
-        assert_eq!(ours, ["ship:far", "ship:near", "ship:yard"]);
-        assert!(trial.planet().unwrap().space.is_some());
-        for folder in [MODS_DIR, TEST_MODS_DIR] {
-            assert!(
-                Content::load(folder)
-                    .default_state("ship:thruster")
-                    .is_none()
-            );
+        for id in ["ship:far", "ship:yard"] {
+            assert!(base.set_planet(id).is_err());
+            trial.set_planet(id).unwrap();
         }
-        let base = Content::load(MODS_DIR);
-        assert!(base.planets.iter().all(|planet| planet.space.is_none()));
-        assert!(base.states.iter().all(|state| state.ship.is_none()));
+        assert!(
+            Content::load(TEST_MODS_DIR)
+                .default_state("defaria:thruster")
+                .is_none()
+        );
     }
+
     /// The stocked scene places a cabin and pad. A survival player also
     /// needs to discover and make both sets of hardware from the workshop.
     #[test]
@@ -311,7 +313,7 @@ mod tests {
         };
         use std::collections::BTreeMap;
 
-        let content = &Content::load(crate::content::TRIAL_MODS_DIR);
+        let content = &Content::load(crate::content::MODS_DIR);
         let item = |id| content.default_item(id).unwrap();
         let mut stock = BTreeMap::from([
             (item("defaria:alloy_plate"), 22),
@@ -326,10 +328,10 @@ mod tests {
         ]);
         let known = known_recipes(content, &stock.keys().copied().collect(), &default());
         for (id, batches, per_batch) in [
-            ("ship:launch_pad", 8, 4),
-            ("ship:ship_seat", 1, 1),
-            ("ship:life_support", 1, 1),
-            ("ship:fuel_mixer", 1, 1),
+            ("defaria:launch_pad", 8, 4),
+            ("defaria:ship_seat", 1, 1),
+            ("defaria:life_support", 1, 1),
+            ("defaria:fuel_mixer", 1, 1),
         ] {
             let plan = plan_known(
                 content,
@@ -360,7 +362,7 @@ mod tests {
     #[test]
     fn a_harvest_still_teaches_dye_and_paste_alongside_food() {
         use crate::recipe_knowledge::known_recipes;
-        let content = &Content::load(crate::content::TRIAL_MODS_DIR);
+        let content = &Content::load(crate::content::MODS_DIR);
         let flower = content
             .item("defaria:cinderbloom")
             .unwrap()

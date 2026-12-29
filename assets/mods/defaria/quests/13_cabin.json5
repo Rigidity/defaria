@@ -5,6 +5,6 @@
   goals: [
     { place: "ship_seat", text: "Fit the seat" },
     { place: "life_support", text: "Fit life support" },
-    { place: "defaria:tank", text: "Fit a tank" },
+    { place: "tank", text: "Fit a tank" },
   ],
 }

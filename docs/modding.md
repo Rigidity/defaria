@@ -5391,7 +5391,9 @@ items, though they're kept for when it's back.
 
 The trials there are now:
 
-- `ship`: [ships](#ships) on launch pads. In a fresh world use
+- `ship` adds a sample yard and Far World for testing flight range.
+  [Ships](#ships), fuel, Home and Near World are in the base game.
+  In a fresh trial world use
   `/planet ship:yard` to reach five sample ships. Use the controls
   beside the westernmost pad, choose Near World and launch. Mine a
   way out of the cabin after landing. Use `/planet defaria:home` to

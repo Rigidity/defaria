@@ -1,0 +1,11 @@
+{
+  tags: ["hand"],
+  inputs: [
+    { item: "alloy_plate", count: 4 },
+    { item: "circuit" },
+    { item: "glass", count: 2 },
+    { item: "moss", count: 2 },
+  ],
+  outputs: [{ item: "life_support" }],
+  time: 6,
+}

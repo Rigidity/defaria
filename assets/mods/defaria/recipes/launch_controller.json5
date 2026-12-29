@@ -1,8 +1,8 @@
 {
   tags: ["pressing"],
   inputs: [
-    { item: "defaria:ingot", when: { metal: "defaria:brindle" }, count: 2 },
-    { item: "defaria:circuit", count: 2 },
+    { item: "ingot", when: { metal: "brindle" }, count: 2 },
+    { item: "circuit", count: 2 },
     { energy: 4000 },
   ],
   outputs: [{ item: "launch_controller" }],

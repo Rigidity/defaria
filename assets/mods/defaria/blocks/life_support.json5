@@ -2,11 +2,11 @@
 {
   name: "Life Support",
   description: "Keeps one traveller alive on a trip",
-  model: "defaria:cube",
+  model: "cube",
   textures: { all: "life_support_side" },
   ship: { life_support: 1 },
   hardness: 2,
-  made_of: "defaria:brindle",
+  made_of: "brindle",
   weight: 4,
-  category: "defaria:machines",
+  category: "machines",
 }

@@ -1,2 +1,0 @@
-// Until it has art of its own: a furnace's front in Luma, cold.
-{ layers: [{ image: "defaria:furnace_front", material: "defaria:luma" }] }

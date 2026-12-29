@@ -1,12 +1,8 @@
-// Ship trial (#489 and #490). Use /planet ship:yard and the controls
-// beside the westernmost sample to fly to Near World.
-// Everything here is a placeholder, including the names, colours and
-// numbers. The images come from the base game, in other palettes.
-// See "Trial mods" in docs/modding.md and docs/decisions.md.
+// Use /planet ship:yard and fly the westernmost sample to Near World.
 {
   id: "ship",
-  name: "Ships (trial)",
+  name: "Shipyard (trial)",
   version: "0.1.0",
-  description: "Build a ship on a launch pad and fly it to another planet.",
+  description: "Five sample ships and a distant planet to test fuel limits.",
   dependencies: ["defaria"],
 }

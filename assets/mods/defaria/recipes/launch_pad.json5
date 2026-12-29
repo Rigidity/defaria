@@ -2,8 +2,8 @@
 {
   tags: ["hand"],
   inputs: [
-    { item: "defaria:alloy_plate", count: 2 },
-    { item: "defaria:smooth_stone" },
+    { item: "alloy_plate", count: 2 },
+    { item: "smooth_stone" },
   ],
   outputs: [{ item: "launch_pad", count: 4 }],
   time: 2,

@@ -3,11 +3,11 @@
 {
   name: "Ship Seat",
   description: "A ship is what's joined to its seat, which needs a closed cabin",
-  model: "defaria:slab_bottom",
+  model: "slab_bottom",
   textures: { all: "ship_seat" },
   ship: { seat: true },
   hardness: 1,
-  made_of: "defaria:brindle",
+  made_of: "brindle",
   weight: 4,
-  category: "defaria:machines",
+  category: "machines",
 }

@@ -2,8 +2,8 @@
 {
   tags: ["pressing"],
   inputs: [
-    { item: "defaria:wire", when: { metal: "defaria:luma" }, count: 6 },
-    { item: "defaria:motor", count: 2 },
+    { item: "wire", when: { metal: "luma" }, count: 6 },
+    { item: "motor", count: 2 },
     { energy: 6000 },
   ],
   outputs: [{ item: "thruster" }],
