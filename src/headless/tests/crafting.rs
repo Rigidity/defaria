@@ -237,7 +237,7 @@ fn a_variant_press_survives_an_inventory_change() {
     run_more(
         &mut app,
         &format!(
-            "cursor {} {}\nwait 2\npress MouseLeft\nwait 2\ngive stick[wood=fixture:spruce] 2\nwait 5\nrelease MouseLeft\nwait 3",
+            "cursor {} {}\nwait 2\npress MouseLeft\nwait 2\ngive stick[wood=fixture:oak] 2\nwait 5\nrelease MouseLeft\nwait 3",
             at.x, at.y
         ),
     );
@@ -253,6 +253,72 @@ fn a_variant_press_survives_an_inventory_change() {
             .iter(app.world())
             .any(|(button, disabled)| *button == MakeButton::One && !disabled)
     );
+}
+
+/// A wheel event can move a pressed choice away without moving the
+/// pointer. The next normal selection must update both details and Make.
+#[test]
+fn scrolling_a_pressed_choice_away_does_not_freeze_details() {
+    let mut app = crafting();
+    run_more(&mut app, "give log[wood=fixture:spruce] 1\nwait 5");
+    let planks = "fixture:planks[wood=fixture:oak]";
+    let at = recipe_at(&mut app, planks);
+    run_more(&mut app, &click("MouseLeft", at));
+    run_more(&mut app, "wait 3");
+
+    // Give the list the overflow of a long mod recipe.
+    let list = details_list(app.world_mut());
+    app.world_mut().entity_mut(list).with_child(Node {
+        height: px(200),
+        flex_shrink: 0.0,
+        ..default()
+    });
+    run_more(&mut app, "wait 3");
+    let choice = VariantButton("fixture:planks[wood=fixture:spruce]".into());
+    let at = button_at(&mut app, choice);
+    run_more(
+        &mut app,
+        &format!("cursor {} {}\nwait 2\npress MouseLeft\nwait 2", at.x, at.y),
+    );
+    let world = app.world_mut();
+    assert!(
+        world
+            .query_filtered::<&VariantButton, With<bevy::ui::Pressed>>()
+            .iter(world)
+            .any(|b| b.0 == "fixture:planks[wood=fixture:spruce]")
+    );
+    run_more(&mut app, "scroll -6\nwait 4\nrelease MouseLeft\nwait 3");
+    assert!(app.world().get::<ScrollPosition>(list).unwrap().y > 40.0);
+    assert_eq!(
+        app.world().resource::<PickedRecipe>().current.as_deref(),
+        Some(planks)
+    );
+
+    let at = recipe_at(&mut app, PICKAXE);
+    run_more(&mut app, &click("MouseLeft", at));
+    run_more(&mut app, "wait 3");
+    assert_eq!(
+        app.world().resource::<PickedRecipe>().current.as_deref(),
+        Some(PICKAXE)
+    );
+    assert_eq!(app.world().get::<ScrollPosition>(list).unwrap().y, 0.0);
+    let result = item(
+        &app,
+        "fixture:pickaxe",
+        &[("head", "fixture:stone"), ("handle", "fixture:oak")],
+    );
+    let mut children = app.world_mut().query::<&Children>();
+    let world = app.world();
+    let icon = children
+        .query(world)
+        .iter_descendants(list)
+        .find_map(|e| world.get::<defaria_client::ui::ItemIcon>(e))
+        .unwrap();
+    assert_eq!(icon.0, Some(result));
+    let at = button_at(&mut app, MakeButton::One);
+    run_more(&mut app, &click("MouseLeft", at));
+    run_more(&mut app, "wait 100");
+    assert_eq!(inventory(&mut app).count(result), 1);
 }
 
 /// Clicking the picked recipe again makes one, and a button over the grid
