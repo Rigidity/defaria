@@ -928,10 +928,11 @@ impl<'a> Builder<'a> {
         }
     }
 
-    /// Says more of the last column, after the format's own help.
-    fn help(&mut self, more: &str) {
+    /// Says what the last column is better than the format's own help, which
+    /// is about the field wherever it's used.
+    fn help(&mut self, help: &str) {
         if let Some((column, _)) = self.columns.last_mut() {
-            column.help = format!("{more}\n{}", column.help);
+            column.help = help.into();
         }
     }
 

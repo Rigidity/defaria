@@ -149,6 +149,10 @@ impl Balance {
 
     /// Shows a group, once the cell being typed in is dealt with.
     pub fn show(&mut self, group: Group, editor: &mut Editor) {
+        if group != self.group {
+            // It was about what's shown now.
+            editor.status = None;
+        }
         if self.commit(editor) {
             self.group = group;
         }
@@ -447,7 +451,17 @@ impl Balance {
             }
             self.take(editor);
         } else {
-            self.active = None;
+            self.leave(editor);
+        }
+    }
+
+    /// Leaves the cell being typed in as it was, and what was said of what
+    /// was typed with it.
+    fn leave(&mut self, editor: &mut Editor) {
+        if let Some(active) = self.active.take()
+            && (active.error.is_some() || active.changed)
+        {
+            editor.status = None;
         }
     }
 
@@ -589,7 +603,10 @@ fn differ(here: Option<&Json>, disk: Option<&Json>, path: &mut Vec<Step>, found:
 /// Whether a row has every one of these words, in its name, its file or
 /// its text cells.
 fn matches(row: &Row, words: &[&str]) -> bool {
-    let mut text = format!("{}\n{}\n{}", row.name, row.key.file, row.key.state);
+    // Every file's extension is the same, and isn't shown.
+    let file = row.key.file.to_string();
+    let file = file.trim_end_matches(".json5");
+    let mut text = format!("{}\n{file}\n{}", row.name, row.key.state);
     for cell in &row.cells {
         if let Cell::Text(cell) = cell {
             text.push('\n');

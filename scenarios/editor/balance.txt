@@ -62,11 +62,32 @@ wait 2
 unsaved 0
 errors 0
 
-# What isn't a number isn't taken, and says why.
 group materials
 filter
 sort hardness down
 wait 2
+
+# Tab and Shift+Tab take it and go on to the next cell that way, and
+# typing goes there.
+cell defaria/materials/gold.json5 weight
+type 22
+key shift+Tab
+wait 2
+type 21
+key Tab
+wait 2
+type 23
+key Enter
+wait 2
+key Escape
+expect-cell defaria/materials/gold.json5 hardness 21
+expect-cell defaria/materials/gold.json5 weight 23
+undo
+undo
+undo
+unsaved 0
+
+# What isn't a number isn't taken, and says why.
 cell defaria/materials/iron.json5 hardness
 type heavy
 key Enter

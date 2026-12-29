@@ -90,7 +90,10 @@ use bevy::{
     },
     window::PrimaryWindow,
 };
-use bevy_egui::{PrimaryEguiContext, egui, input::EguiInputEvent};
+use bevy_egui::{
+    PrimaryEguiContext, egui,
+    input::{EguiInputEvent, FocusedNonWindowEguiContext},
+};
 use defaria_core::content::DefKind;
 
 use crate::{
@@ -479,6 +482,11 @@ fn run(world: &mut World) {
     for mut ctx in world.query::<&mut bevy_egui::EguiContext>().iter_mut(world) {
         ctx.get_mut()
             .all_styles_mut(|style| style.animation_time = 0.0);
+    }
+    // The editor drawn into an image is no window's, so without this egui
+    // would take it for a window that isn't in use.
+    if let Some(context) = context {
+        world.insert_resource(FocusedNonWindowEguiContext(context));
     }
     if let Some(events) = runner.input.pop_front()
         && let Some(context) = context

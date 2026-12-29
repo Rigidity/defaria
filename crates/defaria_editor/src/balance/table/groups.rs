@@ -202,6 +202,8 @@ pub fn tools(facts: &Facts) -> Table {
                 .collect()
         };
         let shared = states.len() > 1;
+        let every = shared.then(|| title_case(subject.file.name()));
+        let every = every.as_deref();
         for (state, label) in states {
             let info = state.and_then(|state| facts.content?.item_state(state));
             let tool = state.and_then(|state| facts.content?.tool(state));
@@ -260,8 +262,8 @@ pub fn tools(facts: &Facts) -> Table {
                 let own = own_stat(&steps);
                 let mut known = explained(facts, &subject, &steps, own, &values, known);
                 known = match path {
-                    "tool.damage" => or_its_factor(known, "Damage factor"),
-                    "tool.durability" => or_its_factor(known, "Durability factor"),
+                    "tool.damage" => or_its_factor(known, "Damage factor", every),
+                    "tool.durability" => or_its_factor(known, "Durability factor", every),
                     _ => known,
                 };
                 let parts = path == "weight" && subject.at("parts").is_some();
@@ -359,7 +361,7 @@ pub fn tools(facts: &Facts) -> Table {
 }
 
 const OWN_FACTOR: &str = "What this multiplies its material's number by. Change it to tune \
-    this one and leave everything else made of the material alone.";
+    this one and leave everything else made of the material alone. Left out, it's 1.";
 
 /// What a number averaged from materials' stats is multiplied by, which is
 /// its own, where the stats are shared with everything made of them.
@@ -375,10 +377,15 @@ fn factor(subject: &Subject, path: &str) -> Cell {
 }
 
 /// Says which column changes a number that comes from its material's, for
-/// it alone.
-fn or_its_factor(mut known: Known, title: &str) -> Known {
+/// it alone, or for `every` one its file is, where that's several rows.
+fn or_its_factor(mut known: Known, title: &str, every: Option<&str>) -> Known {
     if known.from.is_some() {
-        known.note += &format!("\nTo change only this one, change its {title}");
+        known.note += &match every {
+            None => format!("\nTo change only this one, change its {title}"),
+            Some(every) => {
+                format!("\nTo change every {every} and nothing else, change its {title}")
+            }
+        };
     }
     known
 }
@@ -658,6 +665,8 @@ pub fn conduits(facts: &Facts) -> Table {
                 .map(|(state, label)| (Some(state), label))
                 .collect()
         };
+        let every = (states.len() > 1).then(|| title_case(subject.file.name()));
+        let every = every.as_deref();
         for (state, label) in states {
             let info = state.and_then(|state| Some(facts.content?.state(state)));
             // Those it's a row for, alike as conduits.
@@ -707,7 +716,7 @@ pub fn conduits(facts: &Facts) -> Table {
                 let steps = parse_path(path);
                 let mut known = explained(facts, &subject, &steps, own, &values, known);
                 if path == "conduit.throughput" {
-                    known = or_its_factor(known, "Passes on factor");
+                    known = or_its_factor(known, "Passes on factor", every);
                 }
                 let mut cell = subject.cell(path, known);
                 if let Cell::Number(value) = &mut cell

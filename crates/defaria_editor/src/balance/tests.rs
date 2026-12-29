@@ -303,7 +303,8 @@ fn tools_have_what_the_game_makes_of_each_material() {
         ("tool.durability", "Durability factor"),
     ] {
         let note = &bench.value(&iron, column).note;
-        assert!(note.contains(title), "{note}");
+        let says = format!("every Pickaxe and nothing else, change its {title}");
+        assert!(note.contains(&says), "{note}");
         let table = &bench.balance.table;
         assert!((table.columns.iter()).any(|column| column.title == title));
     }
@@ -915,6 +916,12 @@ fn the_filter_finds_names_files_and_tags_and_keeps_the_cell_typed_in() {
     bench.balance.filter("COPPER");
     bench.refresh();
     assert_eq!(bench.names(), ["copper"]);
+    // Not by what every file's name ends in.
+    bench.balance.filter("json");
+    bench.refresh();
+    assert_eq!(bench.names(), [""; 0]);
+    bench.balance.filter("COPPER");
+    bench.refresh();
     bench.begin(&row("fixture/materials/copper.json5"), "hardness", "5");
     bench.balance.filter("iron");
     bench.refresh();
@@ -1032,12 +1039,24 @@ fn numbers_worked_out_have_no_more_figures_than_they_should() {
 
 /// Draws a frame of the whole editor, with these keys pressed.
 fn frame(ctx: &egui::Context, editor: &mut Editor, state: &mut EditorUi, keys: &[egui::Event]) {
+    frame_in(ctx, editor, state, keys, true);
+}
+
+/// A frame of a window that's the one in use, or not (`focused`).
+fn frame_in(
+    ctx: &egui::Context,
+    editor: &mut Editor,
+    state: &mut EditorUi,
+    keys: &[egui::Event],
+    focused: bool,
+) {
     let input = egui::RawInput {
         screen_rect: Some(Rect::from_min_size(
             Default::default(),
             egui::vec2(1280.0, 800.0),
         )),
         events: keys.to_vec(),
+        focused,
         ..Default::default()
     };
     let mut output = ctx.run_ui(input, |ui| ui::draw(ui.ctx(), editor, state, 0.0));
@@ -1097,6 +1116,16 @@ fn typing_moves_between_cells_and_nothing_typed_is_lost() {
     frame(&ctx, editor, &mut state, &[]);
     let active = state.balance.active.as_ref().expect("the one to the left");
     assert_eq!(active.place, place(&tin, "hardness"));
+    // There's none further left, or below, so it stays there.
+    for key in [back.clone(), press(egui::Key::Enter, none)] {
+        frame(&ctx, editor, &mut state, &[text("6.5"), key]);
+        for _ in 0..3 {
+            frame(&ctx, editor, &mut state, &[]);
+        }
+        let active = state.balance.active.as_ref().expect("the same one");
+        assert_eq!(active.place, place(&tin, "hardness"));
+        assert_eq!(shown(&state, &tin, "hardness").as_deref(), Some("6.5"));
+    }
     frame(&ctx, editor, &mut state, &[text("1,5")]);
     frame(&ctx, editor, &mut state, &[back]);
     frame(&ctx, editor, &mut state, &[]);
@@ -1107,12 +1136,33 @@ fn typing_moves_between_cells_and_nothing_typed_is_lost() {
     frame(&ctx, editor, &mut state, &[press(egui::Key::Tab, none)]);
     frame(&ctx, editor, &mut state, &[]);
     assert_eq!(shown(&state, &tin, "hardness").as_deref(), Some("7"));
-    // Escape leaves it as it was.
-    frame(&ctx, editor, &mut state, &[text("9")]);
+    // Escape leaves it as it was, and nothing's said of it any more.
+    frame(&ctx, editor, &mut state, &[text("1,5")]);
+    frame(&ctx, editor, &mut state, &[press(egui::Key::Tab, none)]);
+    let status = editor.status.clone().unwrap();
+    assert!(status.contains("isn't a number"), "{status}");
+    frame(&ctx, editor, &mut state, &[]);
     frame(&ctx, editor, &mut state, &[press(egui::Key::Escape, none)]);
     frame(&ctx, editor, &mut state, &[]);
     assert!(state.balance.active.is_none());
     assert_eq!(shown(&state, &tin, "weight").as_deref(), Some("2"));
+    assert_eq!(editor.status, None);
+
+    // As fast as it's typed, too: the keys come a frame after another.
+    assert!(state.balance.begin(&place(&tin, "hardness")));
+    let tab = press(egui::Key::Tab, none);
+    let back = press(egui::Key::Tab, egui::Modifiers::SHIFT);
+    for event in [text("3"), tab, text("5"), back, text("7")] {
+        frame(&ctx, editor, &mut state, &[event]);
+    }
+    assert_eq!(shown(&state, &tin, "weight").as_deref(), Some("5"));
+    let active = state.balance.active.as_ref().expect("back at the first");
+    assert_eq!(active.place, place(&tin, "hardness"));
+    assert_eq!((active.began.as_str(), active.text.as_str()), ("3", "7"));
+    frame(&ctx, editor, &mut state, &[press(egui::Key::Enter, none)]);
+    frame(&ctx, editor, &mut state, &[press(egui::Key::Escape, none)]);
+    frame(&ctx, editor, &mut state, &[]);
+    assert_eq!(shown(&state, &tin, "hardness").as_deref(), Some("7"));
 
     // Saving takes what's being typed first.
     assert!(state.balance.begin(&place(&tin, "weight")));
@@ -1155,7 +1205,8 @@ fn click(ctx: &egui::Context, editor: &mut Editor, state: &mut EditorUi, at: egu
 }
 
 /// A cell whose file stops reading isn't drawn, and has the keyboard again
-/// once it does, unless something else has it.
+/// once it does, unless something else has it: though its window wasn't in
+/// use meanwhile, as when something else changes the file.
 #[test]
 fn a_cell_that_comes_back_has_the_keyboard_it_had() {
     let mut bench = Bench::demo("comes-back");
@@ -1174,18 +1225,23 @@ fn a_cell_that_comes_back_has_the_keyboard_it_had() {
     click(&ctx, editor, &mut state, at);
     frame(&ctx, editor, &mut state, &[typed("6")]);
     let search = egui::Id::new("balance search");
-    for (elsewhere, then) in [(false, "65"), (true, "65")] {
+    for (used, elsewhere, then) in [
+        (false, false, "65"),
+        (true, false, "655"),
+        (true, true, "655"),
+    ] {
+        frame_in(&ctx, editor, &mut state, &[], used);
         fs::write(&path, "{ half").unwrap();
         editor.rescan();
-        frame(&ctx, editor, &mut state, &[]);
+        frame_in(&ctx, editor, &mut state, &[], used);
         assert!(state.balance.active.as_ref().unwrap().lost);
         if elsewhere {
             ctx.memory_mut(|memory| memory.request_focus(search));
         }
-        frame(&ctx, editor, &mut state, &[]);
+        frame_in(&ctx, editor, &mut state, &[], used);
         fs::write(&path, &text).unwrap();
         editor.rescan();
-        frame(&ctx, editor, &mut state, &[]);
+        frame_in(&ctx, editor, &mut state, &[], used);
         frame(&ctx, editor, &mut state, &[typed("5")]);
         let active = state.balance.active.as_ref().unwrap();
         assert_eq!((active.text.as_str(), active.lost), (then, false));

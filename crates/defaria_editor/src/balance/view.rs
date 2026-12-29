@@ -107,7 +107,10 @@ pub fn show(
             let from = balance.active.as_ref().map(|active| active.place.clone());
             if balance.commit(editor) {
                 balance.refresh(editor, facts.content, facts.refs);
-                if let Some(next) = from.and_then(|from| balance.next(&from, way?)) {
+                // At the table's edge it stays where it is, as egui would
+                // leave the keyboard with something that doesn't show it.
+                let next = from.and_then(|from| Some(balance.next(&from, way?).unwrap_or(from)));
+                if let Some(next) = next {
                     balance.begin(&next);
                     balance.reveal = Some(next);
                 }
@@ -118,7 +121,7 @@ pub fn show(
                 active.focus = true;
             }
         }
-        Act::Cancel => balance.active = None,
+        Act::Cancel => balance.leave(editor),
     }
     None
 }
@@ -744,6 +747,8 @@ fn typing(ui: &mut Ui, balance: &mut Balance, rect: Rect, cell: &Cell) -> Option
         rect.shrink(1.0),
         TextEdit::singleline(&mut active.text)
             .id(id)
+            // Tab goes where the table says, below.
+            .lock_focus(true)
             .font(text_font())
             .hint_text(hint)
             .horizontal_align(Align::RIGHT)
@@ -759,7 +764,10 @@ fn typing(ui: &mut Ui, balance: &mut Balance, rect: Rect, cell: &Cell) -> Option
     };
     ui.painter()
         .rect_stroke(rect.shrink(0.5), 2.0, stroke, StrokeKind::Inside);
-    active.keyboard = response.has_focus();
+    // Not `response.has_focus()`, which is false while the window isn't the
+    // one in use: files change then too, and it's typed in again after.
+    let has_keyboard = ui.memory(|memory| memory.has_focus(id));
+    active.keyboard = has_keyboard;
     if response.changed() {
         active.error = None;
     }
@@ -787,20 +795,21 @@ fn typing(ui: &mut Ui, balance: &mut Balance, rect: Rect, cell: &Cell) -> Option
     let ctx = ui.ctx();
     let alone = ctx.memory(|memory| memory.focused().is_none()) && !Popup::is_any_open(ctx);
     let alone_before = std::mem::replace(&mut active.alone, alone);
-    if response.has_focus() && matches!(ended, Some((Key::Tab, true))) {
-        // egui moves the keyboard back only on the next frame, when the key
-        // is gone, but it goes where the table says by then.
-        return Some(Act::Finish(Some(Way::Left)));
+    // Tab is egui's to take in the first two frames the cell has the
+    // keyboard, and moves it on already.
+    if let Some((Key::Tab, back)) = ended
+        && (has_keyboard || response.lost_focus())
+    {
+        return Some(Act::Finish(Some(if back { Way::Left } else { Way::Right })));
     }
     if !response.lost_focus() {
         // It's left as it was with Escape though a click took the keyboard.
         let escape = matches!(ended, Some((Key::Escape, _)));
-        return (escape && alone_before && !response.has_focus()).then_some(Act::Cancel);
+        return (escape && alone_before && !has_keyboard).then_some(Act::Cancel);
     }
     Some(match ended {
         Some((Key::Escape, _)) => Act::Cancel,
         Some((Key::Enter, back)) => Act::Finish(Some(if back { Way::Up } else { Way::Down })),
-        Some((_, back)) => Act::Finish(Some(if back { Way::Left } else { Way::Right })),
-        None => Act::Finish(None),
+        _ => Act::Finish(None),
     })
 }
