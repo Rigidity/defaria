@@ -632,12 +632,7 @@ fn shape_rigs(
     mut commands: Commands,
     content: Option<Res<Content>>,
     tiles: Option<Res<BlockTiles>>,
-    rigs: Query<(
-        Entity,
-        &Replica,
-        &Rig,
-        Has<MeshMaterial3d<StandardMaterial>>,
-    )>,
+    rigs: Query<(Entity, &Replica, Ref<Rig>)>,
     mut meshes: Option<ResMut<Assets<Mesh>>>,
     mut materials: Option<ResMut<Assets<StandardMaterial>>>,
     mut images: Option<ResMut<Assets<Image>>>,
@@ -651,14 +646,17 @@ fn shape_rigs(
     ) else {
         return;
     };
-    for (entity, replica, rig, drawn) in &rigs {
+    for (entity, replica, rig) in &rigs {
         let Kind::Wanderer(item) = replica.kind else {
             continue;
         };
-        if drawn && !tiles.is_changed() && !content.is_changed() {
+        if !rig.is_changed() && !tiles.is_changed() && !content.is_changed() {
             continue;
         }
+        let mut root = commands.entity(entity);
+        root.despawn_children();
         let Some((built, _)) = mesh::item(&content, &tiles.0, item) else {
+            root.remove::<MeshMaterial3d<StandardMaterial>>();
             continue;
         };
         let material = MeshMaterial3d(materials.add(StandardMaterial {
@@ -669,15 +667,11 @@ fn shape_rigs(
             ..default()
         }));
         let mesh = Mesh3d(meshes.add(built.mesh));
-        commands
-            .entity(entity)
-            .despawn_children()
-            .insert(material.clone())
-            .with_children(|parent| {
-                for &part in &rig.0 {
-                    parent.spawn((MovingPart(part), mesh.clone(), material.clone()));
-                }
-            });
+        root.insert(material.clone()).with_children(|parent| {
+            for &part in &rig.0 {
+                parent.spawn((MovingPart(part), mesh.clone(), material.clone()));
+            }
+        });
     }
 }
 
@@ -968,14 +962,15 @@ mod tests {
     fn moving_parts_interpolate_and_leave_with_their_parent() {
         use defaria_core::{content::fixture, replication::Part};
         let content = fixture().clone();
-        let item = content.default_item("fixture:stone").unwrap();
-        let tiles = BlockTiles(vec![vec![255; 1024]; content.textures.len()]);
+        let item = content.default_item("fixture:pickaxe").unwrap();
+        let layers = content.textures.len();
+        let tiles = |alpha| BlockTiles(vec![[0, 0, 0, alpha].repeat(256); layers]);
         let mut app = app();
         app.init_resource::<Assets<Mesh>>()
             .init_resource::<Assets<StandardMaterial>>()
             .init_resource::<Assets<Image>>()
             .insert_resource(content)
-            .insert_resource(tiles);
+            .insert_resource(tiles(255));
         let mut open = pose(0.);
         open.extension = 255;
         let halfway = pose(0.).lerp(&open, 0.5);
@@ -1000,6 +995,13 @@ mod tests {
         let part = parts.single(app.world()).unwrap();
         assert!((part.translation.y - 0.5).abs() < 0.01);
         assert!(part.rotation.angle_between(Quat::from_rotation_y(0.5)) < 0.01);
+        // A reloaded tile can lose all its pixels, then gain them back.
+        app.insert_resource(tiles(0));
+        send(&mut app, []);
+        assert_eq!(parts.iter(app.world()).count(), 0);
+        app.insert_resource(tiles(255));
+        send(&mut app, []);
+        assert_eq!(parts.iter(app.world()).count(), 1);
         send(&mut app, [ServerMessage::Despawn(7)]);
         assert_eq!(parts.iter(app.world()).count(), 0);
     }

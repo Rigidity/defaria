@@ -42,6 +42,7 @@ struct Wanderer {
 pub(super) fn plugin(app: &mut App) {
     app.init_resource::<Population>()
         .register_type::<Wanderer>()
+        .register_type::<WanderPose>()
         .add_systems(FixedUpdate, wander.run_if(any_with_component::<Wanderer>));
 }
 

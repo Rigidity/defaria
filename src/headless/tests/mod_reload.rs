@@ -450,14 +450,21 @@ fn wanderers_leave_with_the_planet_and_world() {
         trial.join("scripts/test.luau"),
         r#"
 local v = vector.create
-commands.register("encounter", "", function(player)
-    local ok = world.wander(v(math.floor(player.pos.x),70,86), {
+commands.register("encounter", "", function(player, args)
+    local at = v(math.floor(player.pos.x),70,86)
+    local options = {
         item = "fixture:stone", near = "fixture:glass", speed = .5, radius = 3,
         shy = 3, release = 4, transition = .2, chance = .5, rest = 1, linger = 2,
         parts = {{ size=v(.5,.2,.5), rest=v(0,.1,0), moving=v(0,.6,0),
                    rotation=vector.zero, turn=v(0,20,0) }},
-    })
-    return ok, "encounter"
+    }
+    if args[1] == "crowd" then
+        for i = 1, 32 do assert(world.wander(at, options)) end
+        return not world.wander(at, options), "crowd"
+    elseif args[1] == "wet" then
+        return not world.wander(at, options), "wet"
+    end
+    return world.wander(at, options), "encounter"
 end)
 "#,
     )
@@ -530,6 +537,22 @@ wait 50",
     );
     let mut origin = bevy::ecs::system::SystemState::<defaria_client::origin::Origin>::new(world);
     assert!(origin.get(world).unwrap().world(local).distance(shown.feet) < 0.0001);
+    // Removing the destination mid-step frees the slot. Water in the
+    // remaining cell keeps it empty even with its floor intact.
+    run(&mut app, "fill 9999901 69 86 9999901 69 86 air\nwait 10");
+    assert_eq!(count(server(&mut app)), 0);
+    assert_eq!(count(app.world_mut()), 0);
+    run(
+        &mut app,
+        "fill 9999901 70 86 9999901 70 86 stone\nwait 5\npour 9999900 70 86 water 1\nwait 3\ncommand encounter wet\nwait 5",
+    );
+    assert_eq!(count(server(&mut app)), 0);
+    run(
+        &mut app,
+        "fill 9999900 70 86 9999900 70 86 stone\nwait 3\nfill 9999900 70 86 9999900 70 86 air\nwait 3\ncommand encounter crowd\nwait 10",
+    );
+    assert_eq!(count(server(&mut app)), 32);
+    assert_eq!(count(app.world_mut()), 32);
     std::fs::write(mods.join("fixture").join(FIRST.0), FIRST.1).unwrap();
     play_until(&mut app, "reload-mods", |app| {
         chat_says(app, "Mods reloaded")
