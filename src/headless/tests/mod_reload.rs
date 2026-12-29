@@ -542,15 +542,27 @@ wait 50",
     run(&mut app, "fill 9999901 69 86 9999901 69 86 air\nwait 10");
     assert_eq!(count(server(&mut app)), 0);
     assert_eq!(count(app.world_mut()), 0);
+    let wet = |world: &mut World| {
+        let (coord, local) = ChunkCoord::split(IVec3::new(9_999_900, 70, 86));
+        let (_, chunk) = world
+            .query::<(&ChunkCoord, &Chunk)>()
+            .iter(world)
+            .find(|(at, _)| **at == coord)
+            .unwrap();
+        chunk.fluid_at(local).is_some()
+    };
     run(
         &mut app,
-        "fill 9999901 70 86 9999901 70 86 stone\nwait 5\npour 9999900 70 86 water 1\nwait 3\ncommand encounter wet\nwait 5",
+        "fill 9999901 70 86 9999901 70 86 stone\nwait 5\npour 9999900 70 86 water 1\nwait 3",
     );
+    assert!(wet(server(&mut app)));
+    run(&mut app, "command encounter wet\nwait 5");
     assert_eq!(count(server(&mut app)), 0);
-    run(
-        &mut app,
-        "fill 9999900 70 86 9999900 70 86 stone\nwait 3\nfill 9999900 70 86 9999900 70 86 air\nwait 3\ncommand encounter crowd\nwait 10",
-    );
+    // Fill with air directly. Stone would push the water up, letting it
+    // fall back into the cell when the stone was removed.
+    run(&mut app, "fill 9999900 70 86 9999900 70 86 air\nwait 3");
+    assert!(!wet(server(&mut app)));
+    run(&mut app, "command encounter crowd\nwait 10");
     assert_eq!(count(server(&mut app)), 32);
     assert_eq!(count(app.world_mut()), 32);
     std::fs::write(mods.join("fixture").join(FIRST.0), FIRST.1).unwrap();
