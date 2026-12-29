@@ -24,7 +24,8 @@ use crate::{
     project::{FileKind, FileRef},
     refs::{RefIndex, RefKind, renamable},
     schema::Node,
-    value::Json,
+    value::{Json, path_text},
+    write,
 };
 
 /// Saves every file with unsaved changes.
@@ -222,6 +223,9 @@ fn balance(
     let conflicts: Vec<FileRef> = editor.conflicts.keys().cloned().collect();
     for file in conflicts {
         conflict_bar(ui, editor, &file, true);
+        if editor.number_conflict(&file).is_some() {
+            continue;
+        }
         let differences = ui_state.balance.differences(&file);
         if !differences.is_empty() && editor.conflicts.contains_key(&file) {
             const SHOWN: usize = 5;
@@ -557,6 +561,42 @@ fn conflict_bar(ui: &mut Ui, editor: &mut Editor, file: &FileRef, named: bool) -
     let Some(disk) = editor.conflicts.get(file) else {
         return false;
     };
+    if let Some(conflict) = editor.number_conflict(file) {
+        let doc = &editor.docs[file];
+        let here = doc
+            .value
+            .as_ref()
+            .ok()
+            .and_then(|value| value.at(&conflict.path));
+        let label = |value: Option<&Json>| value.map_or_else(|| "not set".into(), write::inline);
+        let path = path_text(&conflict.path);
+        let mut choice = None;
+        // A new version between press and release needs a new click.
+        ui.push_id((file, &conflict.path, editor.generation), |ui| {
+            ui.horizontal_wrapped(|ui| {
+                if named {
+                    ui.label(file.to_string());
+                }
+                ui.colored_label(
+                    ERROR,
+                    format!("Both changed {}", path.trim_start_matches('.')),
+                );
+                if ui.button(format!("Use mine ({})", label(here))).clicked() {
+                    choice = Some(true);
+                }
+                if ui
+                    .button(format!("Use disk ({})", label(conflict.disk.as_ref())))
+                    .clicked()
+                {
+                    choice = Some(false);
+                }
+            });
+        });
+        if let Some(mine) = choice {
+            report(editor, |editor| editor.resolve_number(file, mine));
+        }
+        return choice.is_some();
+    }
     let deleted = disk.is_none();
     let mut reload = false;
     let mut keep = false;

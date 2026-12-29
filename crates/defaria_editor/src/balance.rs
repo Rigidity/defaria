@@ -20,7 +20,7 @@ use bevy_egui::egui::{Event, Rect};
 use defaria_core::content::{Content, title_case};
 
 use crate::{
-    editor::{EditError, Editor},
+    editor::{BalanceEdit, EditError, Editor},
     project::FileRef,
     refs::RefIndex,
     value::{Json, Step, path_text},
@@ -100,41 +100,13 @@ struct Active {
     lost: bool,
 }
 
-/// A change made here, to undo: its file's text before and after.
+/// A change made here, to undo from any row.
 #[derive(Debug, Clone)]
 struct Edited {
     place: Place,
     label: String,
     field: Field,
-    before: String,
-    after: String,
-}
-
-impl Edited {
-    /// Undoes it (`back`) or does it again. The file's own history does if
-    /// it's the last thing there. Otherwise, only the number is changed, and
-    /// only if it's still as this left it.
-    fn step(&self, editor: &mut Editor, back: bool) -> bool {
-        let file = &self.place.row.file;
-        editor.rescan();
-        let (from, to) = if back {
-            if editor.step_back(file, &self.after, &self.before) {
-                return true;
-            }
-            (&self.after, &self.before)
-        } else {
-            if editor.step_forward(file, &self.before, &self.after) {
-                return true;
-            }
-            (&self.before, &self.after)
-        };
-        let (Ok(from), Ok(to)) = (Json::parse(from), Json::parse(to)) else {
-            return false;
-        };
-        let guard = self.field.guard();
-        let new = to.at(&self.field.path).cloned();
-        (editor.edit_value(file, &self.field.path, new, guard, from.at(guard))).is_ok()
-    }
+    edit: BalanceEdit,
 }
 
 /// A way to go from one cell to the next.
@@ -402,15 +374,14 @@ impl Balance {
             active.expected.as_ref(),
         );
         match edited {
-            Ok((before, after)) => {
-                editor.status = Some(format!("{} is now {said}, not saved yet", active.label));
-                if before != after {
+            Ok(edit) => {
+                editor.status = Some(format!("{} is now {said}", active.label));
+                if let Some(edit) = edit {
                     self.undo.push(Edited {
                         place: active.place.clone(),
                         label: active.label.clone(),
                         field: active.field.clone(),
-                        before,
-                        after,
+                        edit,
                     });
                     self.redo.clear();
                 }
@@ -504,7 +475,7 @@ impl Balance {
         }
         self.active = None;
         let from = if back { &mut self.undo } else { &mut self.redo };
-        let Some(edited) = from.pop() else {
+        let Some(mut edited) = from.pop() else {
             editor.status = Some(if back {
                 "Nothing to undo here. A file's own page has its history.".into()
             } else {
@@ -514,7 +485,13 @@ impl Balance {
         };
         let did = if back { "undone" } else { "redone" };
         self.goto(edited.place.clone());
-        if !edited.step(editor, back) {
+        if !editor.step_balance(
+            &edited.place.row.file,
+            &edited.field.path,
+            edited.field.guard(),
+            &mut edited.edit,
+            back,
+        ) {
             editor.status = Some(format!(
                 "{} changed since, so that isn't {did}",
                 edited.label

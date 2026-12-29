@@ -616,7 +616,9 @@ fn name(ui: &mut Ui, rect: Rect, row: &Row, editor: &Editor, facts: &Facts) -> b
             for error in row.problem.iter().chain(errors.into_iter().flatten()) {
                 ui.colored_label(ERROR, error);
             }
-            if conflict {
+            if editor.number_conflict(file).is_some() {
+                ui.colored_label(ERROR, "Choose which number to keep above the table.");
+            } else if conflict {
                 ui.colored_label(ERROR, "Changed on disk. Reload it or keep your edits.");
             }
             for patch in &row.patches {

@@ -2,6 +2,8 @@
 //! files open in it, their undo histories, and saving. The UI and headless
 //! scripts both work through these methods.
 
+mod reconcile;
+
 use std::{collections::BTreeMap, fs};
 
 use bevy::prelude::Resource;
@@ -59,6 +61,15 @@ pub struct Document {
     last_edit: Option<f64>,
 }
 
+/// Undo can restore a Balance edit even after a file-page Revert.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum BalanceState {
+    None,
+    Edited,
+    /// The previous document couldn't be replayed on the reloaded file.
+    NeedsReview,
+}
+
 /// Keep the exact source at each step. An incomplete draft sits over the
 /// last parsed version so undo can always get back to it.
 #[derive(Debug, Clone, PartialEq)]
@@ -67,6 +78,11 @@ struct Snapshot {
     draft: Option<String>,
     // Drafts in history can only be patched once their syntax is valid.
     pending: Vec<PendingRename>,
+    balance: BalanceState,
+    // Identifies this edit even after its text has been rebased.
+    balance_step: Option<u64>,
+    // Undoing a conflict must not silently authorize redoing it later.
+    number_conflicts: Vec<reconcile::NumberConflict>,
 }
 
 /// An incomplete draft may add or move references. Remember which names
@@ -127,6 +143,9 @@ impl Document {
                 source: text.clone(),
                 draft: None,
                 pending: vec![],
+                balance: BalanceState::None,
+                balance_step: None,
+                number_conflicts: vec![],
             },
             disk_text: text,
             undo: Vec::new(),
@@ -143,6 +162,13 @@ impl Document {
         self.current.draft.is_some()
     }
 
+    fn has_balance_history(&self) -> bool {
+        std::iter::once(&self.current)
+            .chain(&self.undo)
+            .chain(&self.redo)
+            .any(|s| s.balance != BalanceState::None || s.balance_step.is_some())
+    }
+
     pub fn can_undo(&self) -> bool {
         !self.undo.is_empty()
     }
@@ -150,9 +176,13 @@ impl Document {
         !self.redo.is_empty()
     }
 
-    fn record(&mut self, next: Snapshot, now: Option<f64>) {
+    fn record(&mut self, mut next: Snapshot, now: Option<f64>) {
         if next == self.current {
             return;
+        }
+        // A draft sits over the same source until it parses again.
+        if next.draft.is_none() {
+            next.balance_step = None;
         }
         let grouped = self
             .last_edit
@@ -199,6 +229,9 @@ impl Document {
                         source: text,
                         draft: None,
                         pending: vec![],
+                        balance: self.current.balance,
+                        balance_step: self.current.balance_step,
+                        number_conflicts: self.current.number_conflicts.clone(),
                     },
                     Some(now),
                 );
@@ -213,6 +246,9 @@ impl Document {
                             source: self.current.source.clone(),
                             draft: Some(text),
                             pending: vec![],
+                            balance: self.current.balance,
+                            balance_step: self.current.balance_step,
+                            number_conflicts: self.current.number_conflicts.clone(),
                         },
                         None,
                     );
@@ -228,6 +264,9 @@ impl Document {
                 source: self.disk_text.clone(),
                 draft: None,
                 pending: vec![],
+                balance: BalanceState::None,
+                balance_step: None,
+                number_conflicts: vec![],
             },
             None,
         );
@@ -247,6 +286,9 @@ impl Document {
                         source,
                         draft: None,
                         pending: vec![],
+                        balance: self.current.balance,
+                        balance_step: self.current.balance_step,
+                        number_conflicts: self.current.number_conflicts.clone(),
                     },
                     now,
                 );
@@ -283,9 +325,13 @@ impl Document {
         let Some(previous) = self.undo.pop() else {
             return false;
         };
-        self.redo
-            .push(std::mem::replace(&mut self.current, previous));
+        let undone = std::mem::replace(&mut self.current, previous);
+        if undone.balance_step.is_some() && self.current.balance == BalanceState::None {
+            self.current.balance = BalanceState::Edited;
+        }
+        self.redo.push(undone);
         self.value = Json::parse(&self.current.source);
+        self.refresh_conflicts();
         self.last_edit = None;
         true
     }
@@ -294,8 +340,15 @@ impl Document {
         let Some(next) = self.redo.pop() else {
             return false;
         };
-        self.undo.push(std::mem::replace(&mut self.current, next));
+        let previous = std::mem::replace(&mut self.current, next);
+        if (self.current.balance_step.is_some() || previous.balance == BalanceState::Edited)
+            && self.current.balance == BalanceState::None
+        {
+            self.current.balance = BalanceState::Edited;
+        }
+        self.undo.push(previous);
         self.value = Json::parse(&self.current.source);
+        self.refresh_conflicts();
         self.last_edit = None;
         true
     }
@@ -422,6 +475,14 @@ pub enum EditError {
     Refused(String),
 }
 
+/// The document step and the guarded values on either side of a cell edit.
+#[derive(Debug, Clone)]
+pub struct BalanceEdit {
+    step: u64,
+    before: Option<Json>,
+    after: Option<Json>,
+}
+
 /// The editor.
 #[derive(Resource)]
 pub struct Editor {
@@ -501,8 +562,7 @@ impl Editor {
     /// Sets (or removes) one value of `file`, shown or not, as an undo step
     /// of its own, if what it's an edit of is still there: `expected`, at
     /// `guard`. The folder is read again first, so an edit is never made
-    /// over a change that hasn't been seen. Returns the file's text before
-    /// and after.
+    /// over a change that hasn't been seen. Returns the undo step, if any.
     pub fn edit_value(
         &mut self,
         file: &FileRef,
@@ -510,7 +570,7 @@ impl Editor {
         new: Option<Json>,
         guard: &[Step],
         expected: Option<&Json>,
-    ) -> Result<(String, String), EditError> {
+    ) -> Result<Option<BalanceEdit>, EditError> {
         self.rescan();
         self.read(file).map_err(EditError::Refused)?;
         let doc = self
@@ -523,51 +583,108 @@ impl Editor {
             return Err(EditError::Changed);
         }
         let before = doc.text();
-        doc.edit(None, |json| match new {
-            Some(new) => json.set(path, new),
-            None => json
-                .remove(path)
-                .map(drop)
-                .ok_or_else(|| format!("nothing at {}", crate::value::path_text(path))),
-        })
-        .map_err(EditError::Refused)?;
-        let after = doc.text();
-        self.generation += 1;
-        Ok((before, after))
+        // Typing the disk number has the same effect as choosing it.
+        let choice = doc.current.number_conflicts.iter().position(|c| {
+            c.path == path
+                && crate::balance::table::same_number(file, path, new.as_ref(), c.disk.as_ref())
+        });
+        if let Some(index) = choice.filter(|_| doc.dirty()) {
+            self.resolve_number_at(file, index, false)
+                .map_err(EditError::Refused)?;
+        } else {
+            doc.edit(None, |json| match new {
+                Some(new) => json.set(path, new),
+                None => json
+                    .remove(path)
+                    .map(drop)
+                    .ok_or_else(|| format!("nothing at {}", crate::value::path_text(path))),
+            })
+            .map_err(EditError::Refused)?;
+            self.generation += 1;
+        }
+        let doc = self.docs.get_mut(file).unwrap();
+        if doc.current.source == before {
+            return Ok(None);
+        }
+        if doc.current.balance == BalanceState::None {
+            doc.current.balance = BalanceState::Edited;
+        }
+        doc.current.balance_step = Some(self.generation);
+        Ok(Some(BalanceEdit {
+            step: self.generation,
+            before: expected.cloned(),
+            after: doc.value.as_ref().ok().and_then(|v| v.at(guard)).cloned(),
+        }))
     }
 
-    /// Undoes the last edit of `file` if that's the one that made its text
-    /// `after` of `before`.
-    pub fn step_back(&mut self, file: &FileRef, after: &str, before: &str) -> bool {
-        self.step(file, after, before, Document::undo, Document::redo)
-    }
-
-    /// Redoes the last edit of `file` undone, if that's the one that made
-    /// its text `after` of `before`.
-    pub fn step_forward(&mut self, file: &FileRef, before: &str, after: &str) -> bool {
-        self.step(file, before, after, Document::redo, Document::undo)
-    }
-
-    fn step(
+    /// Prefer the file's own step, which also restores spelling and pending
+    /// choices. A rescan can have changed both snapshots' unrelated fields.
+    pub fn step_balance(
         &mut self,
         file: &FileRef,
-        from: &str,
-        to: &str,
-        step: fn(&mut Document) -> bool,
-        back: fn(&mut Document) -> bool,
+        path: &[Step],
+        guard: &[Step],
+        edit: &mut BalanceEdit,
+        back: bool,
     ) -> bool {
+        self.rescan();
         let Some(doc) = self.docs.get_mut(file) else {
             return false;
         };
-        if doc.text() != from || !step(doc) {
+        let (from, to, step) = if back {
+            (&edit.after, &edit.before, Some(&doc.current))
+        } else {
+            (&edit.before, &edit.after, doc.redo.last())
+        };
+        if doc.has_draft()
+            || !doc
+                .value
+                .as_ref()
+                .is_ok_and(|v| v.at(guard) == from.as_ref())
+        {
             return false;
         }
-        if doc.text() != to {
-            back(doc);
+        if step.is_some_and(|s| s.balance_step == Some(edit.step))
+            && (if back { doc.undo() } else { doc.redo() })
+        {
+            // Undo may have restored a new disk value. Redo must guard
+            // that version, not the one from before the rescan.
+            if back {
+                edit.before = doc.value.as_ref().ok().and_then(|v| v.at(guard)).cloned();
+            }
+            self.sync_history_conflicts(file);
+            self.generation += 1;
+            return true;
+        }
+        // An intervening file-page edit can leave the cell unchanged.
+        // Only replay it if the original step and its predecessor survived
+        // reconciliation, with the same values and no choice to restore.
+        let Some(pair) = doc
+            .undo
+            .windows(2)
+            .rev()
+            .find(|pair| pair[1].balance_step == Some(edit.step))
+        else {
+            return false;
+        };
+        let matches = |snapshot: &Snapshot, expected: &Option<Json>| {
+            snapshot.balance != BalanceState::NeedsReview
+                && snapshot.draft.is_none()
+                && !snapshot.number_conflicts.iter().any(|c| c.path == path)
+                && Json::parse(&snapshot.source).is_ok_and(|v| v.at(guard) == expected.as_ref())
+        };
+        if doc.current.number_conflicts.iter().any(|c| c.path == path)
+            || !matches(&pair[0], &edit.before)
+            || !matches(&pair[1], &edit.after)
+        {
             return false;
         }
-        self.generation += 1;
-        true
+        let new = to
+            .as_ref()
+            .and_then(|v| v.at(&path[guard.len()..]))
+            .cloned();
+        self.edit_value(file, path, new, guard, from.as_ref())
+            .is_ok()
     }
 
     /// The open image.
@@ -645,6 +762,9 @@ impl Editor {
         let undone = self.current().is_some_and(Document::undo)
             || self.current_image().is_some_and(ImageDoc::undo)
             || self.current_script().is_some_and(ScriptDoc::undo);
+        if undone && let Some(file) = self.open.clone() {
+            self.sync_history_conflicts(&file);
+        }
         self.generation += undone as u64;
         undone
     }
@@ -653,8 +773,32 @@ impl Editor {
         let redone = self.current().is_some_and(Document::redo)
             || self.current_image().is_some_and(ImageDoc::redo)
             || self.current_script().is_some_and(ScriptDoc::redo);
+        if redone && let Some(file) = self.open.clone() {
+            self.sync_history_conflicts(&file);
+        }
         self.generation += redone as u64;
         redone
+    }
+
+    /// Undo and redo can restore a pending choice or remove it before
+    /// the next scan. Keep any warning about a newer version on disk.
+    fn sync_history_conflicts(&mut self, file: &FileRef) {
+        let Some(doc) = self.docs.get(file) else {
+            return;
+        };
+        if !doc.dirty() {
+            self.conflicts.remove(file);
+        } else if !doc.current.number_conflicts.is_empty()
+            || doc.current.balance == BalanceState::NeedsReview
+        {
+            self.conflicts
+                .entry(file.clone())
+                .or_insert_with(|| Some(doc.disk_text.as_bytes().to_vec()));
+        } else if self.conflicts.get(file).and_then(Option::as_deref)
+            == Some(doc.disk_text.as_bytes())
+        {
+            self.conflicts.remove(file);
+        }
     }
 
     /// Compare the actual bytes, even when a write didn't change the size
@@ -674,7 +818,20 @@ impl Editor {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
             Err(error) => return Err(format!("{file}: {error}")),
         };
-        if disk.as_deref() == Some(baseline) {
+        let needs_review = self
+            .docs
+            .get(file)
+            .is_some_and(|doc| doc.current.balance == BalanceState::NeedsReview);
+        if disk.as_deref() == Some(baseline) && !needs_review {
+            if let Some(doc) = self.docs.get_mut(file) {
+                doc.current
+                    .number_conflicts
+                    .retain(|c| !doc.value.as_ref().is_ok_and(|v| c.agreed(file, v)));
+                if !doc.current.number_conflicts.is_empty() {
+                    self.conflicts.insert(file.clone(), disk);
+                    return Err(format!("{file} has numbers to resolve before saving."));
+                }
+            }
             self.conflicts.remove(file);
             if keep {
                 return Err(format!(
@@ -695,11 +852,9 @@ impl Editor {
             ));
         }
         // Creation or deletion changes both the warning and the controls.
-        if self
-            .conflicts
-            .get(file)
-            .is_none_or(|old| old.is_some() != disk.is_some())
-        {
+        if self.conflicts.get(file).is_none_or(|old| {
+            old.is_some() != disk.is_some() || (!needs_review && old.as_deref() == Some(baseline))
+        }) {
             self.conflicts.insert(file.clone(), disk);
         }
         Err(format!(
@@ -740,6 +895,19 @@ impl Editor {
         } else {
             let text = fs::read_to_string(path).map_err(|e| format!("{file}: {e}"))?;
             if let Some(doc) = self.docs.get_mut(file) {
+                // A file edited solely on its own page still uses whole-file
+                // reload and undo. Balance can have steps on either stack.
+                if doc.disk_text != text
+                    && doc.has_balance_history()
+                    && doc.reconcile(&text).is_none()
+                {
+                    // Undo can still recover the exact text, but only an
+                    // explicit whole-file decision can overwrite this version.
+                    for step in doc.undo.iter_mut().chain([&mut doc.current]) {
+                        step.balance = BalanceState::NeedsReview;
+                        step.number_conflicts.clear();
+                    }
+                }
                 doc.disk_text = text;
                 doc.revert();
             } else if let Some(script) = self.scripts.get_mut(file) {
@@ -761,6 +929,12 @@ impl Editor {
     fn save_checked(&mut self, file: &FileRef, keep: bool) -> Result<(), String> {
         if !self.is_dirty(file) {
             return Ok(());
+        }
+        if !keep && self.reconcile_numbers(file) {
+            self.generation += 1;
+            if !self.is_dirty(file) {
+                return Ok(());
+            }
         }
         let bytes = if let Some(script) = self.scripts.get(file) {
             script.text.as_bytes().to_vec()
@@ -793,6 +967,8 @@ impl Editor {
         } else if let Some(doc) = self.docs.get_mut(file) {
             doc.last_edit = None;
             doc.disk_text.clone_from(&doc.current.source);
+            doc.current.balance = BalanceState::None;
+            doc.current.number_conflicts.clear();
         }
         self.conflicts.remove(file);
         if recreate {
@@ -1250,6 +1426,7 @@ impl Editor {
         let dirty = self.dirty_files();
         self.conflicts.retain(|file, _| dirty.contains(file));
         for file in dirty {
+            changed |= self.reconcile_numbers(&file);
             let _ = self.check_disk(&file, false);
         }
         let project = &self.project;
@@ -1259,13 +1436,25 @@ impl Editor {
             if doc.dirty() {
                 continue;
             }
+            // The file page may have matched the disk version exactly.
+            // Only this snapshot is clean. Undo may restore a choice.
+            doc.current.number_conflicts.clear();
+            if doc.current.balance == BalanceState::NeedsReview {
+                doc.current.balance = BalanceState::None;
+            }
             let Ok(text) = fs::read_to_string(project.path_of(&doc.file)) else {
                 continue;
             };
             if text != doc.disk_text {
-                let undo = std::mem::take(&mut doc.undo);
-                *doc = Document::read(doc.file.clone(), text);
-                doc.undo = undo;
+                if !doc.has_balance_history() {
+                    // Keep file-page undo, including any reverted JSON5 draft.
+                    let undo = std::mem::take(&mut doc.undo);
+                    *doc = Document::read(doc.file.clone(), text);
+                    doc.undo = undo;
+                } else if doc.reconcile(&text).is_none() {
+                    // Don't restore stale Balance values over a newer file.
+                    *doc = Document::read(doc.file.clone(), text);
+                }
                 changed = true;
             }
         }
@@ -2601,6 +2790,30 @@ mod tests {
         editor.open(&rock).unwrap();
         editor.discard_deleted(&rock).unwrap();
         assert!(editor.open.is_none() && !editor.any_dirty());
+        fs::remove_dir_all(root.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn automatic_reload_preserves_a_reverted_file_page_draft() {
+        let root = scratch("draft-rescan");
+        let mut editor = Editor::new(Project::scan(&root));
+        let rock = FileRef::new("demo", "materials/rock.json5");
+        editor.open(&rock).unwrap();
+        editor.current().unwrap().type_json("{ oops".into(), 1.0);
+        editor.reload(&rock).unwrap();
+        let path = editor.project.path_of(&rock);
+        let changed = fs::read_to_string(&path)
+            .unwrap()
+            .replace("weight: 2", "weight: 9");
+        fs::write(&path, &changed).unwrap();
+        editor.rescan();
+        assert_eq!(editor.docs[&rock].text(), changed);
+        assert!(editor.undo());
+        assert_eq!(editor.docs[&rock].text(), "{ oops");
+        assert!(editor.save(&rock).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), changed);
+        assert!(editor.redo());
+        assert_eq!(editor.docs[&rock].text(), changed);
         fs::remove_dir_all(root.parent().unwrap()).unwrap();
     }
 

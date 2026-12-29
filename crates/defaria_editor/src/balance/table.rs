@@ -568,6 +568,30 @@ impl<'a> Subject<'a> {
     }
 }
 
+/// Only fields that accept fractional values can treat 3 and 3.0 as
+/// different spellings of the same number. Preserve signed zero and
+/// don't round large integers when comparing.
+pub(crate) fn same_number(
+    file: &FileRef,
+    path: &[Step],
+    a: Option<&Json>,
+    b: Option<&Json>,
+) -> bool {
+    match (a, b) {
+        (Some(Json::Number(Number::Int(i))), Some(Json::Number(Number::Float(f))))
+        | (Some(Json::Number(Number::Float(f))), Some(Json::Number(Number::Int(i)))) => {
+            (*i as f64).to_bits() == f.to_bits()
+                && *f as i128 == i128::from(*i)
+                && crate::editor::Editor::schema_of(file).is_some_and(|schema| {
+                    find_field(Node::root(schema.as_value()), path)
+                        .and_then(|(node, _)| numeric(node))
+                        .is_some_and(|(integer, _, _)| !integer)
+                })
+        }
+        _ => a == b,
+    }
+}
+
 /// The schema of what's at `path`, through whichever forms have it, and
 /// whether it must be there.
 fn find_field<'a>(node: Node<'a>, path: &[Step]) -> Option<(Node<'a>, bool)> {

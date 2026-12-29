@@ -20,7 +20,7 @@ expect-cell defaria/materials/veyrite.json5 hardness 43
 unsaved 0
 key Escape
 wait 2
-# An unsaved change isn't saved over another's to the same file.
+# Two independent changes share one file. The table updates before Save.
 cell defaria/materials/veyrite.json5 hardness
 type 44
 wait 1
@@ -29,10 +29,40 @@ wait 2
 key Escape
 unsaved 1
 outside-set defaria/materials/veyrite.json5 weight 45
-key cmd+S
-wait 3
+wait 5
 unsaved 1
 expect-cell defaria/materials/veyrite.json5 hardness 44
+expect-cell defaria/materials/veyrite.json5 weight 45
+screenshot target/scenarios/editor/balance-outside/combined.png
+wait 1
+# Only hardness needs a choice. Even Save must wait for it.
+outside-set defaria/materials/veyrite.json5 hardness 46
+key cmd+S
+wait 5
+unsaved 1
+expect-cell defaria/materials/veyrite.json5 hardness 44
+expect-cell defaria/materials/veyrite.json5 weight 45
 screenshot target/scenarios/editor/balance-outside/conflict.png
 wait 1
+errors 0
+click 365 40  # Use mine (44)
+wait 3
+unsaved 1
+key cmd+S
+wait 3
+unsaved 0
+expect-cell defaria/materials/veyrite.json5 hardness 44
+expect-cell defaria/materials/veyrite.json5 weight 45
+# Keep the disk value this time.
+cell defaria/materials/veyrite.json5 hardness
+type 47
+key Enter
+wait 2
+key Escape
+outside-set defaria/materials/veyrite.json5 hardness 48
+wait 5
+click 459 40  # Use disk (48)
+wait 3
+unsaved 0
+expect-cell defaria/materials/veyrite.json5 hardness 48
 errors 0
