@@ -386,7 +386,7 @@ fn what_moves_is_drawn_where_it_has_got_to() {
     ];
     assert_eq!(drawn_order(eye, &meshes), [3, 4, 2, 1, 0]);
     let moved = [
-        // (Behind what's moved into its chunk, were it to move.)
+        // (In front of what's moved into its chunk, were it to move.)
         (2, Vec3::new(8.0, 8.0, 12.0)),
         (0, Vec3::new(8.0, 8.0, 10.0)),
         (3, Vec3::new(8.0, 8.0, -7.0)),
