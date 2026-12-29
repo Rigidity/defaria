@@ -1,1 +1,1 @@
-{ type: "block", block: "loose_stick", properties: { wood: "oak" } }
+{ type: "block", block: "loose_stick", properties: { wood: "oak" }, random: ["facing"] }

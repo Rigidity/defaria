@@ -1,1 +1,1 @@
-{ type: "block", block: "wick_tip" }
+{ type: "block", block: "wick_tip", random: ["facing"] }
