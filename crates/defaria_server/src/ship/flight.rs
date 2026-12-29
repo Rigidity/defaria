@@ -398,6 +398,11 @@ pub fn launch(world: &mut World, request: &Request, ready: Ready) -> Result<Flig
                             } else {
                                 Vec::new()
                             };
+                            // A whole pool can exceed one saved pipe even
+                            // when each pipe's usual share would fit.
+                            if fluid.iter().any(|held| held.amount > i64::MAX as u64) {
+                                return Err("The pipes hold more than can be saved");
+                            }
                             // A loaded pipe's saved copy is stale. Restore the
                             // pool through the normal pipe reclaim path.
                             part(&mut parts, &PipeFluid(fluid), &content);

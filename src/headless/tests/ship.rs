@@ -1272,7 +1272,7 @@ mod flight {
         let pilot = empty_pack(&mut app);
         run_more(
             &mut app,
-            "put 64 71 90 fluid 14 water\nwait 3\nhold MouseRight 1\nwait 6",
+            "fill 64 76 88 65 76 88 pipe\nput 64 71 90 fluid 14 water\nwait 4\nhold MouseRight 1\nwait 6",
         );
         let world = server(&mut app);
         let request = Request {
@@ -1303,6 +1303,27 @@ mod flight {
         assert_eq!(world.get::<Tanks>(tank).unwrap().0[0].amount, u64::MAX);
         assert!(world.get::<Connection>(pilot).is_some());
         world.get_mut::<Tanks>(tank).unwrap().0[0].amount = 16000;
+        let ready = flight::check(world, &request).unwrap();
+        let net = world.resource::<Networks>().at(PIPE).unwrap();
+        let too_much = i64::MAX as u64 + 1;
+        world
+            .resource_mut::<NetworkMap<FluidNet>>()
+            .get_mut(net)
+            .add("fixture:water", too_much);
+        assert!(
+            flight::launch(world, &request, ready)
+                .err()
+                .unwrap()
+                .contains("pipes hold more")
+        );
+        assert_eq!(
+            world
+                .resource_mut::<NetworkMap<FluidNet>>()
+                .get_mut(net)
+                .take("fixture:water", too_much),
+            too_much
+        );
+        assert_eq!(world.get::<Tanks>(tank).unwrap().0[0].amount, 16000);
         // A stale tube item at a block that's no longer a tube.
         let item = world
             .resource::<Content>()
