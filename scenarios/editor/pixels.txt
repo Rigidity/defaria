@@ -24,7 +24,7 @@ open defaria/textures/log_side.json5
 wait 2
 screenshot target/scenarios/editor/pixels/texture.png
 wait 1
-new-image defaria ore 2
+new-image defaria drawn 2
 pixel 3 3 5
 save
 wait 1
