@@ -1,13 +1,12 @@
-// A placeholder destination a step from home, for the ship's screen to
-// have somewhere near to go: lighter than home, so a ship can lift
-// more off it than it brought. Bare sand, with nothing on it.
+// Low dunes one step beyond Home. The lighter gravity lets a ship
+// lift more on the return trip. Bring a launch site and supplies.
 {
-  name: "Near World (placeholder)",
+  name: "Near World",
   space: { orbit: 11, climb: 2, landing: [64, 21, 92], radius: 16, flight_seconds: 4 },
   gravity: 0.6,
-  player: "defaria:human",
-  grave: "defaria:gravestone",
-  cracks: "defaria:mining",
+  player: "human",
+  grave: "gravestone",
+  cracks: "mining",
   // As at home.
   mending: { delay: 10, time: 60 },
   sky: {
@@ -23,13 +22,13 @@
     stars: { count: 900, color: "#e6ebff", size: 0.35 },
   },
   ground: {
-    top: { block: "defaria:soil", properties: { soil: "defaria:sand", turf: "none" } },
-    soil: { block: "defaria:soil", properties: { soil: "defaria:sand", turf: "none" } },
+    top: { block: "soil", properties: { soil: "sand", turf: "none" } },
+    soil: { block: "soil", properties: { soil: "sand", turf: "none" } },
     depth: 3,
-    rock: { block: "defaria:stone" },
-    shore: { block: "defaria:soil", properties: { soil: "defaria:sand", turf: "none" } },
+    rock: { block: "stone" },
+    shore: { block: "soil", properties: { soil: "sand", turf: "none" } },
   },
-  sea: { fluid: { block: "defaria:water" }, level: -64, area: 16777216 },
+  sea: { fluid: { block: "water" }, level: -64, area: 16777216 },
   // Low dunes.
   shape: {
     type: "land",

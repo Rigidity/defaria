@@ -1,0 +1,9 @@
+{
+  line: "First expedition",
+  title: "A launch site",
+  text: "Fire cobbles into smooth stone and pair each with two alloy plates for four pad blocks. A four by four pad takes four batches. Press two Brindle ingots with two circuits for a controller. Set it beside the pad. Make a spare controller and pad for the return. Both stay behind.",
+  goals: [
+    { place: "launch_pad", count: 16, text: "Lay a four by four pad" },
+    { place: "launch_controller", text: "Set controls beside it" },
+  ],
+}

@@ -1,0 +1,10 @@
+{
+  tags: ["pressing"],
+  inputs: [
+    { item: "ingot", when: { metal: "brindle" }, count: 2 },
+    { item: "circuit", count: 2 },
+    { energy: 4000 },
+  ],
+  outputs: [{ item: "launch_controller" }],
+  time: 8,
+}

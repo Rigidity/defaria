@@ -1,9 +1,0 @@
-{
-  tags: ["hand"],
-  inputs: [
-    { item: "defaria:ingot", when: { metal: "defaria:brindle" }, count: 4 },
-    { item: "defaria:planks", count: 3 },
-  ],
-  outputs: [{ item: "ship_seat" }],
-  time: 3,
-}

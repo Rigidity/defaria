@@ -16,7 +16,7 @@
   },
   textures: { all: "rocket_fuel" },
   weight: 1,
-  category: "defaria:natural",
+  category: "natural",
   // `tankable` is what the base game's tank holds.
   tags: ["tankable", "rocket_fuel"],
 }

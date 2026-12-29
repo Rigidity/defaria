@@ -13,6 +13,7 @@ mod dropped_item;
 mod durability;
 mod editing;
 mod expanding_crate;
+mod expedition;
 mod far;
 mod fluid_container;
 mod fog;

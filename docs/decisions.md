@@ -549,9 +549,10 @@ designer can still change.
   and said nothing a player could use.
 - *The pilot is whoever has the screen open*, wherever they stand, so a
   ship can be checked from outside with the weight of its pilot's pack.
-- *The content is a trial*, the mod `ship` in `assets/trial-mods/`, which
-  only `--mods trial-mods` loads, with borrowed images and placeholder
-  names and numbers.
+- *A first flight belongs to survival.* The base game includes the
+  workshop recipes, a launch from Home and a return from Near World.
+  The sample shipyard and the distant planet for testing fuel limits
+  stay in `assets/trial-mods/ship`. The parts still reuse existing art.
 
 **What's wrong with it.** The rule for a trip's fuel is the engine's: a
 mod can change its numbers, not its shape. A cabin is closed by sides that

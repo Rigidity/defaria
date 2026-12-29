@@ -1,2 +1,0 @@
-// Until it has art of its own: the machine casing in Luma.
-{ layers: [{ image: "defaria:machine_side", material: "defaria:luma" }] }

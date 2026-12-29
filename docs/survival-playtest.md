@@ -1,0 +1,179 @@
+# From loose stones to a return ticket
+
+Playtest proposal for [#819](https://github.com/Rigidity/defaria/issues/819).
+Start a **fresh survival world on Home** with `cargo play`. The base game
+includes the ship parts and a short flight to Near World. Bring everything
+you need for the trip back. There are only dunes and rock at the landing
+site. Ships in older trial saves use different block and fuel IDs.
+
+With the default controls, **J** opens the tasks. Pick any one and choose
+**Track**. **E** opens inventory and hand crafting. **R** shows the recipes
+you've discovered by carrying materials. Use an ingot, a pressed component
+or charcoal in hand away from machines, then open **L** for your notes.
+The return checklist opens after you lay 16 pad blocks and place a controller.
+Other tasks listen from the start. Ticks record past progress. Recheck your
+pack before takeoff. No task unlocks a recipe. An existing
+world can count what you're still carrying, but can't reconstruct past
+actions.
+
+## Start with empty hands
+
+1. Hold Mine on loose sticks and stones. Four matching stones and one stick
+   make an axe. Ask for the whole tool and the queue will make its head.
+   Chop low, walk around the stump and pick up the fallen logs. Save leaves
+   for torches. Carve a pick head from a log or knap one from four stones.
+2. Save six plain rock and one log for a furnace. Look under Lush Forest
+   for Brindle, under Glowing Meadow for Luma and Sunstone, and under
+   Ancient Valleys for Volcanite. Return with a few of each instead of
+   carrying all the rock. An ore block cracks by hand into a chunk and
+   plain rock. Crack Volcanite ore the same way for fuel.
+3. Smelt chunks using Volcanite or charcoal. Two logs cooked over wood
+   give three charcoal. Each ingot needs 12 seconds of heat. A Volcanite
+   burns for 60 seconds, a charcoal for five. For glass, smelt bare sand
+   or double the yield with Sunstone.
+4. A metal pick head takes three ingots. For mixed rock and soil try a
+   drill with a three-ingot bit and a five-ingot body. Stop briefly when
+   it runs hot. Later, press one motor and one Brindle ingot for the body.
+
+## Leave something running
+
+**Before electricity** try this vertical stack. Build from the floor up.
+Sneak to place against a machine. Face the furnace toward you. Three
+Brindle ingots, ten planks and one glass cover two crates and three
+tubes. Add a third crate for automatic fuel. For the cheapest test, use
+just a feed crate and one tube, then collect directly from the furnace.
+
+```text
+                  chunk crate
+                      tube       fuel crate
+                     furnace  —  tube behind it
+                      tube
+                   ingot crate
+```
+
+**With power** put a wire on solid ground between a combustion generator
+and a press. These two machines together cost ten Brindle ingots, three
+Luma ingots and a furnace. Allow another ingot for the wire. Burn logs
+in the generator or use solar panels under open sky, with batteries for
+the night. Add water by bucket or face a pump into a pond and pipe its
+back to the side of the press. Use one job at a time per press.
+
+| Stock through top | Feed through back | Water | Result |
+| --- | --- | --- | --- |
+| 2 Brindle ingots | 1 Volcanite | ¼ | 2 alloy plates |
+| 2 Brindle dust | 1 Veyrite dust | ¼ | 4 plates |
+| 1 Luma ingot | — | ¼ | 8 wires, up from 6 by hand |
+| 3 Luma wires | 1 plate | — | 1 motor |
+| 3 Luma wires | 1 glass or 1 Glow Paste | ¼ | 1 circuit with glass, 2 with paste |
+| 1 Veyrite ingot | 1 glass | ¼ | 4 circuits |
+
+To automate motors, make plates in one press and place a second below it. Route the
+**first press's bottom to the second's back**. Run a crate of Luma wire
+to the second's top and another crate underneath to catch motors. A
+1 kW generator can run both 500 W presses. The task counts seeing a batch
+finish within eight blocks of a press with item tubes connected for input
+and output. Check the receiving crate to confirm delivery.
+
+For more yield, a separator frees the chunk and returns the rock. Keep
+both outputs clear. A crusher turns four chunks into five dust. Veyrite
+lies deep in Ancient Valleys. Try a horizontal dig there before siting
+a quarry.
+
+**Quarry.** With a press, budget nine Brindle ingots, one Luma ingot
+drawn into six wires, two Volcanite, one glass and ¾ water. Make four
+plates, one motor, one circuit and one casing by hand from five Brindle.
+One plate remains. Clear plants first. Mount wire against the side of the
+quarry and tube from its top to a crate lid outside the pit. Stand clear.
+A full 3×3 shaft takes 216 seconds and 108 kJ. It also removes placed
+rock. It skips obstructed columns, including water and blocks supporting
+a wire, and waits on full output. Move it after 24 layers.
+
+**Food.** A shovel needs two matching loose stones and a stick. Mix Dirt
+with Thatch from four Ribbon Grass. Set the growing bed beside water at
+least a quarter block deep. Sneak to plant a Duskbell, Cinderbloom,
+Honeybell or Ribbon Grass on neighbouring ground at the same height.
+Leave the parent and keep the bed nearby while working. Growth is random.
+Harvest by hand. Roast two matching blooms for 18 hunger or turn Duskbells
+into Glow Paste for circuits or purple dye. Cinderblooms give matching dye.
+
+## Build for two launches
+
+For the capsule below, including **two pads and controllers**, start
+with a powered workshop. This is one shopping list using hand-drawn
+wire, hand-built casings and the glass circuit route. It excludes tools,
+meals, factory equipment, furnace fuel and generator fuel.
+
+| Materials | Uses |
+| --- | --- |
+| 45 Brindle ingots, 14 Volcanite | 28 plates, two casings, three pipes, two controllers and a crate |
+| 7 Luma ingots | 42 wires for motors, circuits and thrusters |
+| 12 glass, 4 Ribbon Grass | Five circuits, two moss for life support, tank and windows |
+| 62 planks, 8 smooth stone | Shell, seat, crate and both pads |
+| 4¾ water, 16 charcoal | Wet pressing and one full tank |
+
+1. Press five motors and five circuits. For **each controller** press two
+   Brindle ingots with two circuits. For **each thruster** press six Luma
+   wires with two motors. Alternatively press four Brindle dust and one
+   motor. Hand craft the seat, life support, tank, crate, mixer, pipes
+   and eight batches of pads. One plate remains. Pressing and mixing
+   take 114 kJ on the first route.
+2. Put a pipe between the powered mixer's bottom and the tank lid.
+   Sixteen charcoal take 64 seconds. Pick up the full tank with a pick.
+   Keep it separate from empty tanks.
+3. Lay a flat 4×4 pad. Set a controller beside it. Build these layers
+   directly on the pad, from left to right in the diagram. Each square
+   shows the same footprint from above. Dots are empty. The lower cabin
+   has one clear corner with room above for the pilot.
+
+```text
+engines     floor       cabin       windows     roof
+....        ####        ####        ####        ####
+TK.T        ####        #SL#        #..#        ####
+....        ####        #C.#        #..#        ####
+....        ####        ####        #GG#        ####
+```
+
+   T is a thruster, K the full tank, S the seat, L life support, C the
+   crate, G glass and # a plank. Leave the air above the seat clear.
+4. **Pack 16 more pad blocks and the other controller.** Take an axe,
+   pick, shovel, food and a light. Seal the cabin, disconnect external
+   pipes and use the controls. Inspect gaps, total weight and return
+   fuel with your pack on. Two thrusters lift 300 at Home. At weight
+   200, Near World takes 6 fuel and the return at the same weight takes
+   4.4. Added cargo changes that.
+5. Check the destination says **Near World**, leave the landing point
+   blank and **Launch**. Break through the
+   planks to get out. Dig out one layer under the engine row and its
+   footprint, fit the second pad there and put the controller beside it.
+   Clear touching terrain from the ship, close the cabin and check Home
+   before loading more cargo.
+
+## Jump to a milestone
+
+These headless demonstrations use stocked test scenes. Run
+`cargo headless scenarios/first-line.txt --radius 4` and substitute a
+name below. Screenshots go under `target/scenarios/`.
+
+| Scenario | Look for |
+| --- | --- |
+| `first-line.txt` | Two ingots arrive below the furnace |
+| `industry.txt` | Two presses turn one batch into four motors |
+| `growing-beds.txt` | Wet and dry rows, regrowth, food and circuits |
+| `quarry.txt` | Two layers disappear and the crate gets the rock and ore |
+| `field-notes.txt` | Open tasks, an analysed ingot and a running line |
+| `expedition.txt` | Both thruster routes, fuel transfer, launch and arrival |
+
+To skip manufacturing and inspect example hulls, run
+`cargo play -- --mods trial-mods` in a separate fresh world. Use
+`/planet ship:yard` and the westernmost sample. Choose **Next planet**
+until the controls show Near World.
+
+## Feedback
+
+Where did you first need the guide? Did automation save a trip, or did
+you still babysit a slot? Did you go looking for a particular biome?
+Before leaving, could you tell what would stay behind? Record time to
+first ingot, unattended batch and launch. The machine times above exclude
+travel, search and building. The wheel, research shortcuts, additional
+extraction patterns, animal interactions and longer stays on another
+planet are follow-ups.

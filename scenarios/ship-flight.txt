@@ -1,23 +1,22 @@
 # Depart from the home planet for Near World. Leave the pad behind.
 # cargo headless scenarios/ship-flight.txt --radius 4
-mods trial-mods
 camera 66.5 73 95.5 0 -50          # over the pad's controls, looking north
 settle
 wait 5
 fill 56 66 82 72 82 98 air
-fill 62 70 88 66 70 92 ship:launch_pad
-fill 66 70 93 66 70 93 ship:launch_controller[facing=south]
+fill 62 70 88 66 70 92 defaria:launch_pad
+fill 66 70 93 66 70 93 defaria:launch_controller[facing=south]
 fill 62 72 88 65 75 91 planks      # the hull, two thick inside each way
 fill 63 73 89 64 74 90 air
 fill 65 74 89 65 74 90 glass       # windows
-fill 62 71 89 62 71 89 ship:thruster
-fill 65 71 89 65 71 89 ship:thruster
+fill 62 71 89 62 71 89 defaria:thruster
+fill 65 71 89 65 71 89 defaria:thruster
 fill 63 71 89 63 71 89 tank
-fill 63 73 89 63 73 89 ship:ship_seat
-fill 64 73 89 64 73 89 ship:life_support
+fill 63 73 89 63 73 89 defaria:ship_seat
+fill 64 73 89 64 73 89 defaria:life_support
 fill 63 73 90 63 73 90 crate
 wait 5
-put 63 71 89 fluid 16 ship:rocket_fuel
+put 63 71 89 fluid 16 defaria:rocket_fuel
 wait 4
 hold MouseLeft 1                   # lock the cursor
 wait 1
@@ -25,10 +24,6 @@ hold MouseRight 1                  # use the controls
 wait 20
 camera 69 76 98 12 -22
 wait 10
-cursor 850 504                  # Next planet
-wait 3
-hold MouseLeft 1
-wait 5
 screenshot target/scenarios/ship-flight/selected.png
 wait 1
 cursor 1197 598                 # Launch

@@ -2,7 +2,7 @@
 // enough for a pad.
 {
   name: "Launch Controller",
-  description: "Put it beside a launch pad, and use it to check the ship there",
+  description: "Check the ship beside its pad. Pack a spare pad and controller for the return.",
   properties: {
     // Facing you: the opposite of the way you look.
     facing: {
@@ -11,8 +11,8 @@
       place: { from: "look", values: { north: "south", south: "north", east: "west", west: "east" } },
     },
   },
-  model: "defaria:cube",
-  textures: { all: "defaria:machine_side", north: "launch_controller_front" },
+  model: "cube",
+  textures: { all: "machine_side", north: "launch_controller_front" },
   variants: [
     { when: { facing: "south" }, rotate: [0, 180, 0] },
     { when: { facing: "east" }, rotate: [0, 270, 0] },
@@ -20,7 +20,7 @@
   ],
   launch_control: true,
   hardness: 2,
-  made_of: "defaria:brindle",
+  made_of: "brindle",
   weight: 4,
-  category: "defaria:machines",
+  category: "machines",
 }

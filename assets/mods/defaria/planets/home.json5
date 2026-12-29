@@ -1,5 +1,7 @@
 // The first planet. All three regions share the sea and caves.
 {
+  name: "Home",
+  space: { orbit: 10, climb: 2, landing: [64, 33, 92], radius: 16, flight_seconds: 4 },
   // Health, reach and the like: players/human.json5.
   player: "human",
   respawn_refuge: true,

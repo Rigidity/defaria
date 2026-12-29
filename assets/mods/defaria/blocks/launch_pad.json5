@@ -1,10 +1,10 @@
 // A level rectangle of these is a launch pad, and the ship is built on top
-// of it. 25 of them make the first ship's 5 by 5. A plain block to build on:
+// of it. 16 of them make a small ship’s 4 by 4. A plain block to build on:
 // the Launch Controller beside it opens the ship's screen.
 {
   name: "Launch Pad",
-  description: "Lay a flat rectangle and build a ship on it. A Launch Controller beside it checks the ship.",
-  model: "defaria:cube",
+  description: "Build over a flat rectangle. Bring another pad and controller for the trip home.",
+  model: "cube",
   textures: { all: "launch_pad" },
   launch_pad: {
     max_size: 16,
@@ -12,7 +12,7 @@
     outline: { ship: "#7fe0ff", problem: "#ff6a4a" },
   },
   hardness: 2,
-  made_of: "defaria:brindle",
+  made_of: "brindle",
   weight: 4,
-  category: "defaria:machines",
+  category: "machines",
 }

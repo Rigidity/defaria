@@ -7,14 +7,14 @@
 {
   key: {
     ".": "air",
-    P: "ship:launch_pad",
-    c: "ship:launch_controller[facing=south]",
+    P: "defaria:launch_pad",
+    c: "defaria:launch_controller[facing=south]",
     "#": "defaria:planks[wood=defaria:sailwood]",
     G: "defaria:glass",
-    T: "ship:thruster",
+    T: "defaria:thruster",
     k: "defaria:tank",
-    S: "ship:ship_seat",
-    L: "ship:life_support",
+    S: "defaria:ship_seat",
+    L: "defaria:life_support",
     C: "defaria:crate",
   },
   layers: [
@@ -86,10 +86,10 @@
     ],
   ],
   block_entities: [
-    { at: [1, 1, 3], parts: { tanks: { version: 1, value: { fluid: { fluid: "ship:rocket_fuel", amount: 16000 } } } } },
-    { at: [10, 1, 3], parts: { tanks: { version: 1, value: { fluid: { fluid: "ship:rocket_fuel", amount: 16000 } } } } },
-    { at: [28, 1, 3], parts: { tanks: { version: 1, value: { fluid: { fluid: "ship:rocket_fuel", amount: 16000 } } } } },
+    { at: [1, 1, 3], parts: { tanks: { version: 1, value: { fluid: { fluid: "defaria:rocket_fuel", amount: 16000 } } } } },
+    { at: [10, 1, 3], parts: { tanks: { version: 1, value: { fluid: { fluid: "defaria:rocket_fuel", amount: 16000 } } } } },
+    { at: [28, 1, 3], parts: { tanks: { version: 1, value: { fluid: { fluid: "defaria:rocket_fuel", amount: 16000 } } } } },
     { at: [28, 3, 4], parts: { slots: { version: 3, value: { items: [{ item: "defaria:ingot[metal=defaria:brindle]", count: 64 }, { item: "defaria:ingot[metal=defaria:brindle]", count: 64 }, { item: "defaria:ingot[metal=defaria:brindle]", count: 64 }, { item: "defaria:ingot[metal=defaria:brindle]", count: 64 }, { item: "defaria:ingot[metal=defaria:brindle]", count: 64 }, { item: "defaria:ingot[metal=defaria:brindle]", count: 64 }, { item: "defaria:ingot[metal=defaria:brindle]", count: 64 }] } } } },
-    { at: [37, 1, 3], parts: { tanks: { version: 1, value: { fluid: { fluid: "ship:rocket_fuel", amount: 4000 } } } } },
+    { at: [37, 1, 3], parts: { tanks: { version: 1, value: { fluid: { fluid: "defaria:rocket_fuel", amount: 4000 } } } } },
   ],
 }

@@ -1,0 +1,414 @@
+//! The base game's manufacturing example and the supplies for a second launch.
+
+use bevy::{ecs::system::RunSystemOnce, prelude::*};
+use defaria_core::{
+    content::Content,
+    game_mode::GameMode,
+    inventory::Inventory,
+    machine::{Slots, Tanks},
+    player::Player,
+    quest::QuestLog,
+    ship::{fuel_litres, trips},
+    world::Voxels,
+};
+use defaria_server::{
+    block_edit::Placed,
+    block_entity::{BlockEntities, BlockEntity},
+    ship::Ships,
+};
+
+use crate::headless::{Script, run_more, server, test_game};
+
+#[test]
+fn manufactured_parts_and_a_full_tank_for_the_round_trip() {
+    let text = include_str!("../../../scenarios/expedition.txt");
+    let (setup, launch) = text.split_at(text.find("# Launch with").unwrap());
+    let mut app = test_game(Script::parse(setup).unwrap());
+    run_more(&mut app, "wait 2");
+    let world = server(&mut app);
+    for (x, part) in [
+        (56, "defaria:thruster"),
+        (57, "defaria:thruster"),
+        (58, "defaria:launch_controller"),
+    ] {
+        check_delivery(world, IVec3::new(x, 70, 89), "output", part, 1);
+    }
+    check_return_kit(world);
+    let outbound = quote(world, IVec3::new(65, 70, 92), "defaria:near", 16_000);
+    run_more(&mut app, launch);
+    wait_for_planet(&mut app, "defaria:near");
+    let world = server(&mut app);
+    check_return_kit(world);
+    let (tank, tanks) = world
+        .query::<(&BlockEntity, &Tanks)>()
+        .single(world)
+        .unwrap();
+    let left = tanks.total("defaria:rocket_fuel");
+    assert_eq!(left, 16_000 - outbound);
+
+    // Refit a pad under the actual landing site. Keep all the spares
+    // aboard so even the return quote includes their weight.
+    let min = tank.pos - IVec3::ONE;
+    let max = min + IVec3::new(3, 0, 3);
+    let control = max + IVec3::Z;
+    let [x, y, z] = control.to_array();
+    run_more(
+        &mut app,
+        &format!(
+            "fill {} {y} {} {} {y} {} launch_pad\n\
+             fill {x} {y} {z} {x} {y} {z} launch_controller[facing=south]\n\
+             camera {x}.5 {}.7 {z}.9 0 -80\nsettle\nwait 15\nhold MouseRight 1\nwait 25",
+            min.x,
+            min.z,
+            max.x,
+            max.z,
+            y + 2
+        ),
+    );
+    let back = quote(server(&mut app), control, "defaria:home", left);
+    run_more(
+        &mut app,
+        "cursor 1197 598\nwait 3\nhold MouseLeft 1\nwait 5",
+    );
+    wait_for_planet(&mut app, "defaria:home");
+    let world = server(&mut app);
+    check_return_kit(world);
+    let remaining: u64 = world
+        .query::<&Tanks>()
+        .iter(world)
+        .map(|tank| tank.total("defaria:rocket_fuel"))
+        .sum();
+    assert_eq!(remaining, left - back);
+}
+
+fn quote(world: &mut World, control: IVec3, destination: &'static str, fuel: u64) -> u64 {
+    let pilot = world
+        .query_filtered::<Entity, With<Player>>()
+        .single(world)
+        .unwrap();
+    world
+        .run_system_once(move |content: Res<Content>, ships: Ships| {
+            let report = ships.report(&content, control, pilot);
+            assert_eq!(report.problems, []);
+            let stats = report.stats.unwrap();
+            assert_eq!(fuel_litres(stats.fuel), fuel);
+            let routes = trips(&content, &stats);
+            let [trip] = routes.as_slice() else {
+                panic!("expected one destination")
+            };
+            assert_eq!(trip.to.id, destination);
+            assert_eq!((trip.short, trip.over), (None, None));
+            if destination == "defaria:near" {
+                assert_eq!(trip.back, None);
+            }
+            let burn = fuel_litres(trip.fuel);
+            assert!(burn > 0 && burn < fuel);
+            burn
+        })
+        .unwrap()
+}
+
+fn check_return_kit(world: &mut World) {
+    let pilot = world
+        .query_filtered::<Entity, With<Player>>()
+        .single(world)
+        .unwrap();
+    assert_eq!(world.get::<GameMode>(pilot), Some(&GameMode::Survival));
+    let content = world.resource::<Content>();
+    let pack = world.get::<Inventory>(pilot).unwrap();
+    for (id, count) in [
+        ("defaria:launch_pad", 16),
+        ("defaria:launch_controller", 1),
+        ("defaria:roasted_blooms", 3),
+        ("defaria:axe", 1),
+        ("defaria:pickaxe", 1),
+        ("defaria:shovel", 1),
+    ] {
+        assert!(
+            pack.count(content.default_item(id).unwrap()) >= count,
+            "{id}"
+        );
+    }
+}
+
+#[test]
+fn the_first_launch_site_does_not_count_as_spares() {
+    let mut app = test_game(
+        Script::parse(
+            "mods mods\ngive defaria:launch_pad 16\ngive defaria:launch_controller 1\nwait 5",
+        )
+        .unwrap(),
+    );
+    run_more(&mut app, "");
+    let world = server(&mut app);
+    let player = world
+        .query_filtered::<Entity, With<Player>>()
+        .single(world)
+        .unwrap();
+    let content = world.resource::<Content>();
+    let pad = content.default_state("defaria:launch_pad").unwrap();
+    let controls = content.default_state("defaria:launch_controller").unwrap();
+    // Spend the entire first set and report its placements to the quest system.
+    *world.get_mut::<Inventory>(player).unwrap() = Inventory::new();
+    for i in 0..16 {
+        world.write_message(Placed {
+            player,
+            pos: IVec3::new(62 + i % 4, 70, 88 + i / 4),
+            block: pad,
+        });
+    }
+    world.write_message(Placed {
+        player,
+        pos: IVec3::new(65, 70, 92),
+        block: controls,
+    });
+    run_more(&mut app, "give roasted_blooms 1\nwait 5");
+    let log = server(&mut app).get::<QuestLog>(player).unwrap();
+    assert!(log.done.contains("defaria:11_pad"), "{log:?}");
+    assert!(!log.done.contains("defaria:14_return"), "{log:?}");
+    run_more(
+        &mut app,
+        "give defaria:launch_pad 16\ngive defaria:launch_controller 1\nwait 5",
+    );
+    assert!(
+        server(&mut app)
+            .get::<QuestLog>(player)
+            .unwrap()
+            .done
+            .contains("defaria:14_return")
+    );
+}
+
+// Keep checks of the base game's supply chain here with its other examples.
+// The engine's own tests use the frozen fixtures.
+fn workshop(scene: &str) -> App {
+    let mut app = test_game(Script::parse(&format!("mods mods\n{scene}")).unwrap());
+    run_more(&mut app, "wait 2");
+    app
+}
+
+fn check_delivery(world: &World, at: IVec3, group: &str, id: &str, count: u32) {
+    let machine = world.resource::<BlockEntities>().get(at).unwrap();
+    let slots = world.get::<Slots>(machine).unwrap().group(group).unwrap();
+    let expected = world.resource::<Content>().default_item(id).unwrap();
+    assert_eq!(slots.total(), u64::from(count), "{at}: {slots:?}");
+    assert!(
+        slots.slots.iter().flatten().all(|s| s.item == expected),
+        "{at}: {slots:?}"
+    );
+}
+
+#[test]
+fn tubes_deliver_the_ingots_for_the_workshop() {
+    let mut app = workshop(include_str!("../../../scenarios/first-line.txt"));
+    check_delivery(
+        server(&mut app),
+        IVec3::new(30, 40, 30),
+        "items",
+        "defaria:ingot",
+        2,
+    );
+}
+
+#[test]
+fn two_presses_deliver_the_motors_for_two_thrusters() {
+    let mut app = workshop(include_str!("../../../scenarios/industry.txt"));
+    check_delivery(
+        server(&mut app),
+        IVec3::new(50, 81, 44),
+        "items",
+        "defaria:motor",
+        4,
+    );
+}
+
+#[test]
+fn observing_a_batch_needs_both_connections() {
+    let scene = include_str!("../../../scenarios/field-notes.txt");
+    let (start, _) = scene.split_once("put 48 85 44").unwrap();
+    let mut app = workshop(start);
+    let batch = |app: &mut App| {
+        run_more(
+            app,
+            "put 48 83 44 input 3 wire[metal=luma]\nput 48 83 44 feed 1 alloy_plate\nwait 320",
+        );
+    };
+    batch(&mut app);
+    let watching = |app: &mut App| {
+        let world = server(app);
+        world
+            .query_filtered::<&QuestLog, With<Player>>()
+            .single(world)
+            .unwrap()
+            .done
+            .contains("defaria:07_line")
+    };
+    check_delivery(
+        server(&mut app),
+        IVec3::new(48, 83, 44),
+        "output",
+        "defaria:motor",
+        1,
+    );
+    assert!(!watching(&mut app));
+    // With only the output connected, the second motor still doesn't count.
+    run_more(
+        &mut app,
+        "fill 48 84 44 48 84 44 air\nfill 48 82 44 48 82 44 tube\nwait 5",
+    );
+    batch(&mut app);
+    check_delivery(
+        server(&mut app),
+        IVec3::new(48, 81, 44),
+        "items",
+        "defaria:motor",
+        2,
+    );
+    assert!(!watching(&mut app));
+
+    // A fully connected line outside the observer's range.
+    run_more(
+        &mut app,
+        "camera 48.5 82.6 55 0 -8\nfill 48 84 44 48 84 44 tube\nwait 5\n\
+         put 46 83 44 fuel 1 log\nput 48 85 44 items 6 wire[metal=luma]\n\
+         put 48 83 44 feed 1 alloy_plate\nwait 320",
+    );
+    check_delivery(
+        server(&mut app),
+        IVec3::new(48, 81, 44),
+        "items",
+        "defaria:motor",
+        3,
+    );
+    assert!(!watching(&mut app));
+    run_more(
+        &mut app,
+        "camera 48.5 82.6 49 0 -8\nput 48 83 44 feed 1 alloy_plate\nwait 320",
+    );
+    assert!(watching(&mut app));
+    check_delivery(
+        server(&mut app),
+        IVec3::new(48, 81, 44),
+        "items",
+        "defaria:motor",
+        4,
+    );
+}
+
+#[test]
+fn a_watered_bed_replaces_the_harvest_and_supplies_the_workshop() {
+    let scene = include_str!("../../../scenarios/growing-beds.txt");
+    let (start, _) = scene.split_once("# Clear a harvested flower").unwrap();
+    let mut app = workshop(start);
+    let rows = |app: &mut App| {
+        server(app)
+            .run_system_once(|voxels: Voxels| {
+                let crop = |x, z| voxels.get(IVec3::new(x, 81, z)).unwrap();
+                assert!(crop(45, 48).is_air() && crop(48, 44).is_air());
+                [(45, 44), (49, 44), (45, 46), (49, 46)]
+                    .iter()
+                    .all(|&(x, z)| !crop(x, z).is_air() && crop(x, z) == crop(x + 1, z))
+            })
+            .unwrap()
+    };
+    // Several chances for the random tick. Check the bare and dry
+    // ground both before and after harvesting the yellow flower.
+    for harvest in [false, true] {
+        if harvest {
+            run_more(&mut app, "fill 45 81 44 45 81 44 air\nwait 2");
+        }
+        for _ in 0..8 {
+            if rows(&mut app) {
+                break;
+            }
+            run_more(
+                &mut app,
+                "random-ticks 512\nwait 120\nrandom-ticks 1\nwait 2",
+            );
+        }
+        assert!(rows(&mut app), "beds did not fill after harvest={harvest}");
+    }
+    run_more(&mut app, "wait 150");
+    check_delivery(
+        server(&mut app),
+        IVec3::new(46, 81, 42),
+        "output",
+        "defaria:circuit",
+        2,
+    );
+    check_delivery(
+        server(&mut app),
+        IVec3::new(48, 81, 42),
+        "output",
+        "defaria:roasted_blooms",
+        1,
+    );
+}
+
+fn wait_for_planet(app: &mut App, destination: &str) {
+    for _ in 0..1500 {
+        if app.world().resource::<Content>().planet().unwrap().id == destination {
+            run_more(app, "wait 10\nsettle");
+            return;
+        }
+        app.update();
+    }
+    panic!("did not reach {destination}");
+}
+
+#[test]
+fn stalled_quarries_restart_even_when_the_planet_clock_skips_ticks() {
+    let mut app = workshop("wait 5");
+    run_more(&mut app, "command planet defaria:near\nwait 3");
+    wait_for_planet(&mut app, "defaria:near");
+    // A second planet copies the clock once a frame. At 125 ms a
+    // frame it sees just two of the five possible tick residues.
+    app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+        std::time::Duration::from_millis(125),
+    ));
+    let mut setup = String::from(
+        "camera 48 86 51 0 -40\nsettle\nfill 37 56 41 58 85 47 air\nfill 37 56 41 58 56 47 planks\n",
+    );
+    let mut start = String::new();
+    let positions = [40, 44, 48, 52, 56];
+    for x in positions {
+        let wire = x - 1;
+        let generator = x - 2;
+        setup.push_str(&format!(
+            "fill {x} 57 44 {x} 80 44 stone\n\
+             fill {x} 81 44 {x} 81 44 quarry\n\
+             fill {generator} 81 44 {generator} 81 44 combustion_generator\n\
+             fill {wire} 81 44 {wire} 81 44 wire[on=east]\n"
+        ));
+        start.push_str(&format!("put {generator} 81 44 fuel 1 log\n"));
+    }
+    run_more(&mut app, &format!("{setup}wait 30"));
+    let remaining = |app: &mut App| {
+        server(app)
+            .run_system_once(move |voxels: Voxels| {
+                positions.map(|x| {
+                    (57..=80)
+                        .filter(|&y| !voxels.get(IVec3::new(x, y, 44)).unwrap().is_air())
+                        .count()
+                })
+            })
+            .unwrap()
+    };
+    assert_eq!(remaining(&mut app), [24; 5]);
+    run_more(&mut app, &format!("{start}wait 24"));
+    let mut before = remaining(&mut app);
+    assert!(before.iter().all(|&n| n < 24), "{before:?}");
+    // Nine seconds at each frame rate. Neither a late sample nor a
+    // frame containing several network ticks should cost a cut.
+    for (micros, frames) in [(125_000, 72), (187_500, 48)] {
+        app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+            std::time::Duration::from_micros(micros),
+        ));
+        for _ in 0..frames {
+            app.update();
+        }
+        let after = remaining(&mut app);
+        assert_eq!(after, before.map(|n| n - 9), "{micros} us frames");
+        before = after;
+    }
+}

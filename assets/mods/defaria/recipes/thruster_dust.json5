@@ -1,0 +1,10 @@
+{
+  tags: ["pressing"],
+  inputs: [
+    { item: "metal_dust", when: { metal: "brindle" }, count: 4 },
+    { item: "motor" },
+    { energy: 6000 },
+  ],
+  outputs: [{ item: "thruster" }],
+  time: 12,
+}

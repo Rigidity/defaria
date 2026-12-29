@@ -276,29 +276,131 @@ mod tests {
         assert!(content.default_state("test:both").is_none());
     }
 
-    /// The trial ships load on top of the base game with no errors, a new
-    /// world still starts at home, and the base game alone has none of it.
     #[test]
-    fn the_trial_ships_load_cleanly_and_leave_the_base_game_alone() {
+    fn home_and_near_world_share_a_chart_and_only_the_trial_has_sample_ships() {
         use crate::content::{MODS_DIR, TRIAL_MODS_DIR};
-        let trial = Content::load(TRIAL_MODS_DIR);
+        let mut base = Content::load(MODS_DIR);
+        assert!(base.errors.is_empty(), "{:#?}", base.errors);
+        assert_eq!(base.planet().unwrap().id, "defaria:home");
+        let chart = base.star_system().unwrap().id.clone();
+        assert!(base.default_state("defaria:thruster").is_some());
+        for id in ["defaria:home", "defaria:near"] {
+            base.set_planet(id).unwrap();
+            assert!(base.planet().unwrap().space.is_some());
+            assert_eq!(base.star_system().unwrap().id, chart);
+        }
+        let mut trial = Content::load(TRIAL_MODS_DIR);
         assert!(trial.errors.is_empty(), "{:#?}", trial.errors);
         assert_eq!(trial.planet().unwrap().id, "defaria:home");
-        let ours: Vec<&str> = (trial.planets.iter())
-            .map(|planet| planet.id.as_str())
-            .filter(|id| id.starts_with("ship:"))
-            .collect();
-        assert_eq!(ours, ["ship:far", "ship:near", "ship:yard"]);
-        assert!(trial.planet().unwrap().space.is_some());
-        for folder in [MODS_DIR, TEST_MODS_DIR] {
-            assert!(
-                Content::load(folder)
-                    .default_state("ship:thruster")
-                    .is_none()
-            );
+        for id in ["ship:far", "ship:yard"] {
+            assert!(base.set_planet(id).is_err());
+            trial.set_planet(id).unwrap();
         }
-        let base = Content::load(MODS_DIR);
-        assert!(base.planets.iter().all(|planet| planet.space.is_none()));
-        assert!(base.states.iter().all(|state| state.ship.is_none()));
+        assert!(
+            Content::load(TEST_MODS_DIR)
+                .default_state("defaria:thruster")
+                .is_none()
+        );
+    }
+
+    /// The stocked scene places a cabin and pad. A survival player also
+    /// needs to discover and make both sets of hardware from the workshop.
+    #[test]
+    fn hand_recipes_cover_both_launch_sites_and_the_cabin() {
+        use crate::{
+            crafting::plan_known,
+            recipe_knowledge::{Known, known_recipes},
+        };
+        use std::collections::BTreeMap;
+
+        let content = &Content::load(crate::content::MODS_DIR);
+        let item = |id| content.default_item(id).unwrap();
+        let mut stock = BTreeMap::from([
+            (item("defaria:alloy_plate"), 22),
+            (item("defaria:smooth_stone"), 8),
+            (item("defaria:planks"), 3),
+            (item("defaria:machine_casing"), 1),
+            (item("defaria:motor"), 1),
+            (item("defaria:pipe"), 2),
+            (item("defaria:circuit"), 1),
+            (item("defaria:glass"), 2),
+            (item("defaria:ribbon_grass"), 4),
+        ]);
+        let known = known_recipes(content, &stock.keys().copied().collect(), &default());
+        for (id, batches, per_batch) in [
+            ("defaria:launch_pad", 8, 4),
+            ("defaria:ship_seat", 1, 1),
+            ("defaria:life_support", 1, 1),
+            ("defaria:fuel_mixer", 1, 1),
+        ] {
+            let plan = plan_known(
+                content,
+                &stock,
+                content.recipe(id).unwrap(),
+                batches,
+                Known::Only(&known),
+            );
+            assert_eq!(plan.units, batches, "{id}");
+            let outputs: Vec<_> = plan
+                .steps
+                .iter()
+                .filter(|s| s.last)
+                .flat_map(|s| s.outputs.iter().copied())
+                .collect();
+            assert_eq!(
+                outputs,
+                vec![(item(id), per_batch); batches as usize],
+                "{id}"
+            );
+            for (ingredient, n) in plan.taken() {
+                *stock.get_mut(&ingredient).unwrap() -= n;
+            }
+        }
+        assert!(stock.values().all(|&left| left == 0));
+    }
+
+    #[test]
+    fn a_harvest_still_teaches_dye_and_paste_alongside_food() {
+        use crate::recipe_knowledge::known_recipes;
+        let content = &Content::load(crate::content::MODS_DIR);
+        let flower = content
+            .item("defaria:cinderbloom")
+            .unwrap()
+            .state(&[("color", "defaria:colors/yellow")])
+            .unwrap();
+        let duskbell = content.default_item("defaria:duskbell").unwrap();
+        let known = known_recipes(content, &[flower, duskbell].into(), &default());
+        for id in [
+            "defaria:dye/bloom[color=defaria:colors/yellow]",
+            "defaria:dye/duskbell",
+            "defaria:glow_paste",
+            "defaria:roasted_blooms[color=defaria:colors/yellow]",
+            "defaria:roasted_duskbells",
+        ] {
+            assert!(known.contains(id), "{id}");
+        }
+        // Each way to cook a pair must fit in the one furnace input.
+        // Two different flowers cannot share that slot.
+        let red = content.default_item("defaria:cinderbloom").unwrap();
+        for (id, expected) in [
+            (
+                "defaria:roasted_blooms[color=defaria:colors/yellow]",
+                flower,
+            ),
+            ("defaria:roasted_duskbells", duskbell),
+        ] {
+            let recipe = content.recipe(id).unwrap();
+            for item in [flower, duskbell, red] {
+                assert_eq!(
+                    recipe.inputs.iter().any(|input| input.takes(item)),
+                    item == expected
+                );
+            }
+        }
+        // The press also needs Luma wire.
+        let circuit = "defaria:press_glow_circuit";
+        assert!(!known.contains(circuit));
+        let wire = content.default_item("defaria:wire").unwrap();
+        assert!(known_recipes(content, &[wire, duskbell].into(), &default()).contains(circuit));
     }
 }

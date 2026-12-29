@@ -542,9 +542,15 @@ fn the_shipyards_ships_show_what_each_is_for() {
             .run_system_once(move |content: Res<Content>, ships: Ships| {
                 let report = ships.report(&content, controls, pilot);
                 let flies = report.stats.is_some_and(|stats| {
-                    trips(&content, &stats)
-                        .iter()
-                        .any(|trip| trip.short.is_none())
+                    let routes = trips(&content, &stats);
+                    if i == 0 {
+                        assert!(
+                            routes
+                                .iter()
+                                .any(|trip| trip.to.id == "ship:far" && trip.short.is_some())
+                        );
+                    }
+                    routes.iter().any(|trip| trip.short.is_none())
                 });
                 (report, flies)
             })
@@ -1066,8 +1072,21 @@ mod flight {
             )
             .unwrap();
         launch(&mut app);
+        // Exit between frames after a fixed tick. The next frame rotates
+        // the message buffers before the integrated server checks for exit.
+        use bevy::ecs::message::{MessageRegistry, ShouldUpdateMessages};
+        app.world_mut()
+            .resource_mut::<MessageRegistry>()
+            .should_update = ShouldUpdateMessages::Ready;
         app.world_mut().write_message(AppExit::Success);
         app.update();
+        // A background save at launch can otherwise hide a missed exit.
+        let server_app = app
+            .world()
+            .non_send::<crate::IntegratedServer>()
+            .app()
+            .unwrap();
+        assert_eq!(server_app.should_exit(), Some(AppExit::Success));
         drop(app);
         let path = folder.join("flights.json5");
         assert!(path.exists());
@@ -1660,14 +1679,14 @@ mod flight {
         click(&mut app, next);
         assert!(text_shown(
             &mut app,
-            "Near World (placeholder)\nEnter three whole numbers"
+            "Near World\nEnter three whole numbers"
         ));
         click(&mut app, field);
         run_more(&mut app, "hold End 1\nhold Backspace 1\nwait 3");
         let launch = button_at(&mut app, "Launch");
         click(&mut app, launch);
         wait_for(&mut app, |app| {
-            app.world().resource::<Content>().planet().unwrap().id == "ship:near"
+            app.world().resource::<Content>().planet().unwrap().id == "defaria:near"
         });
         run_more(&mut app, "wait 10\nsettle");
         let pos = landed_tank(&mut app);

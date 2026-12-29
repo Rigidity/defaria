@@ -1,0 +1,10 @@
+// Four batches cover a 4 by 4 ship. Bring a second set for the return.
+{
+  tags: ["hand"],
+  inputs: [
+    { item: "alloy_plate", count: 2 },
+    { item: "smooth_stone" },
+  ],
+  outputs: [{ item: "launch_pad", count: 4 }],
+  time: 2,
+}

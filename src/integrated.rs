@@ -103,7 +103,10 @@ impl Plugin for IntegratedServerPlugin {
             )
             .add_systems(Last, step_server.in_set(StepServer))
             .init_schedule(StopServerOnExit)
-            .add_systems(StopServerOnExit, stop_server_on_exit);
+            .add_systems(
+                StopServerOnExit,
+                stop_server_on_exit.run_if(on_message::<AppExit>),
+            );
         app.world_mut()
             .resource_mut::<MainScheduleOrder>()
             .insert_after(SaveMapOnExit, StopServerOnExit);
@@ -639,12 +642,6 @@ fn step_server(world: &mut World) {
 /// may go on updating an app whose script has ended, as the game does
 /// after an exit it ignores; the server goes on with it.)
 fn stop_server_on_exit(world: &mut World) {
-    if world
-        .get_resource::<Messages<AppExit>>()
-        .is_none_or(|exits| exits.iter_current_update_messages().next().is_none())
-    {
-        return;
-    }
     if let Some(mut server) = world.remove_non_send::<IntegratedServer>() {
         server.stop().note(world);
         world.insert_non_send(server);

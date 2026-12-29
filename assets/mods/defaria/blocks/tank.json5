@@ -1,5 +1,5 @@
-// Holds 16 blocks of any one fluid tagged `tankable`, which is water alone
-// for now. A fluid needs a material with its own id too, for its color in
+// Holds 16 blocks of any one fluid tagged `tankable`, currently water
+// and rocket fuel. A fluid needs a material with its own id too, for its color in
 // the sight glass. Pipes join it on its top and bottom only: the Brindle
 // sockets. The engine sets `level` to how full it is, in
 // quarters (rounded up), and `fluid` to what it holds, and its sight glass

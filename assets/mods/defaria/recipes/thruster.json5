@@ -1,0 +1,11 @@
+// Wind extra coils, or use powder from the crusher instead.
+{
+  tags: ["pressing"],
+  inputs: [
+    { item: "wire", when: { metal: "luma" }, count: 6 },
+    { item: "motor", count: 2 },
+    { energy: 6000 },
+  ],
+  outputs: [{ item: "thruster" }],
+  time: 12,
+}
