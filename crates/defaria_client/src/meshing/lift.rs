@@ -17,6 +17,7 @@ use bevy::{platform::collections::HashMap, transform::TransformSystems};
 use defaria_core::{
     content::BlockState,
     net::{ClientMessage, ServerMessage},
+    player::face_the_look,
     ship::find,
     world::{VoxelBlock, Voxels},
 };
@@ -31,6 +32,8 @@ pub(crate) fn plugin(app: &mut App) {
         PostUpdate,
         (hide_hud, watch, move_cubes)
             .after(place_the_camera)
+            // The shot is set against the player's body, which this turns.
+            .after(face_the_look)
             .before(TransformSystems::Propagate),
     );
 }

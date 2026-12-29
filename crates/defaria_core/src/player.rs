@@ -832,8 +832,9 @@ fn place_the_player(
     }
 }
 
-/// Turns each body to face its look's yaw.
-fn face_the_look(mut bodies: Query<(&Look, &mut Transform), Changed<Look>>) {
+/// Turns each body to face its look's yaw. What's placed against the body
+/// as it's drawn runs after this.
+pub fn face_the_look(mut bodies: Query<(&Look, &mut Transform), Changed<Look>>) {
     for (look, mut transform) in &mut bodies {
         transform.rotation = look.yaw_rotation();
     }

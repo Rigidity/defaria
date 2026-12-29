@@ -1262,6 +1262,80 @@ mod flight {
     }
 
     #[test]
+    fn a_ships_glass_is_put_in_order_where_it_is_as_it_lifts_off() {
+        use defaria_client::{
+            meshing::{
+                ChunkParts,
+                draw_order::{LandCube, MovingCube},
+            },
+            net::FromServer,
+        };
+        use defaria_core::{net::ServerMessage, world::CHUNK_SIZE};
+        let mut app = game();
+        run_more(&mut app, "fill 64 74 88 64 74 88 glass\nwait 4");
+        app.world_mut()
+            .write_message(FromServer(ServerMessage::LiftOff {
+                control: Some(CONTROL),
+                to: ROCKS.into(),
+                seconds: 2.,
+                visit: 1,
+            }));
+        app.update();
+        let mut moving = app
+            .world_mut()
+            .query::<(&ChildOf, &MovingCube, Has<LandCube>)>();
+        let mut heights = Vec::new();
+        for _ in 0..2 {
+            run_more(&mut app, "wait 20");
+            let world = app.world();
+            let cubes: Vec<_> = moving.iter(world).collect();
+            assert!(!cubes.is_empty(), "nothing orders the ship's glass");
+            for (piece, cube, land) in &cubes {
+                assert!(!land, "the ship's glass is ordered as land");
+                let piece = piece.parent();
+                assert!(world.get::<ChunkParts>(piece).is_some());
+                // Where it's drawn this frame, not where it was before.
+                let corner = world.get::<GlobalTransform>(piece).unwrap().translation();
+                assert_eq!(cube.middle, corner + CHUNK_SIZE as f32 / 2.);
+            }
+            heights.push(cubes[0].1.whole.y);
+        }
+        assert!(heights[1] > heights[0], "it doesn't rise: {heights:?}");
+    }
+
+    /// The player's look can change mid-flight (a server putting them
+    /// somewhere). The shot of the ship stays where it was.
+    #[test]
+    fn turning_the_player_mid_flight_doesnt_turn_the_shot() {
+        use defaria_client::{fly_camera::FlyCamera, net::FromServer};
+        use defaria_core::{
+            net::ServerMessage,
+            player::{LocalPlayer, Look},
+        };
+        let mut app = game();
+        app.world_mut()
+            .write_message(FromServer(ServerMessage::LiftOff {
+                control: Some(CONTROL),
+                to: ROCKS.into(),
+                seconds: 2.,
+                visit: 1,
+            }));
+        run_more(&mut app, "wait 10");
+        let mut cameras = app
+            .world_mut()
+            .query_filtered::<&GlobalTransform, With<FlyCamera>>();
+        let before = cameras.single(app.world()).unwrap().rotation();
+        let mut looks = app
+            .world_mut()
+            .query_filtered::<&mut Look, With<LocalPlayer>>();
+        looks.single_mut(app.world_mut()).unwrap().yaw += 2.;
+        app.update();
+        let after = cameras.single(app.world()).unwrap().rotation();
+        let turned = before.angle_between(after);
+        assert!(turned < 0.1, "the shot turned by {turned}");
+    }
+
+    #[test]
     fn another_pilot_can_launch_while_the_passenger_is_still_loading() {
         use defaria_client::{net::FromServer, ui::UiScreen};
         use defaria_core::net::ServerMessage;

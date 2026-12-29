@@ -143,7 +143,9 @@ impl From<Child> for LandCube {
 
 /// The cube the size of a chunk that a mesh of something moving, such as a
 /// ship lifting off, is in. What it's part of is drawn all together, after
-/// the land in the chunk its middle is in.
+/// the land in the chunk its middle is in. That's wrong for see-through land
+/// in that same chunk that's in front of it, such as a low pane between a
+/// ship and the view of it, until the ship has risen out of the chunk.
 #[derive(Component, Reflect, Debug, Clone, Copy, PartialEq)]
 #[reflect(Component)]
 pub struct MovingCube {
