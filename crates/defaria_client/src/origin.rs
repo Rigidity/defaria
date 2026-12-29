@@ -31,6 +31,12 @@ struct RenderOrigin {
     previous: IVec3,
 }
 
+/// Draws the world around `now`, having just shifted there from `previous`.
+#[cfg(test)]
+pub fn draw_around(world: &mut World, now: IVec3, previous: IVec3) {
+    world.insert_resource(RenderOrigin { now, previous });
+}
+
 /// Systems shared with previews and standalone plugins use zero when
 /// there's no floating camera.
 #[derive(SystemParam)]

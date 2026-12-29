@@ -1,0 +1,44 @@
+# Rain in front of and behind glass and water in its own chunks (#81).
+#
+# A pond in a stone block, its surface in the middle of a chunk, and a
+# room south of it with a window of red glass. From the open, drops over
+# the pond are as pale as those against the sky; from in the room, every
+# drop seen through the window is tinted by it; from under the pond,
+# every drop is seen through its surface; and from in a greenhouse, every
+# drop outside is tinted by its walls or roof.
+# Run: cargo headless scenarios/rain-through-glass.txt
+mods test-mods                                            # the engine's test content
+wait 5
+fill 20 47 22 44 53 50 stone
+fill 22 48 24 42 53 36 water
+# The room.
+fill 28 54 40 38 58 48 planks
+fill 29 54 41 37 57 47 air
+fill 30 55 40 36 57 40 stained_glass[color=fixture:red_glass]
+hotbar 1 none
+time set noon
+weather rain 1 6000
+wait 240
+camera 20 58 32 -90 -20         # over the pond, from the open
+settle
+wait 60
+screenshot target/scenarios/rain-through-glass/0-over-the-pond.png
+wait 1
+camera 33 55.6 44 0 0           # in the room, out of the window
+settle
+wait 60
+screenshot target/scenarios/rain-through-glass/1-out-of-the-window.png
+wait 1
+camera 32 50 34 0 35            # under the pond, looking up
+settle
+wait 60
+screenshot target/scenarios/rain-through-glass/2-from-under-water.png
+wait 1
+# A greenhouse of green glass, roof and all.
+fill 48 53 40 59 53 51 stone
+fill 48 54 40 59 58 51 stained_glass[color=fixture:green_glass]
+fill 49 54 41 58 57 50 air
+camera 53.5 55.6 45.5 0 15      # in it, out through the wall and roof
+settle
+wait 60
+screenshot target/scenarios/rain-through-glass/3-in-a-greenhouse.png

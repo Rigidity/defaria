@@ -1,7 +1,7 @@
 //! A passenger's last look at the pad. Mesh the ship alone, using the
 //! blocks and light the client already has, and lift that copy locally.
 //! No simulation, ray to the sky or height limit.
-use super::*;
+use super::{draw_order::MovingCube, *};
 use crate::{
     fly_camera::{FlyCamera, place_the_camera},
     hand::Hand,
@@ -17,6 +17,7 @@ use bevy::{platform::collections::HashMap, transform::TransformSystems};
 use defaria_core::{
     content::BlockState,
     net::{ClientMessage, ServerMessage},
+    player::face_the_look,
     ship::find,
     world::{VoxelBlock, Voxels},
 };
@@ -29,8 +30,10 @@ pub(crate) fn plugin(app: &mut App) {
     .add_systems(Last, finish_arrival)
     .add_systems(
         PostUpdate,
-        (hide_hud, watch)
+        (hide_hud, watch, move_cubes)
             .after(place_the_camera)
+            // The shot is set against the player's body, which this turns.
+            .after(face_the_look)
             .before(TransformSystems::Propagate),
     );
 }
@@ -210,7 +213,14 @@ fn lift(
                 ChildOf(flight),
             ))
             .id();
-        show_meshes(&mut commands, entity, built, None, &mut meshes, &material);
+        show_meshes(
+            &mut commands,
+            (entity, None),
+            built,
+            None,
+            &mut meshes,
+            &material,
+        );
     }
 }
 
@@ -418,6 +428,24 @@ fn rise(
     }
 }
 
+// The pieces' glass is put in order by where the pieces are now, not by
+// the chunks they're copies of.
+fn move_cubes(
+    mut commands: Commands,
+    flights: Query<(&Lift, &Transform, &Children)>,
+    pieces: Query<(&Transform, &ChunkParts)>,
+) {
+    for (lift, pose, children) in &flights {
+        for (piece, parts) in pieces.iter_many(children).flatten() {
+            let corner = pose.translation + piece.translation;
+            commands.entity(parts.translucent).insert(MovingCube {
+                middle: corner + CHUNK_SIZE as f32 / 2.,
+                whole: pose.translation + lift.center,
+            });
+        }
+    }
+}
+
 // The view is outside the ship. The hotbar and readouts set their own
 // visibility every Update. The hand needs restoring after the shot.
 fn hide_hud(
@@ -544,6 +572,51 @@ fn retry(
         && let Some(aim) = crate::ship_screen::launch::point(&field.value, default.0)
     {
         messages.write(ToServer(ClientMessage::LandNear(aim)));
+    }
+}
+
+#[test]
+fn a_ships_glass_is_ordered_by_where_the_ship_is() {
+    let mut app = App::new();
+    app.add_systems(Update, move_cubes);
+    let glass = app.world_mut().spawn_empty().id();
+    let parts = ChunkParts {
+        cutout: Entity::PLACEHOLDER,
+        translucent: glass,
+    };
+    let lift = Lift {
+        removed: vec![],
+        corner: IVec3::ZERO,
+        center: Vec3::splat(3.),
+        offset: Vec3::ZERO,
+        rise: 0.,
+        eye_limit: 0.,
+        elapsed: 0.,
+        seconds: 1.,
+        visit: 0,
+        holding: false,
+        arriving: false,
+        caption: Entity::PLACEHOLDER,
+    };
+    // The ship's corner is 5 blocks along in this piece's chunk.
+    let piece = (Transform::from_xyz(-5., 0., 0.), parts);
+    let flight = app
+        .world_mut()
+        .spawn((lift, Transform::default(), children![piece]))
+        .id();
+    for up in [0., 2.5] {
+        app.world_mut()
+            .get_mut::<Transform>(flight)
+            .unwrap()
+            .translation = Vec3::new(20., 70. + up, 0.);
+        app.update();
+        assert_eq!(
+            app.world().get::<MovingCube>(glass),
+            Some(&MovingCube {
+                middle: Vec3::new(23., 78. + up, 8.),
+                whole: Vec3::new(23., 73. + up, 3.),
+            })
+        );
     }
 }
 

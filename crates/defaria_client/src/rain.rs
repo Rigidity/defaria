@@ -13,16 +13,19 @@
 //! behind comes back in from the opposite side ([`around`]). They're shown
 //! only while they're under open sky: full sky light, or a chunk that isn't
 //! loaded (the empty sky above the land). They face the camera, turning
-//! only about the vertical, and take the sky light's colour.
+//! only about the vertical, and take the sky light's colour. While
+//! the camera's in the open they're drawn over the water and glass in their
+//! chunks, and while it's under a roof (a glass one too) or water, behind them
+//! ([`choose_side`]).
 
 use bevy::prelude::*;
 
-use crate::{session::GameState, weather::Clouds};
+use crate::{meshing::draw_order::LandSide, session::GameState, weather::Clouds};
 use defaria_core::{
-    content::{Content, MAX_LIGHT, RainLook},
+    content::{Content, Direction, MAX_LIGHT, RainLook},
     light::{ChunkLight, SKY, SkyLight},
     perlin::splitmix64,
-    world::{ChunkCoord, ChunkMap},
+    world::{Chunk, ChunkCoord, ChunkMap, ChunkReader},
 };
 
 /// How far from the camera they fall, along each horizontal axis.
@@ -34,6 +37,9 @@ pub const BELOW: f32 = 8.0;
 const TOP: f32 = 2.0;
 /// How far from the camera across streaks keep, in blocks.
 pub const CLEAR: f32 = 2.0;
+/// How far above the camera a roof that lets the sky's light through, such
+/// as glass, still counts as one, in blocks.
+const ROOF: i32 = 32;
 
 pub struct RainPlugin;
 
@@ -41,7 +47,7 @@ impl Plugin for RainPlugin {
     fn build(&self, app: &mut App) {
         app.register_type::<Raindrop>().add_systems(
             Update,
-            (spawn_drops, fall, color_drops)
+            (spawn_drops, fall, color_drops, choose_side)
                 .chain()
                 .run_if(in_state(GameState::Playing)),
         );
@@ -125,6 +131,7 @@ fn spawn_drops(
         let mut drop = commands.spawn((
             Name::new("Raindrop"),
             Raindrop { index, open: false },
+            LandSide::InFront,
             Transform::from_translation(at),
             Visibility::Hidden,
             DespawnOnExit(GameState::Playing),
@@ -133,6 +140,23 @@ fn spawn_drops(
             drop.insert((Mesh3d(mesh.clone()), MeshMaterial3d(material.clone())));
         }
     }
+}
+
+/// Whether rain can fall in the `voxel`: it has the sky's full light, or
+/// its chunk isn't loaded (the empty sky above the land).
+fn under_open_sky(map: &ChunkMap, lights: &Query<&ChunkLight>, voxel: IVec3) -> bool {
+    let (coord, local) = ChunkCoord::split(voxel);
+    map.get(coord)
+        .and_then(|chunk| lights.get(chunk).ok())
+        .is_none_or(|light| light.at(local).get(SKY) == MAX_LIGHT)
+}
+
+/// Whether a block that covers its whole cell is above the `voxel`, within
+/// [`ROOF`] of it. The light can't tell: glass lets all of it through.
+fn under_a_roof(content: &Content, blocks: &ChunkReader, voxel: IVec3) -> bool {
+    (1..=ROOF)
+        .filter_map(|up| blocks.get(voxel + IVec3::Y * up))
+        .any(|block| content.state(block).occludes(Direction::Down))
 }
 
 /// Moves the streaks down, starts again those that have landed or fallen
@@ -159,12 +183,7 @@ fn fall(
         return;
     };
     let shown = (clouds.rain * look.count as f32).round() as usize;
-    let open_sky = |at: Vec3| {
-        let (coord, local) = ChunkCoord::split(origin.voxel(at));
-        map.get(coord)
-            .and_then(|chunk| lights.get(chunk).ok())
-            .is_none_or(|light| light.at(local).get(SKY) == MAX_LIGHT)
-    };
+    let open_sky = |at: Vec3| under_open_sky(&map, &lights, origin.voxel(at));
     // Where a long streak has landed: its lower end, but for the half block
     // that even a slab's roof hides.
     let end = Vec3::Y * (look.size.y / 2.0 - 0.5).max(0.0);
@@ -247,6 +266,34 @@ fn color_drops(
     }
 }
 
+/// Has the streaks drawn over the see-through faces in their chunks (a pond
+/// they fall in front of), or behind them while the camera's under a roof or
+/// water, and looks out at it through a window or the water's surface.
+fn choose_side(
+    origin: crate::origin::Origin,
+    content: Res<Content>,
+    chunks: Query<&'static Chunk>,
+    cameras: Query<&GlobalTransform, With<Camera3d>>,
+    map: Res<ChunkMap>,
+    lights: Query<&ChunkLight>,
+    mut drops: Query<&mut LandSide, With<Raindrop>>,
+) {
+    let Some(camera) = cameras.iter().next() else {
+        return;
+    };
+    let eyes = origin.previous(camera).floor().as_ivec3();
+    let side = if under_open_sky(&map, &lights, eyes)
+        && !under_a_roof(&content, &ChunkReader::new(&map, &chunks), eyes)
+    {
+        LandSide::InFront
+    } else {
+        LandSide::Behind
+    };
+    for mut drop in &mut drops {
+        drop.set_if_neq(side);
+    }
+}
+
 /// Quick randomness for where streaks start.
 #[derive(Debug)]
 struct Dice(u64);
@@ -286,10 +333,9 @@ mod tests {
     use super::*;
     use bevy::{state::app::StatesPlugin, time::TimeUpdateStrategy};
     use defaria_core::{
-        content::fixture,
+        content::{block, fixture},
         light::Light,
         testing::{chunk_app, insert_chunk},
-        world::Chunk,
     };
 
     /// Rain falling `rain` hard on a camera at the origin, over the
@@ -338,6 +384,54 @@ mod tests {
             .filter(|(_, _, visibility)| **visibility != Visibility::Hidden)
             .map(|(_, transform, _)| transform.translation)
             .collect()
+    }
+
+    /// Streaks are drawn after the water and glass around them, and before
+    /// them for a camera out of the rain, under a roof or water, or a roof
+    /// of glass, which lets the sky's light through.
+    #[test]
+    fn rain_is_drawn_beyond_the_window_its_seen_through() {
+        let mut app = app(1.0, sky_lit());
+        let side = |app: &mut App, eyes: Vec3| {
+            let mut cameras =
+                (app.world_mut()).query_filtered::<&mut GlobalTransform, With<Camera3d>>();
+            *cameras.single_mut(app.world_mut()).unwrap() = GlobalTransform::from_translation(eyes);
+            app.update();
+            let mut drops = app
+                .world_mut()
+                .query_filtered::<&LandSide, With<Raindrop>>();
+            let sides: Vec<LandSide> = drops.iter(app.world()).copied().collect();
+            assert!(!sides.is_empty());
+            assert!(sides.iter().all(|side| *side == sides[0]), "{sides:?}");
+            sides[0]
+        };
+        insert_chunk(
+            &mut app,
+            IVec3::X,
+            (Chunk::default(), ChunkLight::default()),
+        );
+        let (outside, inside) = (Vec3::new(8.5, 6.0, 8.5), Vec3::new(24.5, 6.0, 8.5));
+        assert_eq!(side(&mut app, outside), LandSide::InFront);
+        assert_eq!(side(&mut app, inside), LandSide::Behind);
+        assert_eq!(side(&mut app, outside), LandSide::InFront);
+
+        // One pane, in the chunk above.
+        let mut pane = Chunk::default();
+        pane.put(IVec3::new(8, 3, 8), block("glass"));
+        insert_chunk(&mut app, IVec3::NEG_X, (Chunk::default(), sky_lit()));
+        insert_chunk(&mut app, IVec3::new(-1, 1, 0), (pane, sky_lit()));
+        let (under, beside) = (Vec3::new(-7.5, 6.0, 8.5), Vec3::new(-6.5, 6.0, 8.5));
+        assert_eq!(side(&mut app, under), LandSide::Behind);
+        assert_eq!(side(&mut app, beside), LandSide::InFront);
+
+        // The same places, as the origin shifts: the camera's still where
+        // it was drawn last frame, around the one before.
+        let (now, previous) = (IVec3::new(96, 0, -64), IVec3::new(-32, 64, 0));
+        crate::origin::draw_around(app.world_mut(), now, previous);
+        let drawn = |eyes: Vec3| eyes - previous.as_vec3();
+        assert_eq!(side(&mut app, drawn(under)), LandSide::Behind);
+        assert_eq!(side(&mut app, drawn(beside)), LandSide::InFront);
+        assert_eq!(side(&mut app, drawn(inside)), LandSide::Behind);
     }
 
     /// As many streaks fall as the rain is hard, around the camera, and

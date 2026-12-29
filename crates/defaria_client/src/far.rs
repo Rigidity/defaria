@@ -30,7 +30,7 @@ use fade::{Fade, FadedIn};
 use crate::{
     fly_camera::EyeView,
     fog::{ChunkFog, MIN_SCALE},
-    meshing::{self, Meshed, ModelFaces},
+    meshing::{self, Meshed, ModelFaces, draw_order::LandCube},
     net::{FromServer, ServerConnection, ToServer},
     session::GameState,
     settings::PlayerSettings,
@@ -404,11 +404,11 @@ fn remesh_on_new_content(
 /// Shows each tile's meshes once they're built, in place of any before.
 fn show_far_meshes(
     mut commands: Commands,
-    mut tasks: Query<(Entity, &mut FarMeshTask, Option<&FarPieces>)>,
+    mut tasks: Query<(Entity, &FarTile, &mut FarMeshTask, Option<&FarPieces>)>,
     mut meshes: ResMut<Assets<Mesh>>,
     material: Res<BlockMaterial>,
 ) {
-    for (entity, mut task, old) in &mut tasks {
+    for (entity, tile, mut task, old) in &mut tasks {
         let Some(built) = check_ready(&mut task.task) else {
             continue;
         };
@@ -419,9 +419,12 @@ fn show_far_meshes(
                 commands.entity(piece).despawn();
             }
         }
-        let materials = [&material.material, &material.cutout, &material.translucent];
-        let pieces: Vec<Entity> = (built.into_iter())
-            .map(|parts| {
+        let pieces: Vec<Entity> = (built.into_iter().enumerate())
+            .map(|(i, [opaque, cutout, translucent])| {
+                let cube = match split {
+                    false => LandCube::from(tile.tile),
+                    true => tile.tile.child(i).into(),
+                };
                 let piece = commands
                     .spawn((
                         Name::new("Far piece"),
@@ -430,15 +433,22 @@ fn show_far_meshes(
                         ChildOf(entity),
                     ))
                     .id();
-                for (mesh, material) in parts.into_iter().zip(materials) {
+                for (mesh, material, cube) in [
+                    (opaque, &material.material, None),
+                    (cutout, &material.cutout, None),
+                    (translucent, &material.translucent, Some(cube)),
+                ] {
                     if mesh.count_vertices() > 0 {
-                        commands.spawn((
+                        let mut part = commands.spawn((
                             meshing::MeshSize::of(&mesh),
                             Mesh3d(meshes.add(mesh)),
                             MeshMaterial3d(material.clone()),
                             Transform::default(),
                             ChildOf(piece),
                         ));
+                        if let Some(cube) = cube {
+                            part.insert(cube);
+                        }
                     }
                 }
                 piece
@@ -828,8 +838,8 @@ mod tests {
 
     use bevy::{ecs::system::RunSystemOnce, state::app::StatesPlugin};
     use defaria_core::{
-        content::fixture,
-        world::{AwaitingNeighbours, WorldPlugin, spawn_chunk},
+        content::{block, fixture},
+        world::{AwaitingNeighbours, Chunk, WorldPlugin, spawn_chunk},
     };
     use defaria_server::worldgen::{Terrain, TerrainSettings};
 
@@ -923,6 +933,13 @@ mod tests {
         }
     }
 
+    /// The cubes that a piece's see-through meshes are drawn by.
+    fn cubes(app: &App, piece: Entity) -> Vec<LandCube> {
+        (app.world().get::<Children>(piece).into_iter().flatten())
+            .filter_map(|&child| app.world().get::<LandCube>(child).copied())
+            .collect()
+    }
+
     fn visible(app: &App, tile: Tile, piece: usize) -> bool {
         *app.world()
             .get::<Visibility>(drawing(app, tile, piece))
@@ -948,6 +965,52 @@ mod tests {
         assert_eq!(changes.0.len(), MAX_LEVELS as usize);
         for level in 1..=MAX_LEVELS {
             assert!(changes.0.contains(&Tile::of_chunk(level, chunk)));
+        }
+    }
+
+    /// A tile's see-through faces are drawn in the tile's turn, and once
+    /// it's in eighths, each eighth's in its own: a chunk's under a level 1
+    /// tile, or a finer tile's.
+    #[test]
+    fn see_through_faces_are_drawn_by_the_cube_theyre_in() {
+        let mut app = app();
+        let mut cells = Chunk::default();
+        let ponds = [(2, 0), (12, 7)];
+        for (at, _) in ponds {
+            cells.set(at, at, at, block("water"));
+        }
+        for level in [1, 3] {
+            let tile = Tile {
+                level,
+                coord: IVec3::new(1, 0, -2),
+            };
+            let data = TileCells {
+                tile,
+                cells: cells.clone(),
+                sides: default(),
+            };
+            send(&mut app, ServerMessage::FarColumn(vec![data]));
+            mesh(&mut app);
+            assert_eq!(cubes(&app, drawing(&app, tile, 0)), [tile.into()]);
+
+            let entity = tile_entity(&app, tile).unwrap();
+            let task = mesh_task(
+                &app.world().get::<FarTile>(entity).unwrap().data.clone(),
+                &Arc::new(fixture().clone()),
+                app.world().resource::<ModelFaces>(),
+                true,
+                None,
+            );
+            app.world_mut().entity_mut(entity).insert(task);
+            mesh(&mut app);
+            assert!(split(&app, tile));
+            for (_, piece) in ponds {
+                assert_eq!(
+                    cubes(&app, drawing(&app, tile, piece)),
+                    [tile.child(piece).into()]
+                );
+            }
+            assert!(cubes(&app, drawing(&app, tile, 1)).is_empty());
         }
     }
 
