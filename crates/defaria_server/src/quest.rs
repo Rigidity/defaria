@@ -201,7 +201,10 @@ fn check_have(
 }
 
 /// Meets `reach` goals where the player's feet are there.
-fn check_reach(content: Res<Content>, mut players: Query<(&Transform, &mut QuestLog)>) {
+fn check_reach(
+    content: Res<Content>,
+    mut players: Query<(&defaria_core::physics::Body, &mut QuestLog)>,
+) {
     if !(content.quests.iter()).any(|quest| {
         quest
             .goals
@@ -210,8 +213,8 @@ fn check_reach(content: Res<Content>, mut players: Query<(&Transform, &mut Quest
     }) {
         return;
     }
-    for (transform, mut log) in &mut players {
-        let feet = transform.translation;
+    for (body, mut log) in &mut players {
+        let feet = body.position;
         let reached: Vec<(usize, usize)> = (log.open(&content))
             .flat_map(|i| {
                 let quest = &content.quests[i];

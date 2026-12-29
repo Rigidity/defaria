@@ -4,6 +4,7 @@
 //! `defaria_core`.
 
 pub mod ambience;
+pub mod arrival;
 pub mod block_texture;
 pub mod chat;
 pub mod connecting;
@@ -37,6 +38,7 @@ pub mod music;
 pub mod net;
 pub mod noclip_hud;
 pub mod notice;
+pub mod origin;
 pub mod particles;
 pub mod pause;
 pub mod prediction;

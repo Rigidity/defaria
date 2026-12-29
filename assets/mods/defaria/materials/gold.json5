@@ -1,8 +1,8 @@
-// Violet metal for solar cells. Fast, soft tools.
+// Orchid metal for solar cells. Fast, soft tools.
 {
   name: "Veyrite",
   tags: ["metal", "ore"],
-  palette: ["#301b4a", "#49326a", "#614092", "#7954ba", "#a978d2", "#c697f5", "#e5beff", "#f3dcff"],
+  palette: ["#3e153f", "#5e205f", "#822e82", "#a2439e", "#c260bd", "#e58cd5", "#ffb4e6", "#ffe0f6"],
   hardness: 1.2,
   // What's made of it needs a pickaxe.
   tool: { kind: "pickaxe" },

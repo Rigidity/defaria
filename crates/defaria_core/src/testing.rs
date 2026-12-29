@@ -13,11 +13,14 @@ use std::time::Duration;
 use bevy::{prelude::*, time::TimeUpdateStrategy};
 
 use crate::{
+    block_entity::{BlockEntityPart, SavedPart},
     content::{
         Content, TEST_MODS_DIR, assets_dir,
         load::{ModFiles, read_mods},
     },
     day::WorldTime,
+    inventory::{ItemStack, packed::Packed},
+    machine::Slots,
     world::{
         Chunk, ChunkCoord, ChunkMap, DamageChanged, FluidChanged, PropertiesUpdated, VoxelChanged,
     },
@@ -48,6 +51,23 @@ pub fn chunk_app(content: Content, step: Duration) -> App {
         .insert_resource(TimeUpdateStrategy::ManualDuration(step))
         .add_plugins(ChunkMapPlugin);
     app
+}
+
+/// One of the fixture's crates with `stacks` in it, as it's taken up.
+pub fn crate_of(content: &Content, stacks: &[ItemStack]) -> ItemStack {
+    let state = content.default_state("fixture:crate").unwrap();
+    let mut slots = Slots::new(state, content).unwrap();
+    for stack in stacks {
+        assert_eq!(slots.0[0].insert(content, stack.clone()), None);
+    }
+    let part = SavedPart {
+        version: Slots::VERSION,
+        value: slots.save(content),
+    };
+    let mut taken = ItemStack::one(content.default_item("fixture:crate").unwrap());
+    let parts = [(Slots::KEY.to_owned(), part)].into();
+    taken.data.packed = Some(Packed::new(content, state, parts).into());
+    taken
 }
 
 /// Spawns chunk `coord`, with `chunk` (a [`Chunk`], and anything that goes

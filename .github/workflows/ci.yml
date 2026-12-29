@@ -65,47 +65,56 @@ jobs:
           restore-keys: |
             ${{ matrix.cache }}-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-
       - run: cargo clippy --all-targets --locked ${{ matrix.flags }} -- -D warnings
+      # Everything else in CI builds tests, which turns on the crates'
+      # `test-support`: this checks that the game builds without it.
+      - run: cargo check --locked ${{ matrix.flags }}
+      - if: matrix.cache == 'clippy-dev'
+        run: scripts/check-features.sh
 
-  test:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: ./.github/actions/setup
-        with:
-          mold: "true"
-      - uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-            ~/.cargo/git/db/
-            target/
-          key: test-ci-o1-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}
-          restore-keys: |
-            test-ci-o1-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-
-      - run: cargo test --profile ci --locked
-
-  # No GPU on CI runners: run every scenario without rendering. This catches
-  # scripts that no longer parse, unknown components and crashes, not visual
-  # problems. It builds the same artifacts as `test`, so it only restores that
-  # job's cache (saving from both jobs would race for the same key).
+  # The tests, split by crate, since most of the time goes on compiling the
+  # game's own crates and each job then builds only the tests it runs (and
+  # Bevy comes from the one cache they share: see scripts/check-features.sh).
+  # The game's own, mostly the end-to-end ones, are half of all the work, so
+  # nextest splits them again. A new crate's tests run with core's and the
+  # server's, unless it's listed elsewhere.
   #
-  # Scenarios mostly wait for the world to load, so they load a small one
-  # (`--radius`), and they're split round-robin across parallel shards.
-  scenarios:
-    name: scenarios (${{ matrix.shard }}/3)
+  # The jobs with the game's tests build the game as well, and run scenarios
+  # on it, with no GPU, so without rendering. They catch scripts that no
+  # longer parse, unknown components and crashes, not visual problems. They
+  # rarely fail, so a pull request runs only the content editor's and the ones
+  # it changes, and `main` runs them all (scripts/ci-scenarios.sh).
+  test:
+    name: test (${{ matrix.name }})
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        include:
+          - { name: game 1/3, crates: -p defaria, shard: 1, shards: 3 }
+          - { name: game 2/3, crates: -p defaria, shard: 2, shards: 3 }
+          - { name: game 3/3, crates: -p defaria, shard: 3, shards: 3 }
+          - name: core and server
+            crates: --workspace --exclude defaria --exclude defaria_client --exclude defaria_editor
+          - name: client and editor
+            crates: -p defaria_client -p defaria_editor
+    env:
+      CRATES: ${{ matrix.crates }}
+      SHARD: ${{ matrix.shard || 1 }}
+      SHARDS: ${{ matrix.shards || 1 }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          # A pull request's merge commit and its parents, to list what it changes.
+          fetch-depth: 2
       - uses: ./.github/actions/setup
         with:
           mold: "true"
-      - uses: actions/cache/restore@v4
-        with:
+          nextest: "true"
+      # Only one job saves the cache: they'd race for the same key. It's one
+      # with the game's tests, which build every dependency.
+      - uses: actions/cache@v4
+        if: matrix.name == 'game 1/3'
+        with: &test-cache
           path: |
             ~/.cargo/registry/index/
             ~/.cargo/registry/cache/
@@ -114,21 +123,16 @@ jobs:
           key: test-ci-o1-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}
           restore-keys: |
             test-ci-o1-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-
+      - uses: actions/cache/restore@v4
+        if: matrix.name != 'game 1/3'
+        with: *test-cache
+      - name: Build
+        id: build
+        run: cargo build --profile ci --locked $CRATES --tests --bins
+      - name: Run tests
+        run: cargo nextest run --cargo-profile ci --locked $CRATES --no-fail-fast --partition "slice:$SHARD/$SHARDS"
       - name: Run scenarios
-        run: |
-          i=0
-          for script in scenarios/*.txt; do
-            i=$((i + 1))
-            [ $(( (i - 1) % 3 + 1 )) -eq ${{ matrix.shard }} ] || continue
-            echo "::group::$script"
-            cargo run --profile ci --locked -- --headless "$script" --no-render --radius 4
-            echo "::endgroup::"
-          done
-          # The content editor's scenarios, on one shard: they're quick.
-          if [ ${{ matrix.shard }} -eq 1 ]; then
-            for script in scenarios/editor/*.txt; do
-              echo "::group::$script"
-              cargo run --profile ci --locked -- editor --headless "$script" --no-render
-              echo "::endgroup::"
-            done
-          fi
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.shard }}
+        env:
+          ALL: ${{ github.event_name == 'push' }}
+        run: scripts/ci-scenarios.sh

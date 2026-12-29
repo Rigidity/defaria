@@ -9,6 +9,8 @@
 //! - [`gesture`]: the mouse on lists and the hotbar.
 //! - [`search`]: search queries for item lists.
 //! - [`screen`]: the inventory screen.
+//! - [`tool_parts`]: the parts of the tool picked on it, to change them.
+//! - [`worn`]: what the player wears, over what they carry.
 //! - [`trash`]: destroying the picked item, once the player confirms it.
 
 pub mod carried;
@@ -18,7 +20,9 @@ pub mod list;
 pub mod recipe_details;
 pub mod screen;
 pub mod search;
+pub mod tool_parts;
 pub mod trash;
+pub mod worn;
 
 use bevy::prelude::*;
 
@@ -34,7 +38,9 @@ impl Plugin for InventoryScreenPlugin {
             carried::CarriedPlugin,
             crafting::CraftingPlugin,
             recipe_details::RecipeDetailsPlugin,
+            tool_parts::ToolPartsPlugin,
             trash::TrashPlugin,
+            worn::WornPlugin,
         ));
     }
 }

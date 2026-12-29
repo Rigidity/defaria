@@ -251,3 +251,79 @@ fn holding_right_click_eats() {
     assert!((now - (hunger + 30.0)).abs() < 0.5, "{hunger} to {now}");
     assert_eq!(eaten(&app), 1, "eating sounds");
 }
+
+#[test]
+fn shallow_oil_pauses_healing_until_the_recovery_bar_fills() {
+    let mut app = test_game(Script::parse("camera 35.5 122.56 41.5 0 0\nwait 2").unwrap());
+    settle(&mut app);
+    run_more(
+        &mut app,
+        "fill 32 120 38 42 125 44 stone\nfill 33 121 39 41 126 43 air\n\
+        fill 38 121 39 41 121 43 stone\nfill 33 121 39 37 121 43 oil\nwait 4\n\
+        hold MouseLeft 1\nwait 2\nhold KeyC 1\nhealth 60\nwait 600",
+    );
+    let recovery = |app: &mut App| {
+        let world = app.world_mut();
+        world
+            .query::<(&StatBar, &Bar)>()
+            .iter(world)
+            .find(|(id, _)| id.0 == "fixture:recovery")
+            .unwrap()
+            .1
+            .fraction
+    };
+    assert_eq!(client_health(&mut app), 60.);
+    assert_eq!(recovery(&mut app), 0.);
+    // Direct healing still works. Only natural regeneration pauses.
+    run_more(&mut app, "health 65\nwait 120");
+    assert_eq!(client_health(&mut app), 65.);
+    run_more(&mut app, "command tp 39.5 123.65 41.5\nwait 300");
+    assert_eq!(client_health(&mut app), 65.);
+    assert!((0.4..=0.6).contains(&recovery(&mut app)));
+    run_more(&mut app, "wait 450");
+    assert_eq!(recovery(&mut app), 1.);
+    assert!(client_health(&mut app) > 65.);
+}
+
+#[test]
+fn a_cold_walk_is_predicted_at_the_servers_speed_until_warm() {
+    use defaria_client::prediction::Prediction;
+    let mut app = test_game(Script::parse("camera 35.5 122.56 41.5 0 0\nwait 2").unwrap());
+    settle(&mut app);
+    run_more(
+        &mut app,
+        "fill 32 120 15 42 120 44 stone\nfill 32 121 15 42 125 44 air\nwait 3\nhold MouseLeft 1\nwait 2\nhold KeyC 1\nwait 30",
+    );
+    let walk = |app: &mut App| {
+        run_more(app, "press KeyW\nwait 40");
+        let corrections = app.world().resource::<Prediction>().corrections;
+        run_more(app, "wait 26");
+        assert_eq!(
+            app.world().resource::<Prediction>().corrections,
+            corrections
+        );
+        let world = app.world_mut();
+        let predicted = world
+            .query_filtered::<&Body, With<LocalPlayer>>()
+            .single(world)
+            .unwrap()
+            .velocity
+            .z;
+        let world = server(app);
+        let actual = world
+            .query_filtered::<&Body, With<Player>>()
+            .single(world)
+            .unwrap()
+            .velocity
+            .z;
+        assert!((predicted - actual).abs() < 0.01);
+        run_more(app, "release KeyW\nwait 30");
+        -actual
+    };
+    let normal = walk(&mut app);
+    run_more(&mut app, "stat warmth 0\nwait 5");
+    let cold = walk(&mut app);
+    assert!((cold / normal - 0.9).abs() < 0.005, "{cold} vs {normal}");
+    run_more(&mut app, "wait 330");
+    assert!((walk(&mut app) - normal).abs() < 0.01);
+}

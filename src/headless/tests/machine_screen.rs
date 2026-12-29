@@ -10,7 +10,7 @@ use defaria_client::{
         makes::{MakesList, MakesRow},
         moving::TakeButton,
     },
-    ui::{Bar, ItemSlot, Tooltip, UiTheme},
+    ui::{Bar, ItemSlot, Tooltip, UiTheme, format::format_energy},
 };
 use defaria_core::{
     content::{BlockState, Content},
@@ -1126,6 +1126,219 @@ fn a_shortcut_moves_items_collected_with_the_screen_open() {
     assert_eq!(hotbar(&mut app), bar);
 }
 
+/// Moving fuel within a forge never needs room in the pack. A drag onto
+/// the wrong group must not spill over into another group that takes it.
+#[test]
+fn drag_output_directly_to_fuel() {
+    use super::inventory_screen::drag;
+    use defaria_core::player::Player;
+    let mut app = game();
+    run_more(&mut app, "fill 64 70 89 64 70 89 forge\nwait 3");
+    let world = crate::headless::server(&mut app);
+    *world
+        .query_filtered::<&mut Inventory, With<Player>>()
+        .single_mut(world)
+        .unwrap() = Inventory::new().with_max_weight(0.0);
+    open(&mut app);
+    let content = app.world().resource::<Content>();
+    let machine = content
+        .machine(content.default_state("fixture:forge").unwrap())
+        .unwrap();
+    let [input, fuel, output] =
+        ["input", "fuel", "output"].map(|name| machine.slot_group(name).unwrap());
+    // The output appears after the press but before the first movement.
+    // It must stay put until the next drag.
+    let out = slot_at(&mut app, output, 0);
+    let burn = slot_at(&mut app, fuel, 0);
+    run_more(
+        &mut app,
+        &drag("MouseLeft", out, burn).replace(
+            "press MouseLeft",
+            "press MouseLeft\nwait 1\nput 64 70 89 output 5 log\nwait 4",
+        ),
+    );
+    let content = app.world().resource::<Content>();
+    // Stale source, stale screen, and out-of-range indices.
+    use defaria_client::net::ToServer;
+    use defaria_core::net::{ClientMessage, Transfer};
+    let log = content.default_item("fixture:log").unwrap();
+    for (pos, group, index, item, to) in [
+        (FURNACE, output, 0, stone(&app), fuel),
+        (FURNACE + IVec3::Y, output, 0, log, fuel),
+        (FURNACE, output, 99, log, fuel),
+        (FURNACE, 99, 0, log, fuel),
+        (FURNACE, output, 0, log, 99),
+    ] {
+        app.world_mut()
+            .write_message(ToServer(ClientMessage::Transfer(Transfer::WithinMachine {
+                pos,
+                group,
+                index,
+                stack: ItemStack::one(item),
+                to,
+            })));
+    }
+    run_more(&mut app, "wait 3");
+    let into = slot_at(&mut app, input, 0);
+    for (button, from, to, expected) in [
+        ("MouseLeft", out, into, [0, 0, 5]),
+        ("MouseRight", out, burn, [0, 3, 2]),
+        ("MouseLeft", burn, out, [0, 3, 2]),
+        ("MouseLeft", out, burn, [0, 5, 0]),
+    ] {
+        run_more(&mut app, &drag(button, from, to));
+        let world = crate::headless::server_world(&app);
+        let entity = world.resource::<BlockEntities>().get(FURNACE).unwrap();
+        let slots = world.get::<Slots>(entity).unwrap();
+        assert_eq!([input, fuel, output].map(|g| slots.0[g].total()), expected);
+    }
+    // With space in the pack, a click must also leave newly arrived
+    // output alone if the slot was empty on press.
+    let world = crate::headless::server(&mut app);
+    world
+        .query_filtered::<&mut Inventory, With<Player>>()
+        .single_mut(world)
+        .unwrap()
+        .max_weight = None;
+    run_more(
+        &mut app,
+        &format!(
+            "cursor {} {}\nwait 2\npress MouseLeft\nwait 1\nput 64 70 89 output 3 log\nwait 4\nrelease MouseLeft\nwait 3",
+            out.x, out.y
+        ),
+    );
+    let world = crate::headless::server_world(&app);
+    let entity = world.resource::<BlockEntities>().get(FURNACE).unwrap();
+    let slots = world.get::<Slots>(entity).unwrap();
+    assert_eq!(slots.0[output].total(), 3);
+}
+
+/// Reordering the grid changes which slot a button displays. A click or
+/// drag already in progress must still take from the slot we pressed.
+#[test]
+fn moving_a_machine_slot_keeps_the_pressed_index() {
+    let mut app = game();
+    run_more(
+        &mut app,
+        "fill 64 70 89 64 70 89 crate\nwait 3\nput 64 70 89 items 5 log\nput 64 70 89 items 2 glass\nwait 2",
+    );
+    open(&mut app);
+    let content = app.world().resource::<Content>();
+    let log = content.default_item("fixture:log").unwrap();
+    let glass = content.default_item("fixture:glass").unwrap();
+    let before = carried(&mut app, log);
+    for drag in [false, true] {
+        let from = slot_at(&mut app, 0, 0);
+        run_more(
+            &mut app,
+            &format!(
+                "cursor {} {}\nwait 2\npress MouseLeft\nwait 2",
+                from.x, from.y
+            ),
+        );
+
+        // Exchange the two displayed positions, leaving storage untouched.
+        let world = app.world_mut();
+        for mut slot in world.query::<&mut MachineSlot>().iter_mut(world) {
+            if slot.index < 2 {
+                slot.index = 1 - slot.index;
+            }
+        }
+        if drag {
+            let ore = ore(&app);
+            let to = entry_at(&mut app, ore);
+            let middle = (from + to) * 0.5;
+            run_more(
+                &mut app,
+                &format!(
+                    "cursor {} {}\nwait 1\ncursor {} {}\nwait 2",
+                    middle.x, middle.y, to.x, to.y
+                ),
+            );
+        }
+        run_more(&mut app, "release MouseLeft\nwait 4");
+        let taken = if drag { 5 } else { 1 };
+        assert_eq!(carried(&mut app, log), before + taken);
+        let world = crate::headless::server_world(&app);
+        let entity = world.resource::<BlockEntities>().get(FURNACE).unwrap();
+        let slots = world.get::<Slots>(entity).unwrap();
+        assert_eq!(slots.0[0].slots[1], Some(ItemStack::new(glass, 2)));
+        assert_eq!(slots.total(), u64::from(7 - taken));
+    }
+}
+
+/// Reopening even the same machine retires the old screen. A held
+/// button must not withdraw from the new one, even with an exact match.
+#[test]
+fn replacing_the_screen_cancels_a_machine_drag() {
+    use defaria_client::{inventory_screen::gesture::DragIcon, net::FromServer};
+    use defaria_core::net::ServerMessage;
+
+    let dragging = |world: &mut World| {
+        *world
+            .query_filtered::<&Visibility, With<DragIcon>>()
+            .single(world)
+            .unwrap()
+            != Visibility::Hidden
+    };
+
+    for started in [false, true] {
+        let mut app = game();
+        run_more(
+            &mut app,
+            "fill 64 70 89 64 70 89 crate\nwait 3\nput 64 70 89 items 5 log\nwait 2",
+        );
+        open(&mut app);
+        let from = slot_at(&mut app, 0, 0);
+        let ore = ore(&app);
+        let to = entry_at(&mut app, ore);
+        let log = app
+            .world()
+            .resource::<Content>()
+            .default_item("fixture:log")
+            .unwrap();
+        let before = carried(&mut app, log);
+        run_more(
+            &mut app,
+            &format!(
+                "cursor {} {}\nwait 2\npress MouseLeft\nwait 2",
+                from.x, from.y
+            ),
+        );
+        if started {
+            let middle = (from + to) * 0.5;
+            run_more(
+                &mut app,
+                &format!("cursor {} {}\nwait 2", middle.x, middle.y),
+            );
+        }
+        let world = app.world_mut();
+        assert_eq!(dragging(world), started);
+        let (old, screen) = world
+            .query::<(Entity, &MachineScreen)>()
+            .single(world)
+            .unwrap();
+        world.write_message(FromServer(ServerMessage::OpenScreen {
+            pos: screen.pos,
+            state: screen.state,
+            side: None,
+        }));
+        app.update();
+        assert!(is_open(&mut app) && app.world().get_entity(old).is_err());
+        assert!(!dragging(app.world_mut()));
+        run_more(&mut app, "wait 4");
+        assert_eq!(entry_at(&mut app, ore), to);
+        run_more(
+            &mut app,
+            &format!(
+                "cursor {} {}\nwait 2\nrelease MouseLeft\nwait 4",
+                to.x, to.y
+            ),
+        );
+        assert_eq!(carried(&mut app, log), before, "drag started: {started}");
+    }
+}
+
 /// The same transfer routes in both modes. Keep input and fuel separate
 /// so that starting a recipe can't consume any of the stacks we count.
 #[test]
@@ -1275,6 +1488,52 @@ fn a_full_slot_leaves_the_rest_in_the_pack() {
     assert!(slots.group("output").unwrap().slots[0].is_none());
 }
 
+/// An equal replacement still needs to reach the screen. Only a new
+/// gesture may take the second copy.
+#[test]
+fn a_machine_click_cannot_take_another_copy() {
+    use defaria_core::testing::crate_of;
+
+    let mut app = game();
+    run_more(&mut app, "fill 64 70 89 64 70 89 crate\nwait 3");
+    let content = app.world().resource::<Content>();
+    let packed = crate_of(content, &[ItemStack::one(stone(&app))]);
+    let item = packed.item;
+    let before = carried(&mut app, item);
+    let replace = |app: &mut App, copy| {
+        let mut stack = packed.clone();
+        stack.data.copy = Some(copy);
+        let server = crate::headless::server(app);
+        let machine = server.resource::<BlockEntities>().get(FURNACE).unwrap();
+        server.get_mut::<Slots>(machine).unwrap().0[0].slots[0] = Some(stack);
+    };
+    let shown = |app: &mut App| {
+        let world = app.world_mut();
+        let screen = world.query::<&MachineScreen>().single(world).unwrap();
+        world.get::<Slots>(screen.machine).unwrap().0[0].slots[0]
+            .as_ref()
+            .unwrap()
+            .data
+            .copy
+    };
+    replace(&mut app, 101);
+    open(&mut app);
+    assert_eq!(shown(&mut app), Some(101));
+    let at = slot_at(&mut app, 0, 0);
+    run_more(
+        &mut app,
+        &format!("cursor {} {}\nwait 2\npress MouseLeft\nwait 2", at.x, at.y),
+    );
+    replace(&mut app, 102);
+    run_more(&mut app, "wait 4");
+    assert_eq!(shown(&mut app), Some(102));
+    run_more(&mut app, "release MouseLeft\nwait 4");
+    assert_eq!(carried(&mut app, item), before);
+    assert_eq!(shown(&mut app), Some(102));
+    run_more(&mut app, &click("MouseLeft", at));
+    assert_eq!(carried(&mut app, item), before + 1);
+}
+
 #[test]
 fn refused_and_stale_withdrawals_keep_the_shortcut() {
     use super::inventory_screen::{drag, hotbar, hotbar_slot_at};
@@ -1401,6 +1660,7 @@ fn withdrawals_and_shortcut_edits_follow_inbox_order() {
         slots[0] = Some(SlotEdit {
             saw: Some(glass),
             item: None,
+            copy: None,
         });
         let mut messages = [
             ClientMessage::Transfer(Transfer::OutOfMachine {
@@ -1430,6 +1690,48 @@ fn withdrawals_and_shortcut_edits_follow_inbox_order() {
         assert_eq!(bar.0[0], expected);
         assert_eq!(pack.count(glass), change);
     }
+}
+
+/// A tool taken out of a machine onto the hotbar has a slot of its own: one
+/// like it that another slot names keeps its.
+#[test]
+fn a_tool_dragged_out_leaves_the_slot_of_another_like_it() {
+    use defaria_client::net::ToServer;
+    use defaria_core::{
+        hotbar::Hotbar,
+        net::{Bind, ClientMessage, Transfer},
+        player::Player,
+    };
+    let mut app = game();
+    run_more(
+        &mut app,
+        "give pickaxe 1\nhotbar 1 pickaxe\nput 64 70 89 output 1 pickaxe\nwait 3",
+    );
+    open(&mut app);
+    let bar = |app: &mut App| {
+        let server = crate::headless::server(app);
+        let mut players = server.query_filtered::<&Hotbar, With<Player>>();
+        players.single(server).unwrap().clone()
+    };
+    let before = bar(&mut app);
+    assert!(before.copy(0).is_some());
+    let pickaxe = before.0[0].unwrap();
+    app.world_mut()
+        .write_message(ToServer(ClientMessage::Transfer(Transfer::OutOfMachine {
+            group: 1,
+            index: 0,
+            stack: ItemStack::one(pickaxe),
+            bind: Some(Bind { slot: 4, saw: None }),
+        })));
+    run_more(&mut app, "wait 3");
+    let after = bar(&mut app);
+    assert_eq!((after.0[0], after.copy(0)), (Some(pickaxe), before.copy(0)));
+    assert_eq!(after.0[4], Some(pickaxe));
+    assert!(
+        after
+            .copy(4)
+            .is_some_and(|copy| Some(copy) != before.copy(0))
+    );
 }
 
 #[test]

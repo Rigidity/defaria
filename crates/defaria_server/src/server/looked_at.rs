@@ -430,7 +430,7 @@ fn kinds(stacks: impl Iterator<Item = (ItemState, u32)>) -> (Vec<(ItemState, u32
     let mut kinds: Vec<(ItemState, u32)> = Vec::new();
     for (item, more) in stacks {
         match kinds.iter_mut().find(|(kind, _)| *kind == item) {
-            Some((_, count)) => *count += more,
+            Some((_, count)) => *count = count.saturating_add(more),
             None => kinds.push((item, more)),
         }
     }

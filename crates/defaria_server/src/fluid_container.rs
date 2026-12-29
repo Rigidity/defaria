@@ -26,6 +26,8 @@
 //!   voxel in front of the face aimed at. On a block that does something
 //!   when used (a machine with a screen, a scripted block) it only does so
 //!   with Shift: without, the click goes on to the block.
+//! - **Shift and right click anywhere else** puts the container down
+//!   ([`laid_item`](crate::laid_item)), where it can lie.
 //! - **Right click on a machine with tanks** takes from a tank holding
 //!   fluid a container takes, or else (or with Shift) pours into a tank
 //!   that takes the fluid and has room. With nothing to move, the click
@@ -46,7 +48,7 @@ use defaria_core::{fluid::FluidAmount, fluid_container::capacity};
 use crate::{
     block_entity::BlockEntities,
     fluid_network::world::{pour, take},
-    script::ScriptIndex,
+    script::{ScriptIndex, using::is_used},
 };
 use defaria_core::{
     block_edit::{Hit, fluid_target},
@@ -88,13 +90,14 @@ fn data_of(tank: &Tank) -> ItemData {
 
 /// The player's containers of `item` that can take some of `fluid`: one
 /// part-filled with it (the fullest first), so it's topped up, or else an
-/// empty one. `None` if every one is full or holds another fluid.
+/// empty one. `None` if every one is full or holds another fluid. Not one
+/// with something packed in it.
 fn taker(inventory: &Inventory, item: ItemState, capacity: u64, fluid: &str) -> Option<ItemStack> {
     let mine = || {
         inventory
             .entries()
             .iter()
-            .filter(move |stack| stack.item == item)
+            .filter(move |stack| stack.item == item && !stack.is_loaded())
     };
     let part_filled = mine()
         .filter(|stack| {
@@ -123,7 +126,7 @@ fn pourer(
     inventory
         .entries()
         .iter()
-        .filter(|stack| stack.item == item)
+        .filter(|stack| stack.item == item && !stack.is_loaded())
         .filter(|stack| stack.data.fluid.as_ref().is_some_and(&accepts))
         .max_by_key(|stack| stack.data.fluid.as_ref().map_or(0, |held| held.amount))
         .map(|stack| ItemStack {
@@ -157,7 +160,11 @@ fn with_container(
     let moved = act(&mut tank);
     // Its fluid was kept within the weight limit (`weight_room`).
     if moved > 0 {
-        inventory.replace_data(content, kind, data_of(&tank));
+        let data = ItemData {
+            fluid: data_of(&tank).fluid,
+            ..kind.data.clone()
+        };
+        inventory.replace_data(content, kind, data);
     }
     moved
 }
@@ -370,12 +377,7 @@ fn use_container(
         {
             use_on_tanks(&content, inventory, item, capacity, &mut tanks, pour_only)
         } else {
-            let usable = |state| {
-                content.opens_on_use(state)
-                    || scripts
-                        .as_ref()
-                        .is_some_and(|scripts| scripts.is_usable(&content, state))
-            };
+            let usable = |state| is_used(&content, scripts.as_deref(), state);
             use_on_world(
                 &content,
                 &mut voxels,

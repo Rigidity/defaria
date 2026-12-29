@@ -3,23 +3,25 @@
 //! sent snapshots of where they are, and the light their hands give off
 //! ([`HandLight`]) when they come into range and when it changes.
 
-use bevy::{platform::collections::HashSet, prelude::*};
+use bevy::{math::DVec3, platform::collections::HashSet, prelude::*};
 
 use super::Connection;
+use crate::{block_entity::BlockEntity, network::Carried, script::wander::WanderPose};
 use defaria_core::{
     content::Content,
     game_mode::GameMode,
-    hotbar::{ActiveSlot, Hotbar, item_light},
+    hotbar::{ActiveSlot, Hotbar},
     inventory::Inventory,
     net::ServerMessage,
     physics::Body,
     player::{Look, Player},
-    replication::{EntityPose, Extension, HandLight, Pose, Replicated, Rig, SNAPSHOT_INTERVAL},
+    replication::{EntityPose, HandLight, Pose, Replicated, Rig, SNAPSHOT_INTERVAL},
     world::ChunkCoord,
+    worn::{Worn, light},
 };
 
-/// Keeps each player's [`HandLight`] the light of the item in its hand,
-/// as its own client lights it (`hotbar::item_light`).
+/// Keeps each player's [`HandLight`] the light of the item in its hand and
+/// what it wears, as its own client lights it (`worn::light`).
 pub(super) fn light_the_hands(
     content: Res<Content>,
     mut players: Query<(
@@ -27,13 +29,14 @@ pub(super) fn light_the_hands(
         &ActiveSlot,
         Option<&Inventory>,
         Option<&GameMode>,
+        Option<&Worn>,
         &mut HandLight,
     )>,
 ) {
-    for (hotbar, active, inventory, mode, mut hand) in &mut players {
+    for (hotbar, active, inventory, mode, worn, mut hand) in &mut players {
         let mode = mode.copied().unwrap_or_default();
-        hand.set_if_neq(HandLight(item_light(
-            &content, hotbar, *active, inventory, mode,
+        hand.set_if_neq(HandLight(light(
+            &content, hotbar, *active, inventory, mode, worn,
         )));
     }
 }
@@ -67,18 +70,20 @@ struct Shown {
 /// Tells each client of the replicated entities that came into or left
 /// the chunks it has (its own player aside), with the light their hands
 /// give off when they come and when it changes, and sends it snapshots of
-/// them while there are any.
+/// them while there are any that move.
 pub(super) fn send_entities(
     time: Res<Time>,
     entities: Query<(
         Entity,
         &Replicated,
-        &Transform,
+        Option<&Transform>,
+        Option<&BlockEntity>,
+        Option<&Carried>,
         Option<&Body>,
         Option<&Look>,
         Option<&Player>,
         Ref<HandLight>,
-        Option<&Extension>,
+        Option<&WanderPose>,
     )>,
     rigs: Query<&Rig>,
     mut connections: Query<(Entity, &mut Connection, &mut Interest)>,
@@ -87,11 +92,17 @@ pub(super) fn send_entities(
     let all: Vec<Shown> = entities
         .iter()
         .map(
-            |(entity, replicated, transform, body, look, player, hand, extension)| {
-                let feet = body.map_or(transform.translation.as_dvec3(), |body| body.position);
+            |(entity, replicated, transform, block, carried, body, look, player, hand, wander)| {
+                // A block entity is at the middle of its voxel's bottom.
+                let feet = (body.map(|body| body.position))
+                    .or_else(|| Some(block?.pos.as_dvec3() + DVec3::new(0.5, 0.0, 0.5)))
+                    .or_else(|| carried.map(Carried::position))
+                    .or_else(|| wander.map(|w| w.feet))
+                    .or_else(|| Some(transform?.translation.as_dvec3()))
+                    .unwrap_or_default();
                 let pose = Pose {
                     feet,
-                    extension: extension.map_or(0, |e| (e.0 * 255.).round() as u8),
+                    extension: wander.map_or(0, |w| (w.extension * 255.).round() as u8),
                     look: look.copied().unwrap_or_default(),
                     crouched: player.is_some_and(|player| player.sneaking),
                     swimming: player.is_some_and(|player| player.swimming),
@@ -123,7 +134,7 @@ pub(super) fn send_entities(
         for shown in &seen {
             let came = interest.known.insert(shown.id);
             if came {
-                new = true;
+                new |= !shown.kind.0.is_still();
                 connection.send(ServerMessage::Spawn {
                     id: shown.id,
                     kind: shown.kind.0,
@@ -145,11 +156,13 @@ pub(super) fn send_entities(
                 });
             }
         }
-        if seen.is_empty() || !(snapshot_due(&mut interest.next_snapshot, now) || new) {
+        let mut moving = (seen.iter())
+            .filter(|shown| !shown.kind.0.is_still())
+            .peekable();
+        if moving.peek().is_none() || !(snapshot_due(&mut interest.next_snapshot, now) || new) {
             continue;
         }
-        let entities = seen
-            .iter()
+        let entities = moving
             .map(|shown| EntityPose {
                 id: shown.id,
                 pose: shown.pose,
@@ -247,13 +260,19 @@ mod tests {
         }]);
         app.world_mut().entity_mut(entity).insert((
             Replicated(Kind::Wanderer(item)),
-            Extension(0.),
+            WanderPose {
+                feet: DVec3::new(1.125, 1., 1.5),
+                extension: 0.,
+            },
             rig.clone(),
         ));
         send_the_chunk(&mut app, connection);
         app.update();
         first.receive();
-        app.world_mut().get_mut::<Extension>(entity).unwrap().0 = 0.5;
+        app.world_mut()
+            .get_mut::<WanderPose>(entity)
+            .unwrap()
+            .extension = 0.5;
         let (mut late, server) = defaria_core::net::link();
         let connection = app
             .world_mut()
@@ -274,13 +293,44 @@ mod tests {
             })
             .unwrap();
         assert_eq!(pose.extension, 128);
-        assert_eq!(pose.feet, bevy::math::DVec3::ONE);
+        assert_eq!(pose.feet, DVec3::new(1.125, 1., 1.5));
         assert!(
             first
                 .receive()
                 .into_iter()
                 .all(|m| !matches!(m, ServerMessage::Spawn { .. }))
         );
+    }
+
+    #[test]
+    fn a_carried_item_keeps_its_fraction_in_a_far_snapshot() {
+        use defaria_core::{content::fixture, inventory::ItemStack, replication::Kind};
+        let (mut app, mut client, connection, _) = watched([0; 3]);
+        let tube = IVec3::new(9_999_900, 0, 0);
+        let item = fixture().default_item("fixture:stone").unwrap();
+        let carried = Carried {
+            tube,
+            behind: tube - IVec3::X,
+            stack: ItemStack::new(item, 1),
+            along: 0.125,
+            ahead: vec![],
+            to: None,
+        };
+        let feet = carried.position();
+        app.world_mut().spawn((
+            Replicated(Kind::Carried(item)),
+            Transform::from_translation(feet.as_vec3()),
+            carried,
+        ));
+        app.world_mut()
+            .get_mut::<Connection>(connection)
+            .unwrap()
+            .sent
+            .insert(ChunkCoord::split(tube).0.0);
+        app.update();
+        assert!(client.receive().into_iter().any(|message| {
+            matches!(message, ServerMessage::Spawn { pose, .. } if pose.feet == feet)
+        }));
     }
 
     /// A client is told of the light in a player's hand as the player
@@ -336,6 +386,50 @@ mod tests {
             app.update();
         }
         assert!(hand_lights(&mut client).is_empty(), "not again");
+    }
+
+    /// An item put down is told once as it comes into range, at the middle
+    /// of its voxel's bottom, and is in no snapshot, though one goes for
+    /// the player there; alone, none goes at all.
+    #[test]
+    fn what_never_moves_is_in_no_snapshot() {
+        use defaria_core::content::fixture;
+        let (mut app, mut client, connection, player) = watched([0; 3]);
+        app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+            std::time::Duration::from_millis(50),
+        ));
+        let kind = defaria_core::replication::Kind::Laid(
+            fixture().default_item("fixture:pickaxe").unwrap(),
+        );
+        let block = BlockEntity {
+            pos: IVec3::new(3, 0, 5),
+        };
+        let laid = app.world_mut().spawn((Replicated(kind), block)).id();
+        send_the_chunk(&mut app, connection);
+        let (mut came, mut snapshots) = (Vec::new(), Vec::new());
+        let mut run = |app: &mut App, came: &mut Vec<_>, snapshots: &mut Vec<_>| {
+            for _ in 0..5 {
+                app.update();
+            }
+            for message in client.receive() {
+                match message {
+                    ServerMessage::Spawn { id, kind, pose, .. } => came.push((id, kind, pose.feet)),
+                    ServerMessage::Snapshot { entities, .. } => {
+                        snapshots.push(entities.iter().map(|at| at.id).collect::<Vec<_>>());
+                    }
+                    _ => {}
+                }
+            }
+        };
+        run(&mut app, &mut came, &mut snapshots);
+        assert_eq!(came.len(), 2, "{came:?}");
+        assert!(came.contains(&(laid.to_bits(), kind, DVec3::new(3.5, 0.0, 5.5))));
+        assert!(snapshots.len() >= 4);
+        assert!(snapshots.iter().all(|ids| *ids == [player.to_bits()]));
+        app.world_mut().despawn(player);
+        snapshots.clear();
+        run(&mut app, &mut came, &mut snapshots);
+        assert_eq!((came.len(), snapshots.len()), (2, 0));
     }
 
     /// A snapshot goes every third frame at 60 frames a second, twenty a

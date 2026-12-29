@@ -1,4 +1,5 @@
-// A clump of moss, on its own: the moss item's icon.
+// A clump of moss, on its own: the moss item's icon, in the colours of the
+// moss on the ground.
 {
-  layers: [{ image: "moss", palette: ["#22452c", "#48752e", "#86af40", "#d2e775"] }],
+  layers: [{ image: "items/velvet_moss", palette: ["#16382e", "#206046", "#459457", "#85bf63"] }],
 }

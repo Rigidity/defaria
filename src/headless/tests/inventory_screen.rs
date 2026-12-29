@@ -9,7 +9,7 @@ use defaria_client::inventory_screen::{
     search::SearchBox,
     trash::{TrashCount, TrashPrompt},
 };
-use defaria_client::ui::{UiScreen, UiTheme};
+use defaria_client::ui::{UiScreen, UiTheme, format::format_weight};
 use defaria_core::inventory::Inventory;
 use defaria_core::{content::Content, player::LocalPlayer};
 
@@ -80,11 +80,11 @@ fn entry_at(app: &mut App, source: ListSource, item: ItemState) -> Vec2 {
         .translation
 }
 
-fn catalog_at(app: &mut App, item: ItemState) -> Vec2 {
+pub(super) fn catalog_at(app: &mut App, item: ItemState) -> Vec2 {
     entry_at(app, ListSource::Catalog, item)
 }
 
-fn mine_at(app: &mut App, item: ItemState) -> Vec2 {
+pub(super) fn mine_at(app: &mut App, item: ItemState) -> Vec2 {
     entry_at(app, ListSource::Inventory(Owner::LocalPlayer), item)
 }
 
@@ -137,7 +137,7 @@ fn flying(app: &mut App) -> bool {
     players.single(app.world()).unwrap().flying
 }
 
-fn click(button: &str, at: Vec2) -> String {
+pub(super) fn click(button: &str, at: Vec2) -> String {
     format!("cursor {} {}\nwait 1\nhold {button} 1\nwait 1", at.x, at.y)
 }
 
@@ -156,7 +156,7 @@ pub(super) fn drag(button: &str, from: Vec2, to: Vec2) -> String {
 
 /// A game with the inventory open, the cursor locked first so closing
 /// it locks it again.
-fn open_inventory() -> App {
+pub(super) fn open_inventory() -> App {
     let mut app = test_game(Script::parse("camera 64.5 70 92.5 0 0\nwait 2").unwrap());
     settle(&mut app);
     run_more(&mut app, "hold MouseLeft 1\nwait 1\nhold KeyE 1\nwait 3");
@@ -665,7 +665,7 @@ fn heading_texts(app: &mut App) -> Vec<String> {
 }
 
 /// Where the search box of the left half is, and of the right.
-fn search_boxes(app: &mut App) -> [Vec2; 2] {
+pub(super) fn search_boxes(app: &mut App) -> [Vec2; 2] {
     let mut boxes = app
         .world_mut()
         .query_filtered::<&UiGlobalTransform, With<SearchBox>>();
@@ -781,24 +781,24 @@ fn a_picked_item_is_dropped_and_the_sort_lasts() {
     assert!(picked.0.as_ref().is_some_and(|stack| stack.item == stone));
 }
 
-fn trash_prompt(app: &mut App) -> Option<ItemStack> {
+pub(super) fn trash_prompt(app: &mut App) -> Option<ItemStack> {
     let mut prompts = app.world_mut().query::<&TrashPrompt>();
     let open = prompts.iter(app.world()).next();
     open.map(|prompt| prompt.stack.clone())
 }
 
 /// Where the trash prompt's button for `count` is.
-fn trash_at(app: &mut App, count: u32) -> Vec2 {
+pub(super) fn trash_at(app: &mut App, count: u32) -> Vec2 {
     button_at(app, |button: &TrashCount| button.0 == count)
 }
 
 /// Clicking a button that closes the trash prompt, and waiting out the
 /// time a second click does nothing.
-fn close_with(at: Vec2) -> String {
+pub(super) fn close_with(at: Vec2) -> String {
     format!("{}\nwait 35", click("MouseLeft", at))
 }
 
-fn named_at(app: &mut App, name: &str) -> Vec2 {
+pub(super) fn named_at(app: &mut App, name: &str) -> Vec2 {
     button_at(app, |named: &Name| named.as_str() == name)
 }
 
@@ -1138,13 +1138,13 @@ fn hotbar_edits_and_a_pickup_cross_on_a_delayed_connection() {
     });
     expected.assign(0, Some(pickaxe));
     expected.assign(1, None);
-    assert_eq!(hotbar(&mut game.clients[0]), expected);
+    assert_eq!(hotbar(&mut game.clients[0]).0, expected.0);
     let server = game.server.world_mut();
     let (bar, slot) = server
         .query::<(&Hotbar, &ActiveSlot)>()
         .single(server)
         .unwrap();
-    assert_eq!(bar, &expected);
+    assert_eq!(bar.0, expected.0);
     assert_eq!(*slot, ActiveSlot(2));
 
     // This time both fill slot 2. Bind stone there just as the server
@@ -1163,7 +1163,7 @@ fn hotbar_edits_and_a_pickup_cross_on_a_delayed_connection() {
     *active_slot = ActiveSlot(4);
     game.run(0, "hold Digit2 1\nwait 16");
     expected.assign(1, Some(stone));
-    assert_eq!(hotbar(&mut game.clients[0]), expected);
+    assert_eq!(hotbar(&mut game.clients[0]).0, expected.0);
     assert_eq!(active(&mut game.clients[0]), ActiveSlot(4));
     assert_eq!(inventory(&mut game.clients[0]).count(axe), 1);
 }
@@ -1329,8 +1329,75 @@ fn a_new_kind_moves_over_for_a_shortcut_that_crossed_it() {
     game.run(0, "hold Digit2 1\nwait 16");
     expected.assign(1, Some(lamp));
     expected.assign(6, Some(axe));
-    assert_eq!(hotbar(&mut game.clients[0]), expected);
+    assert_eq!(hotbar(&mut game.clients[0]).0, expected.0);
     let server = game.server.world_mut();
     let bar = server.query::<&Hotbar>().single(server).unwrap();
-    assert_eq!(bar, &expected);
+    assert_eq!(bar.0, expected.0);
+}
+
+/// Two pickaxes alike: dragged onto a slot, the one the player took hold
+/// of goes there, and thrown from the hand it's that one that goes, seen
+/// so by the client though the two look the same.
+#[test]
+fn a_slot_and_a_throw_are_of_the_copy_picked() {
+    use defaria_core::content::fixture;
+
+    let mut game = crate::headless::test_multiplayer(1);
+    game.settle();
+    game.run(0, "hold KeyC 1\nwait 4");
+    let pickaxe = item(&game.clients[0], "fixture:pickaxe");
+    let server = game.server.world_mut();
+    let mut players = server.query_filtered::<(&mut Inventory, &mut Hotbar), With<Player>>();
+    let (mut carried, mut bar) = players.single_mut(server).unwrap();
+    *bar = Hotbar::default();
+    // Only them, so that they're among the rows that show.
+    for stack in carried.entries().to_vec() {
+        assert!(carried.remove(stack.item, stack.count));
+    }
+    carried.add(fixture(), ItemStack::new(pickaxe, 2));
+    let copies: Vec<u64> = (carried.entries().iter())
+        .filter(|stack| stack.item == pickaxe)
+        .map(|stack| stack.data.copy.unwrap())
+        .collect();
+    game.run(0, "wait 4");
+    // The new kind took the first slot, with the copy that came last.
+    assert_eq!(hotbar(&mut game.clients[0]).copy(0), Some(copies[1]));
+
+    game.run(0, "hold KeyE 1\nwait 3");
+    let client = &mut game.clients[0];
+    let first = client
+        .world_mut()
+        .query::<(&ListEntry, &UiGlobalTransform)>()
+        .iter(client.world())
+        .find(|(entry, _)| entry.stack.data.copy == Some(copies[0]))
+        .map(|(_, at)| at.translation)
+        .unwrap();
+    let game_at = |at: Vec2| format!("cursor {} {}\nwait 2", at.x, at.y);
+    game.run(0, &game_at(first));
+    game.run(
+        0,
+        "hold Digit3 1\nwait 4\nhold KeyE 1\nwait 2\nhold Digit3 1\nwait 4",
+    );
+    let bar = hotbar(&mut game.clients[0]);
+    assert_eq!(
+        (bar.copy(0), bar.copy(2)),
+        (Some(copies[1]), Some(copies[0]))
+    );
+    assert_eq!(active(&mut game.clients[0]), ActiveSlot(2));
+
+    game.run(0, "hold KeyQ 1\nwait 4");
+    let after = [
+        inventory(&mut game.clients[0]),
+        server_inventory(&mut game.server),
+    ];
+    for carried in after {
+        assert!(carried.copy(copies[0]).is_none());
+        assert!(carried.copy(copies[1]).is_some());
+    }
+}
+
+fn server_inventory(server: &mut App) -> Inventory {
+    let world = server.world_mut();
+    let mut players = world.query_filtered::<&Inventory, With<Player>>();
+    players.single(world).unwrap().clone()
 }

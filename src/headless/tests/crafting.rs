@@ -176,6 +176,108 @@ fn the_queue_cancels() {
     assert_eq!(inventory(&mut app).count(stone), before);
 }
 
+/// A batch shows the possible range until each craft finishes, including
+/// after cancelling one. The inventory only receives the actual rolls.
+#[test]
+fn random_batch_shows_the_range_in_both_queue_rows() {
+    use defaria_client::ui::{ItemSlot, Tooltip};
+
+    let content = test_content(&[(
+        "recipes/split.json5",
+        r#"{ tags: "hand", inputs: [{ item: "fixture:stone" }],
+             outputs: [{ item: "fixture:glass", count: [1, 2] }], time: 1 }"#,
+    )]);
+    let mut app = test_game(Script::parse("camera 64.5 70 92.5 0 0\nwait 2").unwrap());
+    app.insert_resource(content);
+    open_crafting(&mut app);
+    let stone = item(&app, "fixture:stone", &[]);
+    let glass = item(&app, "fixture:glass", &[]);
+    let before = inventory(&mut app).count(stone);
+    let at = recipe_at(&mut app, "test:split");
+    run_more(&mut app, &click("MouseRight", at));
+    let check = |app: &mut App, units: u32| {
+        let world = app.world_mut();
+        let mut slots = world.query_filtered::<(&ItemSlot, &Tooltip), With<QueueSlot>>();
+        assert_eq!(slots.iter(world).count(), 2);
+        for (slot, tooltip) in slots.iter(world) {
+            assert_eq!((slot.item, slot.count), (Some(glass), units));
+            assert!(
+                tooltip
+                    .0
+                    .starts_with(&format!("{units}-{} Glass to come", 2 * units)),
+                "{}",
+                tooltip.0
+            );
+        }
+    };
+    run_more(&mut app, "wait 3");
+    check(&mut app, 5);
+    let at = queue_slot_at(&mut app);
+    run_more(&mut app, &click("MouseLeft", at));
+    run_more(&mut app, "wait 3");
+    check(&mut app, 4);
+    assert_eq!(inventory(&mut app).count(glass), 0);
+    run_more(&mut app, "wait 60");
+    check(&mut app, 3);
+    let delivered = inventory(&mut app).count(glass);
+    assert!((1..=2).contains(&delivered));
+    run_more(&mut app, &click("MouseRight", at));
+    run_more(&mut app, "wait 3");
+    assert!(app.world().resource::<CraftQueue>().0.is_empty());
+    assert_eq!(inventory(&mut app).count(glass), delivered);
+    assert_eq!(inventory(&mut app).count(stone), before - 1);
+}
+
+/// The first output might give nothing. Even then, the wait is for
+/// two glass and the stone together, and grows by each refunded lamp.
+#[test]
+fn a_waiting_batch_shows_the_next_delivery_shortfall() {
+    use defaria_client::{inventory_screen::crafting::TimeLeft, ui::Tooltip};
+
+    let content = test_content(&[(
+        "recipes/split.json5",
+        r#"{ tags: "hand", inputs: [{ item: "fixture:lamp" }],
+             outputs: [{ item: "fixture:glass", count: 2, chance: 0.5 },
+                       { item: "fixture:stone" }], time: 1 }"#,
+    )]);
+    let mut app = test_game(Script::parse("camera 64.5 70 92.5 0 0\nwait 2").unwrap());
+    app.insert_resource(content);
+    open_crafting(&mut app);
+    let at = recipe_at(&mut app, "test:split");
+    run_more(&mut app, &click("MouseRight", at));
+    run_more(&mut app, "give lamp 500\nwait 70");
+    let check = |app: &mut App, units: u32, weight: u32| {
+        let world = app.world_mut();
+        let status = format!("Free {weight} more weight");
+        let label = world
+            .query_filtered::<&Text, With<TimeLeft>>()
+            .single(world)
+            .unwrap();
+        assert_eq!(label.0, status);
+        let mut slots = world.query_filtered::<&Tooltip, With<QueueSlot>>();
+        assert_eq!(slots.iter(world).count(), 2);
+        for hint in slots.iter(world) {
+            assert!(
+                hint.0.starts_with(&format!(
+                    "0-{} Glass to come\n{status} for the next delivery",
+                    units * 2
+                )),
+                "{}",
+                hint.0
+            );
+            assert!(!hint.0.contains(" s left"));
+        }
+    };
+    check(&mut app, 5, 6);
+    let at = queue_slot_at(&mut app);
+    run_more(&mut app, &click("MouseLeft", at));
+    run_more(&mut app, "wait 6");
+    check(&mut app, 4, 7);
+    run_more(&mut app, &click("MouseRight", at));
+    run_more(&mut app, "wait 3");
+    assert!(app.world().resource::<CraftQueue>().0.is_empty());
+}
+
 /// Creative has no crafting: the server queues nothing a creative player
 /// asks for, and takes nothing.
 #[test]
@@ -332,4 +434,26 @@ fn what_a_recipe_takes_shows_whole() {
         .expect("what it takes");
     assert_eq!(world.get::<Children>(list).unwrap().len(), 3);
     assert_eq!(max_scroll(world.get::<ComputedNode>(list).unwrap()), 0.0);
+}
+
+/// The base game's seed tour is tied to natural harvest sites. Check
+/// its survival recipe and the placed block, even with no renderer.
+#[test]
+fn the_first_walk_crafts_and_places_a_wick_lantern() {
+    use crate::headless::server_world;
+    use defaria_core::world::{Chunk, ChunkCoord, ChunkMap};
+    let text = include_str!("../../../scenarios/wick-lantern.txt");
+    let (make, place) = text.split_once("hotbar 9 none").unwrap();
+    let mut app = test_game(Script::parse(&format!("mods mods\n{make}")).unwrap());
+    run_more(&mut app, "");
+    let content = app.world().resource::<Content>();
+    let lamp = content.default_item("defaria:wick_lantern").unwrap();
+    let block = content.default_state("defaria:wick_lantern").unwrap();
+    assert_eq!(inventory(&mut app).count(lamp), 1);
+    run_more(&mut app, &format!("hotbar 9 none{place}"));
+    assert_eq!(inventory(&mut app).count(lamp), 0);
+    let world = server_world(&app);
+    let (coord, local) = ChunkCoord::split(IVec3::new(64, 18, -51));
+    let entity = world.resource::<ChunkMap>().get(coord).unwrap();
+    assert_eq!(world.get::<Chunk>(entity).unwrap().at(local), block);
 }

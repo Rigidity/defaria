@@ -114,6 +114,7 @@ impl Holdings {
             .slots
             .iter()
             .flatten()
+            .filter(|stack| !stack.is_loaded())
             .filter(|stack| content.burn_seconds(&burns.stat, stack.item).is_some())
             .map(|stack| burns.heat(content, stack.item))
             .chain(fire.is_lit().then_some(fire.heat))
@@ -377,7 +378,7 @@ fn could_take(recipe: &Recipe, spec: &MachineRecipes, holdings: &Holdings) -> bo
                 .input_slots
                 .iter()
                 .flat_map(|&group| slots.0[group].slots.iter().flatten())
-                .filter(|stack| input.takes(stack.item))
+                .filter(|stack| input.takes(stack.item) && !stack.is_loaded())
                 .map(|stack| stack.count as u64)
                 .sum();
             held >= *count as u64
@@ -414,7 +415,7 @@ fn take_inputs(recipe: &Recipe, spec: &MachineRecipes, holdings: &mut Holdings) 
                     for index in 0..group.slots.len() {
                         let matches = group.slots[index]
                             .as_ref()
-                            .is_some_and(|stack| input.takes(stack.item));
+                            .is_some_and(|stack| input.takes(stack.item) && !stack.is_loaded());
                         if need > 0
                             && matches
                             && let Some(taken) = group.take(index, need)

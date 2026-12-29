@@ -56,7 +56,7 @@ impl Plugin for MiningInputPlugin {
 fn say_whether_to_switch_tools(
     settings: Option<Res<PlayerSettings>>,
     connection: Option<Res<ServerConnection>>,
-    mut said: Local<Option<bool>>,
+    mut said: Local<Option<defaria_core::settings::ToolSwitch>>,
     mut to_server: MessageWriter<ToServer>,
 ) {
     let (Some(settings), Some(connection)) = (settings, connection) else {

@@ -9,6 +9,49 @@ use crate::{
     inventory::{Inventory, ItemStack},
 };
 
+/// Players may put items in any group except an output-only group.
+pub fn can_put(machine: &Machine, group: usize) -> bool {
+    group < machine.slots.len()
+        && !machine.recipes.as_ref().is_some_and(|recipes| {
+            recipes.output_slots.contains(&group) && !recipes.input_slots.contains(&group)
+        })
+}
+
+impl Slots {
+    /// Move the actual stack between groups, with no intermediate inventory
+    /// or fallback destination. Scripts can write outputs, players must
+    /// additionally check [`can_put`].
+    pub fn move_between(
+        &mut self,
+        content: &Content,
+        machine: Option<&Machine>,
+        from: usize,
+        index: usize,
+        to: usize,
+        count: u32,
+    ) -> u32 {
+        let Some(Some(there)) = self.0.get(from).and_then(|g| g.slots.get(index)) else {
+            return 0;
+        };
+        let Some(target) = self.0.get(to) else {
+            return 0;
+        };
+        if from == to || machine.is_some_and(|m| !content.slot_group_takes(m, to, there.item)) {
+            return 0;
+        }
+        let count = count.min(there.count).min(target.room_for(content, there));
+        let Some(taken) = self.0[from].take(index, count) else {
+            return 0;
+        };
+        if let Some(back) = self.0[to].insert(content, taken) {
+            let moved = count - back.count;
+            self.0[from].put_back(index, back);
+            return moved;
+        }
+        count
+    }
+}
+
 /// The slot groups a player's items go into: a recipe machine's input
 /// groups, then the one it burns fuel from, or every group of any other
 /// machine. Indices into [`Slots`].
@@ -34,19 +77,14 @@ pub fn input_groups(machine: &Machine) -> Vec<usize> {
 /// hand.
 pub fn input_groups_from(machine: &Machine, first: Option<usize>) -> Vec<usize> {
     let mut groups = input_groups(machine);
-    let output = |group: usize| {
-        machine.recipes.as_ref().is_some_and(|recipes| {
-            recipes.output_slots.contains(&group) && !recipes.input_slots.contains(&group)
-        })
-    };
-    if let Some(first) = first.filter(|&group| group < machine.slots.len() && !output(group)) {
+    if let Some(first) = first.filter(|&group| can_put(machine, group)) {
         groups.retain(|&group| group != first);
         groups.insert(0, first);
     }
     groups
 }
 
-/// Moves up to `count` of `kind`'s item with its data from `inventory`
+/// Moves up to `count` of what `kind` names ([`ItemStack::is`]) from `inventory`
 /// into `machine`'s [`input_groups`] in `slots`, in order, onto slots of
 /// the same kind first within each. No more than the inventory has nor
 /// than the groups have room for, and only into groups that take it
@@ -73,6 +111,10 @@ pub fn into_machine_from(
     count: u32,
     first: Option<usize>,
 ) -> u32 {
+    let Some(kind) = (inventory.entries().iter()).find(|stack| stack.is(kind)) else {
+        return 0;
+    };
+    let kind = &kind.clone();
     let mut left = count.min(inventory.count_kind(kind));
     let mut moved = 0;
     // Fuel a recipe takes (a log in a furnace) goes into the fuel group
@@ -139,6 +181,36 @@ pub fn out_of_machine(
         group.put_back(index, stack);
     }
     wanted - back
+}
+
+/// Moves all that's in `group` of `slots` into `inventory`, slot by slot, as
+/// much of each as its weight limit lets in. Returns how many moved.
+pub fn all_out_of_machine(
+    content: &Content,
+    inventory: &mut Inventory,
+    slots: &mut Slots,
+    group: usize,
+) -> u32 {
+    // What's taken out may leave the group with fewer slots.
+    let count = slots.0.get(group).map_or(0, |group| group.slots.len());
+    // Weighed again only once something's moved: it can hold as many kinds
+    // as the group does, and be asked for over and over with no room.
+    let mut spare = inventory.spare_weight(content);
+    let mut moved = 0u32;
+    for index in 0..count {
+        let Some(Some(there)) = slots.0[group].slots.get(index) else {
+            continue;
+        };
+        if Inventory::room_in(spare, there.weight_each(content)) == 0 {
+            continue;
+        }
+        let more = out_of_machine(content, inventory, slots, group, index, u32::MAX);
+        if more > 0 {
+            spare = inventory.spare_weight(content);
+        }
+        moved = moved.saturating_add(more);
+    }
+    moved
 }
 
 #[cfg(test)]
@@ -384,6 +456,62 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_dual_use_item_moves_both_ways_only_as_far_as_it_fits() {
+        let content = test_content(&[(
+            "recipes/wood.json5",
+            r#"{ tags: "smelting", inputs: [{ item: "fixture:log" }], outputs: [{ item: "fixture:glass" }], time: 1 }"#,
+        )]);
+        let state = content.default_state("fixture:forge").unwrap();
+        let machine = content.machine(state).unwrap();
+        let mut slots = Slots::new(state, &content).unwrap();
+        let [input, fuel, output] =
+            ["input", "fuel", "output"].map(|name| machine.slot_group(name).unwrap());
+        let log = content.default_item("fixture:log").unwrap();
+        slots.0[input].slots[0] = Some(ItemStack::new(log, 4));
+        let cap = slots.0[fuel].slot_size(&content, &ItemStack::one(log));
+        slots.0[fuel].slots[0] = Some(ItemStack::new(log, cap - 1));
+        let mut move_items =
+            |from, index, to, n| slots.move_between(&content, Some(machine), from, index, to, n);
+        assert_eq!(move_items(input, 0, fuel, 4), 1);
+        assert_eq!(move_items(input, 0, fuel, 4), 0);
+        assert_eq!(move_items(fuel, 0, input, 2), 2);
+        assert_eq!(move_items(input, 0, input, 2), 0);
+        assert_eq!(move_items(input, 9, fuel, 2), 0);
+        assert_eq!(move_items(input, 0, 99, 2), 0);
+        assert_eq!(slots.0[input].total(), 5);
+        assert_eq!(slots.0[fuel].total(), u64::from(cap - 2));
+        assert!(!can_put(machine, output));
+    }
+
+    /// Between a group with a number of slots and one limited by weight, each
+    /// way, only as much goes as fits, and nothing's lost.
+    #[test]
+    fn items_move_between_slots_and_a_group_by_weight() {
+        let content = fixture();
+        let by_weight = Slots::new(block("bin"), content).unwrap().0.remove(0);
+        let mut by_slots = Slots::new(block("crate"), content).unwrap().0.remove(0);
+        by_slots.slots.truncate(1);
+        let mut slots = Slots(vec![by_slots, by_weight]);
+        let stone = item("fixture:stone");
+        let slot = slots.0[0].slot_size(content, &stone);
+        let most = slots.0[1].room_for(content, &stone);
+        assert!(slot < most, "{slot} {most}");
+        let of = |count| ItemStack::new(stone.item, count);
+
+        // All but three of the weight taken: three go, and the rest stay.
+        assert_eq!(slots.0[1].insert(content, of(most - 3)), None);
+        assert_eq!(slots.0[0].insert(content, of(slot)), None);
+        assert_eq!(slots.move_between(content, None, 0, 0, 1, u32::MAX), 3);
+        assert_eq!(slots.0[0].slots[0], Some(of(slot - 3)));
+        assert_eq!(slots.move_between(content, None, 0, 0, 1, u32::MAX), 0);
+        // Back, the one slot takes those three, and no more.
+        assert_eq!(slots.move_between(content, None, 1, 0, 0, u32::MAX), 3);
+        assert_eq!(slots.move_between(content, None, 1, 0, 0, u32::MAX), 0);
+        assert_eq!(slots.0[1].slots, vec![Some(of(most - 3))]);
+        assert_eq!(slots.0[0].total(), u64::from(slot));
+    }
+
     /// A player near their weight limit takes only what they can carry,
     /// and the rest stays in the machine.
     #[test]
@@ -441,5 +569,41 @@ mod tests {
         );
         assert_eq!(inventory.count_kind(&stone), u32::MAX);
         assert_eq!(slots.0[output].slots[0].as_ref().unwrap().count, 6);
+    }
+
+    /// Everything comes out of a group at once, up to what the player can
+    /// carry; the rest stays.
+    #[test]
+    fn a_group_empties_into_the_inventory() {
+        let content = fixture();
+        let mut slots = Slots::new(block("bin"), content).unwrap();
+        let kinds = ["stone", "planks", "glass", "moss"].map(|id| item(&format!("fixture:{id}")));
+        for kind in &kinds {
+            let some = ItemStack::new(kind.item, 60);
+            assert_eq!(slots.0[0].insert(content, some), None);
+        }
+        let full = slots.clone();
+        let mut inventory = Inventory::new();
+        let moved = all_out_of_machine(content, &mut inventory, &mut slots, 0);
+        assert_eq!((moved, slots.0[0].slots.len()), (240, 0));
+        assert!(kinds.iter().all(|kind| inventory.count_kind(kind) == 60));
+        assert_eq!(
+            all_out_of_machine(content, &mut inventory, &mut slots, 0),
+            0
+        );
+        assert_eq!(
+            all_out_of_machine(content, &mut inventory, &mut slots, 1),
+            0
+        );
+
+        let mut slots = full;
+        let mut inventory = Inventory::new().with_max_weight(100.0);
+        let moved = all_out_of_machine(content, &mut inventory, &mut slots, 0);
+        assert!(moved > 0 && moved < 240, "{moved}");
+        assert!(inventory.weight(content) <= 100.0);
+        for kind in &kinds {
+            assert_eq!(total(&inventory, &slots, kind), 60);
+        }
+        assert!(slots.0[0].slots.last().unwrap().is_some());
     }
 }

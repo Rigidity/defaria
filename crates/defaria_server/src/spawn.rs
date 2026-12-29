@@ -123,6 +123,20 @@ pub struct PlaceOnGround;
 /// stop waiting for the ground, and their client is told where they are
 /// (and which way they look) next.
 pub fn put_player(entity: &mut EntityWorldMut, feet: DVec3, flying: bool, look: Option<Look>) {
+    entity.remove::<(
+        crate::respawn_point::CheckingRespawnPoint,
+        crate::respawn_point::CheckAir,
+    )>();
+    place_player(entity, feet, flying, look);
+}
+
+/// Internal placement preserves an in-progress respawn check.
+pub(crate) fn place_player(
+    entity: &mut EntityWorldMut,
+    feet: DVec3,
+    flying: bool,
+    look: Option<Look>,
+) {
     if let Some(mut body) = entity.get_mut::<Body>() {
         body.teleport(feet);
         body.velocity = DVec3::ZERO;
@@ -237,17 +251,33 @@ fn dropped_from(feet: DVec3, top: Option<i32>) -> DVec3 {
     })
 }
 
+/// A loaded column with no landing. Let the respawn system try the next candidate.
+#[derive(Component, Reflect)]
+#[reflect(Component)]
+pub(crate) struct NoGround;
+
 /// Puts each player waiting for the ground on it once it's loaded; until
 /// then, their falls don't count.
 fn place_on_ground(
     mut commands: Commands,
     shapes: WorldShapes,
     fluids: FluidView,
-    mut players: Query<(Entity, &Body, Option<&mut Fall>), With<PlaceOnGround>>,
+    mut players: Query<
+        (
+            Entity,
+            &Body,
+            Option<&mut Fall>,
+            Has<crate::respawn_point::CheckAir>,
+        ),
+        (
+            With<PlaceOnGround>,
+            Without<crate::respawn_point::CheckingRespawnPoint>,
+        ),
+    >,
     source: Option<Res<WorldSource>>,
 ) {
     let terrain = source.as_ref().and_then(|source| source.terrain.as_ref());
-    for (entity, body, fall) in &mut players {
+    for (entity, body, fall, checking) in &mut players {
         if let Some(mut fall) = fall {
             fall.reset();
         }
@@ -256,12 +286,21 @@ fn place_on_ground(
         // fall meanwhile, unhurt).
         let at = body.position.floor().as_ivec3();
         let from = dropped_from(body.position, terrain.map(|t| t.top(at.x, at.z)));
-        if let Ground::At(feet) = find_ground(&shapes, is_fluid, from) {
-            commands
-                .entity(entity)
-                .queue(move |mut entity: EntityWorldMut| {
-                    put_player(&mut entity, feet, false, None);
-                });
+        match find_ground(&shapes, is_fluid, from) {
+            Ground::Nowhere if checking => {
+                commands
+                    .entity(entity)
+                    .remove::<PlaceOnGround>()
+                    .insert(NoGround);
+            }
+            Ground::Loading | Ground::Nowhere => {}
+            Ground::At(feet) => {
+                commands
+                    .entity(entity)
+                    .queue(move |mut entity: EntityWorldMut| {
+                        place_player(&mut entity, feet, false, None);
+                    });
+            }
         }
     }
 }
@@ -611,6 +650,31 @@ mod tests {
             Blocks::ground(-500, -400).find(0.0, 54.4, 0.0),
             Ground::Nowhere
         );
+    }
+
+    #[test]
+    fn an_empty_column_releases_a_pending_respawn_for_fallback() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(fixture().clone())
+            .init_resource::<ChunkMap>()
+            .add_plugins(SpawnPlugin);
+        let player = app
+            .world_mut()
+            .spawn((
+                Body::new(DVec3::splat(8.), SIZE, 0.6),
+                PlaceOnGround,
+                crate::respawn_point::CheckAir::Start,
+            ))
+            .id();
+        app.update();
+        assert!(app.world().get::<PlaceOnGround>(player).is_some());
+        for y in -12..=1 {
+            insert_chunk(&mut app, IVec3::new(0, y, 0), Chunk::default());
+        }
+        app.update();
+        assert!(app.world().get::<PlaceOnGround>(player).is_none());
+        assert!(app.world().get::<NoGround>(player).is_some());
     }
 
     /// A player waiting for the ground isn't hurt by falls (onto the

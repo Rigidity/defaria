@@ -1,6 +1,7 @@
 // Glowing Meadow. Keep space between small pools of coloured light.
 {
-  climate: { humidity: [-0.32, 0.3] },
+  name: "Glowing Meadow",
+  climate: { humidity: [-0.4, -0.4], slope: [0.78, 0.78] },
   ground: {
     top: { block: "soil", properties: { soil: "dirt", turf: "bluish_grass" } },
   },
@@ -11,6 +12,7 @@
     { feature: "daisy", placement: { type: "surface", chance: 0.006 } },
     { feature: "mushroom", placement: { type: "surface", chance: 0.003 } },
     { feature: "loose_wickwood_stick", placement: { type: "surface", chance: 0.01 } },
+    { feature: "tuft", placement: { type: "surface", chance: 0.06 } },
     {
       feature: [{ feature: "wickwood" }],
       placement: {
@@ -26,7 +28,9 @@
       },
     },
     // Luma near the surface, with pockets of amber Sunstone.
-    { feature: "copper_ore", placement: { type: "depth", depth: [5, 30], cell: 16, count: 2 } },
-    { feature: "sunstone", placement: { type: "depth", depth: [4, 18], cell: 16, count: 1.5 } },
+    { feature: "iron_ore", placement: { type: "depth", depth: [6, 65], cell: 16, count: 5, contained: true } },
+    { feature: "copper_ore", placement: { type: "depth", depth: [5, 46], cell: 16, count: 8, contained: true } },
+    { feature: "coal_ore", placement: { type: "depth", depth: [3, 36], cell: 16, count: 1.5, contained: true } },
+    { feature: "sunstone", placement: { type: "depth", depth: [4, 28], cell: 16, count: 6, contained: true } },
   ],
 }

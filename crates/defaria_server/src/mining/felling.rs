@@ -112,7 +112,12 @@ pub(super) fn plan(
     if aimed.block != content.state(tree.log).block || !content.tool(item)?.is(&felling.tool) {
         return None;
     }
-    let available = durability(content, inventory.in_hand(item)?);
+    // The axe may be gone since the hit.
+    let available = match hit.copy {
+        Some(copy) => durability(content, inventory.copy(copy)?),
+        None if inventory.count(item) == 0 => return None,
+        None => None,
+    };
     let hardness = aimed.hardness;
     let target = cost(content, hit, hit.state, left)?;
     // Each other log, with what cutting it costs.
@@ -198,6 +203,7 @@ pub(super) fn plan(
 /// Brings down the trees felled this frame, as the scripts left them.
 pub(super) fn fell_trees(
     content: Res<Content>,
+    placed: Res<PlacedContents>,
     mut fells: ResMut<IncomingFells>,
     mut inventories: Query<&mut Inventory>,
     mut commands: Commands,
@@ -266,9 +272,11 @@ pub(super) fn fell_trees(
             harvest_resting(
                 &content,
                 &mut voxels,
+                hit.player,
                 Some((&mut inventory, GameMode::Survival)),
                 pos,
                 hit.item,
+                &placed,
                 &mut rng.0,
                 &mut commands,
             );
@@ -314,6 +322,7 @@ pub(super) fn fell_trees(
             landed.write(HitLanded {
                 player: hit.player,
                 item: hit.item,
+                copy: hit.copy,
                 wear,
                 seconds: hit.seconds,
             });

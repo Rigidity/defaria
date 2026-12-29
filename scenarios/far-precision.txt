@@ -1,0 +1,44 @@
+# Fly through a chunk boundary and render origin shift with a held
+# light, a stationary lamp and close geometry. Then cross going west.
+# Run with cargo headless scenarios/far-precision.txt --radius 4
+mods test-mods
+hold MouseLeft 1
+hotbar 1 none
+player-light 14 13 12
+camera 1000000 204.5 0.5 0 -15
+settle
+camera 1000127.9 204.5 0.5 0 -15
+settle
+fill 1000120 200 -9 1000136 209 6 stone
+fill 1000121 201 -8 1000135 208 5 air
+fill 1000125 201 -5 1000126 204 -4 cobblestone
+fill 1000129 201 -4 1000130 205 -3 stone
+light 1000127.25 204 -1.5 12 6 3
+wait 45
+settle
+press KeyD
+wait 1
+screenshot target/scenarios/far-precision/east-before.png
+wait 3
+screenshot target/scenarios/far-precision/east-after.png
+wait 1
+release KeyD
+light off
+camera -1000000 204.5 0.5 0 -15
+settle
+camera -1000127.9 204.5 0.5 0 -15
+settle
+fill -1000136 200 -9 -1000120 209 6 stone
+fill -1000135 201 -8 -1000121 208 5 air
+fill -1000131 201 -5 -1000130 204 -4 cobblestone
+fill -1000127 201 -4 -1000126 205 -3 stone
+light -1000128.75 204 -1.5 12 6 3
+wait 45
+settle
+press KeyA
+wait 1
+screenshot target/scenarios/far-precision/west-before.png
+wait 3
+screenshot target/scenarios/far-precision/west-after.png
+wait 1
+release KeyA

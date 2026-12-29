@@ -14,6 +14,8 @@ use crate::{light::MAX_LIGHT, stats::HEALTH};
 /// touching it, baked.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Contact {
+    /// Stat held at zero on contact.
+    pub empties: Option<String>,
     /// Health it takes each second.
     pub damage: f32,
     /// What everyone is told if it kills the player: `{player}` is their
@@ -122,6 +124,11 @@ pub fn bake_contact(
         })
         .collect::<Result<_, String>>()?;
     Ok(Contact {
+        empties: def
+            .empties
+            .as_deref()
+            .map(|id| stat_id(id, namespace, content))
+            .transpose()?,
         damage,
         death: def.death.clone().unwrap_or_else(|| "{player} died".into()),
         stats,
@@ -197,6 +204,8 @@ mod tests {
         assert_eq!(contact.death, "{player} died");
         assert_eq!(contact.stats, vec![("fixture:hunger".to_string(), -1.0)]);
         for bad in [
+            r#"{ empties: "health" }"#,
+            r#"{ empties: "missing" }"#,
             r#"{ damage: -1 }"#,
             r#"{ stats: { thirst: -1 } }"#,
             r#"{ stats: { health: -1 } }"#,

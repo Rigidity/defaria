@@ -38,6 +38,7 @@ use crate::{
     stats::Stats,
     use_action::Use,
     world::{Chunk, ChunkCoord},
+    worn::Worn,
 };
 
 /// What a client sends its server.
@@ -67,7 +68,7 @@ pub enum ClientMessage {
     HoldingUse(bool),
     /// Whether mining switches the player to a tool that works (their
     /// `switch_tools` setting): as it joins, and when it changes.
-    SwitchTools(bool),
+    SwitchTools(crate::settings::ToolSwitch),
     /// The player's `change`th edit, counted from 1, which
     /// [`PlayerState::hand`] answers. Sending only what changed preserves
     /// pickups and tool switches the client hasn't heard about yet.
@@ -123,6 +124,11 @@ pub enum ClientMessage {
     /// inventory, for good, as they confirmed when they had `of` of them:
     /// with fewer now, none (see `inventory::trash` on the server).
     Trash { stack: ItemStack, of: u32 },
+    /// Change the parts of a tool the player carries (see `tool_parts`).
+    ChangeParts(crate::tool_parts::PartsChange),
+    /// Put on something the player carries, or take something off (see
+    /// `worn`).
+    Wear(crate::worn::WearChange),
 }
 
 impl ClientMessage {
@@ -163,6 +169,14 @@ pub enum Transfer {
         count: u32,
         first: Option<usize>,
     },
+    /// Drag within the open machine, only to the specified group.
+    WithinMachine {
+        pos: IVec3,
+        group: usize,
+        index: usize,
+        stack: ItemStack,
+        to: usize,
+    },
     /// Take up to `stack.count` if the slot still holds that kind.
     /// Bind the shortcut only if something reached the pack.
     OutOfMachine {
@@ -171,6 +185,9 @@ pub enum Transfer {
         stack: ItemStack,
         bind: Option<Bind>,
     },
+    /// Everything in slot group `group`, as much of it as the player can
+    /// carry.
+    AllOutOfMachine { group: usize },
 }
 
 /// The hotbar slot what's taken out of a machine goes on.
@@ -181,11 +198,20 @@ pub struct Bind {
     pub saw: Option<ItemState>,
 }
 
+/// Current biome on the local player. The id identifies the actual file
+/// selected by this world's generator, independently of discovery history.
+#[derive(Component, Reflect, Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[reflect(Component)]
+pub struct Region {
+    pub planet: String,
+    pub id: String,
+    pub name: String,
+}
+
 /// What a server sends a client.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum ServerMessage {
     /// A chunk in the client's range, whole: its blocks, fluid and light.
-    /// Also sent again when it changes.
     Chunk {
         coord: ChunkCoord,
         chunk: Chunk,
@@ -194,9 +220,14 @@ pub enum ServerMessage {
         /// in the box around the player: out of sight from above the land.
         under_the_land: bool,
     },
-    /// A chunk's blocks or fluid changed visibly.
-    ChunkChanged { coord: ChunkCoord, chunk: Chunk },
-    /// A chunk's light changed.
+    /// A chunk's blocks or fluid changed visibly. Any change to its
+    /// light travels in the same message so it reaches the same frame.
+    ChunkChanged {
+        coord: ChunkCoord,
+        chunk: Chunk,
+        light: Option<ChunkLight>,
+    },
+    /// Only the chunk's light changed.
     LightChanged {
         coord: ChunkCoord,
         light: ChunkLight,
@@ -367,6 +398,10 @@ pub enum ServerMessage {
     Crafting(Vec<CraftView>),
     /// The player's stats (`stats`): as it joins, and when they change.
     Stats(Stats),
+    /// Current coordinate label. An arrival may follow once the player settles.
+    Biome(Option<Region>),
+    /// One private title, combining simultaneous discoveries.
+    Arrival { title: String, first: bool },
     /// The player's quests (`quest`): as it joins, and when they change.
     Quests(crate::quest::QuestLog),
     /// The clues the player has found (`clue`): as it joins, and when
@@ -378,9 +413,15 @@ pub enum ServerMessage {
     /// The player read a block that holds clue `id` (found just now or
     /// before): the client opens the journal at it.
     ReadClue(String),
-    /// A script tells the player something at the top of their screen, as
-    /// a quest done is told (`player:notify`): what happened, and to what.
-    Notice { heading: String, title: String },
+    /// Something at the top of the player's screen, as a quest done is told:
+    /// what happened, and to what. A script's (`player:notify`), or what
+    /// came of putting something on. With `replaces`, it takes the place of
+    /// one with the same heading.
+    Notice {
+        heading: String,
+        title: String,
+        replaces: bool,
+    },
     /// The ids of the recipes the player knows (`recipe_knowledge`): as
     /// it joins, and when they change.
     KnownRecipes(Vec<String>),
@@ -444,8 +485,13 @@ impl Weigh for ServerMessage {
                     + chunk.fluid_layer().heap_bytes()
                     + light.levels().heap_bytes()
             }
-            ServerMessage::ChunkChanged { chunk, .. } => {
-                OVERHEAD + chunk.voxels().heap_bytes() + chunk.fluid_layer().heap_bytes()
+            ServerMessage::ChunkChanged { chunk, light, .. } => {
+                OVERHEAD
+                    + chunk.voxels().heap_bytes()
+                    + chunk.fluid_layer().heap_bytes()
+                    + light
+                        .as_ref()
+                        .map_or(0, |light| light.levels().heap_bytes())
             }
             ServerMessage::LightChanged { light, .. } => OVERHEAD + light.levels().heap_bytes(),
             message if message.bulk() => 16,
@@ -464,6 +510,7 @@ impl Weigh for ClientMessage {
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct PlayerState {
     pub inventory: Inventory,
+    pub worn: Worn,
     pub hotbar: Hotbar,
     pub active: ActiveSlot,
     /// The last of the client's own changes to those
@@ -472,6 +519,16 @@ pub struct PlayerState {
     /// other is what it has now.
     pub hand: u32,
     pub game_mode: GameMode,
+}
+
+impl PlayerState {
+    /// Whether `other` would show and do the same: equal, and with the
+    /// same copies of unique items.
+    pub fn identical(&self, other: &PlayerState) -> bool {
+        self == other
+            && self.inventory.identical(&other.inventory)
+            && self.worn.identical(&other.worn)
+    }
 }
 
 /// What a machine holds, for its screen: each part it has.
@@ -484,6 +541,21 @@ pub struct MachineContents {
     pub active: Option<MachineActive>,
     pub burning: Option<Burning>,
     pub status: Option<MachineStatus>,
+}
+
+impl MachineContents {
+    /// A screen must also know when an equal item replaces a numbered copy.
+    pub fn identical(&self, other: &Self) -> bool {
+        self == other && self.copies().eq(other.copies())
+    }
+
+    fn copies(&self) -> impl Iterator<Item = Option<u64>> {
+        self.slots
+            .iter()
+            .flat_map(|slots| &slots.0)
+            .flat_map(|group| group.slots.iter().flatten())
+            .map(|stack| stack.data.copy)
+    }
 }
 
 /// A message from a mod's scripts on one side to the same mod's on the
@@ -807,6 +879,7 @@ mod tests {
         Doing, FluidLine, FluidState, ItemLine, ItemLineState, MachineDoing, MachinePower,
         PowerLine, Supply,
     };
+    use crate::worn::WearChange;
 
     #[test]
     fn a_link_carries_messages_both_ways_in_order() {
@@ -918,6 +991,7 @@ mod tests {
         use crate::{
             content::{block, fixture},
             inventory::ItemStack,
+            tool_parts::PartsChange,
             world::{Chunk, ChunkCoord},
         };
         let mut chunk = Chunk::default();
@@ -933,6 +1007,8 @@ mod tests {
             crate::content::FULL_FLUID,
         );
         let stone = fixture().default_item("fixture:stone").unwrap();
+        let mut part = ItemStack::one(stone);
+        (part.data.wear, part.data.copy) = (40, Some(9));
         let motion = Motion {
             feet: bevy::math::DVec3::new(1.5, -2.0, 1e6),
             velocity: bevy::math::DVec3::new(0.0, -3.0, 0.25),
@@ -966,10 +1042,12 @@ mod tests {
             ServerMessage::ChunkChanged {
                 coord: ChunkCoord(IVec3::ZERO),
                 chunk,
+                light: Some(ChunkLight::default()),
             },
             ServerMessage::Unload(ChunkCoord(IVec3::ONE)),
             ServerMessage::PlayerState(PlayerState {
                 inventory,
+                worn: Worn([("back".to_owned(), ItemStack::new(stone, 1))].into()),
                 hotbar: Hotbar::default(),
                 active: ActiveSlot(4),
                 hand: 3,
@@ -1103,6 +1181,7 @@ mod tests {
             ServerMessage::Clues(crate::clue::ClueLog(["fixture:plaque".to_string()].into())),
             ServerMessage::ReadClue("fixture:plaque".into()),
             ServerMessage::Notice {
+                replaces: false,
                 heading: "Signal found".into(),
                 title: "Relay Nine".into(),
             },
@@ -1144,16 +1223,18 @@ mod tests {
             },
             ClientMessage::Paused(true),
             ClientMessage::DistantLand(3),
-            ClientMessage::SwitchTools(false),
+            ClientMessage::SwitchTools(crate::settings::ToolSwitch::Never),
             ClientMessage::Hand {
                 slots: std::array::from_fn(|i| match i {
                     0 => Some(SlotEdit {
                         saw: None,
                         item: Some(stone),
+                        copy: Some(3),
                     }),
                     1 => Some(SlotEdit {
                         saw: Some(stone),
                         item: None,
+                        copy: None,
                     }),
                     _ => None,
                 }),
@@ -1182,15 +1263,38 @@ mod tests {
                     saw: Some(stone),
                 }),
             }),
+            ClientMessage::Transfer(Transfer::AllOutOfMachine { group: 1 }),
             ClientMessage::Transfer(Transfer::Catalog {
                 kind: ItemStack::new(stone, 1),
                 count: 10,
                 to_player: true,
             }),
+            ClientMessage::ChangeParts(PartsChange::Swap {
+                tool: 5,
+                part: 1,
+                with: part.clone(),
+            }),
+            ClientMessage::ChangeParts(PartsChange::TakeApart { tool: 5 }),
+            ClientMessage::ChangeParts(PartsChange::Assemble {
+                item: stone,
+                parts: vec![part.clone(); 2],
+            }),
+            ClientMessage::Wear(WearChange::PutOn {
+                stack: part.clone(),
+                slot: Some("back".into()),
+            }),
+            ClientMessage::Wear(WearChange::TakeOff {
+                bind: Some(Bind { slot: 3, saw: None }),
+                slot: "back".into(),
+            }),
         ];
         for message in client {
             let back: ClientMessage = decode(&encode(&message)).unwrap();
             assert_eq!(back, message);
+            // Which copy it is counts too, which `==` leaves out.
+            if let ClientMessage::ChangeParts(PartsChange::Swap { with: back, .. }) = back {
+                assert_eq!(back.data.copy, part.data.copy);
+            }
         }
         let air = ServerMessage::Chunk {
             coord: ChunkCoord(IVec3::ZERO),

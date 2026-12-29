@@ -5,7 +5,9 @@
 # once the screen is closed.
 # Run: cargo headless scenarios/crafting.txt
 mods test-mods                   # the engine's test content
-camera 64 56 92 0 -37.9          # the start's view, flying
+camera 64.5 56.56 92.5 0 -37.9
+settle
+fill 62 54 90 66 54 94 stone     # stand here while the batch finishes
 wait 5
 hold KeyC 1                      # survival
 wait 2
@@ -22,7 +24,9 @@ wait 3
 screenshot target/scenarios/crafting/1-picked.png
 wait 1
 hold MouseRight 1                # five of them
-wait 30
+wait 25
+cursor 654 579                   # hover the queue's first job
+wait 5
 screenshot target/scenarios/crafting/2-queued.png
 wait 1
 hold KeyE 1                      # close: the queue beside the hotbar

@@ -13,7 +13,7 @@ use defaria_core::{
     block_entity::{BlockEntityPart, Value},
     content::{BlockState, Direction, PortRole},
     inventory::ItemStack,
-    machine::{SLOT_SIZE, SlotGroup, Tank},
+    machine::{MAX_KINDS, SLOT_SIZE, SlotGroup, Tank},
     testing::{temp_folder, test_content},
 };
 
@@ -490,6 +490,7 @@ fn slots_hold_items_without_losing_any() {
         name: "g".into(),
         slots: vec![None; 3],
         size: SLOT_SIZE,
+        ..default()
     };
     assert_eq!(group.room_for(content, &ItemStack::one(stone)), 3 * 50);
     assert_eq!(group.insert(content, ItemStack::new(stone, 72)), None);
@@ -803,4 +804,213 @@ fn replacing_a_machine_discards_wrench_settings_before_connecting() {
         .unwrap();
     app.update();
     assert!(content().joined(get(&mut app, tube), Direction::Down));
+}
+
+/// Pins weigh a quarter each, and never count together.
+fn with_pins() -> Content {
+    test_content(&[(
+        "items/pin.json5",
+        r#"{ name: "Pin", texture: "fixture:glass", weight: 0.25, unique: true }"#,
+    )])
+}
+
+fn bin(content: &Content) -> Slots {
+    Slots::new(content.default_state("fixture:bin").unwrap(), content).unwrap()
+}
+
+fn numbered(item: defaria_core::content::ItemState, number: usize) -> ItemStack {
+    let mut stack = ItemStack::one(item);
+    let table = [("number".to_owned(), Value::Int(number as i64))];
+    stack.data.table = Some(table.into());
+    stack
+}
+
+/// A group limited by weight takes any number of a kind in one slot, adds
+/// slots for more kinds, and stops at the weight and no sooner.
+#[test]
+fn a_group_limited_by_weight_grows() {
+    let content = content();
+    let of = |id: &str, count| ItemStack::new(item(id), count);
+    let mut slots = bin(content);
+    let group = &mut slots.0[0];
+    assert!(group.slots.is_empty());
+    let stone = of("fixture:stone", 1);
+    assert_eq!(group.room_for(content, &stone), 450);
+    assert_eq!(group.insert(content, of("fixture:stone", 300)), None);
+    assert_eq!(group.insert(content, of("fixture:planks", 50)), None);
+    assert_eq!(group.insert(content, of("fixture:stone", 20)), None);
+    let expected = [of("fixture:stone", 320), of("fixture:planks", 50)].map(Some);
+    assert_eq!(group.slots, expected);
+    let weight = group.weight(content);
+    let room = group.room_for(content, &stone);
+    assert_eq!(room, ((900.0 - weight) / 2.0) as u32);
+    // What doesn't fit comes back.
+    let left = group.insert(content, of("fixture:stone", 1000));
+    assert_eq!(left, Some(of("fixture:stone", 1000 - room)));
+    assert!(group.weight(content) <= 900.0);
+    assert_eq!(group.room_for(content, &stone), 0);
+    let left = group.insert(content, stone.clone());
+    assert_eq!(left, Some(stone));
+}
+
+/// Taking a slot's items leaves the others where they are, so what's asked
+/// for by its slot is what comes out; and what's put back goes where it was.
+#[test]
+fn a_group_limited_by_weight_keeps_its_places() {
+    let content = with_pins();
+    let pin = content.default_item("test:pin").unwrap();
+    let mut slots = bin(&content);
+    let group = &mut slots.0[0];
+    for number in 0..4 {
+        assert_eq!(group.insert(&content, numbered(pin, number)), None);
+    }
+    let full = group.clone();
+    assert_eq!(group.take(1, 1), Some(numbered(pin, 1)));
+    assert_eq!(group.slots[1], None);
+    assert_eq!(group.slots[2..], full.slots[2..]);
+    // The last ones out take the empty slots before them along.
+    assert_eq!(group.take(3, 1), Some(numbered(pin, 3)));
+    assert_eq!(group.take(2, 1), Some(numbered(pin, 2)));
+    assert_eq!(group.slots, [Some(numbered(pin, 0))]);
+    assert_eq!(group.take(2, 1), None);
+    for number in [3, 1, 2] {
+        group.put_back(number, numbered(pin, number));
+    }
+    assert_eq!(*group, full);
+    // The next goes in the first empty one.
+    group.take(1, 1);
+    group.insert(&content, numbered(pin, 9));
+    assert_eq!(group.slots[1], Some(numbered(pin, 9)));
+}
+
+/// However little its items weigh, a group holds only so many kinds; more
+/// of those it has still go in.
+#[test]
+fn a_group_limited_by_weight_holds_so_many_kinds() {
+    let content = with_pins();
+    let pin = content.default_item("test:pin").unwrap();
+    let moss = ItemStack::one(content.default_item("fixture:moss").unwrap());
+    let mut slots = bin(&content);
+    let group = &mut slots.0[0];
+    assert_eq!(group.insert(&content, moss.clone()), None);
+    for number in 1..MAX_KINDS {
+        assert_eq!(group.insert(&content, numbered(pin, number)), None);
+    }
+    assert!(group.weight(&content) < 300.0);
+    let more = numbered(pin, MAX_KINDS);
+    assert_eq!(group.room_for(&content, &more), 0);
+    assert_eq!(group.insert(&content, more.clone()), Some(more.clone()));
+    assert!(group.room_for(&content, &moss) > 1000);
+    assert_eq!(group.insert(&content, moss), None);
+    // One out, one in.
+    assert!(group.take(500, 1).is_some());
+    assert_eq!(group.insert(&content, more), None);
+    assert_eq!(group.slots.len(), MAX_KINDS);
+}
+
+/// Random insertions and withdrawals make and lose nothing, never go over
+/// the weight, and leave no empty slot at the end.
+#[test]
+fn a_group_limited_by_weight_never_makes_or_loses_items() {
+    let content = content();
+    let kinds = ["stone", "planks", "glass", "stick", "pickaxe", "moss"]
+        .map(|id| item(&format!("fixture:{id}")));
+    let mut slots = bin(content);
+    let group = &mut slots.0[0];
+    let mut outside = [2000u64; 6];
+    let mut dice = 7u64;
+    let mut roll = |most: u64| {
+        dice = dice
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        (dice >> 33) % most
+    };
+    for _ in 0..5000 {
+        let which = roll(6) as usize;
+        let count = roll(200) as u32 + 1;
+        if roll(2) == 0 {
+            let stack = ItemStack::new(kinds[which], count);
+            let room = group.room_for(content, &stack);
+            let left = group.insert(content, stack).map_or(0, |left| left.count);
+            assert_eq!(count - left, count.min(room));
+            outside[which] = outside[which].wrapping_sub(u64::from(count - left));
+        } else if let Some(taken) = group.take(roll(12) as usize, count) {
+            let which = kinds.iter().position(|&kind| kind == taken.item).unwrap();
+            outside[which] = outside[which].wrapping_add(u64::from(taken.count));
+        }
+        assert!(group.weight(content) <= 900.01);
+        assert!(group.slots.last().is_none_or(Option::is_some));
+        for (&kind, &outside) in kinds.iter().zip(&outside) {
+            let inside = group.slots.iter().flatten().filter(|s| s.item == kind);
+            let inside: u64 = inside.map(|s| u64::from(s.count)).sum();
+            assert_eq!(inside.wrapping_add(outside), 2000);
+        }
+    }
+}
+
+/// A crate saved when it had nine slots has all it held once it's limited
+/// by weight, each kind in one slot, however much that weighs; and it saves
+/// and loads the same from then on.
+#[test]
+fn a_crate_with_slots_loads_as_one_limited_by_weight() {
+    let content = with_pins();
+    let pin = content.default_item("test:pin").unwrap();
+    let stone = content.default_item("fixture:stone").unwrap();
+    let boxed = defaria_core::testing::crate_of(&content, &[ItemStack::new(stone, 3)]);
+    let state = content.default_state("fixture:crate").unwrap();
+    let mut old = Slots::new(state, &content).unwrap();
+    old.0[0].slots = vec![
+        Some(ItemStack::new(stone, 100)),
+        None,
+        Some(numbered(pin, 1)),
+        // More than a slot or the crate holds now.
+        Some(ItemStack::new(stone, 700)),
+        Some(numbered(pin, 1)),
+        Some(boxed.clone()),
+        Some(boxed.clone()),
+        None,
+        None,
+    ];
+    let saved = old.save(&content);
+    let state = content.default_state("fixture:bin").unwrap();
+    let mut new = Slots::load(&saved, Slots::VERSION, state, &content).unwrap();
+    let expected = [
+        ItemStack::new(stone, 800),
+        numbered(pin, 1),
+        numbered(pin, 1),
+        boxed.clone(),
+        boxed,
+    ];
+    assert_eq!(new.0[0].slots, expected.map(Some));
+    let again = new.save(&content);
+    let loaded = Slots::load(&again, Slots::VERSION, state, &content);
+    assert_eq!(loaded.as_ref(), Some(&new));
+    // Over its limit, nothing goes in until enough has come out.
+    let group = &mut new.0[0];
+    let one = ItemStack::one(stone);
+    assert_eq!(group.room_for(&content, &one), 0);
+    assert_eq!(group.take(0, 400), Some(ItemStack::new(stone, 400)));
+    assert!(group.room_for(&content, &one) > 0);
+}
+
+/// Crates limited by weight go in one another as deep as others do, and
+/// weigh what's in them too.
+#[test]
+fn a_group_limited_by_weight_nests() {
+    let content = content();
+    let boxed = |stack: ItemStack| defaria_core::testing::crate_of(content, &[stack]);
+    let one = boxed(ItemStack::new(item("fixture:stone"), 100));
+    let two = boxed(one.clone());
+    let mut slots = bin(content);
+    let group = &mut slots.0[0];
+    assert_eq!(group.slot_size(content, &two), 1);
+    let each = one.weight_each(content);
+    assert!(each > 200.0);
+    let fit = (900.0 / each) as u32;
+    assert_eq!(group.room_for(content, &one), fit);
+    assert_eq!(group.insert(content, two), None);
+    assert_eq!(group.insert(content, boxed(one.clone())), None);
+    assert_eq!(group.slots.len(), 2);
+    let three = boxed(boxed(one));
+    assert_eq!(group.room_for(content, &three), 0);
 }

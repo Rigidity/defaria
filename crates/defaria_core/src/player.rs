@@ -122,7 +122,7 @@ impl Plugin for PlayerPlugin {
 /// The local player, standing with its feet at `feet` and looking along
 /// `look`.
 pub fn local_player(feet: DVec3, look: Look) -> impl Bundle {
-    (LocalPlayer, player(feet, look))
+    (LocalPlayer, DrawnFeet(feet), player(feet, look))
 }
 
 /// A player, standing with its feet at `feet` and looking along `look`.
@@ -133,6 +133,13 @@ pub fn player(feet: DVec3, look: Look) -> impl Bundle {
         Body::new(feet, SIZE, STEP_HEIGHT),
         Transform::from_translation(feet.as_vec3()).with_rotation(look.yaw_rotation()),
     )
+}
+
+/// The chunk the server loads around and the client waits for. A
+/// player's loader stays at standing eye height even when crouched.
+pub fn eye_chunk(body: &Body) -> IVec3 {
+    let eyes = body.position + DVec3::Y * EYE_HEIGHT;
+    crate::world::ChunkCoord::split(eyes.floor().as_ivec3()).0.0
 }
 
 /// Where players start, and respawn: their feet, and which way they look
@@ -309,7 +316,12 @@ impl Motion {
 
     /// Whether `other` is this one, but for rounding.
     pub fn matches(&self, other: &Motion) -> bool {
+        // Even a tiny correction can change a block or chunk. Loading
+        // uses standing eye height, aiming uses the current eye height.
         self.feet.distance(other.feet) <= MOTION_TOLERANCE
+            && self.feet.floor() == other.feet.floor()
+            && (self.feet.y + EYE_HEIGHT).floor() == (other.feet.y + EYE_HEIGHT).floor()
+            && (self.feet.y + self.eye_height).floor() == (other.feet.y + other.eye_height).floor()
             && self.velocity.distance(other.velocity) <= MOTION_TOLERANCE
             && (self.eye_height - other.eye_height).abs() <= MOTION_TOLERANCE
             && (
@@ -339,6 +351,8 @@ pub struct Teleported;
 /// Where a player's eyes are and which way they look: what it aims from.
 #[derive(QueryData)]
 pub struct Eyes {
+    drawn: Option<&'static DrawnFeet>,
+    body: Option<&'static Body>,
     transform: &'static Transform,
     player: &'static Player,
     look: &'static Look,
@@ -347,8 +361,46 @@ pub struct Eyes {
 impl EyesItem<'_, '_> {
     /// The eyes, in the world: at the eye height drawn this frame above the
     /// feet, looking along the [`Look`].
-    pub fn transform(&self) -> Transform {
-        eyes(self.transform, self.player, self.look)
+    pub fn transform(&self) -> EyePose {
+        // On the server an input-driven player's authoritative feet are
+        // the body's. Only the local view interpolates and smooths them.
+        let feet = self
+            .drawn
+            .map(|feet| feet.0)
+            .or_else(|| self.body.map(|body| body.position))
+            .unwrap_or_else(|| self.transform.translation.as_dvec3());
+        EyePose {
+            translation: feet + DVec3::Y * self.player.drawn_eye_height,
+            rotation: self.look.rotation(),
+        }
+    }
+}
+
+/// The client's interpolated, corrected feet in absolute world coordinates.
+#[derive(Component, Reflect, Debug, Clone, Copy)]
+#[reflect(Component)]
+pub struct DrawnFeet(pub DVec3);
+
+/// A world-space aim, including the position at the instant of a click.
+/// A renderer's Transform would lose sub-block offsets far from spawn.
+#[derive(Reflect, Debug, Default, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct EyePose {
+    pub translation: DVec3,
+    pub rotation: Quat,
+}
+
+impl EyePose {
+    pub fn forward(&self) -> Dir3 {
+        Transform::from_rotation(self.rotation).forward()
+    }
+}
+
+impl From<Transform> for EyePose {
+    fn from(value: Transform) -> Self {
+        Self {
+            translation: value.translation.as_dvec3(),
+            rotation: value.rotation,
+        }
     }
 }
 
@@ -385,7 +437,14 @@ pub struct LocalPlayer;
 /// The player's movement state. Its [`Body`] is on the same entity.
 #[derive(Component, Reflect, Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 #[reflect(Component)]
-#[require(Look, Controls, Transform, Visibility, crate::use_action::UseAction)]
+#[require(
+    Look,
+    Controls,
+    Transform,
+    Visibility,
+    crate::use_action::UseAction,
+    crate::worn::Worn
+)]
 pub struct Player {
     pub flying: bool,
     /// Whether it may fly: in creative, not survival (see
@@ -450,16 +509,38 @@ fn drift(velocity: f64, accel: f64, decay: f64, dt: f64) -> (f64, f64) {
     (new, distance)
 }
 
+/// Both sides read the same server-supplied stats. Speed never comes from input.
+pub type WalkingStats<'a> = Option<(&'a crate::stats::Stats, &'a crate::game_mode::GameMode)>;
+
+fn walk_factor(content: &crate::content::Content, stats: WalkingStats) -> f64 {
+    let Some((stats, crate::game_mode::GameMode::Survival)) = stats else {
+        return 1.;
+    };
+    content
+        .stats
+        .iter()
+        .filter_map(|kind| {
+            let speed = kind.walk_when_warned?;
+            kind.warns?
+                .at(stats.get(&kind.id)?.value)
+                .then_some(f64::from(speed))
+        })
+        .fold(1., f64::min)
+}
+
 /// One physics step of each player that moves itself (not one a server
 /// moves from its client's inputs: [`MovedByInputs`]).
 fn move_players(
     time: Res<Time>,
     shapes: WorldShapes,
     fluids: FluidView,
-    mut players: Query<(&Look, &mut Controls, &mut Player, &mut Body), Without<MovedByInputs>>,
+    mut players: Query<
+        (&Look, &mut Controls, &mut Player, &mut Body, WalkingStats),
+        Without<MovedByInputs>,
+    >,
 ) {
     let dt = time.delta_secs_f64();
-    for (look, mut controls, mut player, mut body) in &mut players {
+    for (look, mut controls, mut player, mut body, stats) in &mut players {
         step(
             dt,
             look,
@@ -468,6 +549,7 @@ fn move_players(
             &mut body,
             &shapes,
             &fluids,
+            stats,
         );
     }
 }
@@ -490,8 +572,9 @@ pub fn step(
     body: &mut Body,
     shapes: &WorldShapes,
     fluids: &FluidView,
+    stats: WalkingStats,
 ) {
-    move_player(dt, look, controls, player, body, shapes, fluids);
+    move_player(dt, look, controls, player, body, shapes, fluids, stats);
     ease_eye_height(dt, player);
 }
 
@@ -504,6 +587,7 @@ fn move_player(
     body: &mut Body,
     shapes: &WorldShapes,
     fluids: &FluidView,
+    stats: WalkingStats,
 ) {
     if dt == 0.0 {
         return;
@@ -587,6 +671,9 @@ fn move_player(
     } else {
         (AIR, 1.0)
     };
+    if !player.flying && swim.is_none() {
+        boost *= walk_factor(&fluids.content, stats);
+    }
     if player.sneaking {
         boost *= MOVE.sneak;
     }
@@ -624,6 +711,7 @@ fn move_player(
         if shift {
             target.y = target.y.min(-SWIM.dive);
         }
+        target.y = target.y.min(SWIM.climb);
         let target = target * move_speed;
         let decay = 1.0 / SWIM.sprint_response;
         for axis in 0..3 {
@@ -677,10 +765,12 @@ fn move_player(
     // Swimming up into a wall climbs it, and out over it as a jump would.
     let moved = body.position - before;
     let blocked = (moved.xz() - motion.xz()).length() > 1e-6;
-    if let Some((_, depth)) = immersion.filter(|&(_, depth)| depth > 0.0 && jump && blocked) {
+    if let Some((move_speed, depth)) =
+        immersion.filter(|&(_, depth)| depth > 0.0 && jump && blocked)
+    {
         let under = depth > 0.999;
         let climb = if under {
-            SWIM.climb.min(launch.speed)
+            (SWIM.climb * move_speed).min(launch.speed)
         } else {
             launch.speed
         };
@@ -725,13 +815,20 @@ fn ease_eye_height(dt: f64, player: &mut Player) {
 /// whatever the frame rate.
 fn place_the_player(
     time: Res<Time<Fixed>>,
-    mut players: Query<(&Body, &mut Player, &mut Transform), Without<MovedByInputs>>,
+    mut players: Query<
+        (&Body, &mut Player, &mut Transform, Option<&mut DrawnFeet>),
+        Without<MovedByInputs>,
+    >,
 ) {
     let fraction = time.overstep_fraction_f64();
-    for (body, mut player, mut transform) in &mut players {
+    for (body, mut player, mut transform, drawn) in &mut players {
         player.drawn_eye_height = player.previous_eye_height
             + (player.eye_height - player.previous_eye_height) * fraction;
-        transform.translation = body.interpolated(fraction).as_vec3();
+        let feet = body.interpolated(fraction);
+        if let Some(mut drawn) = drawn {
+            drawn.0 = feet;
+        }
+        transform.translation = feet.as_vec3();
     }
 }
 
@@ -752,11 +849,31 @@ pub mod tests {
 
     use super::*;
     use crate::{
-        content::{BlockState, Content, JumpRules, block, fixture},
+        content::{BlockState, Content, FULL_FLUID, JumpRules, block, fixture},
         physics::{PhysicsPlugin, STEP},
         testing::insert_chunk,
-        world::{CHUNK_VOLUME, Chunk, ChunkCoord, ChunkMap},
+        world::{CHUNK_VOLUME, Chunk, ChunkCoord, ChunkMap, VoxelFluid},
     };
+
+    #[test]
+    fn motion_tolerance_stops_at_eye_boundaries() {
+        let motion = |height, y| Motion {
+            eye_height: height,
+            feet: DVec3::Y * y,
+            ..Motion::of(
+                &Body::new(DVec3::ZERO, SIZE, STEP_HEIGHT),
+                &Player::default(),
+            )
+        };
+        let epsilon = MOTION_TOLERANCE / 4.0;
+        let crouched = 1.25;
+        for height in [EYE_HEIGHT, crouched] {
+            let before = motion(crouched, 16.0 - height - epsilon);
+            let after = motion(crouched, 16.0 - height + epsilon);
+            assert!(!before.matches(&after));
+            assert!(before.matches(&motion(crouched, before.feet.y - epsilon)));
+        }
+    }
 
     /// The player and its systems in a world of the chunks around
     /// `around` (3×3×3 of them), filled by `fill`, with frames of `frame`.
@@ -828,6 +945,9 @@ pub mod tests {
         entity.insert(Look::from_rotation(eyes.rotation));
         let height = entity.get::<Player>().unwrap().drawn_eye_height;
         let eyes = eyes.translation.as_dvec3();
+        if let Some(mut drawn) = entity.get_mut::<DrawnFeet>() {
+            drawn.0 = feet_below(eyes, height);
+        }
         let mut transform = *entity.get::<Transform>().unwrap();
         match entity.get_mut::<Body>() {
             Some(mut body) => super::put_eyes(eyes, height, &mut body, &mut transform),
@@ -1479,6 +1599,30 @@ pub mod tests {
         }
     }
 
+    #[test]
+    fn swim_ascent_depends_on_the_fluid_even_against_a_wall() {
+        for (fluid, factor) in [("water", 0.5), ("oil", 0.3), ("lava", 0.25)] {
+            for wall in [false, true] {
+                let mut app = app(IVec3::new(8, 8, 8), FRAME, move |pos| {
+                    if wall && pos.z < 8 {
+                        block("stone")
+                    } else {
+                        block(fluid)
+                    }
+                });
+                let player = spawn(&mut app, DVec3::new(8.5, 3., 8.5));
+                hold(&mut app, &[KeyCode::Space, KeyCode::KeyW]);
+                run(&mut app, 1.5);
+                let speed = body(&app, player).velocity.y;
+                let target = if wall { SWIM.climb } else { SWIM.rise };
+                assert!(
+                    (speed - target * factor).abs() < 0.03,
+                    "{fluid} wall={wall} speed={speed}"
+                );
+            }
+        }
+    }
+
     /// Water half as deep as the player slows walking to its
     /// `move_speed`: half.
     #[test]
@@ -1698,7 +1842,7 @@ pub mod tests {
             app.world_mut().get_mut::<Look>(player).unwrap().yaw = std::f32::consts::PI;
             hold(&mut app, &[KeyCode::Space, KeyCode::KeyW]);
             let mut fastest: f64 = 0.0;
-            for _ in 0..480 {
+            for _ in 0..(7.0 / STEP.as_secs_f64()) as usize {
                 run(&mut app, STEP.as_secs_f64());
                 let body = body(&app, player);
                 if body.position.y + SIZE.y < 12.0 {
@@ -1710,6 +1854,36 @@ pub mod tests {
             let got_out = feet.z > 12.3 && feet.y >= f64::from(12 + blocks);
             assert_eq!(got_out, out, "{blocks} blocks, jumping {height}: {feet}");
         }
+    }
+
+    /// Water short of its bank by an eighth of a block, as the land's is
+    /// made, is swum out of the same.
+    #[test]
+    fn swimming_climbs_out_of_water_below_its_bank() {
+        let mut app = app(IVec3::new(8, 8, 8), FRAME, |pos: IVec3| {
+            if pos.y < 0 || (pos.z >= 12 && pos.y < 12) {
+                block("stone")
+            } else if pos.y < 12 {
+                block("water")
+            } else {
+                BlockState::AIR
+            }
+        });
+        let mut chunks = app.world_mut().query::<(&ChunkCoord, &mut Chunk)>();
+        for (coord, mut chunk) in chunks.iter_mut(app.world_mut()) {
+            for index in 0..CHUNK_VOLUME {
+                let local = Chunk::position_of(index);
+                if (coord.origin() + local).y == 11 && chunk.fluid_at(local).is_some() {
+                    chunk.set_fluid_at(local, VoxelFluid::of(block("water"), 875), FULL_FLUID);
+                }
+            }
+        }
+        let player = spawn(&mut app, DVec3::new(8.5, 1.0, 8.5));
+        app.world_mut().get_mut::<Look>(player).unwrap().yaw = std::f32::consts::PI;
+        hold(&mut app, &[KeyCode::Space, KeyCode::KeyW]);
+        run(&mut app, 7.0);
+        let feet = body(&app, player).position;
+        assert!(feet.z > 12.3 && feet.y >= 12.0, "{feet}");
     }
 
     /// A long fall into deep water slows to a sink rather than hitting the

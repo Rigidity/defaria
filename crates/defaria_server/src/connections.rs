@@ -30,7 +30,7 @@ use crate::{
     block_entity::{BlockEntities, BlockEntity},
 };
 use defaria_core::{
-    block_entity::{BlockEntityPart, Value},
+    block_entity::{BlockEntityPart, Taking, Value},
     content::{BlockState, Content, Direction},
     machine::sides::Sides,
     mining::MiningSystems,
@@ -118,6 +118,11 @@ impl BlockEntityPart for BlockedFaces {
             .ok()
             .filter(|&mask| mask & !Self::ALL == 0)
             .map(Self)
+    }
+
+    /// Which faces are blocked is about where it was.
+    fn taking(&self) -> Taking {
+        Taking::Left
     }
 }
 

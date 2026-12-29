@@ -1,0 +1,71 @@
+# The Wick Headlamp while mining, in a dark tunnel deep underground with ore
+# in its walls: down the tunnel with no light, then that, the tunnel's end and
+# a room off it with the headlamp worn and a pickaxe in hand, and with a Wick
+# Lantern placed right behind the player's head instead. The lantern should be
+# a bit brighter overall, though barely in the room.
+# Run: cargo headless scenarios/headlamp.txt
+camera 0.5 -58.38 0.5 0 -8
+settle
+fill -10 -66 -30 10 -50 8 stone
+fill -1 -60 -24 1 -57 3 air                                 # the tunnel
+fill -7 -60 -14 -2 -57 -9 air                               # a room off it
+fill -2 -59 -4 -2 -58 -3 stone[ore=copper]
+fill 2 -59 -4 2 -58 -3 stone[ore=iron]
+fill 2 -59 -9 2 -58 -8 stone[ore=gold]
+fill -1 -59 -25 1 -58 -25 stone[ore=coal]
+give wick_headlamp 1
+hotbar 1 wick_headlamp
+hotbar 2 pickaxe
+wait 3
+hold MouseLeft 1                 # lock the cursor
+wait 2
+hold Digit2 1
+wait 900                         # until the region's name has come and gone
+screenshot target/scenarios/headlamp/tunnel-0-dark.png
+wait 1
+hold Digit1 1
+wait 3
+hold MouseRight 1                # on the head, from the hand
+wait 3
+hold Digit2 1
+wait 300                         # until the notice goes
+inspect Worn
+inspect HeldItemLight
+inspect DynamicLight
+screenshot target/scenarios/headlamp/tunnel-1-headlamp.png
+wait 1
+camera 0.5 -58.38 -21.5 0 -8     # at the face, as while digging
+wait 20
+screenshot target/scenarios/headlamp/face-1-headlamp.png
+wait 1
+camera 0.5 -58.38 -11.5 70 -12   # into the room
+wait 20
+screenshot target/scenarios/headlamp/room-1-headlamp.png
+wait 1
+
+# The headlamp off, and a lantern in the voxel behind the player's head.
+hold KeyE 1
+wait 6
+cursor 270 199
+wait 3
+hold MouseLeft 1
+wait 6
+inspect Worn
+hold KeyE 1
+wait 3
+fill 1 -59 -12 1 -59 -12 wick_lantern
+wait 300                         # until the notice goes
+screenshot target/scenarios/headlamp/room-2-lantern.png
+wait 1
+fill 1 -59 -12 1 -59 -12 air
+fill 0 -59 -21 0 -59 -21 wick_lantern
+camera 0.5 -58.38 -21.5 0 -8
+wait 20
+screenshot target/scenarios/headlamp/face-2-lantern.png
+wait 1
+fill 0 -59 -21 0 -59 -21 air
+fill 0 -59 1 0 -59 1 wick_lantern
+camera 0.5 -58.38 0.5 0 -8
+wait 20
+screenshot target/scenarios/headlamp/tunnel-2-lantern.png
+wait 1

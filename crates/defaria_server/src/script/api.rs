@@ -176,8 +176,8 @@ pub fn item_table(lua: &Lua, content: &Content, item: ItemState) -> mlua::Result
     Ok(table)
 }
 
-/// The item of `stack` as [`item_table`] has it, with its `count`. One no
-/// loaded mod defines has the `id` it was saved with, and no `state`.
+/// The item of `stack` as [`item_table`] has it, with its `count`, and
+/// `broken` for a tool that's worn through. One no loaded mod defines has the `id` it was saved with, and no `state`.
 pub fn stack_table(lua: &Lua, content: &Content, stack: &ItemStack) -> mlua::Result<Table> {
     let table = item_table(lua, content, stack.item)?;
     if let Some(missing) = &stack.data.missing {
@@ -186,6 +186,9 @@ pub fn stack_table(lua: &Lua, content: &Content, stack: &ItemStack) -> mlua::Res
         table.raw_set("state", lua.create_table()?)?;
     }
     table.raw_set("count", stack.count)?;
+    if defaria_core::durability::is_broken(content, stack) {
+        table.raw_set("broken", true)?;
+    }
     Ok(table)
 }
 

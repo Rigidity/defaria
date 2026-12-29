@@ -117,3 +117,92 @@ fn machines_flowing_water_and_rain_loop() {
     assert_eq!(played(&app, "fixture:rain"), 1, "it rains");
     assert_eq!(played(&app, "fixture:hum"), 1, "still the one hum");
 }
+
+/// Bring forward the end of a silence to sample the current location
+/// without waiting through a whole retry interval or a random gap.
+fn start_music(app: &mut App) {
+    *app.world_mut()
+        .resource_mut::<defaria_client::music::MusicPlayer>() =
+        defaria_client::music::MusicPlayer {
+            playing: None,
+            quiet_until: Some(0.0),
+        };
+    run_more(app, "wait 2");
+}
+
+/// The server's biome reaches the player in a world with no window.
+/// At noon only regional tracks can start. At night the whole planet
+/// shares one tune.
+#[test]
+fn regional_music_follows_the_servers_location() {
+    use defaria_client::net::FromServer;
+    use defaria_core::net::{Region, ServerMessage};
+
+    let mut app = test_game(Script::parse("planet fixture:varied\nwait 5").unwrap());
+    settle(&mut app);
+    run_more(&mut app, "time set noon\nwait 5");
+    let region = app
+        .world_mut()
+        .query::<&Region>()
+        .single(app.world())
+        .unwrap();
+    assert_eq!(region.planet, "fixture:varied");
+    let (expected, other, destination) = match region.id.as_str() {
+        "fixture:grassland" | "fixture:wetlands" => {
+            ("fixture:day_tune", "fixture:deep_tune", "fixture:desert")
+        }
+        "fixture:highlands" | "fixture:desert" => {
+            ("fixture:deep_tune", "fixture:day_tune", "fixture:grassland")
+        }
+        id => panic!("unexpected biome {id}"),
+    };
+    let before = played(&app, expected);
+    let previous = played(&app, other);
+    start_music(&mut app);
+    assert!(played(&app, expected) > before);
+    assert_eq!(played(&app, other), previous);
+
+    // A crossing arriving on the very frame the silence expires counts.
+    let after = played(&app, expected);
+    app.world_mut()
+        .write_message(FromServer(ServerMessage::Biome(Some(Region {
+            planet: "fixture:varied".into(),
+            id: destination.into(),
+            name: "Across the border".into(),
+        }))));
+    start_music(&mut app);
+    assert_eq!(played(&app, expected), after);
+    assert_eq!(played(&app, other), previous + 1);
+
+    run_more(&mut app, "time set midnight\nwait 5");
+    start_music(&mut app);
+    assert!(played(&app, "fixture:night_tune") > 0);
+}
+
+/// Generator 2 predates biomes. Even on a planet with biome definitions
+/// it can only start tracks with no regional restriction.
+#[test]
+fn a_pre_biome_world_can_only_start_unrestricted_music() {
+    use defaria_core::{
+        save::{DataFolder, WORLD_FILE, WorldFolder},
+        testing::temp_folder,
+    };
+
+    let folder = temp_folder("music-before-biomes");
+    std::fs::write(
+        folder.join(WORLD_FILE),
+        r#"{ format: 8, generator: 2, seed: 1, planet: "fixture:varied" }"#,
+    )
+    .unwrap();
+    let mut app = test_game(Script::parse("wait 5").unwrap());
+    app.insert_resource(DataFolder(folder.with_extension("data")))
+        .insert_resource(WorldFolder(folder));
+    settle(&mut app);
+    run_more(&mut app, "time set noon\nwait 5");
+    start_music(&mut app);
+    assert_eq!(played(&app, "fixture:day_tune"), 0);
+    assert_eq!(played(&app, "fixture:deep_tune"), 0);
+    run_more(&mut app, "time set midnight\nwait 5");
+    start_music(&mut app);
+    assert!(played(&app, "fixture:night_tune") > 0);
+}

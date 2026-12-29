@@ -1,0 +1,11 @@
+// A pickaxe head knapped from four loose stones, by hand. They need no
+// tool to gather, so it's one of a player's first.
+{
+  tags: ["hand"],
+  materials: { rock: "#rock" },
+  inputs: [
+    { item: "loose_stone", when: { rock: "{rock}" }, count: 4 },
+  ],
+  outputs: [{ item: "pickaxe_head", properties: { material: "{rock}" } }],
+  time: 0.5,
+}

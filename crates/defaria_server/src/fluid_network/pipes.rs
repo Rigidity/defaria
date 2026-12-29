@@ -31,7 +31,7 @@ use crate::{
     streaming::ChunksSaving,
 };
 use defaria_core::{
-    block_entity::{BlockEntityPart, SavedPart, Value},
+    block_entity::{BlockEntityPart, SavedPart, Taking, Value},
     content::{BlockState, Content, FULL_FLUID, Solver},
     world::{VoxelChanged, Voxels},
 };
@@ -108,6 +108,11 @@ impl BlockEntityPart for PipeFluid {
             }
         }
         Some(Self(held))
+    }
+
+    /// Its network's: a broken pipe spills its share.
+    fn taking(&self) -> Taking {
+        Taking::Left
     }
 }
 

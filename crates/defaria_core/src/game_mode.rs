@@ -27,7 +27,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     content::{BlockState, Content, ItemState},
-    inventory::{Inventory, ItemStack},
+    inventory::{Inventory, ItemStack, model::Held},
 };
 
 /// Where a player's game mode takes effect; what switches it runs before.
@@ -93,22 +93,14 @@ pub fn item_for_block(content: &Content, state: BlockState) -> Option<ItemState>
         .map(|(_, std::cmp::Reverse(index))| ItemState(index as u32))
 }
 
-/// Whether someone in `mode` has `item` to use: in creative always, in
-/// survival with one in `inventory`. What [`use_up`] takes one from, and
-/// what the client goes by to show it (placing it ahead of the server, a
-/// held item's light).
-pub fn has_one(mode: GameMode, inventory: Option<&Inventory>, item: ItemState) -> bool {
-    mode.is_creative() || inventory.is_some_and(|inventory| inventory.count(item) > 0)
-}
-
-/// Whether someone in `mode` can place `item`, using one up from
+/// Whether someone in `mode` can use what they `held`, using it up from
 /// `inventory` if so: in creative always, using nothing; in survival only
-/// with one to use. No inventory has nothing to use.
-pub fn use_up(mode: GameMode, inventory: Option<&mut Inventory>, item: ItemState) -> bool {
+/// with it to use. No inventory has nothing to use.
+pub fn use_up(mode: GameMode, inventory: Option<&mut Inventory>, held: Held) -> bool {
     if mode.is_creative() {
         return true;
     }
-    inventory.is_some_and(|inventory| inventory.remove(item, 1))
+    inventory.is_some_and(|inventory| inventory.remove_held(held))
 }
 
 /// What breaking `state` with `held` in hand gives someone in `mode`, if it
@@ -127,7 +119,16 @@ pub fn harvest(
     if mode.is_creative() {
         return Ok(());
     }
-    let stacks = rolled(content, state, held, rng);
+    give_all(inventory, content, rolled(content, state, held, rng))
+}
+
+/// Puts all of `stacks` in `inventory`, or none, which is the error, if they
+/// don't fit together.
+pub fn give_all(
+    inventory: &mut Inventory,
+    content: &Content,
+    stacks: Vec<ItemStack>,
+) -> Result<(), Vec<ItemStack>> {
     match with_all(inventory, content, &stacks) {
         Some(after) => {
             *inventory = after;
@@ -148,6 +149,25 @@ pub fn with_all(
     (stacks.iter())
         .all(|stack| after.add(content, stack.clone()).is_none())
         .then_some(after)
+}
+
+/// Can the miner carry all drops guaranteed by the block and held tool?
+pub fn pickup_fits(
+    content: &Content,
+    inventory: &Inventory,
+    state: BlockState,
+    held: Option<ItemState>,
+) -> bool {
+    let stacks: Vec<_> = content
+        .guaranteed_drops(state, held)
+        .into_iter()
+        .map(|(item, count)| ItemStack::new(item, count))
+        .collect();
+    match stacks.as_slice() {
+        [] => true,
+        [stack] => inventory.fits(content, stack),
+        _ => with_all(inventory, content, &stacks).is_some(),
+    }
 }
 
 /// What breaking `state` with `held` in hand gives, rolled from `rng`, as
@@ -231,12 +251,16 @@ mod tests {
         let stone = content.default_item("fixture:stone").unwrap();
         let mut inventory = Inventory::new();
         inventory.add(content, ItemStack::one(stone));
-        assert!(use_up(GameMode::Creative, Some(&mut inventory), stone));
-        assert!(use_up(GameMode::Creative, None, stone));
+        let held = Held {
+            item: stone,
+            copy: None,
+        };
+        assert!(use_up(GameMode::Creative, Some(&mut inventory), held));
+        assert!(use_up(GameMode::Creative, None, held));
         assert_eq!(inventory.count(stone), 1);
-        assert!(use_up(GameMode::Survival, Some(&mut inventory), stone));
-        assert!(!use_up(GameMode::Survival, Some(&mut inventory), stone));
-        assert!(!use_up(GameMode::Survival, None, stone));
+        assert!(use_up(GameMode::Survival, Some(&mut inventory), held));
+        assert!(!use_up(GameMode::Survival, Some(&mut inventory), held));
+        assert!(!use_up(GameMode::Survival, None, held));
         assert!(inventory.is_empty());
     }
 

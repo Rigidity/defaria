@@ -155,12 +155,13 @@ use super::{
     clue::bake_clues,
     combine, drops,
     feature::bake_feature,
+    item_parts::bake_parts,
     kit::bake_kit,
     load::LoadedMod,
     machine::bake_machine_items,
     next,
     planet::{bake_biome, bake_planet},
-    player::check_player,
+    player::{check_player, laid_block},
     quest::bake_quests,
     reaction::bake_reaction,
     recipe::bake_recipe,
@@ -169,6 +170,7 @@ use super::{
     support,
     system::bake_system,
     theme::bake_theme,
+    wear::bake_wear,
 };
 use block::add_block;
 pub(super) use block::check_some_tool;
@@ -181,9 +183,11 @@ pub(super) use material::needed_tool;
 pub(super) use material::{check_amount, check_tool_kind, hex_color};
 use model::model;
 use parse::{Patches, is_patch, parse_file, read_patch};
+pub(super) use state::check_light;
 pub use texture::MAX_TILES;
 use texture::{Textures, image_path, template};
 
+pub(super) use fill::in_state;
 pub use fill::{title_case, with_article};
 pub(super) use mix::Mix;
 pub(super) use model::rotation;
@@ -370,6 +374,7 @@ pub fn bake(mods: Vec<LoadedMod>, errors: &mut Vec<String>) -> Content {
             block_entity: None,
             loads_chunks: None,
             grave: false,
+            laid_item: false,
             mineable: true,
             fall_damage: 1.0,
             drops_unsupported: false,
@@ -573,6 +578,14 @@ pub fn bake(mods: Vec<LoadedMod>, errors: &mut Vec<String>) -> Content {
     }
     add_items(&defs, &mut content, &textures, &mut report);
     for def in &defs.items {
+        let ItemDef { parts, weight, .. } = &def.def;
+        if !parts.is_empty() {
+            let weight = weight.is_some();
+            let result = bake_parts(&def.id, &def.namespace, parts, weight, &mut content);
+            report(&def.file, result);
+        }
+    }
+    for def in &defs.items {
         let food = def.def.food.as_ref();
         report(
             &def.file,
@@ -664,11 +677,26 @@ pub fn bake(mods: Vec<LoadedMod>, errors: &mut Vec<String>) -> Content {
         }
     }
     for def in &defs.players {
-        match check_player(&def.def) {
-            Ok(()) => {
-                content.players.insert(def.id.clone(), def.def.clone());
+        let lays = check_player(&def.def).and_then(|()| {
+            (def.def.lays.as_ref())
+                .map(|lays| laid_block(lays, &def.namespace, &content))
+                .transpose()
+                .map_err(|error| format!("`lays`: {error}"))
+        });
+        match lays {
+            Ok(lays) => {
+                let rules = PlayerDef {
+                    lays,
+                    ..def.def.clone()
+                };
+                content.players.insert(def.id.clone(), rules);
             }
             Err(error) => report(&def.file, Err(error)),
+        }
+    }
+    for def in &defs.items {
+        if let Some(wear) = &def.def.wear {
+            report(&def.file, bake_wear(&def.id, wear, &mut content));
         }
     }
     // A planet's kit, player and cracks load after it, so they're checked

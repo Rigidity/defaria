@@ -30,7 +30,7 @@ pub mod random_tick;
 pub mod schedule;
 pub mod storage;
 pub mod using;
-mod wander;
+pub mod wander;
 
 use bevy::prelude::*;
 

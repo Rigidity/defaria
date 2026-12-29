@@ -198,15 +198,14 @@ fn player_left(
     }
 }
 
-/// A player no longer dead has respawned, or left: one who's gone when
-/// the hook would run doesn't get it.
+/// Only a confirmed landing counts, never a refused or pending respawn.
 fn player_respawned(
-    remove: On<Remove<Dead>>,
+    landed: On<crate::respawn_point::Respawned>,
     runtime: Option<Res<ScriptRuntime>>,
     mut pending: ResMut<PendingMain>,
 ) {
     pending.push(
-        MainEvent::Respawned(remove.entity),
+        MainEvent::Respawned(landed.event().0),
         runtime.as_deref(),
         ON_PLAYER_RESPAWNED,
     );

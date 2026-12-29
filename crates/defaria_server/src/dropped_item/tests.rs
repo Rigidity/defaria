@@ -177,7 +177,9 @@ fn nearby_stacks_of_a_kind_merge() {
 /// A use this frame by `player`, its eyes at `eyes` looking at `at`,
 /// with the block under its crosshair as a client finds it.
 fn use_at(app: &mut App, player: Entity, eyes: Vec3, at: Vec3) {
-    let eyes = Transform::from_translation(eyes).looking_at(at, Vec3::Y);
+    let eyes = Transform::from_translation(eyes)
+        .looking_at(at, Vec3::Y)
+        .into();
     let target = app
         .world_mut()
         .run_system_once(move |content: Res<Content>, voxels: Voxels| {
@@ -311,19 +313,11 @@ fn only_using_the_item_itself_picks_it_up() {
     app.update();
     assert_eq!(held(&app), 0);
     // From eyes the client says are in reach, but the server has far.
-    app.world_mut()
-        .get_mut::<Transform>(player)
-        .unwrap()
-        .translation
-        .z = 14.5;
+    app.world_mut().get_mut::<Body>(player).unwrap().position.z = 14.5;
     use_at(&mut app, player, eyes, Vec3::new(4.5, 45.1, 2.5));
     app.update();
     assert_eq!(held(&app), 0, "out of the server's reach");
-    app.world_mut()
-        .get_mut::<Transform>(player)
-        .unwrap()
-        .translation
-        .z = 4.5;
+    app.world_mut().get_mut::<Body>(player).unwrap().position.z = 4.5;
     // Dead.
     app.world_mut()
         .entity_mut(player)
@@ -368,6 +362,21 @@ fn items_go_after_their_lifetime() {
     assert!(app.world().get_entity(item).is_ok(), "not yet");
     frames(&mut app, 2);
     assert!(app.world().get_entity(item).is_err());
+}
+
+/// Not one with things in it, which would go with it.
+#[test]
+fn a_crate_with_things_in_it_stays() {
+    let mut app = app(None);
+    let full = defaria_core::testing::crate_of(fixture(), &[ItemStack::new(lamp(), 3)]);
+    let item = drop(&mut app, full.clone(), DVec3::new(4.5, 45.0, 4.5));
+    app.world_mut().get_mut::<DroppedItem>(item).unwrap().age = LIFETIME * 2.0;
+    frames(&mut app, 3);
+    assert_eq!(
+        app.world().get::<DroppedItem>(item).unwrap().stack,
+        full,
+        "still there"
+    );
 }
 
 /// Items are saved with their chunk: they go when it unloads and come

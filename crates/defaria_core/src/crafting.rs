@@ -57,9 +57,8 @@ pub struct CraftStep {
     pub from_player: Items,
     /// Taken from what earlier steps of the job made, as it finishes.
     pub from_job: Items,
-    /// What it gives, as it finishes: what its recipe surely gives, or,
-    /// planned on the server, what it gives this time (outputs by chance
-    /// rolled when it's queued).
+    /// What the recipe surely gives. The server rolls the actual outputs
+    /// only when this step finishes.
     pub outputs: Items,
     /// What it takes but doesn't use up (inputs with `keep`): given back
     /// to its job as it finishes, for the steps after it, and to the
@@ -117,7 +116,7 @@ pub fn plan(
     recipe: &Recipe,
     times: u32,
 ) -> Plan {
-    plan_with(content, have, recipe, times, Known::All, None)
+    plan_known(content, have, recipe, times, Known::All)
 }
 
 /// [`plan`], with only the recipes `known` allows, the one asked for and
@@ -129,31 +128,6 @@ pub fn plan_known(
     times: u32,
     known: Known,
 ) -> Plan {
-    plan_with(content, have, recipe, times, known, None)
-}
-
-/// [`plan`], with each step's outputs by chance rolled from `rng` (a
-/// SplitMix64 state): the plan the server queues. A plan never counts on
-/// what only comes by chance to make the next step's ingredients.
-pub fn plan_rolled(
-    content: &Content,
-    have: &BTreeMap<ItemState, u32>,
-    recipe: &Recipe,
-    times: u32,
-    known: Known,
-    rng: &mut u64,
-) -> Plan {
-    plan_with(content, have, recipe, times, known, Some(rng))
-}
-
-fn plan_with(
-    content: &Content,
-    have: &BTreeMap<ItemState, u32>,
-    recipe: &Recipe,
-    times: u32,
-    known: Known,
-    rng: Option<&mut u64>,
-) -> Plan {
     let mut planner = Planner {
         content,
         known,
@@ -163,7 +137,6 @@ fn plan_with(
         making: Vec::new(),
         budget: PLAN_BUDGET,
         unit: 0,
-        rng,
     };
     let mut units = 0;
     if recipe.has_tag(HAND) {
@@ -225,15 +198,19 @@ pub fn repairs_left(content: &Content, inventory: &Inventory, recipe: &Recipe) -
 }
 
 /// What a recipe is shown and queued as: its first item output, or for a
-/// repair the tool it mends (the most worn copy in `inventory`, or the
-/// first it could mend).
+/// repair the tool it mends (the most worn copy in `inventory`, or with none
+/// worn any there, or the first it could mend).
 pub fn shown_item(content: &Content, inventory: &Inventory, recipe: &Recipe) -> Option<ItemState> {
     if let Some(output) = recipe.item_outputs().next() {
         return Some(output.item);
     }
     let repair = recipe.repair.as_ref()?;
     let worn = most_worn(content, inventory, recipe).map(|stack| stack.item);
-    worn.or_else(|| repair.items.first().copied())
+    worn.or_else(|| {
+        let mut carried = inventory.entries().iter().map(|stack| stack.item);
+        carried.find(|item| repair.items.contains(item))
+    })
+    .or_else(|| repair.items.first().copied())
 }
 
 /// The copy a repair recipe would mend now: the most worn in `inventory`
@@ -313,8 +290,6 @@ struct Planner<'a> {
     making: Vec<&'a str>,
     budget: u32,
     unit: u32,
-    /// Rolls outputs by chance, on the server.
-    rng: Option<&'a mut u64>,
 }
 
 /// A planner's state, to go back to when a way of making something fails.
@@ -411,10 +386,6 @@ impl<'a> Planner<'a> {
         for &(item, count) in &kept {
             *self.made.entry(item).or_insert(0) += count;
         }
-        let outputs = match self.rng.as_deref_mut() {
-            Some(rng) => recipe.roll_outputs(rng),
-            None => sure,
-        };
         self.steps.push(CraftStep {
             recipe: recipe.id.clone(),
             unit: self.unit,
@@ -422,7 +393,7 @@ impl<'a> Planner<'a> {
             ticks: recipe.ticks,
             from_player,
             from_job,
-            outputs,
+            outputs: sure,
             kept,
         });
         true
@@ -466,14 +437,15 @@ pub fn add(items: &mut Items, item: ItemState, count: u32) {
 }
 
 /// A job in the player's crafting queue, as their client shows it.
-#[derive(Reflect, Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Reflect, Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct CraftView {
     /// The job's number, to cancel it by.
     pub id: u32,
-    /// What it makes: the recipe asked for's first item, and how many of
-    /// it are still to come.
+    /// The first item listed by the requested recipe, or the tool to mend.
     pub item: ItemState,
+    /// The least and most of that item the remaining crafts can give.
     pub count: u32,
+    pub max_count: u32,
     /// What the step being made now makes (the item, or an ingredient on
     /// the way to it), and how far along it is, in network ticks.
     pub making: ItemState,
@@ -481,9 +453,8 @@ pub struct CraftView {
     pub total: u32,
     /// Network ticks the whole job has left.
     pub ticks_left: u32,
-    /// Whether the step is done but what it makes doesn't fit in the
-    /// inventory, so it waits.
-    pub blocked: bool,
+    /// Extra capacity needed for the waiting step's largest possible delivery.
+    pub weight_to_free: Option<f32>,
     /// Whether it's a repair (a recipe with `repair`), which makes nothing
     /// new: `item` is what it mends.
     pub repair: bool,

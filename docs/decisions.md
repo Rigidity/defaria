@@ -3,13 +3,256 @@
 Choices made deliberately simple for now, with what's wrong with them and
 what should replace them. Newest first.
 
+## An item put down is one block holding any item, drawn as an entity (2026-12-28)
+
+**Context.** The designer asked for every item to go on the ground, as loose
+sticks do, and chose Shift and right click for it. A tool with its wear, a
+bucket with its water and other mods' items all have to come back as they
+were.
+
+**Decision.** One block (`laid_item`), which a player's `lays` names, holds
+the item in its block entity (`defaria_server::laid_item`). A block for each
+item would need a state for each pair of a tool's materials, and files for
+every item of every mod. The step that puts an item down comes before the
+wrench's and the fluid container's (`UseStep::Lay`), and leaves them the uses
+Shift already has for them (`keeps_shift`), so the other steps know nothing
+of it.
+
+Clients are sent it as they are a dropped item (`replication`), under a kind
+of its own that's in no snapshot, as it never moves, and draw it with the
+same extrusion as a held item, a block across. Its top faces up before
+shading, and opposite quarter turns share a mesh.
+
+**What's wrong with it.** Each is an entity and a material of its own on the
+client, however far off, where a loose stick is part of its chunk's
+mesh. The server looks through all of them every frame for each player, as
+it does everything replicated. It isn't predicted, so on a slow connection
+it shows once the server has answered. It only lies flat on the ground, not
+on walls or a stand. Where a wrench and a fluid container keep Shift is in
+Rust, as what they do with it is; any other item says so itself
+(`uses_shift`). A lamp lying there lights the blocks around it and itself,
+but not other items: like dropped ones, they're lit by the world's light
+alone.
+
+**What should replace it.** Faces of the chunk's mesh, once items' models can
+be among the block models that vertices name; until then, not drawing those
+far off. A block that shows its item standing or hung is a field saying how
+it's held.
+
+**When to revisit.** If players lay out hundreds in one place, or stands and
+wall racks are wanted.
+
+## Loose sticks and Velvet Moss have solid edges (2026-12-28)
+
+**Context.** The designer picked overhead images for both. Their first
+models stacked eight copies to a pixel high. Viewed along the ground,
+the space between them showed.
+
+**Decision.** Generate ordinary models from those images with
+`scripts/ground-models.py`. Each opaque pixel stands on the ground,
+up to the highest layer that includes it. Walls run from a lower
+neighbour to that height. Merge matching faces and cull the bottoms
+against solid ground. This keeps the existing block lighting, model
+face table and editor preview, with no image processing at mesh time.
+
+**What's wrong with it.** A moss patch on solid ground takes 212 quads,
+a stick 124, up from 16 each. A change to the image layers can require
+rerunning the generator. The test `solid_ground_models_follow_their_tiles`
+checks the resulting models against the coloured tiles.
+
+**When to revisit.** If dense cover costs too much, draw repeated
+models as instances. If mods need to change their shape at image reload,
+build the models when the client makes its tiles.
+
+## Gear changes the player's rules in one place (2026-12-27)
+
+**Context.** Playtesting asked for packs to carry more and for a light that
+leaves both hands free (#703, #439), and space suits, air and power will
+want to be worn too. The designer asked for one backpack at a time, apart
+from clothes and suits, which can be built up to do several things.
+
+**Decision.** A player's `wears` (in `players/`) names slots, and an item's
+`wear` says which it goes in and what it does there: what it adds to the
+rules, and light. The engine knows no slot by name, and one item can do
+everything any can. What's worn is kept apart from the inventory (`Worn`),
+so it weighs nothing against the limit it raises, no recipe uses it up and
+no hotbar slot has it. `worn::change` works a change out on copies, for the
+client to show and the server to do. `worn::max_weight` and `worn::light`
+are the only places that add up what gear does, on both sides.
+
+Nothing falls out of a pack that's taken off: it stays on until what's
+carried fits without it, and the player's told how much too much that is.
+Someone who carries too much some other way (a mod lowers a pack) keeps it
+all and takes in no more until they carry less, as with weight elsewhere. A
+gravestone keeps what was worn by its slot, so taking it back puts it on
+first and there's room for the rest.
+
+**What's wrong with it.** What gear does is `max_weight` and `light` alone;
+air, fluids, power, warmth and protection need fields of their own, and
+systems that use them up. Scripts can't see or change what's worn, and
+quests that ask a player to have something don't count what they have on.
+Other players see the light someone wears, but not the thing itself: there
+are no player models to put it on. The slot's names are all that says what
+goes in it.
+
+**What should replace it.** More of the player's rules in `adds`, a tank or a
+battery as parts of a worn item (as packed blocks keep theirs), and
+`player.worn` for scripts.
+
+**When to revisit.** With space suits and oxygen, or the first script that
+asks what a player has on.
+
+## Discovery notices
+
+For the first playtest the server uses one set of crossing rules for all
+planets. It samples two blocks around the player, waits 1.5 seconds in a
+region or six near a border, then suppresses another notice for 12 seconds.
+The client uses one centered title layout with separate first-visit and
+return timings, fades and emphasis. Names, discovery keys and the cue
+already come from mods.
+
+The timings and layout are temporarily in Rust so we can test travel and
+border crossings before committing to settings for each kind of place.
+Move crossing distance, dwell and cooldown into the planet definition
+and presentation into the HUD theme when exposing these settings to mods.
+
+## A tool's parts are its properties, and one number (2026-12-27)
+
+**Context.** Tools are taken apart and their parts swapped in the pack, and
+only the part that does the work wears out.
+
+**Decision.** A tool stays one item whose properties say what it's made of,
+as it was, rather than a container of other items. Its file's `parts` name
+the item each property stands for, and the wear of the one that `wears` is
+the tool's own (`defaria_core::tool_parts`). Nothing new is saved, and tools
+from before come apart as new ones do. A change is worked out on a copy of
+the inventory and put in place whole.
+
+**What's wrong with it.** A part can have nothing of its own but its
+material and, for one of them, its wear: not a script's `data`, nor a second
+part that wears. A tool's heat is kept by its kind, not its copy, so rather
+than carry it over to what the tool becomes, a hot one can't be changed.
+
+**What should replace it.** The parts' own data on the tool (a table by
+part, beside `ItemData::wear`), and heat kept by copy.
+
+**When to revisit.** When a part needs to do something of its own (an
+enchanted grip), or a tool heats up for so long that waiting to change it
+annoys.
+
+## A worn-out tool stays, broken, until it's mended (2026-12-27)
+
+**Context.** A tool that wore through was gone, with all that went into it.
+The designer asked that it stay, and be mended ("It should also not
+disappear, and instead be repairable even after broken").
+
+**Decision.** Broken is a tool whose wear is at its most
+(`durability::is_broken`), and nothing else is kept of it. So it's saved,
+sent, thrown and stored as any worn tool is, and any repair makes it work
+again. Mining takes a broken tool for a bare hand (`mining::wielded`): it
+does no damage to what needs a tool, wears no further, heats up no more and
+fells no trees, and the automatic switch passes it over. A hit it would
+have been good for says so (`Blocked::Broken`). Scripts are told of it
+(`broken` on a carried item) and still hear it break (`on_tool_broke`).
+
+**What's wrong with it.** The words, the red ring and the reddened icon that
+say it's broken are the engine's, the same for every tool. A broken tool
+keeps its hotbar slot, so a spare in the pack no longer takes it over as it
+did when the first was gone: the automatic switch only looks at the hotbar.
+
+**What should replace it.** A picture of its own for a broken tool, in its
+item's file. If fetching a spare turns out to be a chore, the automatic
+switch (`mining::tool_slot`) can look in the pack for one like it.
+
+**When to revisit.** With art for broken heads, or once weapons wear.
+
+## Blocks keep what they hold as they're broken, in their item (2026-12-27)
+
+**Context.** Players asked to move a crate or a furnace without emptying it
+first. Breaking one spilled its slots and lost its fluid, charge, fuel and
+the smelt under way.
+
+**Decision.** A block broken into its own item gives it with every part of
+its block entity in it, as saved (`inventory::packed::Packed`, in
+`ItemData::packed`), and placing it starts the new block entity from that.
+Each kind of part says whether it goes along (`BlockEntityPart::taking`):
+most do, some only beside something worth keeping (a status, a spent fire),
+and what belongs to where the block stood stays. There's no field to turn it
+on: a block whose drops don't include itself still spills. So whatever a
+mod's blocks keep is kept, and a new kind of part has only to answer
+`taking`.
+
+- Taking is one step on the server: hits on blocks with block entities run
+  with the world to themselves (`land_hits_on_block_entities`), which reads
+  what's in the block, gives it and empties it, so no tube, recipe or other
+  player's hit comes between.
+- Clients get a summary (`About`: weight, levels, what's inside), never the
+  contents.
+- A block too heavy to carry with all it holds can't be hit, nor does a hit
+  wear the tool. Every hit checks again, as a tube may be filling it.
+- Containers go three deep (`MAX_NESTING`), which each slot group checks as
+  something goes in; a machine's `nesting` can say less. Empty ones count, so
+  that filling one where it is never makes it too deep.
+
+**What's wrong with it.** Only slots spill when a block is replaced, and the
+rest is lost. What a recipe under way has taken is in no slot, so it's said
+to be there but neither named nor weighed. A loaded item's slot shows one
+mark, however full it is. Scripts can't tell a loaded item in `player:items()`
+from a plain one, nor see inside it. The tick a block's script asked for
+doesn't go with it: its `on_placed` has to ask again. Only blocks can be
+taken up so, though what's kept (`BlockEntityData`) names no block entity,
+so an entity's item could keep its own the same way.
+
+**What should replace it.** Spilling tanks as fluid in the world where
+there's room, a hook for scripts as a block is taken up, and what's inside
+on item tables.
+
+**When to revisit.** When vehicles or mobs with inventories come, or a mod
+wants a block that empties itself first.
+
+## Hotbar slots and clients name one copy of a unique item (2026-12-27)
+
+**Context.** Items that carry data of their own (worn tools, and soon
+crates with things in them and tools built of parts) need to be told
+apart: thrown, put away, worn or used, it has to be the one the player
+picked. A hotbar slot named only a kind of item and meant the latest copy
+of it, and a client asked for a copy by describing it, wear and all, so
+what it asked for could be gone or changed by the time the server read it.
+
+**Decision.** Every copy of a unique item has a number (`ItemData::copy`),
+given on the server as it first goes in an inventory, sent to clients and
+never saved. `ItemStack::is` is the one rule for what a request names: that
+number if it has one, whatever's become of the copy since, or else the kind.
+A copy that's gone is never swapped for one like it: the request does
+nothing. What moves is always the server's own item, never the client's
+description of it. Equality ignores the number (`ItemStack::identical`
+doesn't), so equal stacks still merge and compare as before.
+
+A hotbar slot names a copy beside its kind and holds to it. When that copy
+goes, the slot takes up the latest of its kind that no other slot names
+(`Hotbar::held`, the same on both sides; `Hotbar::follow` keeps the names).
+A hit wears the copy it was made with, and a script's hook gets the `data`
+of the copy used. The binding is saved as the entry's place in the inventory
+(player format 15).
+
+**What's wrong with it.** A new tool no longer comes into use by itself
+while an older one like it lasts: that's asked for by dragging it onto the
+slot. Buckets aren't unique, so a slot still can't name one bucket of
+several. A recipe that mends takes the most worn copy, not one picked.
+
+**What should replace it.** Naming the item to mend, with the tools' parts.
+Buckets by number, if choosing one turns out to matter.
+
+**When to revisit.** If players are puzzled by which of two tools is in
+hand, or numbers are wanted across restarts.
+
 ## Temporary wandering entities for the fauna trial (2026-12-27)
 
 A script can start a moving body using an existing item's mesh in two
 poses. The server chooses level steps on dry, open ground, pauses and
 tracks the nearest player. Mods set the proportions and poses, distances,
 timing and what makes it linger. Clients receive the parts on entering
-range and one byte of pose in each entity snapshot (protocol 58). A
+range and one byte of pose in each entity snapshot (protocol 79). A
 late arrival sees the same movement without replaying a script.
 
 This lets us try one encounter without putting a population in saved
@@ -204,8 +447,10 @@ to be found by leads in the world, not by looking at a map.
   close. Distant land starts just inside that, so there's no gap where
   both are shown.
 - *Nothing on it is pointed out*: no icons for structures, clues or ores.
-- *It's the highest block that covers a quarter of its square*, by the
+- *It's the highest block that covers a third of its square*, by the
   average colour of its texture, with fluids tinting what's under them.
+  Faces over one another count once, so a stack of thin slices covers no
+  more than one does.
   Nothing in a mod says how it looks on the map.
 - *Distant land shows past it*, where the player has it on, fainter and in
   squares of 8 blocks: too coarse to show what stands on it, which can be
@@ -453,16 +698,16 @@ reads them through one function, `Content::player_rules`. A tool that
 doesn't say how often it hits goes by the hand's `interval`.
 
 **What's wrong with it.** The rules are the planet's, the same for
-everyone on it: `player_rules` isn't asked about anyone in particular, so
-gear and bags have nowhere to come in. How a player moves but
+everyone on it, but for how much they carry, which what they wear adds to
+("Gear changes the player's rules in one place"). How a player moves but
 for the jump (`FEEL`) and creative's pace are still the engine's, and so is the "{player} died" of a
 death with no words of its own.
 
-**What should replace it.** `player_rules` taking the player's gear and
-giving their own rules, once gear is designed (#439).
+**What should replace it.** The rest of the rules asked for by player, as
+`worn::max_weight` is.
 
-**When to revisit.** With the first thing worn or carried that changes
-one of the numbers.
+**When to revisit.** With the first thing worn that changes another of the
+numbers.
 
 ## Blocks say who mines them, what falls on them and what they leave (2026-12-23)
 
@@ -616,7 +861,9 @@ own tool.
   are judged by; a drill that's venting only if nothing else can) and
   lands the hit with that, held or clicked. It never
   switches from one that works, nor back. The player's `switch_tools`
-  setting turns it off (`ClientMessage::SwitchTools`). The server
+  setting defaults to Tools Only, which requires a tool in hand. Always
+  also switches from an empty hand or other item. Never turns switching
+  off (`ClientMessage::SwitchTools`). The server
   switches, not the client, so a hit is never judged by or wears the old
   item. Both sides now change the slot, so the client counts its changes
   (`ClientMessage::Hand`) and takes the server's only once the server has
@@ -745,8 +992,8 @@ any block whose own drop takes a tool (`Content::kept_with`).
 played them. An axe cuts leaves no faster than a hand and doesn't wear on
 them. Hitting them with another tool in hand doesn't switch to an axe on
 the hotbar, as anything breaks them. The panel's words are the engine's,
-as the mining hint's are. A loose stick has no item, so the panel shows
-its name with no icon.
+as the mining hint's are. A loose stick uses the icon of the stick that
+places it, in the same wood.
 
 **When to revisit.** After the designer has played it, or if a tool for
 leaves alone (shears) comes.
@@ -1201,7 +1448,9 @@ backtracking to the next when it can't; a request takes everything it
 needs at once and joins the player's queue (`defaria_server::crafting`),
 and cancelling gives it back. The screen shows one slot per recipe file,
 its combinations the player can make, so a pickaxe templated over every
-rock and wood doesn't fill the grid.
+rock and wood doesn't fill the grid. The queue's weight prompt, like
+its cancellation and time labels, lives in the client until the UI
+has a shared catalogue of translatable strings.
 
 **What's wrong with it.**
 - Which recipe makes a missing ingredient is load order, not the
@@ -1736,9 +1985,14 @@ bandwidth for light or chunks shows up in the `net` report.
   messages lost.
 - Only placing is predicted, and conservatively: a client doesn't know
   which hooks scripts have, so it doesn't predict a use on a block with
-  any script, or with an item that has a script or an action. It checks
-  its own body, not other players', so a block placed into someone is
-  placed and rolled back. Breaking isn't predicted: it takes time the
+  any script, or with an item that has a script or an action. Nor does it
+  predict placing food in survival without Shift, which the server may
+  eat instead. It doesn't go by its copy of the player's stats, which can
+  be behind the server's, so a full player's plant shows once the server
+  has placed it. (Its copy of the game mode can be behind too: food
+  clicked within a round trip of leaving creative is placed and rolled
+  back.) It checks its own body, not other players', so a block placed
+  into someone is placed and rolled back. Breaking isn't predicted: it takes time the
   server keeps. The server answers a use's edit after the chunks it
   changed, on the same stream, so the client takes what the server has
   once it's answered.
@@ -3630,7 +3884,10 @@ never starts on. Machines without recipes take anything in every group.
 Dragging between a machine and the pack or hotbar moves the carried
 stack, half with the right button. A hotbar shortcut stays bound when
 putting items in, even on a refused transfer. Dragging out onto the bar
-also binds the item. Number keys don't bind machine slots. Fluid and energy
+also binds the item. Dragging between groups on one machine moves all
+or half directly, even with a full pack. Only the chosen group can take
+the items and output-only groups refuse them. Number keys don't bind
+machine slots. Fluid and energy
 can't be moved by hand (no buckets or batteries in slots). One generated
 row is fine for a few groups but doesn't suit a machine with many (it
 wraps onto more lines, and scrolls once those don't fit), and a mod
@@ -3811,10 +4068,44 @@ The player carries items by weight. Machines keep named input, fuel and
 output groups, so recipes, tubes and scripts can address them separately.
 The furnace playtest settled how much fits in each slot (#656).
 
-Each slot holds up to 100 of a kind and up to 100 weight. A crate with
-nine slots can hold 900 light items or 450 stone. The group's `size`
-overrides both limits. Unique and oversized items take one slot each.
+Each slot holds up to 100 of a kind and up to 100 weight. The group's
+`size` overrides both limits. Unique and oversized items take one slot each.
 Changing a limit leaves existing stacks intact, even above the limit.
+
+Storage is different: see the next one.
+
+## Crates are limited by weight alone (2026-12-27)
+
+**Context.** A crate had nine slots, so ten odd items filled it with most
+of its weight to spare. The player's own inventory has no slots, only a
+weight, and playtesting asked for crates to work the same way.
+
+**Decision.** A slot group may have a `max_weight` in place of a `count`
+and `size`. It holds any kinds up to that weight, one slot a kind (a unique
+or loaded item has one of its own), and its slots are added as they're
+needed. Taking a slot's items leaves it empty until something else goes in,
+so that another player's click, or an item on its way out by a tube, still
+finds what it named by its slot; the empty ones at the end go. The screen
+shows them sorted and without gaps, in rows that scroll, and keeps them
+where they are while the pointer's over them or something's dragged out of
+them. The base game's crate holds
+900, what its nine slots of 100 did, and one saved with slots loads with
+everything it had.
+
+Recipes and fuel go by slots (which are free, and what's in each), so the
+groups they use can't have a `max_weight`, and machines keep their slots.
+
+**The shortcut.** A group holds at most 1,000 kinds (`MAX_KINDS`), so that
+no crate gets too big to send to whoever has it open, to save, or for a
+tube to look through. Nothing tells the player that's why no more goes in,
+and all of an open crate is sent again when anything in it changes: a
+client too slow to keep up with one of so many kinds, changing all the
+time, could be dropped for the messages waiting for it.
+
+**What should replace it.** Sending only the slots that changed.
+
+**When to revisit.** If anyone fills a crate with that many kinds, or open
+crates show in what a server sends.
 
 ## Machine ports are worked out from the state, and indexed whole (2026-11-26)
 
@@ -4198,18 +4489,13 @@ limit, as made things always have). The scale's table is in "Weight" in
 
 **What's wrong with it.** The numbers (500, and each material's weight)
 are a first pass, picked so a few kinds of building block and the tools
-fit, not tuned against play. The limit is the planet's player's, and
-nothing raises it yet. An entity has at most one
-inventory, so an item holding items (a bag) has nowhere to keep them. A
-hotbar slot names an item state, so it can't pick out one particular
-unique item (one tool of several).
+fit, not tuned against play. The Ribbon Pack's 150 more is a first guess
+too.
 
-**What should replace it.** The limit as part of the player that gear
-and bags raise (with wearable gear, #361), and numbers tuned once there's
-a tier of content to play through. Hotbar slots that can name one unique
-item.
+**What should replace it.** Numbers tuned once there's a tier of content to
+play through.
 
-**When to revisit.** With gear or bags, when playtests show carrying
+**When to revisit.** When playtests show carrying
 too much or too little, or when a mod's content needs a different scale.
 
 ## Fluid flows downhill by stacks, and bodies level as one (2026-11-29)
@@ -5038,36 +5324,37 @@ into the player's rules too.
 low gaps matters, or when a planet should move the player in some way
 gravity alone doesn't.
 
-## Physics is precise far away, but drawing isn't (2026-11-24)
+## Keep world positions precise and draw around a nearby origin (2026-12-28)
 
-**Context.** The player is a box that collides with block shapes
-(`crates/defaria_core/src/physics.rs`, `crates/defaria_core/src/player.rs`). Its position is an `f64` and boxes are
-compared with a tolerance, so walking, standing and sliding work the same
-millions of blocks out. The camera's `Transform`, the chunk meshes'
-positions and the shaders are `f32`, as Bevy's are.
+**Context.** A single-precision position advances in steps of 1/128 block
+at 100,000 blocks, and 1/16 at a million. Physics already uses doubles.
+Converting the interpolated feet to a Bevy transform in world coordinates
+lost the fraction before the camera, outlines and aiming could use it.
 
-**Decision.** Keep drawing in `f32` world coordinates for now; only the
-physics is exact far out. The one exception is the hand in first person,
-a tenth of a block from the eyes, where it already jittered by pixels a few
-hundred blocks out (2026-12-26): it's drawn from the eyes, with no world
-position (`crates/defaria_client/src/hand/material.rs`).
+**Decision.** Keep the world grid integral and positions in doubles. Each
+client draws relative to its own whole-block origin (see
+`crates/defaria_client/src/origin.rs`). A shift moves the view and the
+scene together before transform propagation. Between shifts stationary
+chunks stay put. The camera's children and the meshes under a chunk
+inherit their parent's move once. In Update, read the previous origin
+with a GlobalTransform, and the current one with a Transform. After
+propagation both use the current origin.
 
-**What's wrong with it.** `f32` has about 7 significant digits. By our
-sums, a block two blocks away jumps by up to a pixel or two (of 1440 down
-the screen) as the view turns ten thousand blocks out, and by twenty a
-hundred thousand out, where the outline drifts off its block too; around
-16 million blocks out, a block is smaller than the gap between two `f32`
-values. The crosshair's raycast is `f32` too.
+Aiming starts at the absolute eyes, including interpolation and prediction
+smoothing on the client. Step the ray in doubles and only convert to floats
+inside each block for its model boxes. Clicks, particle effects and sounds
+carry absolute positions. Each server loader follows its own player.
 
-**What should replace it.** Camera-relative drawing: keep positions in
-`f64` (or chunk plus offset), and each frame move the world, not the
-camera, so the camera stays at the origin and nearby meshes are drawn with
-small coordinates. Bevy's big-space crate does this. The raycast should take
-the `f64` eye position and step in chunk-local coordinates.
+**Alternatives.** Doubles alone would still round at Bevy's transforms
+and the GPU. Shifting the simulation would make two distant players,
+persistent chunks and shared voxel lookups need different coordinate
+systems. Moving every mesh every frame would also make stationary
+terrain look changed to the renderer.
 
-**When to revisit.** When anyone plays thousands of blocks out, or before
-adding anything that sends the player a long way (teleports, long travel),
-or anything else that's drawn as close to the eyes as the hand.
+**Limits.** This keeps the existing ten-million-block teleport limit on
+each axis. Terrain noise and Luau vectors still use single precision.
+Revisit those separately if finer procedural detail or sub-block script
+coordinates are needed there.
 
 ## Sky light comes in where nothing above stops it, loaded or not (2026-11-24, 2026-12-01)
 
@@ -5300,7 +5587,12 @@ made the world (`generator`, `defaria_core::save::GENERATOR`, format 6;
 a world saved before has 1, the heightmap, which version 1 still
 generates). A world made by a newer generator than the build knows isn't
 opened, as one of a newer format isn't. The server keeps the
-world's version (`TerrainSettings::generator`).
+world's version (`TerrainSettings::generator`). For generator 7 the
+first planet keeps its old climate and placement lists in
+`earlier_regions`, including copies of the biome and feature definitions
+that changed. This leaves the engine independent of the mod's names and
+preserves the ordering that seeds earlier terrain. The ground, shape and
+unchanged features are shared across versions.
 
 **What's wrong with it.** A change to generation must bump `GENERATOR`
 and keep older worlds generating as they did where that's a switch (a
@@ -5311,6 +5603,47 @@ feature off below the version that added it, as caves are below 2,
 versions pile up, drop the oldest and say so when such a world opens.
 
 **When to revisit.** When a generator change can't be a switch.
+
+## Seas and pools start short of the brim (2026-12-28)
+
+**Context.** Generated lakes and pools of lava and oil were full to the
+top of the ground around them, so they had no shore to speak of.
+
+**Decision.** A planet's `sea` and a `pool` feature have a `fill`: how much
+of the fluid each voxel at the surface is generated with. The base game's
+are 0.875, two pixels under the banks (the designer's choice). It's real
+fluid, not a way of drawing it, so buckets, pumps, swimming and flow
+treat it as any part-full voxel. Pools just hold less: nothing keeps
+them there, so one filled up stays full. The sea does have a level,
+which flow moves every lake and channel joined to it towards, so that
+level is where the generator puts the surface (`Sea::surface`), not the
+top of the voxel.
+
+It came with generator 8. A world made by an older one generates full
+seas and pools still, and its sea is kept at the brim
+(`Planet::sea_for`), so it has no seams and nothing in it moves. Its
+saved chunks aren't touched.
+
+**What's wrong with it.** A scoop from a pool's surface takes the 0.875
+that's in that voxel, so a one-block bucket takes a second click to fill.
+Water a player adds to a lake goes into the sea, as it always has, so a
+lake can't be raised to its brim. Rain fills a shallow lake that's no
+deeper than a block and no bigger than a puddle. Distant land draws
+fluid at sixteenths of its cells, rounded down (`far::cell_fluid`) so no
+level's sea is above a finer one's, which would show as a line across it.
+So the sea is drawn a little low from the second level of detail out: an
+eighth of a block there, and nearly two blocks at the furthest (level 5).
+After a teleport, a finer tile kept from before can be further off than a
+coarser one, and then the line does show until the player moves on.
+
+`flow::might_move` tells a still surface by its neighbours only if it's
+full, so loading a sea short of its brim would look through a region of
+it for each chunk. `sea_at_rest` in the server's `fluid.rs` rules its
+surface out first. It's apart from the flow code because that was being
+changed at the time (#399); the check belongs in `might_move`.
+
+**When to revisit.** Once #399 is in, or if a bucket should
+draw its fill from the voxels around the one it's aimed at.
 
 ## Distant land: coarse tiles from the generator, drawn whole or by eighths (2026-12-01)
 
@@ -5752,14 +6085,16 @@ its data, how many, and how many the player had when asked.
   the machine, nor by dragging or a key, which are easy to do by mistake.
 - **Scripts aren't told,** as they aren't when an item's thrown.
 
-**When items hold other items** (carried crates, bags), the prompt has to
-list what's inside, and the server refuse without that yes (the
-designer's call, 2026-12-27). `also_lost`, which says what goes with an
-item, names every field of `ItemData`, so it won't compile until it says
-something of a new one. What a mod's script keeps in an item's own table
-(`item.data`) isn't mentioned, as only the mod knows what it means. If
-the client is sent only a summary of what's inside, the message has to
-name the item by a number rather than by its data.
+- **What's inside goes too, and is listed** (the designer's call,
+  2026-12-27): everything in a crate that was taken up, those in crates in
+  it and their fluids. The client knows only that summary
+  (`packed::About`), so the message names the crate by its number, and the
+  server refuses unless the summary's the same (`ItemStack::looks_like`).
+
+`also_lost`, which says what else goes with an item, names every field of
+`ItemData`, so it won't compile until it says something of a new one. What
+a mod's script keeps in an item's own table (`item.data`) isn't mentioned,
+as only the mod knows what it means.
 
 ## Dropped items: breaking a block still fills the inventory (2026-12-01)
 
@@ -5819,32 +6154,26 @@ so each copy is its own entry), saved in the player's file and sent
 with the inventory. Each hit of a survival player's that damages a
 block needing the tool wears the copy in hand by the tool's `wear`
 (`defaria_server::durability`, on `HitLanded`; until #478 it was each block
-mined, see "Mining is hits that leave damage"); at its durability it breaks and is gone, rather than
-staying as an unusable tool. The copy in hand is the latest the player
-got (`Inventory::in_hand`), since the hotbar names kinds, not copies. A
+mined, see "Mining is hits that leave damage"); at its durability it breaks (and
+stays, since "A worn-out tool stays, broken, until it's mended"). The copy in hand is the one the hotbar slot names (`Hotbar::held`). A
 hand recipe with `repair` mends the most worn copy of the tools it
 matches by a `share` of its durability; the base game's take one block
 of a rock head's rock, or a stick of a wooden head's wood, for half. The
 tooltip says what's left, and a worn tool's slot shows a bar.
 
-**What's wrong with it.** Breaking loses the tool outright, where an
-unusable tool kept for repair would be gentler. The copy in hand being
-the latest means a new tool is used before an older worn one. Only
+**What's wrong with it.** Only
 mining wears a tool: a kept tool in a recipe (`keep`) doesn't, and a
 worn tool can't be used as one, since recipes only take items with no
 data of their own. Repairs are hand recipes only, so no machine mends
 tools yet, and a repair's cost doesn't scale with how worn the tool is.
 Nothing is shown or played when a tool breaks.
 
-**What should replace it.** If players find breaking too harsh, a
-broken state kept for repair. Hotbar slots naming one copy (also wanted
-for other unique items). Wear on kept recipe tools, and repairs in
+**What should replace it.** Wear on kept recipe tools, and repairs in
 machines, when automation reaches tools. A notice or sound on breaking,
 with sounds.
 
-**When to revisit.** With weapons and combat (hits wearing weapons), with
-machines that make or mend tools, or when playtests say breaking is too
-harsh.
+**When to revisit.** With weapons and combat (hits wearing weapons), or with
+machines that make or mend tools.
 
 ## Recipes are known from what a player has carried (2026-12-01)
 
@@ -6267,3 +6596,9 @@ what's not loaded under the land dark rather than as sky.
 
 **When to revisit.** If long straight caves become common, or the extra
 chunks cost too much.
+
+### Respawn messages
+
+The server still sends plain text for death and respawn notices, including a
+skipped bed or a move to a refuge. Move these together to message keys and
+mod-defined strings when chat supports localized notices.

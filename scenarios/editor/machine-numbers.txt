@@ -7,6 +7,11 @@ errors 0
 # A slot group is a number, or how many and how much each holds.
 set .machine.slots.fuel { count: 1, size: 128 }
 errors 0
+# One that goes by weight has no number of slots; a machine that runs
+# recipes needs one.
+set .machine.slots.fuel { max_weight: 900 }
+errors some
+undo
 # Recipes named by a tag alone, or with how it runs them.
 set .machine.recipes { tags: "smelting", speed: 2, energy: 1.5 }
 errors 0
@@ -31,6 +36,14 @@ expect .machine.burns.stat "fuel"
 expect .machine.burns.heat_stat "fuel_heat"
 expect .machine.burns.slots "fuel"
 expect .machine.burns.power 500
+open defaria/blocks/crate.json5
+errors 0
+set .machine.slots.items { count: 27 }
+errors 0
+set .machine.slots.items { max_weight: 600 }
+errors 0
+save
+expect .machine.slots.items { max_weight: 600 }
 open defaria/recipes/smelt_ore_lump.json5
 remove .min_heat
 errors 0

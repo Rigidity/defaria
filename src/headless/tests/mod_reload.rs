@@ -436,7 +436,8 @@ fn editing_the_mods_on_disk_reloads_them() {
 /// the player's save nor the planet's chunks.
 #[test]
 fn wanderers_leave_with_the_planet_and_world() {
-    use defaria_core::replication::{Extension, Rig};
+    use defaria_core::replication::Rig;
+    use defaria_server::script::wander::WanderPose;
     let (mods, script) = copied_mods("wanderers");
     let trial = mods.join("encounter");
     std::fs::create_dir_all(trial.join("scripts")).unwrap();
@@ -449,8 +450,8 @@ fn wanderers_leave_with_the_planet_and_world() {
         trial.join("scripts/test.luau"),
         r#"
 local v = vector.create
-commands.register("encounter", "", function()
-    local ok = world.wander(v(64,70,86), {
+commands.register("encounter", "", function(player)
+    local ok = world.wander(v(math.floor(player.pos.x),70,86), {
         item = "fixture:stone", near = "fixture:glass", speed = .5, radius = 3,
         shy = 3, release = 4, transition = .2, chance = .5, rest = 1, linger = 2,
         parts = {{ size=v(.5,.2,.5), rest=v(0,.1,0), moving=v(0,.6,0),
@@ -472,15 +473,12 @@ end)
     run(&mut app, spawn);
     assert_eq!(count(app.world_mut()), 1);
     let body = |world: &mut World| {
-        let (pose, at) = world
-            .query::<(&Extension, &Transform)>()
-            .single(world)
-            .unwrap();
-        (pose.0, at.translation)
+        let pose = world.query::<&WanderPose>().single(world).unwrap();
+        (pose.extension, pose.feet)
     };
     let (open, first) = body(server(&mut app));
     assert_eq!(open, 1.);
-    assert_ne!(first, Vec3::new(64.5, 70., 86.5));
+    assert_ne!(first, bevy::math::DVec3::new(64.5, 70., 86.5));
     run(&mut app, "camera 64.5 71.6 87.5 0 -30\nwait 35");
     let (closed, still) = body(server(&mut app));
     assert_eq!(closed, 0.);
@@ -500,8 +498,38 @@ end)
     }
     run(&mut app, "wait 1\nplanet fixture:home\nwait 5\nsettle");
     assert_eq!(count(app.world_mut()), 0);
-    run(&mut app, spawn);
-    assert_eq!(count(app.world_mut()), 1);
+    // At this distance f32 would round even the voxel centre away.
+    // Only the step east is open. Check the server, the interpolated
+    // snapshot and the local transform after the camera origin shifts.
+    run(
+        &mut app,
+        "camera 9999900.25 71.6 91.5 0 -10
+settle
+fill 9999900 69 86 9999901 69 86 stone
+fill 9999899 70 85 9999902 74 92 air
+fill 9999899 70 86 9999899 70 86 stone
+fill 9999900 70 85 9999900 70 85 stone
+fill 9999900 70 87 9999900 70 87 stone
+wait 5
+command encounter
+wait 50",
+    );
+    let (open, at) = body(server(&mut app));
+    assert_eq!(open, 1.);
+    assert!((9_999_900.5..9_999_901.).contains(&at.x), "{at}");
+    let world = app.world_mut();
+    let (drawn, transform) = world
+        .query_filtered::<(&defaria_client::replication::DrawnPose, &Transform), With<Rig>>()
+        .single(world)
+        .unwrap();
+    let (shown, local) = (drawn.0, transform.translation);
+    assert_eq!(shown.extension, 255);
+    assert!(
+        shown.feet.x > 9_999_900.5 && shown.feet.x <= at.x,
+        "{shown:?} vs {at}"
+    );
+    let mut origin = bevy::ecs::system::SystemState::<defaria_client::origin::Origin>::new(world);
+    assert!(origin.get(world).world(local).distance(shown.feet) < 0.0001);
     std::fs::write(mods.join("fixture").join(FIRST.0), FIRST.1).unwrap();
     play_until(&mut app, "reload-mods", |app| {
         chat_says(app, "Mods reloaded")

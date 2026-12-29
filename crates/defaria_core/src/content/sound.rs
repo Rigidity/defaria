@@ -187,7 +187,12 @@ impl ItemSounds {
             GameSound::Eat => self.eat,
             GameSound::ToolBreak => self.broken,
             GameSound::Overheat => self.overheat,
-            GameSound::Click | GameSound::Pickup | GameSound::Drop | GameSound::Blocked => None,
+            GameSound::Discovery
+            | GameSound::Click
+            | GameSound::Pickup
+            | GameSound::Drop
+            | GameSound::Blocked
+            | GameSound::Wear => None,
         }
     }
 }

@@ -14,7 +14,7 @@ use defaria_core::{
     effect::SoundAt,
     game_mode::GameMode,
     hotbar::{ActiveSlot, Hotbar},
-    inventory::Inventory,
+    inventory::{Inventory, model::Held},
     physics::Body,
     stats::Stats,
     use_action::{HoldingUse, UseAction, UseStep, UseSystems},
@@ -93,7 +93,11 @@ fn start_eating(
             continue;
         };
         let survival = mode.is_some_and(|mode| !mode.is_creative());
-        if using.sneak || !survival || inventory.count(item) == 0 || !could_eat(stats, food) {
+        if using.sneak
+            || !survival
+            || hotbar.count(active.0, inventory) == 0
+            || !could_eat(stats, food)
+        {
             continue;
         }
         action.claim();
@@ -141,9 +145,10 @@ fn eat(
             continue;
         }
         commands.entity(entity).remove::<Eating>();
-        if inventory.remove(eating.item, 1) {
+        let held = hotbar.held(*active, &inventory).map(Held::from);
+        if held.is_some_and(|held| inventory.remove_held(held)) {
             if let Some(body) = body {
-                let at = body.position.as_vec3() + Vec3::Y * MOUTH;
+                let at = body.position + bevy::math::DVec3::Y * f64::from(MOUTH);
                 sounds.write_batch(SoundAt::item(&content, eating.item, GameSound::Eat, at));
             }
             for (id, amount) in &food.feeds {
@@ -214,7 +219,7 @@ mod tests {
     /// A click with the button held from then on.
     fn click(app: &mut App, player: Entity, sneak: bool) {
         let using = Use {
-            eyes: Transform::default(),
+            eyes: Transform::default().into(),
             target: None::<Hit>,
             sneak,
             on_item: false,

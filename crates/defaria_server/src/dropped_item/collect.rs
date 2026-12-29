@@ -140,7 +140,7 @@ fn in_the_open(body: &Body, item: &Body, content: &Content, voxels: &Voxels) -> 
     );
     [nearest, top]
         .into_iter()
-        .any(|from| clear_between(from.as_vec3(), middle.as_vec3(), content, voxels))
+        .any(|from| clear_between(from, middle, content, voxels))
 }
 
 #[cfg(test)]

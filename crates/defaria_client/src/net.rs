@@ -19,11 +19,11 @@ use bevy::{platform::collections::HashSet, prelude::*};
 use crate::session::GameState;
 use defaria_core::{
     game_mode::GameMode,
-    hotbar::{ActiveSlot, Hotbar, SlotEdit},
+    hotbar::{ActiveSlot, Hotbar},
     mending::MendClock,
     mining::Mining,
     net::{ClientLink, ClientMessage, PlayerState, ServerMessage},
-    player::{EYE_HEIGHT, LocalPlayer, Look},
+    player::{LocalPlayer, Look, eye_chunk},
     streaming::{StreamingSettings, StreamingStatus},
     use_action::{HoldingUse, UseAction},
     world::{AwaitingNeighbours, Chunk, ChunkCoord, ChunkMap, spawn_chunk},
@@ -135,13 +135,6 @@ impl Joined {
 #[derive(Resource, Debug, Default)]
 struct ServerSettled(Option<IVec3>);
 
-/// The chunk a player's eyes are in, worked out as the server's chunk
-/// loader (a child of the player at eye height) works out its own.
-fn eye_chunk(player: &GlobalTransform) -> IVec3 {
-    let eyes = player.mul_transform(Transform::from_xyz(0.0, EYE_HEIGHT as f32, 0.0));
-    ChunkCoord::split(eyes.translation().floor().as_ivec3()).0.0
-}
-
 /// A world left: the next one's server starts afresh.
 fn forget_the_server(
     mut joined: ResMut<Joined>,
@@ -196,7 +189,7 @@ fn receive(
             Option<&mut Hotbar>,
             Option<&mut ActiveSlot>,
             Option<&mut Mining>,
-            &GlobalTransform,
+            &defaria_core::physics::Body,
         ),
         With<LocalPlayer>,
     >,
@@ -232,7 +225,11 @@ fn receive(
                     &mut map,
                     coord,
                     chunk,
-                    (light, DespawnOnExit(GameState::Playing)),
+                    (
+                        light,
+                        crate::origin::Anchor(coord.origin().as_dvec3()),
+                        DespawnOnExit(GameState::Playing),
+                    ),
                 );
                 if under_the_land {
                     commands.entity(entity).insert(UnderTheLand);
@@ -240,9 +237,16 @@ fn receive(
                 touched.insert(coord.0);
                 received.write(ChunkReceived(coord.0));
             }
-            ServerMessage::ChunkChanged { coord, chunk } => {
+            ServerMessage::ChunkChanged {
+                coord,
+                chunk,
+                light,
+            } => {
                 if let Some(entity) = map.get(coord) {
                     commands.entity(entity).insert(chunk);
+                    if let Some(light) = light {
+                        commands.entity(entity).insert(light);
+                    }
                     received.write(ChunkReceived(coord.0));
                 }
             }
@@ -309,7 +313,7 @@ fn receive(
         && settled.0.is_some_and(|around| {
             player
                 .single()
-                .is_ok_and(|(.., transform)| eye_chunk(transform) == around)
+                .is_ok_and(|(.., body)| eye_chunk(body) == around)
         });
     commands.insert_resource(Touched(std::mem::take(&mut *touched)));
 }
@@ -336,8 +340,9 @@ fn apply_state(
         active: new_active,
         hand,
         game_mode,
+        worn,
     } = state;
-    commands.entity(entity).insert(inventory);
+    commands.entity(entity).insert((inventory, worn));
     // Only a change of it is one: menus list everything again for it.
     commands.queue(move |world: &mut World| {
         if world.get::<GameMode>(entity) != Some(&game_mode)
@@ -449,12 +454,7 @@ fn send_intents(
         && (&known.0, &known.1) != (hotbar, active)
     {
         let (previous, selected) = known;
-        let slots = std::array::from_fn(|i| {
-            (previous.0[i] != hotbar.0[i]).then_some(SlotEdit {
-                saw: previous.0[i],
-                item: hotbar.0[i],
-            })
-        });
+        let slots = std::array::from_fn(|i| hotbar.edit_from(previous, i));
         let selection = (selected != active).then_some(*active);
         joined.hand = Some((hotbar.clone(), *active));
         joined.changes += 1;
@@ -573,7 +573,7 @@ mod tests {
         app.world_mut()
             .entity_mut(player)
             .insert(UseAction(Some(Use {
-                eyes: Transform::from_xyz(0.5, 1.5, 0.5),
+                eyes: Transform::from_xyz(0.5, 1.5, 0.5).into(),
                 target: Some(Hit {
                     block: IVec3::new(3, 0, 0),
                     normal: IVec3::Y,
@@ -638,6 +638,7 @@ mod tests {
             active: ActiveSlot(active),
             hand,
             game_mode,
+            worn: default(),
         })
     }
 
@@ -828,7 +829,7 @@ mod tests {
         let (mut app, mut server) = client();
         server.receive();
         let using = Use {
-            eyes: Transform::default(),
+            eyes: Transform::default().into(),
             target: None,
             sneak: true,
             on_item: false,

@@ -889,7 +889,7 @@ decide how much a player carries, so the range is squeezed (gold isn't
 eight times stone) and small things weigh more than their size would
 say. The base game's player carries at most **500** (its
 [`max_weight`](#players); in survival, as creative has no limit), a hard
-limit: what doesn't fit is refused. Gear and bags will raise it. Against
+limit: what doesn't fit is refused. What they [wear](#things-to-wear) can raise it. Against
 that:
 
 | What | Weight |
@@ -1541,7 +1541,8 @@ For a matcher or a rule:
   A survival player who mined what it rested on takes that along instead,
   and only what doesn't fit is left lying. Nothing's left when a creative
   player did, nor when it's built over. For what's worth going back for,
-  such as a lamp hung on a wall.
+  such as a lamp hung on a wall. (A block with something in it is always
+  left lying, [with that in it](#taking-blocks-up-with-what-they-hold).)
 
 A block without `support` stands anywhere, in mid-air too.
 
@@ -1611,13 +1612,16 @@ Hitting a block with what can't damage it makes the sound that
 crosshair. Scripts can change what any hit does: see `on_hit` in
 [scripting.md](scripting.md#hits).
 
-A survival player hitting a block that what they're holding can't damage is
-switched to the first tool in their hotbar, from the left, that can, and
-that hit is made with it. (One that's [venting](#tools-that-heat-up) is
-picked only if no other can.) It's the same check of kind and level, so a mod's
-tools work with nothing more to say; it doesn't know what scripts do to
-hits. They aren't switched back after, nor while what they hold does
-damage, however slowly. A player can turn it off in the settings.
+In survival, **Auto switch** under Settings → Controls defaults to **Tools
+Only**. It can switch tools when the player holds a tool that can't damage
+the block. **Always** also switches from an empty hand or another item.
+**Never** leaves the choice to the player.
+
+The first tool on the hotbar from the left that can damage the block makes
+that hit. A [venting](#tools-that-heat-up) tool is picked only if no other
+can. The choice uses the same kind and level checks for every mod's tools
+and doesn't consider what scripts do to hits. The tool stays selected.
+If the item in hand already does damage, however slowly, it stays in hand.
 
 What damage a block has goes with it: it's gone once the block breaks or
 another takes its place, and stays as the same block's properties change
@@ -1769,7 +1773,8 @@ drops: [
 
 `drops: []` gives nothing. What a block drops goes into the miner's
 inventory, all of it or, if it's too heavy to carry, none, and the
-block isn't broken. A plant broken with what it rests on gives its
+block isn't broken. One that [keeps what it holds](#taking-blocks-up-with-what-they-hold)
+and is too heavy can't be hit at all, and the player is told why. A plant broken with what it rests on gives its
 drops the same way. A shaped block (a slab) drops its own item, not its
 block's drops. Drops are only for survival: creative gives nothing.
 
@@ -1778,8 +1783,8 @@ block's drops. Drops are only for survival: creative gives nothing.
 A block with `block_entity` gives each of its voxels data of its own,
 beyond its state, saved with its chunk: what a machine stores, or a
 script's table. Placing the block makes a new one; changing only its
-state (a furnace turning lit) keeps it; breaking or replacing the block
-removes it.
+state (a furnace turning lit) keeps it; replacing the block removes it, and
+breaking it gives it to the block's item (below).
 
 ```json5
 {
@@ -1798,6 +1803,41 @@ removes it.
 empty table, for a block with a [script](#scripts)). Features of the
 game (machines, conduits, scripts) add their own parts to the block
 entities of the blocks they apply to.
+
+#### Taking blocks up with what they hold
+
+A block broken into its own item keeps what its block entity held in that
+item, and placing the item puts it all back: a crate its items, a furnace
+its fuel, the fire burning in it and a half-done smelt, a tank its fluid, a
+battery its charge, a scripted block its `data`, a machine its sides as set
+with a [wrench](#items). Nothing has to ask for it.
+It's so for whatever breaks the block and leaves its item: mining in
+survival, a script's `block:destroy({ drops = true })`.
+
+- The first of the block's [`drops`](#drops) whose item places the same
+  block takes it. A block whose drops have none such loses it instead: what
+  its slots held is left lying there, and the rest is gone. The same goes for
+  one something else replaces.
+- One that breaks because its [support](#support) went is left lying there
+  with what it held in it.
+- In creative, where breaking a block gives nothing, one with something in
+  it is still taken up.
+- An item with something in it is an entry of its own, never one of a
+  stack, and shows what's in it when it's pointed at. One whose block had
+  nothing beyond what a new one has is a plain item, and stacks.
+- It weighs what's in it too, all the way down. A block that would be too
+  heavy to carry with what it holds can't be mined at all: a hit does no
+  damage, doesn't wear the tool and says how heavy it is.
+- It's never used up as an ingredient, as fuel or by a recipe, nor eaten,
+  and doesn't disappear when it lies in the world. A script's
+  `player:take` leaves it.
+- A crate in a crate in a crate is as deep as they go: see a machine's
+  [`nesting`](#machines).
+- What belongs to where a block stands rather than to the block stays
+  behind: a pipe's share of its network's fluid (which goes back to the
+  network or spills), the faces of a wire, pipe or tube that a wrench
+  blocked, a gravestone's items. (An [item put down](#items-put-down) is
+  given on its own.)
 
 ### Chunk loaders
 
@@ -1868,6 +1908,7 @@ as much as they can carry; once it's empty, it's gone. It has to be
   model: "gravestone",
   textures: { all: "gravestone" },
   grave: true,
+  fluid_room: 1,
   mineable: false,
   // Only dying makes one.
   item: false,
@@ -1875,7 +1916,59 @@ as much as they can carry; once it's empty, it's gone. It has to be
 ```
 
 It gets a block entity, which keeps what it holds. A shape can't be
-made of it.
+made of it. With [`fluid_room: 1`](#room-for-fluid) it keeps all the fluid
+where it lands. Emptying it leaves that fluid behind. Fluids in a grave
+still react, but the block they would make can't replace the grave.
+
+### Items put down
+
+A block with `laid_item: true` is an item lying where a player put it down:
+Shift and right click with any item that places no block puts it in the
+block the player's rules name in their [`lays`](#players). There's one such
+block for every item, other mods' too.
+
+```json5
+{
+  name: "Item",
+  model: "laid_item",        // no faces: the item is drawn there
+  laid_item: true,
+  // Putting an item down is what places it.
+  item: false,
+  hardness: 0.1,
+  weight: 0.01,               // the item weighs its own besides
+  fluid_room: 1,
+  support: { solid: true },
+  sounds: { all: "drop", break: "pickup" },
+}
+```
+
+The item is drawn from its own picture, lying flat at the bottom of the
+voxel, a block across and a pixel thick, its top away from who put it down,
+over the block's own look if it has one. What the player looks at is named
+as the item, and it gives off the [light](#items) it does in hand.
+
+It's the very item that was in hand, with its wear, fluid and data, and
+breaking the block gives it back so, in creative too, with whatever the block
+`drops` besides. In creative, one the player carries none of is laid all the
+same. One too heavy for whoever breaks it stays, as a
+[block with something in it](#taking-blocks-up-with-what-they-hold) does. If
+the block goes any other way (it loses its [support](#support), or a script
+destroys it), the item is left lying there as a dropped one.
+
+It goes where the block can be placed: with the `support` above, on solid
+ground. Shift and right click keeps doing what it does with a wrench on a
+machine with [ports for items or fluid](#machines) or on a wire, pipe or
+tube, and with a
+[fluid container](#items) on fluid or beside it, or on a block that's used by
+right click (a machine with a screen, or one whose script has `on_use`). It
+uses an item with a script on such a block too, or on one that's
+[read](#clues) for a clue, and anywhere one that says it
+[`uses_shift`](#items). Where an item lies already it does nothing.
+
+It gets a block entity, which keeps the item, and must be `item: false`. A
+shape can't be made of it. Its script, if it has one, runs `on_placed` and
+`on_broken` as any block's does, and reads what lies there with
+`block:laid_item()`.
 
 ### Respawn points
 
@@ -1884,6 +1977,18 @@ Shift) makes it the player's respawn point, saved with the player. When
 they die, they come back on top of it, as long as it's still there
 (checked once its chunk has loaded); if it's gone, they come back where
 new players start, and forget it.
+
+The server checks the final standing position. A bed with submerged eyes
+or a draining breathing reserve stays bound, but the player tries the local
+start instead. A stat marked `breath: true` is a breathing reserve. Its
+own rate plus current atmosphere and contact effects must be nonnegative.
+A contact that empties the reserve also rules that spot out.
+
+If the local start is unsafe, the first planet in load order marked
+`respawn_refuge: true` offers its start. Without a marked refuge the
+world's starting planet serves that role. The server checks the destination
+too. If no safe start is available, the player can retry from the death
+screen when conditions change. Ordinary travel does not trigger a rescue.
 
 ```json5
 {
@@ -2093,8 +2198,21 @@ Every field is optional; `machine: {}` is a machine with nothing.
   Stone weighing 2 fits 50. A `unique` or overweight item fits alone.
   Existing stacks above the limit stay intact and accept no more until
   below it. In `{ count, size }`, `size` sets both limits from 1 to 10000.
-  `slots: { items: { count: 4, size: 1000 } }`. A group or a tank can also
+  `slots: { items: { count: 4, size: 1000 } }`.
+  `{ max_weight }` instead makes a group with no number of slots: it holds
+  any items until they weigh that much together (1 to 10000), as the
+  player's inventory does, each kind in one slot and each unique item in
+  its own, `slots: { items: { max_weight: 900 } }`. A machine's recipes and
+  fuel can't use such a group. (It stops at 1000 kinds, however light, so
+  that a world's crates can always be saved and sent.) Slots a recipe takes its
+  inputs from, or that hold what a machine burns, never take an item with
+  [something in it](#taking-blocks-up-with-what-they-hold). A group or a tank can also
   have a **`label`**, what the machine's screen calls it.
+- **`nesting`**: how many containers deep its slots go, counting itself, 1
+  to 3 (the default: a crate in a crate in a crate). A container is an item
+  whose block has slots, whether or not there's anything in it, so 1 is a
+  crate that takes no crates or furnaces, and 2 one that takes them with no
+  others inside.
 - **`active_state`**: property values, other than their defaults, the
   machine has while working, set by the engine and undone when it stops. Its
   other properties (`facing`) stay as they are. A pump or outlet works
@@ -2129,15 +2247,18 @@ Every field is optional; `machine: {}` is a machine with nothing.
 - **`burns`**: `{ stat, slots, power, heat_stat }` burns items for energy, without a
   network: see [Burning fuel](#burning-fuel).
 
-A machine broken (or replaced by another block) drops what its slots
-held as dropped items where it was; what its tanks and energy buffer
-held is lost.
+A machine broken into its own item [keeps what it
+held](#taking-blocks-up-with-what-they-hold). One that isn't, or that's
+replaced by another block, drops what its slots held as dropped items
+where it was; what its tanks and energy buffer held is lost.
 
 A machine with slots, tanks or `recipes` has a **screen**,
 which opens when the player uses it (right click) and is laid out from
 these fields: its slot groups (a recipe machine's inputs, its progress,
 then its outputs and other groups; a group of more than four slots is
-a square-ish grid, and one more than eight rows tall scrolls; parts too
+a square-ish grid, and one more than eight rows tall scrolls; one with a
+`max_weight` is rows that are added as it fills, and scroll, under what it
+holds of that weight; parts too
 wide for the machine's half wrap onto more lines) and a bar per tank with
 its numbers under it, each under its `label`
 (`slots: { scrap: { count: 2, label: "Off cuts" } }`,
@@ -2345,10 +2466,12 @@ The base game and the test mods have the same three: `slab` and
   flip_in_hand: false,   // optional: its icon turned over in hand (see below)
   upright_in_hand: false, // optional: its icon as it's drawn in hand (see below)
   script: "pickaxe",      // optional: its `on_use` runs when it's used
+  uses_shift: false,     // optional: Shift is its script's too (see below)
   fluid_container: { capacity: 1 },  // optional: it holds fluid (a bucket)
   // optional: it's a tool (see below)
   tool: { kind: "pickaxe", damage: { materials: { head: 1 } }, level: 1 },
   food: { feeds: { hunger: 30 }, time: 1.5 },  // optional: it's eaten
+  wear: { slots: ["head"], light: [4, 9, 6] },  // optional: it's worn
   sounds: { break: "shatter" },  // optional: sounds of its own (see below)
   tags: ["tool"],        // optional: groups it's in (see below)
 }
@@ -2378,7 +2501,9 @@ Scripts read them from `world.item_def(id).tags`.
   no arm to click (a wire lying on the machine) can be parted too. It
   places nothing, and
   while it's in hand right click on any block is its own: it doesn't
-  open machines' inventory screens or use scripted blocks. Sneak and
+  open machines' inventory screens or use scripted blocks. With Shift, on
+  what's neither a conduit nor a machine with sides to set, it's
+  [put down](#items-put-down). Sneak and
   use (Shift + right-click by default) on a machine with item or fluid
   ports opens its six sides. The face aimed at is highlighted. In takes
   from the line, Out gives to it, Both keeps storage behaviour, and Off
@@ -2414,6 +2539,11 @@ its bottom left corner, tipped so the line to its top right stands up. An
 item that places a block, such as a plant, is held upright unless this is
 `false`; any other only if it's `true`. With `flip_in_hand` too, an upright
 icon is turned over left to right.
+
+**`uses_shift`** is for an item whose script does something else with Shift
+held (`player.sneaking`). Shift and right click [puts down](#items-put-down)
+an item that places no block, wherever it can lie, before its `on_use`;
+with `true` it's never put down so, and the script gets the click.
 
 `food` makes it something to eat. Right click with it in hand, held for
 `time` seconds (default 1.5), eats one: it's taken from the inventory,
@@ -2468,24 +2598,24 @@ The stats are the item's too, but it can't set them itself in `stats`.
 Only an item of its own can be a tool, not a block's.
 
 A tool with `durability` wears out: each hit that damages a block, by a
-survival player, costs its `wear`, and once it's used up it breaks and is
-gone. A hit that does no damage (the block needs another tool) costs
+survival player, costs its `wear`, and once it's used up it breaks. A
+broken tool stays where it was, does no more than a bare hand and is never
+switched to, until it's [repaired](#repairing). A hit that does no damage (the block needs another tool) costs
 nothing, and neither do blocks that break by hand, nor those with no
 hardness. So how many blocks a tool lasts is its durability over its
 `wear`, over the hits a block takes (its hardness over the tool's `damage`,
 rounded up): a stone pickaxe's 390 is 130 blocks of stone, of 3 hits each.
 Only a `unique` item can have one, since each copy wears on its own; what
 it has spent is saved with it. With several copies, the one in hand is the
-latest the player got. Its tooltip says how much is left (`Durability:
-42 of 390`), and once it's worn its slot shows a bar along its bottom,
-green to red. A tool without `durability` never wears.
+one its hotbar slot names. Its tooltip says how much is left (`Durability:
+42 of 390`, or that it's broken), and once it's worn its slot shows a ring
+of it, green to red. A tool without `durability` never wears.
 
 ```json5
-// items/shovel.json5: its head's stats. Dirt takes one hit, so each
-// costs more than a pickaxe's.
+// items/shovel.json5: a stone head digs dirt in two hits, a metal head in one.
 tool: {
   kind: "shovel",
-  damage: { materials: { head: 1 }, default: 0.35 },
+  damage: { base: 0.65, materials: { head: 1 }, default: 0.35 },
   level: { materials: { head: 1 }, default: 0 },
   durability: { materials: { head: 1 } },
   wear: 2.5,
@@ -2578,6 +2708,97 @@ nothing in creative. Scripts read it as `hit.heat` and change it with
 A worn tool is mended by a hand recipe with `repair` (see
 [Repairing](#repairing)).
 
+#### Tools made of parts
+
+A tool with `parts` comes apart into other items, and players change its
+parts for others in their inventory, anywhere and for nothing:
+
+```json5
+// items/drill.json5
+properties: {
+  bit: { materials: "#metal" },
+  body: { materials: "#metal" },
+},
+parts: {
+  bit: { item: "drill_bit", wears: true },
+  body: { item: "drill_body" },
+},
+
+// items/drill_bit.json5
+{
+  name: "{metal} Drill Bit",
+  properties: { metal: { materials: "#metal" } },
+  unique: true,
+  weight: { base: 0.3, materials: { metal: 1 } },
+  // ...
+}
+```
+
+- **Each key** is a property of the tool's, and every property it has needs
+  one: a drill whose `bit` is iron has the iron `drill_bit`. The tool's name,
+  picture and numbers come from its properties as any item's do, so another
+  part changes them all.
+- **`item`** is what the part is on its own: an item of one property,
+  which has at least the values the tool's takes. Several
+  tools can take the same part. A part that doesn't wear can place a
+  block without a block entity, as a stick does. Placing a part that
+  wears would lose its wear. A part can't be a tool or have `data`, a `fluid_container`
+  or anything else that differs from copy to copy except wear. A part
+  given `data` by a script can't be fitted, as that would lose the data.
+  The tool property's `name` is what players see on the part.
+- **`wears`** marks the part that wears out, one for each tool. Its wear is
+  the tool's: it stays with it when it's taken off, and comes along when it's
+  fitted. So its item is `unique`, and the tool's `tool.durability` has to be
+  the same whatever its other parts are. The part shows how much is left of
+  it as the tool does, and a broken one is broken on any tool.
+- A tool with `parts` has no `weight`: it weighs what they do together.
+- It stays the same copy whatever's fitted to it, with its place in the
+  hotbar and its `data`. One with `data` of its own can't be taken apart, as
+  that would have nowhere to go, and a tool that's [hot](#tools-that-heat-up)
+  can't be changed until it's cold.
+
+Players do it with the **Parts** button by an item they've picked. Making a
+tool from new parts is a recipe like any other (`inputs: [{ item:
+"drill_bit", … }, { item: "drill_body", … }]`), which makes the parts that
+are missing first; recipes never take a worn part.
+
+#### Things to wear
+
+An item with `wear` is worn, in one of the places the planet's
+[player](#players) `wears` things:
+
+```json5
+// items/ribbon_pack.json5
+wear: { slots: ["backpack"], adds: { max_weight: 150 } },
+// items/wick_headlamp.json5
+wear: { slots: ["head"], light: [8, 12, 11] },
+```
+
+- **`slots`** are where it goes, any one of them, as the `wears` of
+  `players/` files name them. Each must be a slot some player has, but not
+  every player needs it.
+- **`adds`** is what it adds to the rules its wearer plays by, on top of what
+  everything else they wear adds: `max_weight` is how much more they carry.
+- **`light`** is the light it gives off while it's worn, as an item's
+  [`light`](#items) is in the hand. With several, and one in the hand, the
+  brightest of each colour shows: they don't add up. For it to give light in
+  the hand too, give the item a `light` as well.
+
+An item that places a block, or a `fluid_container`, can't be worn yet.
+
+One item can do all of these, so a pack can have a lamp on it. Players put
+one on with the **Wear** button by an item they've picked, by dragging it to
+its place above what they carry, or by using it (right click) from the hand.
+A click takes it off, as does dragging it back, out of the inventory or onto
+a hotbar slot, which has it then. Putting on another swaps the two.
+
+What's worn is apart from what's carried: it weighs nothing against what the
+player can carry, and no recipe uses it up. Nothing falls out: taking
+something off, or swapping it, is refused if the player couldn't carry
+everything after, with what came off, and they're told by how much. A player who dies leaves it in their
+gravestone with the rest, and puts it on again as they take it back. What an
+item is keeps to the item, such as a unique one's `data`, worn or not.
+
 `fluid_container` makes it hold some of one fluid, up to `capacity`
 blocks of it (a bucket holds 1). Right click with it in hand:
 
@@ -2593,7 +2814,8 @@ blocks of it (a bucket holds 1). Right click with it in hand:
 - on a block, pours the fullest container into the voxel in front of the
   face aimed at. On a block that does something when used (a machine
   with a screen, a scripted block) only with Shift held; without, the
-  click uses the block.
+  click uses the block. On any other, with no fluid beside it, Shift
+  [puts the container down](#items-put-down).
 - Pouring fills the room a voxel's block leaves for fluid (all of air's,
   a slab's half: see `fluid_room`), and taking takes the fluid a voxel
   holds beside its block (a slab in a pond), the block staying put.
@@ -3067,10 +3289,16 @@ given back.
 A kept input (`keep: true`) is taken with the job like any other, and
 given back to it as each recipe that keeps it finishes, so one hammer
 makes as many as there's wood for, and comes back to the player once
-the job's done. An output by chance is rolled when the request is
-queued; making missing ingredients counts only on what a recipe surely
-gives (outputs with no `chance`, at their least). Hovering a recipe
-says which inputs it keeps and each output's count and chance.
+the job's done. Making missing ingredients counts only on what a recipe
+surely gives (outputs with no `chance`, at their least). Each step rolls
+its outputs as it finishes. A step giving items to the player waits for
+room for its largest possible result, so waiting can't reveal a roll
+while the player can still cancel. The queue shows the guaranteed count
+of the first item and, on hover, the possible range for the remaining
+crafts. When a step waits, the queue shows how much more weight to free
+for that delivery, including by-products and any leftovers and kept
+inputs due back with it. Hovering a recipe says which inputs it keeps
+and each output's count and chance.
 
 ### Repairing
 
@@ -3080,15 +3308,18 @@ when it's done the most worn copy the player carries of the tools
 `repair` matches gets `share` of its durability back (over 0, at most 1,
 the default, as good as new). `item`, `when` and `materials` match tools
 as an item input's do, `{name}` filled in by the recipe's `materials`;
-each tool must have a [`durability`](#items).
+each tool must have a [`durability`](#items). For a [tool made of
+parts](#tools-made-of-parts), name the part that wears: it's mended on its
+own and on every tool that has it.
 
 ```json5
-// recipes/repair_rock_pickaxe.json5: half back for a block of its rock.
+// recipes/repair_rock_pickaxe_head.json5: half back for a loose stone of
+// its rock.
 {
   tags: ["hand"],
   materials: { rock: "#rock" },
-  inputs: [{ item: "stone", when: { rock: "{rock}" } }],
-  repair: { item: "pickaxe", when: { head: "{rock}" }, share: 0.5 },
+  inputs: [{ item: "loose_stone", when: { rock: "{rock}" } }],
+  repair: { item: "pickaxe_head", when: { material: "{rock}" }, share: 0.5 },
   time: 1,
 }
 ```
@@ -3210,7 +3441,8 @@ listed in `plays`:
 | `drop` | a player throws an item, from where it leaves their hand |
 | `eat` | a player eats one of a food (unless the food has [its own](#items)) |
 | `blocked` | a hit does nothing to a block, from the block (with none, the block's own `hit` plays) |
-| `tool_break` | a tool wears out and breaks in a player's hand (unless it has [its own](#items)) |
+| `wear` | a player puts something [on](#things-to-wear) or takes it off |
+| `tool_break` | a tool wears out in a player's hand, and is broken (unless it has [its own](#items)) |
 | `overheat` | a tool [overheats](#tools-that-heat-up) in a player's hand (unless it has [its own](#items)) |
 
 ```json5
@@ -3328,6 +3560,11 @@ ledge has a top, and the underside of an overhang is `rock`. Ground
 high up (`shape.rock_line`) and on cliffs (`shape.cliff`) is `rock` to
 the top. Hollows below `sea.level` fill
 with `sea.fluid`, which must be a fluid (`fluid` in its block).
+`sea.fill` (optional, more than 0, up to 1) is how full the voxels at its
+surface are, in blocks: `0.875` leaves its shores standing an eighth of a
+block (two pixels) out of it, and left out it's full to the brim. The sea
+stands at that height ever after: a channel dug from it fills no higher.
+Worlds made before generator 8 keep theirs full.
 `sea.area` (at least 1) is how many columns of sea the world is taken to
 have: what the sea gives (to a cut breached from it, a pump) and takes
 in moves its level by that much spread over them (4096 by 4096 columns:
@@ -3598,8 +3835,14 @@ conditions as an [atmosphere](#hazards)'s: `above`, `below`,
 between one track and the next, from the first to the second, picked
 at random each time (default `[120, 360]`). Into a world, the first
 track comes sooner, after a sixth to a half of the shortest silence.
-When a silence ends, one of the tracks whose `when` holds for the
-player plays, at random; with none, it looks again a little later. A
+A track can also name `biomes`, a list of biome ids. A missing or empty
+list allows any location. Otherwise the player's current biome on this
+planet must match one of the ids. While the biome is unknown, or in a
+world without biomes, only unrestricted tracks can play. If a planet uses
+different biome files in `earlier_regions`, list both ids on a track to
+play it in both generations of the world.
+When a silence ends, one of the tracks matching both the biome and
+`when` plays at random. With none, it looks again after 15 seconds. A
 track plays to its end wherever the player goes. Tracks play as they
 are, not from a place and at their own pitch (a sound's `pitch` isn't
 used for music), at their sound's `volume` times the player's music
@@ -3614,18 +3857,17 @@ command). Left out, the planet has no music.
   music: {
     silence: [120, 360],
     tracks: [
-      // In the open by day, in the open by night, and under cover.
-      { sound: "music/calm_theme", when: { time: [0.25, 0.75], sky_light: [8, 15] } },
-      { sound: "music/ice_shine_bells", when: { time: [0.75, 0.25], sky_light: [8, 15] } },
-      { sound: "music/dungeon_ambience", when: { sky_light: [0, 7] } },
+      // The meadow's day and night tracks. The other regions have their own pairs.
+      { sound: "music/glowing_meadow_day", biomes: ["meadow", "v6/meadow"], when: { time: [0.25, 0.75] } },
+      { sound: "music/glowing_meadow_night", biomes: ["meadow", "v6/meadow"], when: { time: [0.75, 0.25] } },
     ],
   },
 }
 ```
 
-Sound files can be in folders under `sounds/` (`"music/calm_theme"` is
-`sounds/music/calm_theme.ogg`), and so can sound definitions
-(`sounds/music/calm_theme.json5` is the sound `music/calm_theme`). A
+Sound files can be in folders under `sounds/` (`"music/glowing_meadow_day"` is
+`sounds/music/glowing_meadow_day.ogg`), and so can sound definitions
+(`sounds/music/glowing_meadow_day.json5` is the sound `music/glowing_meadow_day`). A
 file is at most 4 MiB, a few minutes of music at a modest quality.
 
 ### Ambience
@@ -3852,7 +4094,7 @@ of `surface`, `depth`, `pools` and `rocks` placements. Biome surface
 features get first chance at a column, then the planet's. A tree or
 vein belongs to the biome where it stands or starts. A pool or formation
 uses its center, a structure the middle of its rotated box. The whole
-feature can extend across the border. A pool outside its region never
+feature can extend across the border unless a vein requests `contained`. A pool outside its region never
 competes with another for space. Where structures would overlap, earlier
 candidates reserve their entire footprint, planet first, then biomes in
 list order. Keep the order stable to keep the same landscape.
@@ -3896,6 +4138,18 @@ planet's biomes change only its ground, picked by its own climate
 Biomes come with version 3 of the generator: a world made before keeps
 generating without them, as its planet's own ground and shape. The test
 mods' `varied` planet shows four (`scenarios/biomes.txt`).
+
+To preserve existing worlds across a change of regions, the planet can
+give `earlier_regions`, in order of increasing `through` (at least 1 and
+less than the current generator version). The first entry whose `through`
+is at least the world's saved generator number supplies **both** lists,
+`biomes` and `features`, in place of the planet's current ones. Omission
+inside an entry means no biomes or no placements. Without a matching
+entry the current lists apply. The older generator's own limits still
+apply. See `planets/home.json5`, where `through: 6` keeps the climate and
+placements from before generator 7. Keep previous definitions under
+distinct names when changing them, and retain placement order since it
+affects the seed. Other planet settings, including the shape, are shared.
 
 ### Trees
 
@@ -4224,6 +4478,11 @@ A planet places them with a `depth` placement in its `features`:
 }
 ```
 
+Set `contained: true` inside the placement to check **each block** against
+the depth range under its own column and, for a regional placement, the
+biome. Blocks outside either limit stay as they were. By default only
+the start is constrained.
+
 Each vein starts at a column of its cell picked from the world's seed
 (the same seed puts the same veins in the same places), `depth[0]` to
 `depth[1]` blocks under the top of the ground there, and grows a block
@@ -4252,6 +4511,7 @@ sunk into the land.
   depth: [2, 5],               // how deep each lobe is, 1 to 8
   lobes: [2, 4],               // optional: how many lobes, 1 to 6 (default [1, 3])
   gap: [0, 2],                 // optional: air over a pocket's fluid, 0 to 8 (default none)
+  fill: 0.875,                 // optional: how full the voxels at its surface start, up to 1 (the default, to the brim)
   rim: { block: "stone" },     // what closes it where the ground beside it isn't solid
 }
 ```
@@ -4284,6 +4544,11 @@ places them with a `pools` placement in its `features`:
   above that is cleared to the sky, a basin. It's left out on a slope
   where the ground's top rises more than 4 blocks across it, and where
   its fluid would be under the sea's level. No tree grows in it.
+
+`fill` leaves the pool's surface under its banks, by as much all the way
+across it: `0.875`, an eighth of a block. It's only how the pool starts:
+filled up by a player, it stays full. Worlds made before generator 8 have
+full ones.
 
 Wherever a pool's fluid would get out (beside it or under it the
 ground isn't solid: a cave, air down a slope, a plant; or over it, below
@@ -4465,6 +4730,8 @@ same.
   pickup: { reach: 1.5, delay: 1 },
   hand: { damage: 0.2, interval: 0.25 },
   fall: { safe: 6, damage: 3, fluid: 0.25, death: "{player} hit the ground too hard" },
+  wears: { head: {}, backpack: { name: "Backpack", order: 1 } },
+  lays: "laid_item",
 }
 ```
 
@@ -4476,7 +4743,8 @@ same.
   health bar's red), and `warns` when health's bar warns them, as a
   [stat's](#stats) does.
 - **`max_weight`**: the most a survival player carries, on the scale of
-  items' [weights](#weight).
+  items' [weights](#weight), before what they [wear](#things-to-wear) adds
+  to it.
 - **`reach`**: how far from their eyes they break, place, use and pick
   things up, in blocks, over 0 to 32.
 - **`jump`**: how high they jump, in blocks (`height`, 0.1 to 32),
@@ -4506,6 +4774,15 @@ same.
   (all). `death` is what everyone is told if one kills them,
   `{player}` their name (default `"{player} died"`). Left out, falls don't
   hurt.
+- **`wears`**: where they can [wear](#things-to-wear) things, one in each, by
+  the name items' `wear.slots` have for it. Each can have the `name` players
+  see (default that one, in title case) and an `order`, the lowest shown
+  first (default 0). A mod adds a slot with a [patch](#patches) that has it
+  alone: `{ wears: { feet: { order: 5 } } }`. One that no item goes in isn't
+  shown. Left out, they wear nothing.
+- **`lays`**: what an item they put down (Shift and right click, with one
+  that places no block) lies there as: a block with
+  [`laid_item`](#items-put-down), by id. Left out, they can't put items down.
 
 A hand's `look` is boxes, each one colour, shaded by which way its faces
 face and lit by the light where the player stands:
@@ -4635,8 +4912,8 @@ value until one does, and a new one starts at its `start`.
 
 What the world does to a survival player is data too: blocks and fluids
 that hurt (or change stats) on contact, and a planet's atmosphere
-changing stats by where the player is. They're looked at every half
-second: damage is taken then, and the stats' changes add up and come
+changing stats by where the player is. Contact damage takes half a second’s worth immediately and then every half
+second, even across quick exits and returns. Every half second the stats' changes add up and come
 with the stats' own once a second, so a stat a hazard drains reaches
 none (and its `at_none` hurts) even while its own `rate` brings it
 back, as one they fill reaches its most. What a stat's `activity` changes
@@ -4654,12 +4931,19 @@ however many voxels of it they touch.
 {
   // ...
   contact: {
-    damage: 4,                          // health a second; default 0
+    damage: 20,                         // health a second; default 0
     death: "{player} tried to swim in lava",  // default "{player} died"
     stats: { temperature: 20 },         // a second, by stat (`stats/`); default none
   },
 }
 ```
+
+A contact can also hold a mod stat at zero, even for a brief touch.
+For example, oil has `contact: { empties: "recovery" }`. This takes
+precedence over rates during contact. The stat refills at its own rate
+afterwards. With `max: 10, rate: 1, heals: { above: 9, cost: 0 }` it
+blocks natural healing until the tenth dry tick. Direct healing still
+works. Like other contact stats, `empties` cannot name health.
 
 A planet's **`atmosphere`** is a list of effects, each a stat (not
 health: a stat hurts by its own `at_none` or `at_most`) changing by `rate` a second
@@ -5042,3 +5326,34 @@ are in use; your own reloaded content waits until you leave.
   can't (`NaN`, `Infinity`).
 - Drops can't ask for a tool yet (#299), and they go into the inventory
   rather than falling as items (#301).
+
+### Location readouts and arrivals
+
+A biome's optional `name` works like a planet's, using the id in title case
+when omitted. The coordinates show the current column's biome. The sound
+event `discovery` plays once for a player's first settled visit to a planet
+or to a biome on that planet. The two can share one notice. A return is
+silent. Brief crossings near the border don't count.
+
+The world's saved generator selects the same biome list for both terrain
+and discoveries. Visits use the biome id unless the definition gives a
+`discovery_id`, a stable key in the mod's namespace. It need not refer to
+a file. For example, a biome moved to `v6/meadow` keeps its old visits
+with `discovery_id: "meadow"`.
+
+### Reserve bars
+
+A stat with `warns` can set `walk_when_warned: 0.9` to keep 90% of walking
+speed while its warning is active. The fraction must be above zero and at
+most one. The lowest active fraction applies to horizontal movement on
+foot, including sprinting and jumping, in survival. Flight and swimming
+are unchanged. Set `reset_on_travel: true` to restore the starting value
+on planet transfer. Rejoining the same planet keeps the saved value.
+
+A stat may set `hide_when_full: true` to show its HUD row only below
+maximum. This affects presentation alone. For example, the home planet
+drains oxygen by 2 per second with eyes submerged in any fluid and
+restores 20 per second in air. The stat's `at_none` deals 2 damage
+per second. From full oxygen and health that gives 50 seconds of breath
+and about 50 seconds to surface after it runs out. The bar pulses for
+the last quarter of the reserve.

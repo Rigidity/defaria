@@ -1,0 +1,9 @@
+{
+  "source": "drafts/plants/velvet-moss-cushions_3.png",
+  "layers": {
+    "items/velvet_moss": {
+      "key": "a",
+      "levels": [0, 7]
+    }
+  }
+}

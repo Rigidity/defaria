@@ -99,9 +99,18 @@ pub use defaria_core::server_list::DEFAULT_PORT;
 
 /// The protocol's version: a client and server of different ones refuse
 /// each other.
-pub const PROTOCOL: u32 = 58;
+pub const PROTOCOL: u32 = 79;
 
-const ALPN: &[u8] = b"defaria/58";
+fn protocol_refusal(protocol: u32) -> Option<String> {
+    (protocol != PROTOCOL)
+        .then(|| format!("this server speaks protocol {PROTOCOL}, the game {protocol}"))
+}
+
+/// What the two ask for in the handshake: the game, and its [`PROTOCOL`].
+fn alpn() -> Vec<Vec<u8>> {
+    vec![format!("defaria/{PROTOCOL}").into_bytes()]
+}
+
 /// Frames bigger than this are deflated.
 const COMPRESS_OVER: usize = 512;
 /// The biggest frame a client accepts from its server, so a bad length
@@ -455,7 +464,7 @@ pub fn connect_with(
         return Err(format!("{address}: no such address").into());
     }
     let seen = Arc::new(std::sync::Mutex::new(None));
-    let config = client_config(identity, expected, seen.clone(), ALPN)?;
+    let config = client_config(identity, expected, seen.clone(), alpn())?;
     let name = name.to_string();
     let (result_send, result) = mpsc::channel();
     thread::Builder::new()
@@ -770,13 +779,7 @@ async fn serve(
             name: theirs_called,
         }) => {
             name = clean_name(&theirs_called);
-            if protocol != PROTOCOL {
-                Some(format!(
-                    "this server speaks protocol {PROTOCOL}, the game {protocol}"
-                ))
-            } else {
-                None
-            }
+            protocol_refusal(protocol)
         }
         _ => Some("that's not a hello".to_string()),
     };
@@ -1360,7 +1363,7 @@ fn server_config(identity: &Identity) -> Result<ServerConfig, String> {
         .with_client_cert_verifier(Arc::new(AnyClient(provider)))
         .with_single_cert(vec![cert], key)
         .map_err(|error| error.to_string())?;
-    tls.alpn_protocols = vec![ALPN.to_vec()];
+    tls.alpn_protocols = alpn();
     let crypto = QuicServerConfig::try_from(tls).map_err(|error| error.to_string())?;
     let mut config = ServerConfig::with_crypto(Arc::new(crypto));
     config.transport_config(transport());
@@ -1374,7 +1377,7 @@ fn client_config(
     identity: &Identity,
     expected: Option<Fingerprint>,
     seen: Arc<std::sync::Mutex<Option<Fingerprint>>>,
-    alpn: &[u8],
+    protocols: Vec<Vec<u8>>,
 ) -> Result<ClientConfig, String> {
     let (cert, key) = identity.certificate()?;
     let provider = Arc::new(rustls::crypto::ring::default_provider());
@@ -1390,7 +1393,7 @@ fn client_config(
         .with_custom_certificate_verifier(Arc::new(verifier))
         .with_client_auth_cert(vec![cert], key)
         .map_err(|error| error.to_string())?;
-    tls.alpn_protocols = vec![alpn.to_vec()];
+    tls.alpn_protocols = protocols;
     let crypto = QuicClientConfig::try_from(tls).map_err(|error| error.to_string())?;
     let mut config = ClientConfig::new(Arc::new(crypto));
     config.transport_config(transport());
@@ -1533,6 +1536,14 @@ mod tests {
 
     use super::*;
 
+    #[test]
+    fn biome_identity_requires_a_new_handshake() {
+        assert_eq!(alpn(), vec![format!("defaria/{PROTOCOL}").into_bytes()]);
+        assert!(!alpn().contains(&b"defaria/54".to_vec()));
+        assert!(protocol_refusal(54).is_some());
+        assert_eq!(protocol_refusal(PROTOCOL), None);
+    }
+
     fn local() -> SocketAddr {
         "127.0.0.1:0".parse().unwrap()
     }
@@ -1577,28 +1588,34 @@ mod tests {
         panic!("only {} of {count} arrived", got.len());
     }
 
-    // The first trial used the old message layout without machine sides.
-    // It must fail negotiation before either side tries to decode a message.
+    // Reject the earlier trial and the last layout without rigs during negotiation.
     #[test]
-    fn the_earlier_wanderer_protocol_cannot_join() {
-        assert_eq!(ALPN, format!("defaria/{PROTOCOL}").as_bytes());
+    fn incompatible_entity_protocols_cannot_join() {
         let listener = server();
         let me = Identity::generate();
-        let previous = client_config(&me, None, Default::default(), b"defaria/57").unwrap();
-        let result = smol::block_on(async {
-            let endpoint = Endpoint::client(local()).unwrap();
-            endpoint
-                .connect_with(previous, listener.address, CERT_NAME)
-                .unwrap()
-                .await
-        });
-        assert!(
-            matches!(&result, Err(quinn::ConnectionError::ConnectionClosed(close))
+        for protocol in [57, 58, 77, 78] {
+            let previous = client_config(
+                &me,
+                None,
+                Default::default(),
+                vec![format!("defaria/{protocol}").into_bytes()],
+            )
+            .unwrap();
+            let result = smol::block_on(async {
+                let endpoint = Endpoint::client(local()).unwrap();
+                endpoint
+                    .connect_with(previous, listener.address, CERT_NAME)
+                    .unwrap()
+                    .await
+            });
+            assert!(
+                matches!(&result, Err(quinn::ConnectionError::ConnectionClosed(close))
                 if close.error_code == quinn::TransportErrorCode::crypto(
                     rustls::AlertDescription::NoApplicationProtocol.into())),
-            "{result:?}"
-        );
-        assert!(listener.accept().is_empty());
+                "{result:?}"
+            );
+            assert!(listener.accept().is_empty());
+        }
         // Same endpoints and identity, with the current protocol.
         let _client = join(&listener, &me).unwrap();
         assert_eq!(wait_for(|| listener.accept(), 1)[0].id, me.id);
@@ -1640,7 +1657,7 @@ mod tests {
         assert!(settings.set(machine, change));
         let sides = ServerMessage::Sides { state, settings };
         let pose = Pose {
-            feet: pos.as_dvec3(),
+            feet: bevy::math::DVec3::new(9_999_900.625, 70., -9_999_900.5),
             look: default(),
             crouched: false,
             swimming: false,
@@ -1668,12 +1685,59 @@ mod tests {
                 id: 7,
                 pose: Pose {
                     extension: 255,
+                    feet: pose.feet + bevy::math::DVec3::X * 0.125,
                     ..pose
                 },
             }],
         };
         server.send(snapshot.clone());
         assert_eq!(wait_for(|| client.receive(), 1), [snapshot]);
+    }
+
+    /// Even a peer that negotiated the current ALPN must speak the same
+    /// game protocol. Older layouts of inventories, transfers, chunks and crafting queues differ.
+    #[test]
+    fn the_handshake_refuses_older_protocols() {
+        for protocol in [
+            45, 48, 49, 57, 58, 60, 65, 66, 67, 71, 72, 73, 74, 75, 76, 77, 78,
+        ] {
+            let listener = server();
+            let config =
+                client_config(&Identity::generate(), None, Default::default(), alpn()).unwrap();
+            let reply = smol::block_on(async {
+                let endpoint = Endpoint::client(local()).unwrap();
+                let connection = endpoint
+                    .connect_with(config, listener.address, CERT_NAME)
+                    .unwrap()
+                    .await
+                    .unwrap();
+                let tls = connection
+                    .handshake_data()
+                    .unwrap()
+                    .downcast::<quinn::crypto::rustls::HandshakeData>()
+                    .unwrap();
+                assert_eq!(
+                    tls.protocol,
+                    Some(format!("defaria/{PROTOCOL}").into_bytes())
+                );
+                let (mut send, mut receive) = connection.open_bi().await.unwrap();
+                let hello = Handshake::Hello {
+                    protocol,
+                    name: "Tester".into(),
+                };
+                write_frame(&mut send, &encode(&hello)).await.unwrap();
+                let answer = read_frame(&mut receive, MAX_HANDSHAKE).await.unwrap();
+                decode::<Handshake>(&answer).unwrap()
+            });
+            let Handshake::Refused(reason) = reply else {
+                panic!("{reply:?}");
+            };
+            assert!(
+                reason.contains(&format!("protocol {PROTOCOL}, the game {protocol}")),
+                "{reason}"
+            );
+            assert!(listener.accept().is_empty());
+        }
     }
 
     /// A client connects over UDP on this machine; messages go both ways,
@@ -1776,7 +1840,8 @@ mod tests {
     /// arrives to the receiver. The connection and the stream it would
     /// write on are kept, or the server would see it go.
     fn slow_client(listener: &Listener) -> (Connection, SendStream, mpsc::Receiver<ServerMessage>) {
-        let config = client_config(&Identity::generate(), None, Default::default(), ALPN).unwrap();
+        let config =
+            client_config(&Identity::generate(), None, Default::default(), alpn()).unwrap();
         let address = listener.address;
         let (connection, (send, mut receive)) = smol::block_on(async move {
             let (connection, mut control, mods) = open(address, "Slow", config).await.unwrap();
@@ -1962,7 +2027,8 @@ mod tests {
     #[test]
     fn asking_for_a_mod_not_offered_is_refused() {
         let listener = server();
-        let config = client_config(&Identity::generate(), None, Default::default(), ALPN).unwrap();
+        let config =
+            client_config(&Identity::generate(), None, Default::default(), alpn()).unwrap();
         let address = listener.address;
         let error = smol::block_on(async move {
             let (_connection, (mut send, mut receive), _) =
@@ -1986,7 +2052,8 @@ mod tests {
     fn handshakes_are_held_to_a_few_an_address() {
         let listener = server();
         let address = listener.address;
-        let config = client_config(&Identity::generate(), None, Default::default(), ALPN).unwrap();
+        let config =
+            client_config(&Identity::generate(), None, Default::default(), alpn()).unwrap();
         // Clients that connect, say hello, and then nothing.
         let silent: Vec<_> = smol::block_on(async {
             let mut silent = Vec::new();
@@ -2016,7 +2083,8 @@ mod tests {
     fn a_silent_client_is_refused_in_time() {
         let listener = server();
         let address = listener.address;
-        let config = client_config(&Identity::generate(), None, Default::default(), ALPN).unwrap();
+        let config =
+            client_config(&Identity::generate(), None, Default::default(), alpn()).unwrap();
         let answer = smol::block_on(async move {
             let (_connection, (_send, mut receive), _) =
                 open(address, "Quiet", config).await.unwrap();

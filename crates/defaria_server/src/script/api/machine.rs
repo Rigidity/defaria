@@ -112,7 +112,8 @@ pub struct TankRef {
 /// `m.slots[name]`: one of a machine's slot groups.
 ///
 /// - `name`, `size` (count and weight limit per slot), `#slots` (how
-///   many slots);
+///   many slots), `max_weight` (what it holds in all, or nil if it goes by
+///   its slots) and `weight` (what it holds now);
 /// - `slots:get(i)`: what slot `i` (from 1) holds, `{ id, name, state,
 ///   count }`, or nil;
 /// - `slots:count(id?)`: how many items it holds in all, or of item `id`;
@@ -263,6 +264,12 @@ impl UserData for SlotsRef {
             let args = (slots.name.as_str(), "size");
             world_op(lua, slots.serial, Op::Slots, slots.pos, args)
         });
+        for of in ["max_weight", "weight"] {
+            fields.add_field_method_get(of, move |lua, slots| {
+                let args = (slots.name.as_str(), of);
+                world_op(lua, slots.serial, Op::Slots, slots.pos, args)
+            });
+        }
     }
 
     fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
@@ -600,6 +607,8 @@ impl Call<'_, '_, '_> {
                     .ok_or_else(|| no_slots(&name))?;
                 match lua.unpack::<Option<String>>(arg())?.as_deref() {
                     Some("size") => lua.pack(group.size)?,
+                    Some("max_weight") => lua.pack(group.max_weight)?,
+                    Some("weight") => lua.pack(group.weight(content))?,
                     _ => lua.pack(group.slots.len())?,
                 }
             }
@@ -652,36 +661,11 @@ impl Call<'_, '_, '_> {
                 let Some(index) = slot_index(&slots.0[a], index)? else {
                     return lua.pack(0);
                 };
-                if a == b {
-                    return lua.pack(0);
-                }
-                let Some(there) = slots.0[a].slots[index].clone() else {
-                    return lua.pack(0);
-                };
-                // A recipe's input slots take only what its recipes use,
-                // as from a tube or the player's hand.
-                let takes = self
+                let machine = self
                     .voxels
                     .get(pos)
-                    .and_then(|state| content.machine(state))
-                    .is_none_or(|machine| content.slot_group_takes(machine, b, there.item));
-                if !takes {
-                    return lua.pack(0);
-                }
-                let room = slots.0[b].room_for(content, &there);
-                let count = want.min(there.count).min(room);
-                if count == 0 {
-                    return lua.pack(0);
-                }
-                let taken = slots.0[a]
-                    .take(index, count)
-                    .expect("the slot holds what it's taken from");
-                let back = slots.0[b].insert(content, taken);
-                debug_assert!(back.is_none(), "it had room");
-                if let Some(back) = back {
-                    slots.0[a].put_back(index, back);
-                }
-                lua.pack(count)?
+                    .and_then(|state| content.machine(state));
+                lua.pack(slots.move_between(content, machine, a, index, b, want))?
             }
             _ => unreachable!("not a machine op"),
         })

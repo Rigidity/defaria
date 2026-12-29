@@ -109,7 +109,7 @@ A block's script (`script` in its file) can define:
 | Hook | When |
 |---|---|
 | `on_use(block, player)` | A player used the block: right click on it. Using a block whose script defines this doesn't place a block against it; sneaking with something in hand does. On a machine it takes the click from the machine's screen, and with a wrench in hand the wrench takes it. `player` may be nil for uses that aren't a player's. |
-| `on_placed(block)` | The block was put in its voxel, by anyone: a player, a script, a scenario. |
+| `on_placed(block)` | The block was put in its voxel, by anyone: a player, a script, a scenario. One placed with [something in it](modding.md#taking-blocks-up-with-what-they-hold) has it back by then, its `data` too, so set only what isn't there yet (`block.data.count = block.data.count or 0`). The ticks it had asked for aren't kept with it: ask again here. |
 | `on_broken(block, old)` | It was replaced by another block (air, when broken). `block` is the voxel as it is now, and `old` what was there: `{ id, name, state }`. Its block entity, and with it its `data`, is already gone (a machine's too: it gets a block handle, not its machine handle). |
 | `on_neighbour_changed(block, face)` | The block on that face of it (`"up"`, `"north"`, ...) changed, or its properties did. |
 | `on_random_tick(block)` | Now and then, at random: about once a minute on average. For things that grow or spread at their own pace. |
@@ -119,12 +119,15 @@ A block's script (`script` in its file) can define:
 An item's script can define `on_use(item, player)` too: a player used
 the item in hand (right click) and the click didn't use the block it's
 on (a block whose script defines `on_use`, a machine's screen, a wrench
-on a conduit). In survival they need one of it for the hook to run, and
-returning `true` uses one up. A script that both a block and an item
+on a conduit). Shift and right click puts an item that places no block
+[down](modding.md#items-put-down) instead, where it can lie: for a script that
+goes by `player.sneaking`, set the item's
+[`uses_shift`](modding.md#items). In survival they need one of it for the hook to run (and one
+that isn't broken, if it's a tool), and returning `true` uses one up. A script that both a block and an item
 name gets both uses in its one `on_use`: its first argument is a block
 handle for the block's and an item table (`{ id, name, state }`) for the
 item's. A unique item's table has `data` too: the copy in use's own (the
-latest of them the player has), which starts as the item's `data` and is
+one their hotbar slot names), which starts as the item's `data` and is
 changed as a block's `data` is, kept if the hook succeeds:
 
 ```lua
@@ -168,7 +171,7 @@ lands:
 | `on_block_hit(block, player, hit)` | Each mod's main script, for every block. |
 
 `hit` is `{ damage, item, heat, block }`: how much hardness it's about to
-take off, the item in hand (nil for none), how hot that is (0 to 1; 0 for one
+take off, the item in hand (nil for none, or a broken tool), how hot that is (0 to 1; 0 for one
 that doesn't [heat up](modding.md#tools-that-heat-up)) and the block hit, `{ id, name, state,
 tool }` (the half, in a voxel of two, where `block.id` is `"combined"`; its
 `tool` is as `block.tool`). Return a
@@ -354,9 +357,10 @@ A hook's `block` is a handle on a block by position:
 | `block:neighbour(face)` | The block next to it on that face, or nil if that isn't loaded. |
 | `block:schedule(ticks)` | Runs its `on_scheduled` `ticks` world ticks from now (20 a second; a whole number from 1 to 2^31). Returns whether it's scheduled: false if the block isn't loaded. See [Scheduled ticks](#scheduled-ticks). |
 | `block:scheduled()` | How many ticks until its `on_scheduled` runs (0 for one that's due), or nil if it hasn't asked for one. On a client, an error. |
+| `block:laid_item()` | The item lying there, if it's an [item put down](modding.md#items-put-down): a table as `player:items()` lists one, with its `data`, a copy, if it's unique. Nil for any other block. On a client, an error. |
 | `block:set_state(values)` | Sets some of its properties: `block:set_state({ lit = true })`. Returns whether it changed. A property or value the block doesn't have is an error, as is a state with less room for fluid than the voxel holds (fluid is only ever moved). |
 | `block:set(id, values?)` | Makes it another block, in its default state or with some properties set: `block:set("defaria:stone", { ore = "defaria:iron" })`. Returns whether it changed; it doesn't where the voxel holds a block or fluid no loaded mod defines, or a block of a material none does, which would be lost. `block:set("air")` clears it, showing and dropping nothing (`block:destroy` breaks it), and breaks what stood on it and needed it, a plant with a `support` (a plant set where it can't stand breaks too). It's an error to put fluid in a voxel or replace fluid (a machine's tanks pour and draw it): to make a block where there's more fluid than it leaves room for (`fluid_room`; a voxel's fluid isn't its block, so a voxel of water is air with water in it), or to replace a block that has a block entity (a machine, a pipe, a block with `data`), which would lose what it holds, or to make one from another block, which only placing it does. Plain blocks it may make from air or turn into others (moss spreading over stone), so a script can make or remove what mining a block gives. |
-| `block:destroy(options?)` | Breaks it, both halves of two, as mining does: bits of it fly off with its sound, what a machine's slots hold spills, and what stood on it breaks too (for nothing, unless it `drops_unsupported`). `block:destroy({ drops = true })` leaves what mining it with nothing in hand gives (its `drops` that need no tool, or its item) lying there, and what's given by what stood on it. Any block, one that's [`mineable: false`](modding.md#tools) too, but a gravestone, which is an error; a block with a block entity loses the rest of what it holds (its `data`, what's in its tanks), as a mined one does. One of a material no loaded mod defines is lost as if mined, and doesn't come back with the mod. Returns whether there was a block to break. A hook may call this and `world.drop` 16 times between them; a 17th is an error. |
+| `block:destroy(options?)` | Breaks it, both halves of two, as mining does: bits of it fly off with its sound, what a machine's slots hold spills, an item put down is left lying there, and what stood on it breaks too (for nothing, unless it `drops_unsupported`, or has something in it: then it lies there with that). `block:destroy({ drops = true })` leaves what mining it with nothing in hand gives (its `drops` that need no tool, or its item) lying there, and what's given by what stood on it: a block's own item [keeps what it held](modding.md#taking-blocks-up-with-what-they-hold), its slots, tanks and `data` too, rather than spilling it. Any block, one that's [`mineable: false`](modding.md#tools) too, but a gravestone, which is an error; without `drops`, a block with a block entity loses what it holds but in slots or put down. One of a material no loaded mod defines is lost as if mined, and doesn't come back with the mod. Returns whether there was a block to break. A hook may call this and `world.drop` 16 times between them; a 17th is an error. |
 
 A hook can change only its own block and the six next to it
 (`block:neighbour(face):set(...)`); changing anything further is an
@@ -436,13 +440,13 @@ On the server, a hook can act on any player it's handed, or finds with
 | | |
 |---|---|
 | `player.stats` | Their stats by id, each `{ value, max }`: `player.stats.health.value`, and a mod's (`stats/`) by its id, `player.stats["defaria:hunger"]`. Read-only. |
-| `player.item` | What's in their hand (the item their hotbar slot names), as `player:items()` lists it: `{ id, name, state, count, data }`. Nil with nothing there, or none left in survival; in creative, `count` may be 0. Read as it's asked for, so it's nil once a hook takes the last one. |
+| `player.item` | What's in their hand (the item their hotbar slot names), as `player:items()` lists it: `{ id, name, state, count, data }`, and `broken = true` for a tool that's worn through. Nil with nothing there, or none left in survival; in creative, `count` may be 0. Read as it's asked for, so it's nil once a hook takes the last one. |
 | `player:give(id, count, properties?, data?)` | Puts `count` of item `id` (in its default state, or with some properties set: `{ metal = "defaria:copper" }`; each copy of a unique item with `data`, if given, rather than the item's own) in their inventory, as many as its weight limit lets in (survival has one, creative none), at most 65,536 at once. Returns how many went in. |
-| `player:take(what, count, when?)` | Takes `count` of what a matcher matches (written as for [`block:is`](#blocks): an item id, a `#tag`, a table or a list), or of item `what` with the property values `when`: all of them, or none if they don't have that many, the latest first. Returns whether it did. |
-| `player:items(what?, when?)` | What they carry (of what a matcher, or an item and `when`, matches; all of it without one), a list of `{ id, name, state, count, data }`: `data` is a unique copy's own table, changed as a block's `data` is (kept if the hook succeeds). An item no loaded mod defines is listed with the `id` it had, the name `"Missing item"` and an empty `state`; no matcher matches it. |
-| `player:count(what, when?)` | How many they have of what the matcher (or the item and `when`) matches. |
+| `player:take(what, count, when?)` | Takes `count` of what a matcher matches (written as for [`block:is`](#blocks): an item id, a `#tag`, a table or a list), or of item `what` with the property values `when`: all of them, or none if they don't have that many, the latest first. One with [something in it](modding.md#taking-blocks-up-with-what-they-hold) (a crate of things) is never taken, nor counted towards them. Returns whether it did. |
+| `player:items(what?, when?)` | What they carry (of what a matcher, or an item and `when`, matches; all of it without one), a list of `{ id, name, state, count, data }` (and `broken`, as `player.item` has it): `data` is a unique copy's own table, changed as a block's `data` is (kept if the hook succeeds). An item no loaded mod defines is listed with the `id` it had, the name `"Missing item"` and an empty `state`; no matcher matches it. |
+| `player:count(what, when?)` | How many they have of what the matcher (or the item and `when`) matches, that `player:take` could take: not those with something in them. |
 | `player:damage(amount, cause?)` | Hurts them (in survival), as a fall would; `cause` finishes the death message after their name (`"was zapped"`; `"died"` if left out). |
-| `player:teleport(pos)` | Puts their feet at `pos`, a vector. |
+| `player:teleport(pos)` | Puts their feet at `pos`, a vector within 10,000,000 blocks of the origin on each axis. |
 | `player:tell(text)` | Shows them a line in chat (at most 256 characters). |
 | `player:complete(quest, goal)` | Completes the `script` goal named `goal` of quest `quest` (an id: `"defaria:first_light"`), for what a quest's data can't say (see "Quests" in `modding.md`). Naming a quest or a goal that isn't there is an error; completing a goal of a quest that isn't open for them yet does nothing. |
 | `player:progress(quest, goal, count)` | Moves a `script` goal on by `count`, up to its own `count`, which completes it: `player:progress("defaria:first_light", "beacons", 1)`. `count` is a whole number, 0 or more. The same errors as `complete`, and does nothing for a quest that isn't open. |
@@ -450,7 +454,7 @@ On the server, a hook can act on any player it's handed, or finds with
 | `player:knows_clue(clue)` | Whether they've found clue `clue`. Naming a clue that isn't there is an error. |
 | `player:change_stat(stat, amount)` | Changes a stat by `amount`, within its most: `player:change_stat("health", 20)` heals them, `player:change_stat("mymod:warmth", 5)` warms them, and a negative amount takes away. In survival, if they're alive. Taking health hurts them as `player:damage` does, so `on_damage` hears it. A stat hurts at its `at_none` or `at_most` only if it's still there once its own `rate` has moved it, checked once a second: one a script fills that drains by itself never hurts, so use `player:damage` for that. A stat that isn't there is an error. |
 | `player:learn(recipe)` | They learn a recipe, as [analysing](modding.md#items) an item that `teaches` it would: a recipe file's id for every combination it makes (`"defaria:smelt_ore"`), or one recipe's. In survival (creative knows them all). A recipe that isn't there is an error. |
-| `player:wear_tool(uses)` | Wears the tool in their hand by that many uses of its [durability](modding.md#items), breaking it at the end of it. In survival; does nothing to what doesn't wear. |
+| `player:wear_tool(uses)` | Wears the tool in their hand by that many uses of its [durability](modding.md#items), breaking it at the end of it (it stays, and does nothing until it's repaired). In survival; does nothing to what doesn't wear. |
 | `player:quest_done(quest)` | Whether they've finished quest `quest` (an id). A quest that isn't there is an error. |
 | `player:notify(heading, title)` | Shows them a notice at the top of the screen, as a quest done has: `player:notify("Signal found", "Relay Nine")`. Each is at most 64 characters. A player is shown two at a time for a few seconds each, so keep it for what matters (`player:tell` for the rest): more than 4 in a frame, or once 8 are waiting, aren't shown. |
 | `player:heat_tool(amount)` | Heats what's in their hand by `amount` (1 is from cold to overheating), or cools it by one below 0: a block that's hard on drills, a coolant. Does nothing to an item that doesn't [heat up](modding.md#tools-that-heat-up), or to one that's venting. |
@@ -616,11 +620,14 @@ handle is the machine's own **machine handle**, `m`: everything a
 
 **Slots** hold items, up to 100 items or 100 weight per slot, whichever
 comes first. The group can override both limits with `size`. Unique or
-overweight items take one slot each.
+overweight items take one slot each. A group with a `max_weight` has only
+as many slots as it needs, so `#slots` changes: go through `1` to `#slots`,
+some of which may be empty.
 
 | | |
 |---|---|
-| `slots.name`, `slots.size`, `#slots` | Its name, the count and weight limit per slot, and how many slots it has. |
+| `slots.name`, `slots.size`, `#slots` | Its name, the count and weight limit per slot (or its `max_weight`), and how many slots it has. |
+| `slots.max_weight`, `slots.weight` | What it may hold in all by weight, or nil if it goes by its slots, and what it holds now. |
 | `slots:get(i)` | What slot `i` (counting from 1) holds, `{ id, name, state, count }`, or nil. (A missing item is as `player:items()` lists it.) |
 | `slots:count(id?)` | How many items it holds, of item `id` or in all. |
 | `slots:move(i, to, n?)` | Moves up to `n` (all it can, if left out) out of slot `i` into another of the machine's slot groups (a group or its name), onto slots of the same kind first. |
@@ -692,11 +699,11 @@ block or item names its scripts:
 | `on_player_joined(player)` | A player joined. |
 | `on_player_left(player)` | A player left. Their table can be read, but they can't be acted on. |
 | `on_player_died(player)` | A player's health ran out (not for one who left dead and joins again). |
-| `on_player_respawned(player)` | A player who died came back, with a new player's stats. (The ground may still be loading where they are.) |
+| `on_player_respawned(player)` | A player who died reached a safe landing with fresh stats. If they needed a refuge on another planet, the hook runs there. Pending or refused attempts do not trigger it. |
 | `on_block_mined(block, player, old)` | A player mined a block: `block` is the voxel now, `old` what was there (`{ id, name, state }`). It can change the block and the six next to it, as a block's hook can. Not called for what broke with it. |
 | `on_block_placed(block, player, placed)` | A player placed a block: `block` is the voxel now, `placed` the block they put there (`{ id, name, state }`), which is the half they added where the voxel holds two. It can change the block and the six next to it. Not called for what scripts and features place. |
 | `on_crafted(player, item, count)` | A player made `count` of `item` (`{ id, name, state }`) by hand, once it's in their inventory: what they asked for, not what was made on the way to it. Called each time a recipe finishes (ten times for ten asked for at once), for each kind of item it gives. |
-| `on_tool_broke(player, item)` | The tool in a player's hand wore through and is gone. |
+| `on_tool_broke(player, item)` | The tool in a player's hand wore through: it's still theirs, but broken until it's repaired. |
 | `on_item_eaten(player, item)` | A player ate one of a food, after it fed them. |
 | `on_block_hit(block, player, hit)` | A player's hit is about to land on a block, any block: return how much hardness it takes off ([Hits](#hits)). |
 | `on_tree_fell(tree, player)` | A player is about to fell a tree, any tree: return what comes down, or `false` to keep it up ([Felling trees](#felling-trees)). |

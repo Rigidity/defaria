@@ -177,8 +177,14 @@ fn settings_are_changed_on_their_screen() {
     click(&mut app, "Reset these");
     assert_eq!(settings(&app).volume, 0.8, "put back");
     click(&mut app, "Controls");
-    click(&mut app, "Switch to the right tool");
-    assert!(!settings(&app).switch_tools);
+    use defaria_core::settings::ToolSwitch;
+    assert_eq!(settings(&app).switch_tools, ToolSwitch::ToolsOnly);
+    click(&mut app, "Auto switch: Always");
+    assert_eq!(settings(&app).switch_tools, ToolSwitch::Always);
+    click(&mut app, "Auto switch: Never");
+    assert_eq!(settings(&app).switch_tools, ToolSwitch::Never);
+    click(&mut app, "Reset these");
+    assert_eq!(settings(&app).switch_tools, ToolSwitch::ToolsOnly);
 
     run_more(&mut app, "hold Escape 1\nwait 3");
     assert_eq!(count::<SettingsScreen>(&mut app), 0);

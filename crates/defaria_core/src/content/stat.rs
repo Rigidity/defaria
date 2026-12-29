@@ -17,6 +17,10 @@ use crate::stats::HEALTH;
 /// A stat players have, baked.
 #[derive(Debug, Clone, PartialEq)]
 pub struct StatKind {
+    pub walk_when_warned: Option<f32>,
+    pub reset_on_travel: bool,
+    pub breath: bool,
+    pub hide_when_full: bool,
     /// `<mod>:<name>`: what players' [`Stats`](crate::stats::Stats) and
     /// saves know it by.
     pub id: String,
@@ -224,7 +228,19 @@ pub fn bake_stat(id: &str, def: &StatDef) -> Result<StatKind, String> {
     let warns = (def.warns.as_ref())
         .map(|warns| bake_warns("warns", warns, def.max))
         .transpose()?;
+    if let Some(speed) = def.walk_when_warned {
+        if !(speed > 0. && speed <= 1.) {
+            return Err("`walk_when_warned` must be above 0 through 1".into());
+        }
+        if warns.is_none() {
+            return Err("`walk_when_warned` needs `warns`".into());
+        }
+    }
     Ok(StatKind {
+        walk_when_warned: def.walk_when_warned,
+        reset_on_travel: def.reset_on_travel,
+        breath: def.breath,
+        hide_when_full: def.hide_when_full,
         id: id.into(),
         name: def.name.clone(),
         max: def.max,
@@ -430,6 +446,14 @@ mod tests {
     #[test]
     fn a_bad_stat_is_reported_and_left_out() {
         for (text, error) in [
+            (
+                r##"{ name:"X", max:10, color:"#000000", walk_when_warned:0 }"##,
+                "`walk_when_warned` must be above 0 through 1",
+            ),
+            (
+                r##"{ name:"X", max:10, color:"#000000", walk_when_warned:0.9 }"##,
+                "`walk_when_warned` needs `warns`",
+            ),
             (
                 r##"{ name: "X", max: 0, color: "#000000" }"##,
                 "`max` must be more than 0, not 0",

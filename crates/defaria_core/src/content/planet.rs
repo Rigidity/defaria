@@ -10,9 +10,9 @@
 use bevy::prelude::*;
 
 use super::{
-    BlockState, Content, block_state,
+    BlockState, Content, FULL_FLUID, block_state,
     climate::{Climate, bake_climate},
-    feature::{Feature, Pool, Rock, StructureFeature, Tree, Vein},
+    feature::{Feature, Pool, Rock, StructureFeature, Tree, Vein, bake_fill},
     player::PlayerRules,
     qualify,
     schema::{
@@ -77,6 +77,7 @@ pub const GRAVITY: (f32, f32) = (0.1, 4.0);
 /// A planet, baked.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Planet {
+    pub respawn_refuge: bool,
     pub id: String,
     /// What players see it called.
     pub name: String,
@@ -111,6 +112,8 @@ pub struct Planet {
     pub veins: Vec<Veins>,
     /// Its biomes; none, the planet's ground and shape everywhere.
     pub biomes: Option<Biomes>,
+    /// Older versions in ascending order. Use the first that covers the save.
+    pub earlier_regions: Vec<EarlierRegions>,
     /// Its `pools` placements, in the order it lists them.
     pub pools: Vec<Pools>,
     /// Its `rocks` placements, in the order it lists them.
@@ -122,6 +125,41 @@ pub struct Planet {
     pub music: Option<Music>,
     /// Its background sounds: each looped while its `when` holds.
     pub ambience: Vec<Track>,
+}
+
+impl Planet {
+    /// Worlds from before this generator use the planet's own ground everywhere.
+    pub const BIOMES_SINCE: u32 = 3;
+    /// Worlds from before this generator have seas and pools full to the
+    /// brim, whatever their `fill`.
+    pub const FILL_SINCE: u32 = 8;
+
+    /// The sea of a world that version `generator` made: its generated
+    /// land, and the level its flow keeps it at, go by this one.
+    pub fn sea_for(&self, generator: u32) -> Sea {
+        let mut sea = self.sea;
+        if generator < Self::FILL_SINCE {
+            sea.fill = FULL_FLUID;
+        }
+        sea
+    }
+
+    /// The biome and placement lists for a world that predates the current ones.
+    pub fn earlier_regions_for(&self, generator: u32) -> Option<&EarlierRegions> {
+        self.earlier_regions
+            .iter()
+            .find(|entry| generator <= entry.through)
+    }
+
+    /// Resolve the biome indices of terrain generated with this world's version.
+    pub fn biomes_for(&self, generator: u32) -> Option<&Biomes> {
+        if generator < Self::BIOMES_SINCE {
+            return None;
+        }
+        self.earlier_regions_for(generator)
+            .map_or(&self.biomes, |entry| &entry.biomes)
+            .as_ref()
+    }
 }
 
 /// Where a planet is for ships (`crate::ship`).
@@ -137,6 +175,8 @@ pub struct Space {
 /// that lists it fills in what it leaves out ([`PlanetBiome`]).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Biome {
+    pub discovery_id: Option<String>,
+    pub name: Option<String>,
     /// Its range in each of the climate noises it names, by name.
     pub climate: Vec<(String, f32, f32)>,
     pub top: Option<BlockState>,
@@ -191,6 +231,8 @@ pub struct Biomes {
 /// One of a planet's biomes, all filled in.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PlanetBiome {
+    pub discovery_id: String,
+    pub name: String,
     pub id: String,
     /// Where it is: (climate, low, high), with climate counted as in
     /// [`Biomes::climate`].
@@ -206,6 +248,8 @@ pub struct PlanetBiome {
 /// `cell` blocks across, `count` in each, `depth` under the ground.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Veins {
+    /// Check depth and biome at each block, not only at the start.
+    pub contained: bool,
     pub vein: Vein,
     /// Under the top of the ground, from the first to the second: 0 is
     /// the top's own voxel.
@@ -289,6 +333,18 @@ pub struct Sea {
     /// what the sea gives or takes in moves its level by that much spread
     /// over them.
     pub area: u64,
+    /// How much of the fluid each voxel at its surface has, just under
+    /// `level`, in [`FULL_FLUID`] units: 1 to all of it. A world made
+    /// before [`Planet::FILL_SINCE`] has full ones: read it through
+    /// [`Planet::sea_for`].
+    pub fill: u16,
+}
+
+impl Sea {
+    /// The height of its surface, in [`FULL_FLUID`] units from y = 0.
+    pub fn surface(&self) -> i64 {
+        (self.level as i64 - 1) * FULL_FLUID as i64 + self.fill as i64
+    }
 }
 
 /// What grows or lies here and there on the ground.
@@ -673,14 +729,48 @@ pub fn bake_planet(
         ));
     }
     let shape = bake_shape(&def.shape)?;
-    let Features {
-        mut covers,
-        trees,
-        structures,
-        veins,
-        pools,
-        rocks,
-    } = bake_features(&def.features, namespace, content)?;
+    let (
+        Features {
+            covers,
+            trees,
+            structures,
+            veins,
+            pools,
+            rocks,
+        },
+        biomes,
+    ) = bake_regions(
+        &def.features,
+        def.biomes.as_ref(),
+        ground,
+        namespace,
+        content,
+    )?;
+    let mut earlier_regions = Vec::new();
+    let mut previous = 0;
+    for (index, old) in def.earlier_regions.iter().enumerate() {
+        let at = |error: String| format!("`earlier_regions` {}: {error}", index + 1);
+        if old.through <= previous || old.through >= crate::save::GENERATOR {
+            return Err(at(format!(
+                "`through` must increase from 1 and stay below {}",
+                crate::save::GENERATOR
+            )));
+        }
+        let (features, biomes) = bake_regions(
+            &old.features,
+            old.biomes.as_ref(),
+            ground,
+            namespace,
+            content,
+        )
+        .map_err(at)?;
+        earlier_regions.push(EarlierRegions {
+            through: old.through,
+            features,
+            biomes,
+        });
+        previous = old.through;
+    }
     let kit = def
         .kit
         .as_ref()
@@ -711,44 +801,6 @@ pub fn bake_planet(
         .map_err(|error| format!("`mending`: {error}"))?;
     let space = def.space.map(bake_space).transpose()?;
     let atmosphere = super::hazard::bake_atmosphere(&def.atmosphere, namespace, content)?;
-    let mut biomes = def
-        .biomes
-        .as_ref()
-        .map(|biomes| planet_biomes(biomes, ground, namespace, content))
-        .transpose()
-        .map_err(|error| format!("`biomes`: {error}"))?;
-    let mut grounds = vec![ground];
-    grounds.extend(
-        biomes
-            .iter()
-            .flat_map(|b| &b.list)
-            .map(|biome| biome.ground),
-    );
-    // What the land's made of: with biomes, only theirs. (The planet's own
-    // is still that of worlds from before it had any.)
-    let made_of = &grounds[usize::from(biomes.is_some())..];
-    let own = biomes.iter_mut().flat_map(|biomes| &mut biomes.list);
-    for cover in (covers.iter_mut()).chain(own.flat_map(|biome| &mut biome.features.covers)) {
-        let (all, used) = match cover.biome {
-            Some(biome) => (
-                &made_of[biome as usize..][..1],
-                &made_of[biome as usize..][..1],
-            ),
-            None => (&grounds[..], made_of),
-        };
-        cover.top_only = content.block_of(cover.block).support.is_none();
-        cover.on = stood_on(cover, all, content);
-        if stood_on(cover, used, content).is_empty() {
-            let from = match cover.biome {
-                Some(biome) => format!("`biomes`: `list` {}: its `features`", biome + 1),
-                None => "`features`".to_owned(),
-            };
-            return Err(format!(
-                "{from}: `{}` can't stand on any of the ground, by its `support`",
-                content.block_of(cover.block).id
-            ));
-        }
-    }
     let music = (def.music.as_ref())
         .map(|music| bake_music(music, namespace, content))
         .transpose()?;
@@ -781,11 +833,13 @@ pub fn bake_planet(
             super::hazard::check_when(&format!("{field}.when"), &ambience.when)?;
             Ok(Track {
                 sound,
+                biomes: Vec::new(),
                 when: ambience.when,
             })
         })
         .collect::<Result<_, String>>()?;
     Ok(Planet {
+        respawn_refuge: def.respawn_refuge,
         atmosphere,
         music,
         ambience,
@@ -808,6 +862,7 @@ pub fn bake_planet(
                 0 => return Err("`sea.area` of 0: it's at least 1".into()),
                 area => area,
             },
+            fill: bake_fill(def.sea.fill).map_err(|error| format!("`sea`: {error}"))?,
         },
         covers,
         shape,
@@ -815,9 +870,67 @@ pub fn bake_planet(
         structures,
         veins,
         biomes,
+        earlier_regions,
         pools,
         rocks,
     })
+}
+
+/// The climate and placements a saved generator still uses.
+#[derive(Debug, Clone, PartialEq)]
+pub struct EarlierRegions {
+    pub through: u32,
+    pub features: Features,
+    pub biomes: Option<Biomes>,
+}
+
+fn bake_regions(
+    placements: &[PlacedFeatureDef],
+    biomes: Option<&PlanetBiomesDef>,
+    ground: Ground,
+    namespace: &str,
+    content: &Content,
+) -> Result<(Features, Option<Biomes>), String> {
+    let mut features = bake_features(placements, namespace, content)?;
+    let mut biomes = biomes
+        .map(|biomes| planet_biomes(biomes, ground, namespace, content))
+        .transpose()
+        .map_err(|error| format!("`biomes`: {error}"))?;
+    let mut grounds = vec![ground];
+    grounds.extend(
+        biomes
+            .iter()
+            .flat_map(|b| &b.list)
+            .map(|biome| biome.ground),
+    );
+    // What the land's made of: with biomes, only theirs. (The planet's own
+    // is still that of worlds from before it had any.)
+    let made_of = &grounds[usize::from(biomes.is_some())..];
+    let own = biomes.iter_mut().flat_map(|biomes| &mut biomes.list);
+    for cover in
+        (features.covers.iter_mut()).chain(own.flat_map(|biome| &mut biome.features.covers))
+    {
+        let (all, used) = match cover.biome {
+            Some(biome) => (
+                &made_of[biome as usize..][..1],
+                &made_of[biome as usize..][..1],
+            ),
+            None => (&grounds[..], made_of),
+        };
+        cover.top_only = content.block_of(cover.block).support.is_none();
+        cover.on = stood_on(cover, all, content);
+        if stood_on(cover, used, content).is_empty() {
+            let from = match cover.biome {
+                Some(biome) => format!("`biomes`: `list` {}: its `features`", biome + 1),
+                None => "`features`".to_owned(),
+            };
+            return Err(format!(
+                "{from}: `{}` can't stand on any of the ground, by its `support`",
+                content.block_of(cover.block).id
+            ));
+        }
+    }
+    Ok((features, biomes))
 }
 
 /// A `rocks` placement of a `rock` feature.
@@ -902,6 +1015,12 @@ pub fn bake_biome(def: &BiomeDef, namespace: &str, content: &Content) -> Result<
     };
     let features = bake_features(&def.features, namespace, content)?;
     Ok(Biome {
+        discovery_id: def
+            .discovery_id
+            .as_deref()
+            .map(|key| qualify(key, namespace))
+            .transpose()?,
+        name: def.name.clone(),
         features,
         climate,
         top: state("ground.top", &def.ground.top)?,
@@ -1003,6 +1122,8 @@ fn planet_biomes(
                 })
                 .collect::<Result<Vec<_>, String>>()?;
             Ok(PlanetBiome {
+                discovery_id: biome.discovery_id.clone().unwrap_or_else(|| id.clone()),
+                name: biome.name.clone().unwrap_or_else(|| title_case(&id)),
                 id,
                 ranges,
                 ground: Ground {
@@ -1233,6 +1354,7 @@ fn bake_veins(
     }
     let whole = def.count.floor();
     Ok(Veins {
+        contained: def.contained,
         vein,
         depth: (low, high),
         cell,
@@ -1684,6 +1806,8 @@ pub struct Music {
 pub struct Track {
     /// The sound it plays, by its index in [`Content::sounds`].
     pub sound: u32,
+    /// Qualified biome ids for music. An empty list allows any location.
+    pub biomes: Vec<String>,
     /// Where and when it may play.
     pub when: super::hazard::AtmosphereWhen,
 }
@@ -1716,8 +1840,22 @@ fn bake_music(def: &MusicDef, namespace: &str, content: &Content) -> Result<Musi
             let sound =
                 (content.sound(&id)).ok_or_else(|| format!("`{field}.sound`: no sound `{id}`"))?;
             super::hazard::check_when(&format!("{field}.when"), &track.when)?;
+            let biomes = track
+                .biomes
+                .iter()
+                .enumerate()
+                .map(|(j, biome)| {
+                    let at = |error: String| format!("`{field}.biomes[{j}]`: {error}");
+                    let id = qualify(biome, namespace).map_err(at)?;
+                    if !content.biomes.contains_key(&id) {
+                        return Err(at(format!("no biome `{id}`")));
+                    }
+                    Ok(id)
+                })
+                .collect::<Result<_, String>>()?;
             Ok(Track {
                 sound,
+                biomes,
                 when: track.when,
             })
         })
@@ -1799,6 +1937,39 @@ mod tests {
         let start = text.find("  features: [").unwrap();
         let end = start + text[start..].find("\n  ],").unwrap() + "\n  ],".len();
         format!("{}  features: {features},{}", &text[..start], &text[end..])
+    }
+
+    #[test]
+    fn earlier_regions_validate_their_versions_and_references() {
+        let text = planet_with_features("[]");
+        for (regions, reason) in [
+            ("[{through: 0}]", "through"),
+            ("[{through: 5}, {through: 5}]", "through"),
+            ("[{through: 5}, {through: 3}]", "through"),
+            ("[{through: 99999}]", "through"),
+            (
+                r#"[{through: 6, biomes: {blend: 1, list: ["gone"]}}]"#,
+                "no biome",
+            ),
+            (
+                r#"[{through: 6, features: [{feature: "gone", placement: {type: "surface", chance: 1}}]}]"#,
+                "gone",
+            ),
+        ] {
+            let planet = text.replace(
+                "features: []",
+                &format!("features: [], earlier_regions: {regions}"),
+            );
+            let loaded = Content::from_mods(test_mods(&[("planets/test.json5", &planet)]));
+            assert!(
+                loaded
+                    .errors
+                    .iter()
+                    .any(|error| error.contains("earlier_regions") && error.contains(reason)),
+                "{regions}: {:?}",
+                loaded.errors
+            );
+        }
     }
 
     #[test]
@@ -2007,6 +2178,14 @@ mod tests {
                 ),
                 "`gap` of 0 to 9: it's within 0 to 8",
             ),
+            (
+                pool("fixture:lava", "fixture:stone", &format!("{ok}, fill: 0")),
+                "`fill` of 0: it's more than 0, up to 1",
+            ),
+            (
+                pool("fixture:lava", "fixture:stone", &format!("{ok}, fill: 1.5")),
+                "`fill` of 1.5: it's more than 0, up to 1",
+            ),
         ] {
             let content = Content::from_mods(test_mods(&[("features/mine.json5", &text)]));
             assert!(
@@ -2015,6 +2194,31 @@ mod tests {
                 content.errors
             );
             assert!(content.feature("test:mine").is_none());
+        }
+    }
+
+    /// A sea's and a pool's `fill` is baked to thousandths, full where it's
+    /// left out, and a sea's is checked as a pool's is.
+    #[test]
+    fn a_fill_is_how_full_a_surface_starts() {
+        let planet = |id: &str| fixture().planets.iter().find(|p| p.id == id).unwrap();
+        let (home, pools) = (planet("fixture:home"), planet("fixture:pools"));
+        assert_eq!((home.sea.fill, pools.sea.fill), (FULL_FLUID, 875));
+        assert_eq!((home.sea.surface(), pools.sea.surface()), (12_000, 11_875));
+        assert!(pools.pools.iter().all(|pools| pools.pool.fill == 875));
+        let text = planet_with_features("[]");
+        assert!(text.contains("area: 16777216,"));
+        for bad in ["0", "-0.5", "1.01", "NaN"] {
+            let fill = format!("area: 16777216, fill: {bad},");
+            let content = load(&text.replace("area: 16777216,", &fill));
+            assert!(
+                content
+                    .errors
+                    .iter()
+                    .any(|e| e.contains("`sea`: `fill` of ")),
+                "{bad}: {:#?}",
+                content.errors
+            );
         }
     }
 
@@ -2456,6 +2660,11 @@ mod tests {
         );
         assert_eq!(music.tracks[2].when.sky_light, Some([0, 7]));
         for (field, value, error) in [
+            (
+                "      { sound",
+                r#""fixture:day_tune", biomes: ["missing"] }"#,
+                "`music.tracks[0].biomes[0]`: no biome `test:missing`",
+            ),
             ("    silence", "[9, 5]", "`music.silence` must be seconds"),
             ("    silence", "[-1, 5]", "`music.silence` must be seconds"),
             (
@@ -2538,7 +2747,7 @@ mod tests {
             (
                 "        { feature",
                 r#""fixture:oak", form: 0.3 }"#,
-                "unknown field `form`, expected one of `feature`, `from`, `to` at line 102 column 35",
+                "unknown field `form`, expected one of `feature`, `from`, `to` at line 103 column 35",
             ),
             (
                 "    { feature",
@@ -2666,6 +2875,8 @@ mod tests {
         let [grassland, desert, highlands, _] = &biomes.list[..] else {
             unreachable!()
         };
+        assert_eq!(grassland.discovery_id, grassland.id);
+        assert_eq!(desert.discovery_id, "fixture:dunes");
         assert_eq!(grassland.ground, planet.ground);
         assert_eq!(grassland.land, BiomeLand::PLANET);
         let sand = block_with("soil", &[("soil", "fixture:sand")]);

@@ -180,6 +180,11 @@ pub fn send_off(world: &mut World, entity: Entity, to: String) -> Option<Departu
         .unwrap_or_default();
     let mut file = saved_player(player, world.resource::<Content>());
     // On the new planet, where they arrive as new players do.
+    for stat in &world.resource::<Content>().stats {
+        if stat.reset_on_travel {
+            file.stats.remove(&stat.id);
+        }
+    }
     file.planet = Some(to.clone());
     file.position = None;
     let mut entity = world.entity_mut(entity);

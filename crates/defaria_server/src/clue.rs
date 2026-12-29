@@ -143,7 +143,7 @@ fn analyse_items(
         };
         // In survival, only one they have.
         let creative = mode.is_some_and(|mode| mode.is_creative());
-        if !creative && inventory.count(item) == 0 {
+        if !creative && hotbar.count(active.0, inventory) == 0 {
             continue;
         }
         let teaches = content

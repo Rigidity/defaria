@@ -27,4 +27,7 @@
   // Further than 5 blocks hurts, so a fall of about 39 kills. A pool half
   // a block deep breaks one; a puddle doesn't.
   fall: { safe: 5, damage: 3, fluid: 0.25, death: "{player} hit the ground too hard" },
+  // Nothing goes on the belt, so it isn't shown.
+  wears: { head: {}, back: { order: 1 }, belt: { name: "Belt loop", order: 2 } },
+  lays: "laid_item",
 }

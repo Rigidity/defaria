@@ -58,6 +58,11 @@ impl Graves {
             .collect()
     }
 
+    /// Whether the gravestone at `pos` is `player`'s.
+    pub fn is(&self, pos: IVec3, player: PlayerId) -> bool {
+        self.owners.get(&pos.to_array()) == Some(&player)
+    }
+
     /// Remembers the gravestone at `pos` as `player`'s.
     pub fn remember(&mut self, pos: IVec3, player: PlayerId) {
         self.owners.insert(pos.to_array(), player);

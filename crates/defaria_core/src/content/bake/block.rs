@@ -202,6 +202,11 @@ pub(super) fn add_block(
             ));
         }
     }
+    if block.laid_item && block.item {
+        return Err(
+            "a `laid_item` needs `item: false`: putting an item down is what places it".into(),
+        );
+    }
     check_amount("fall_damage", block.fall_damage)?;
     if block.drops_unsupported && block.support.is_none() {
         return Err("`drops_unsupported` is for a block with `support`".into());
@@ -306,16 +311,18 @@ pub(super) fn add_block(
         corners,
         // A machine keeps what it holds in its block entity, and a conduit
         // what it carries; a chunk loader's says where it is, and a
-        // gravestone's holds what it holds.
+        // gravestone's and a laid item's hold what they hold.
         block_entity: block.block_entity.clone().or_else(|| {
             (block.machine.is_some()
                 || block.conduit.is_some()
                 || block.loads_chunks.is_some()
-                || block.grave)
+                || block.grave
+                || block.laid_item)
                 .then(default)
         }),
         loads_chunks,
         grave: block.grave,
+        laid_item: block.laid_item,
         mineable: block.mineable,
         fall_damage: block.fall_damage,
         drops_unsupported: block.drops_unsupported,

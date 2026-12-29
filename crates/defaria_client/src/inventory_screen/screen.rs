@@ -13,6 +13,8 @@
 //!   onto it, and its slots dragged around.
 //! - Items move between the two lists with the mouse as `gesture`
 //!   describes. Moving them into the catalog throws them away.
+//! - The parts of a tool that's picked can be changed there, over the right
+//!   half (see `tool_parts`).
 //! - The search box at the top right narrows that half to what matches (see
 //!   `search`).
 
@@ -23,10 +25,12 @@ use super::{
     crafting::{crafting_section, show_buttons, show_buttons_width},
     list::{ItemList, ListSource, ListSystems, Owner, item_list},
     search::SearchBox,
+    tool_parts::parts_panel,
 };
 use crate::{
     frame::{FrameTitle, RIGHT_COLUMNS, columns_width, frame, frame_root},
     input::actions::Actions,
+    ui::format::format_weight,
     ui::{Bar, UiScreen, UiTheme, text_field, typing},
 };
 use defaria_core::inventory::Inventory;
@@ -147,6 +151,7 @@ pub fn spawn_inventory(commands: &mut Commands, theme: &UiTheme, creative: bool,
             });
             crafting_section(half, theme, RIGHT_COLUMNS);
         }
+        parts_panel(half);
     };
     commands
         .spawn((Name::new("Inventory"), InventoryScreen, frame_root(theme)))
@@ -160,20 +165,6 @@ pub fn spawn_inventory(commands: &mut Commands, theme: &UiTheme, creative: bool,
                 right,
             );
         });
-}
-
-/// A weight for people, on the game's scale (unitless: a block of stone
-/// weighs 2): a tenth under 10, whole numbers from there.
-pub fn format_weight(weight: f32) -> String {
-    // An empty sum is -0.0, which would read "-0"; adding 0.0 makes it
-    // 0.0 (`max` may keep either zero).
-    let weight = weight.max(0.0) + 0.0;
-    if weight < 10.0 {
-        let text = format!("{weight:.1}");
-        text.trim_end_matches(".0").to_string()
-    } else {
-        format!("{}", weight.round())
-    }
 }
 
 /// What the weight's text says for `carried` of `max`.

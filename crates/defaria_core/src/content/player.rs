@@ -2,14 +2,18 @@
 //! "Players" in `docs/modding.md`), which a planet names. Everything reads
 //! them through [`Content::player_rules`](super::Content::player_rules).
 
+use std::collections::BTreeMap;
+
 use bevy::{color::Color, math::Vec3};
 
 pub use super::schema::{
     FallDef as FallRules, HandBoxDef as HandBox, HandLookDef as HandLook, JumpDef as JumpRules,
-    PickupDef as PickupRules, PlayerDef as PlayerRules,
+    PickupDef as PickupRules, PlayerDef as PlayerRules, WearSlotDef as WearSlot,
 };
 use super::{
+    Content,
     bake::{check_amount, check_interval, hex_color},
+    check_namespace, qualify,
     schema::{HandDef, PlayerHealthDef},
     stat::bake_warns,
 };
@@ -87,7 +91,20 @@ pub(super) static NO_PLANET: PlayerRules = PlayerRules {
         look: None,
     },
     fall: None,
+    wears: BTreeMap::new(),
+    lays: None,
 };
+
+/// The id of the block a player's `lays` names, in a file of mod
+/// `namespace`'s: one that holds an item.
+pub(super) fn laid_block(lays: &str, namespace: &str, content: &Content) -> Result<String, String> {
+    let id = qualify(lays, namespace)?;
+    let block = (content.block(&id)).ok_or_else(|| format!("no block `{id}`"))?;
+    if !block.laid_item {
+        return Err(format!("`{id}` holds no item: it has no `laid_item`"));
+    }
+    Ok(id)
+}
 
 /// Checks a player's numbers.
 pub(super) fn check_player(def: &PlayerRules) -> Result<(), String> {
@@ -143,6 +160,9 @@ pub(super) fn check_player(def: &PlayerRules) -> Result<(), String> {
                 check_hand_box(&format!("hand.look.{part}[{i}]"), piece)?;
             }
         }
+    }
+    for slot in def.wears.keys() {
+        check_namespace(slot).map_err(|error| format!("`wears.{slot}`: {error}"))?;
     }
     if let Some(fall) = &def.fall {
         if !(fall.safe.is_finite() && fall.safe >= 0.0) {
@@ -380,7 +400,9 @@ mod tests {
             chunk.set(5, 5, 5, block("stone"));
             crate::testing::insert_chunk(&mut app, IVec3::ZERO, chunk);
             // 5 blocks from the stone's near face.
-            let eyes = Transform::from_xyz(5.5, 5.5, 11.0).looking_to(Vec3::NEG_Z, Vec3::Y);
+            let eyes = Transform::from_xyz(5.5, 5.5, 11.0)
+                .looking_to(Vec3::NEG_Z, Vec3::Y)
+                .into();
             let hits = app
                 .world_mut()
                 .run_system_once(move |content: Res<Content>, voxels: Voxels| {

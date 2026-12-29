@@ -28,6 +28,9 @@ defaria_core = { workspace = true, features = ["test-support"] }
 # world streamed or generated, scripts, mining): the client itself never
 # depends on the server.
 defaria_server = { workspace = true, features = ["test-support"] }
+# Not used here: they keep this crate's tests on the shared Bevy.
+jsonschema = { workspace = true }
+rand = { workspace = true }
 
 [features]
 # The same Bevy features as the game's `dev` (see the root Cargo.toml), so

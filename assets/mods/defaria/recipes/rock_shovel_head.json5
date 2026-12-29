@@ -1,0 +1,11 @@
+// A shovel head knapped from two loose stones, by hand. They need no
+// tool to gather, so it's one of a player's first.
+{
+  tags: ["hand"],
+  materials: { rock: "#rock" },
+  inputs: [
+    { item: "loose_stone", when: { rock: "{rock}" }, count: 2 },
+  ],
+  outputs: [{ item: "shovel_head", properties: { material: "{rock}" } }],
+  time: 0.5,
+}

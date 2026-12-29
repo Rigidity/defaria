@@ -22,6 +22,7 @@ use super::{
 use crate::mining::{HitFilter, IncomingHit, IncomingHits};
 use defaria_core::{
     content::Content,
+    inventory::model::Held,
     script::{
         Caller, ScriptRuntime,
         hook::{ON_BLOCK_HIT, ON_HIT},
@@ -84,13 +85,17 @@ fn filter_hits(
             && let Some(script) = index.item_hit(&world.content, item)
             && let Some(kind) = world.content.item_state(item).map(|info| info.item)
         {
+            let held = Held {
+                item,
+                copy: hit.copy,
+            };
             // A unique item's copy has its `data`, as in `on_use`.
             let call = world.begin(Some(pos));
             let result =
                 runtime.call_scoped(Caller::Item(kind), script, ON_HIT, |lua, scope, hook| {
                     call.run::<_, Value>(lua, scope, hook, |lua, content| {
                         let table = item_table(lua, content, item)?;
-                        if let Some(data) = call.copy_table(lua, hit.player, item)? {
+                        if let Some(data) = call.copy_table(lua, hit.player, held)? {
                             table.raw_set("data", data)?;
                         }
                         Ok((

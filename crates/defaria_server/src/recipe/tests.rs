@@ -1093,3 +1093,49 @@ fn kept_inputs_stay_in_their_original_overweight_slot() {
         assert_eq!(input.total(), 64 + u64::from(count) - 1);
     }
 }
+
+/// A recipe takes plain crates, never one with things in it: a machine's
+/// inputs don't let one in, and one that got in is left as it is.
+#[test]
+fn a_recipe_leaves_a_crate_with_things_in_it() {
+    let content = test_content(&[
+        (
+            "blocks/breaker.json5",
+            r#"{ model: "fixture:cube", textures: { all: "fixture:crate_side" },
+                 machine: { slots: { input: 2, output: 2 }, recipes: "breaking" } }"#,
+        ),
+        (
+            "recipes/breaking.json5",
+            r#"{ tags: "breaking", inputs: [{ item: "fixture:crate" }],
+                 outputs: [{ item: "fixture:planks" }], time: 0.05 }"#,
+        ),
+    ]);
+    assert!(content.errors.is_empty(), "{:#?}", content.errors);
+    let state = content.default_state("test:breaker").unwrap();
+    let mut progress = RecipeProgress::new(state, &content).unwrap();
+    let mut holdings = Holdings {
+        slots: Slots::new(state, &content),
+        ..default()
+    };
+    let planks = content.default_item("fixture:planks").unwrap();
+    let full = defaria_core::testing::crate_of(&content, &[ItemStack::new(planks, 9)]);
+    let empty = ItemStack::one(full.item);
+    let input = holdings.slots.as_mut().unwrap().group_mut("input").unwrap();
+    assert_eq!(input.room_for(&content, &full), 0);
+    assert!(input.room_for(&content, &empty) > 0);
+    input.slots[0] = Some(full.clone());
+    let mut run = |holdings: &mut Holdings| {
+        for _ in 0..40 {
+            step(&content, &mut progress, holdings, &mut 0);
+        }
+        let slots = holdings.slots.as_ref().unwrap();
+        (
+            slots.group("input").unwrap().slots.clone(),
+            slots.group("output").unwrap().total(),
+        )
+    };
+    assert_eq!(run(&mut holdings), (vec![Some(full.clone()), None], 0));
+    let input = holdings.slots.as_mut().unwrap().group_mut("input").unwrap();
+    input.slots[1] = Some(empty);
+    assert_eq!(run(&mut holdings), (vec![Some(full), None], 1));
+}

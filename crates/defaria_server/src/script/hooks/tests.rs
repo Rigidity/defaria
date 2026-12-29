@@ -8,6 +8,7 @@ use bevy::ecs::system::RunSystemOnce;
 use super::*;
 use crate::{
     block_entity::{BlockData, BlockEntities, BlockEntityPlugin},
+    packed::PlacedContents,
     script::{
         ScriptPlugin,
         random_tick::{RandomTicks, TickingChunks},
@@ -23,7 +24,7 @@ use defaria_core::{
     game_mode::GameMode,
     hotbar::{ActiveSlot, Hotbar},
     identity::PlayerId,
-    inventory::{Inventory, ItemStack},
+    inventory::{Inventory, ItemStack, packed::Packed},
     script::{ScriptSettings, Side, source::ScriptSources},
     testing::{chunk_app, insert_chunk, test_mods},
     use_action::{Use, UseAction},
@@ -53,6 +54,13 @@ end
 -- It points at whichever side last changed.
 function on_neighbour_changed(block, face)
     block:set_state { face = face }
+end
+"#;
+
+/// Notes what it held as it was placed.
+const COUNTER: &str = r#"
+function on_placed(block)
+    block.data.placed_with = block.data.count or 0
 end
 "#;
 
@@ -210,6 +218,7 @@ fn mods() -> Vec<ModFiles> {
         "grower",
         r#"properties: { age: { values: ["0", "1", "2", "3"] } }"#,
     );
+    let counter = block_file("counter", "block_entity: {}");
     let faulty = block_file("faulty", "");
     let greedy = block_file("greedy", "");
     let keeper = block_file(
@@ -248,6 +257,8 @@ fn mods() -> Vec<ModFiles> {
         ("scripts/switch.luau", SWITCH),
         ("scripts/marker.luau", MARKER),
         ("scripts/grower.luau", GROWER),
+        ("blocks/counter.json5", &counter),
+        ("scripts/counter.luau", COUNTER),
         ("scripts/wand.luau", WAND),
         ("scripts/faulty.luau", FAULTY),
         ("scripts/greedy.luau", GREEDY),
@@ -423,6 +434,30 @@ fn placing_and_breaking_run_on_placed_and_on_broken() {
     assert_eq!(get(&mut app, AT), state("fixture:planks", &[]));
 }
 
+/// What was in the item a block's placed from is back by its `on_placed`.
+#[test]
+fn a_block_has_its_data_back_when_its_placed() {
+    let mut app = app();
+    let state = state("test:counter", &[]);
+    place(&mut app, AT, state);
+    assert_eq!(data(&app, AT)["placed_with"], Value::Int(0));
+    place(&mut app, AT, BlockState::AIR);
+
+    let part = defaria_core::block_entity::SavedPart {
+        version: 1,
+        value: Value::Table([("count".to_owned(), Value::Int(7))].into()),
+    };
+    let packed = Packed::new(content(), state, [("data".to_owned(), part)].into());
+    let mut item = ItemStack::one(content().default_item("test:counter").unwrap());
+    item.data.packed = Some(packed.into());
+    let mut placed = app.world_mut().resource_mut::<PlacedContents>();
+    placed.0.insert(AT, item);
+    place(&mut app, AT, state);
+    let data = data(&app, AT);
+    assert_eq!(data["count"], Value::Int(7));
+    assert_eq!(data["placed_with"], Value::Int(7));
+}
+
 #[test]
 fn a_change_next_to_a_block_runs_on_neighbour_changed_with_the_face() {
     let mut app = app();
@@ -504,6 +539,7 @@ fn using_an_item_runs_on_use_and_uses_one_up_in_survival() {
     app.world_mut().write_message(ItemUsed {
         player: player_entity,
         item: wand,
+        copy: None,
         view,
     });
     frames(&mut app, 2);
@@ -514,6 +550,7 @@ fn using_an_item_runs_on_use_and_uses_one_up_in_survival() {
     app.world_mut().write_message(ItemUsed {
         player: player_entity,
         item: wand,
+        copy: None,
         view: player(),
     });
     frames(&mut app, 2);
@@ -542,7 +579,7 @@ fn right_click(app: &mut App, player: Entity, pos: IVec3) -> bool {
     app.world_mut()
         .entity_mut(player)
         .insert(UseAction(Some(Use {
-            eyes: Transform::default(),
+            eyes: Transform::default().into(),
             target: Some(Hit {
                 block: pos,
                 normal: IVec3::Y,
@@ -601,6 +638,7 @@ fn two_uses_before_a_tick_dont_share_the_last_item() {
         app.world_mut().write_message(ItemUsed {
             player: player_entity,
             item: content().default_item("test:wand").unwrap(),
+            copy: None,
             view: PlayerView {
                 mode: GameMode::Survival,
                 target: Some((pos, Some(Direction::Up))),
@@ -1118,6 +1156,7 @@ fn moss_used_on_stone_makes_it_mossy() {
     app.world_mut().write_message(ItemUsed {
         player: player_entity,
         item: moss,
+        copy: None,
         view: PlayerView {
             mode: GameMode::Survival,
             target: Some((AT, Some(Direction::Up))),
@@ -1177,6 +1216,7 @@ fn the_base_games_moss_used_on_ore_spares_it() {
         app.world_mut().write_message(ItemUsed {
             player: user,
             item: moss,
+            copy: None,
             view: PlayerView {
                 mode: GameMode::Survival,
                 target: Some((AT, Some(Direction::Up))),

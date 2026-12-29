@@ -1,0 +1,12 @@
+// The working part of a shovel, which wears out: its wear is the shovel's.
+{
+  name: "{material} Shovel Head",
+  properties: { material: { materials: ["#metal", "#rock"], default: "stone" } },
+  texture: { texture: "shovel_head", materials: { material: "{material}" } },
+  description: "For a shovel. It does the work, and wears out.",
+  // Each wears on its own.
+  unique: true,
+  hardness: { materials: { material: 1 } },
+  weight: { base: 0.4, materials: { material: 1 } },
+  category: "tools",
+}

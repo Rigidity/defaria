@@ -19,7 +19,7 @@ use bevy::{platform::collections::HashMap, prelude::*};
 use super::{Density, Terrain, density::Band};
 use defaria_core::{
     content::{BlockState, FULL_FLUID},
-    far::{Sides, Tile, TileCells},
+    far::{Sides, Tile, TileCells, cell_fluid},
     world::{CHUNK_SIZE, Chunk, VoxelFluid},
 };
 
@@ -168,6 +168,7 @@ impl Terrain {
         let cell = tile.cell();
         let origin = tile.origin();
         let (sea, deepest) = (self.blocks.sea.level, self.blocks.deepest);
+        let surface = self.blocks.sea.surface();
         let mut chunk = Chunk::default();
         // A cell's middle, by its height in the tile (up to one past the
         // top, and as many as soil needs to be told).
@@ -208,10 +209,12 @@ impl Terrain {
                         };
                         chunk.set_at(local, state);
                     } else if origin.y + y * cell < sea {
-                        // Up to the sea's level, at every level of detail.
-                        let deep = (sea - origin.y - y * cell).min(cell);
-                        let amount = (FULL_FLUID as i32 * deep / cell) as u16;
-                        let fluid = VoxelFluid::of(self.blocks.sea.fluid, amount);
+                        // Up to the sea's surface, at every level of detail,
+                        // or the height it's drawn at under it.
+                        let full = i64::from(FULL_FLUID);
+                        let deep = surface - i64::from(origin.y + y * cell) * full;
+                        let amount = (deep / i64::from(cell)).min(full) as u16;
+                        let fluid = VoxelFluid::of(self.blocks.sea.fluid, cell_fluid(amount, cell));
                         chunk.start_fluid_at(local, fluid, FULL_FLUID);
                     }
                 }
@@ -357,7 +360,7 @@ mod tests {
     use crate::worldgen::TerrainSettings;
     use defaria_core::{
         content::{block, fixture, grass},
-        world::ChunkCoord,
+        world::{ChunkCoord, FLUID_STEPS, fluid_step},
     };
 
     fn terrain() -> Terrain {
@@ -498,6 +501,40 @@ mod tests {
             }
         }
         tiles
+    }
+
+    /// Far water is drawn where the near water is, short of the brim as the
+    /// sea's `fill` says, or by less than one of the heights it's drawn at
+    /// below it, never above; and full below.
+    #[test]
+    fn far_water_stands_where_the_sea_does() {
+        let planet = (fixture().planets.iter())
+            .find(|planet| planet.id == "fixture:pools")
+            .unwrap();
+        let seed = TerrainSettings::default().seed;
+        let steps = i64::from(FLUID_STEPS);
+        for generator in [7, defaria_core::save::GENERATOR] {
+            let terrain = Terrain::with_generator(seed, generator, planet);
+            // In sixteenths of a block, as fluid is drawn.
+            let surface = planet.sea_for(generator).surface() * steps / i64::from(FULL_FLUID);
+            for level in 1..=3 {
+                let mut tops = 0;
+                for (tile, cells) in cells_around(&terrain, level) {
+                    for (index, fluid) in cells.fluids() {
+                        let cell = i64::from(tile.cell());
+                        let bottom = tile.origin().y + Chunk::position_of(index).y * tile.cell();
+                        let bottom = i64::from(bottom) * steps;
+                        let top = bottom + i64::from(fluid_step(fluid.amount)) * cell;
+                        assert!(top <= surface, "level {level}: {top} over {surface}");
+                        if bottom + steps * cell >= surface {
+                            assert!(top > surface - cell, "level {level}: {top} of {surface}");
+                            tops += 1;
+                        }
+                    }
+                }
+                assert!(tops > 0, "level {level}");
+            }
+        }
     }
 
     /// Trees show past level 1 too: a level 2 tile's cells hold leaves

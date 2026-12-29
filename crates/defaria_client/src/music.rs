@@ -4,11 +4,10 @@
 //! Playing a world, the first track comes after a shorter quiet (a sixth
 //! to a half of the planet's shortest silence, [`first_silence`]); after
 //! each, a silence of the planet's `silence` (picked at random in its
-//! range). When a silence ends, one of the
-//! tracks whose `when` holds for the local player (what's around it,
-//! [`AroundPlayer`]) plays, picked at
-//! random; with none, the silence goes on and it looks again after
-//! [`RETRY_SECONDS`]. A track plays to its end wherever the player goes.
+//! range). When the silence ends, pick at random from tracks matching
+//! the current biome and the local player's surroundings ([`AroundPlayer`]).
+//! With no match, stay quiet and try again after [`RETRY_SECONDS`].
+//! A track plays to its end wherever the player goes.
 //!
 //! A track plays as it is (not from a place, and at its own pitch: its
 //! sound's `pitch` isn't used), at its sound's volume times the player's
@@ -18,9 +17,10 @@
 //! audio to play it on: headless runs and tests have none, so there a
 //! track ends as it starts.
 
-use bevy::{audio::Volume, prelude::*};
+use bevy::{audio::Volume, prelude::*, transform::TransformSystems};
 
 use crate::{
+    arrival::Region,
     fly_camera::FlyCamera,
     particles::Dice,
     session::GameState,
@@ -28,7 +28,10 @@ use crate::{
     sound::{SoundFiles, SoundLog},
     surroundings::AroundPlayer,
 };
-use defaria_core::content::{Content, Music, hazard::Surroundings};
+use defaria_core::{
+    content::{Content, Music, hazard::Surroundings},
+    player::LocalPlayer,
+};
 
 /// Seconds of quiet, at least and at most, before the first track in a
 /// world, for music whose silences are `silence`.
@@ -46,9 +49,14 @@ impl Plugin for MusicPlugin {
             .init_resource::<MusicPlayer>()
             .add_systems(OnEnter(GameState::Playing), start_quiet)
             .add_systems(
-                Update,
+                // Arrival applies the server's biome to the player in Update.
+                PostUpdate,
                 (
-                    play_music.run_if(in_state(GameState::Playing)),
+                    // Queue the track before Bevy starts audio after propagation.
+                    // Its sink must be ready for volume changes next frame.
+                    play_music
+                        .before(TransformSystems::Propagate)
+                        .run_if(in_state(GameState::Playing)),
                     follow_the_music_volume.run_if(resource_changed::<PlayerSettings>),
                 ),
             );
@@ -81,20 +89,26 @@ fn start_quiet(mut player: ResMut<MusicPlayer>) {
 
 /// The tracks of `music` that may play for a player with this `around`
 /// them, by their index.
-pub fn playable(music: &Music, around: &Surroundings) -> Vec<usize> {
+pub fn playable(music: &Music, around: &Surroundings, biome: Option<&str>) -> Vec<usize> {
     (music.tracks.iter().enumerate())
-        .filter(|(_, track)| track.when.holds(around))
+        .filter(|(_, track)| {
+            track.when.holds(around)
+                && (track.biomes.is_empty()
+                    || track.biomes.iter().any(|id| Some(id.as_str()) == biome))
+        })
         .map(|(i, _)| i)
         .collect()
 }
 
 /// Ends a track that's done, and when a silence ends, plays one that may.
 fn play_music(
+    origin: crate::origin::Origin,
     time: Res<Time>,
     content: Res<Content>,
     settings: Res<PlayerSettings>,
     files: Res<SoundFiles>,
     around: AroundPlayer,
+    regions: Query<&Region, With<LocalPlayer>>,
     eyes: Query<&GlobalTransform, With<FlyCamera>>,
     tracks: Query<(), With<MusicTrack>>,
     mut player: ResMut<MusicPlayer>,
@@ -130,11 +144,16 @@ fn play_music(
         None => {}
     }
     let Some(around) =
-        (eyes.single().ok()).and_then(|eyes| around.read(eyes.translation(), planet))
+        (eyes.single().ok()).and_then(|eyes| around.read(origin.previous(eyes), planet))
     else {
         return;
     };
-    let choices = playable(music, &around);
+    let biome = regions
+        .single()
+        .ok()
+        .filter(|region| region.planet == planet.id)
+        .map(|region| region.id.as_str());
+    let choices = playable(music, &around, biome);
     if choices.is_empty() || settings.0.music <= 0.0 {
         player.quiet_until = Some(now + RETRY_SECONDS);
         return;

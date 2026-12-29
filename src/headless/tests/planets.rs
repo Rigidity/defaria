@@ -884,7 +884,7 @@ fn the_slot_in_hand_is_agreed_across_planets() {
     app.world_mut()
         .resource_mut::<PlayerSettings>()
         .0
-        .switch_tools = false;
+        .switch_tools = defaria_core::settings::ToolSwitch::Never;
     // Picked before, and then on each of these frames after setting off.
     run_more(&mut app, "hold Digit2 1\nwait 3");
     let mut there = [MASSES, HOME].into_iter().cycle();
@@ -903,7 +903,10 @@ fn the_slot_in_hand_is_agreed_across_planets() {
         let mut players = world.query::<(&mut ActiveSlot, &SwitchTools)>();
         let (mut slot, switches) = players.single_mut(world).unwrap();
         assert_eq!(slot.0, if picks.is_some() { 3 } else { 1 }, "{picks:?}");
-        assert_eq!(*switches, SwitchTools(false));
+        assert_eq!(
+            *switches,
+            SwitchTools(defaria_core::settings::ToolSwitch::Never)
+        );
         // As a hit switching tools does.
         slot.0 = 7;
         run_more(&mut app, "wait 3");
@@ -1061,4 +1064,155 @@ fn held_buttons_are_held_on_the_next_planet() {
     assert_eq!(held(&mut app), (true, true), "still held");
     run_more(&mut app, "release MouseLeft\nrelease MouseRight\nwait 3");
     assert_eq!(held(&mut app), (false, false), "let go");
+}
+
+#[test]
+fn discovery_is_once_across_planets_and_rejoining() {
+    let folder = temp_folder("arrival-discovery");
+    let mut app = game(&folder);
+    let discoveries = |app: &mut App| {
+        run_more(app, "wait 150");
+        app.world()
+            .resource::<defaria_client::sound::SoundLog>()
+            .count("fixture:discovery")
+    };
+    assert_eq!(discoveries(&mut app), 1);
+    go(&mut app, "fixture:varied");
+    assert_eq!(discoveries(&mut app), 2);
+    let region = |app: &mut App| {
+        let world = app.world_mut();
+        world
+            .query::<&defaria_client::arrival::Region>()
+            .single(world)
+            .ok()
+            .cloned()
+    };
+    let before = region(&mut app).unwrap();
+    assert_eq!(before.planet, "fixture:varied");
+    assert!(before.id.starts_with("fixture:"));
+    assert!(!before.name.is_empty());
+
+    // Leaving synchronously saves every planet before we open the world again.
+    use defaria_client::session::GameState;
+    app.world_mut()
+        .resource_mut::<NextState<GameState>>()
+        .set(GameState::Menu);
+    app.update();
+    drop(app);
+    let mut app = game(&folder);
+    assert_eq!(planet_of_player(&app), "fixture:varied");
+    assert_eq!(discoveries(&mut app), 0);
+    assert_eq!(region(&mut app), Some(before));
+    go(&mut app, HOME);
+    assert_eq!(discoveries(&mut app), 0);
+    assert_eq!(region(&mut app), None, "home has no biome list");
+}
+
+#[test]
+fn an_airless_planet_sends_respawns_to_the_breathable_start_once() {
+    use defaria_client::death::RespawnButton;
+    use defaria_core::content::hazard::Atmosphere;
+    use defaria_server::respawn_point::{RespawnElsewhere, RespawnPoint};
+    let mut app = game(&temp_folder("respawn-refuge"));
+    go(&mut app, MASSES);
+    let bed = IVec3::new(24, 80, 24);
+    run_more(
+        &mut app,
+        "camera 24.5 81.56 26.5 0 -35\nsettle\nfill 18 79 18 30 79 30 stone\nfill 18 80 18 30 85 30 air\nfill 24 80 24 24 80 24 bedroll\nwait 3\nhold MouseLeft 1\nwait 2\nhold KeyC 1\nwait 10",
+    );
+    let world = server(&mut app);
+    let entity = world
+        .query_filtered::<Entity, With<Connection>>()
+        .single(world)
+        .unwrap();
+    world.entity_mut(entity).insert(RespawnPoint(bed));
+    let mut content = world.resource_mut::<Content>();
+    let reserve = &mut content.stats[0];
+    reserve.breath = true;
+    reserve.rate = 0.;
+    let stat = reserve.id.clone();
+    content
+        .planets
+        .iter_mut()
+        .find(|p| p.id == MASSES)
+        .unwrap()
+        .atmosphere = vec![Atmosphere {
+        stat,
+        rate: -1.,
+        when: default(),
+    }];
+    run_more(&mut app, "health 0\nwait 12");
+    let at = app
+        .world_mut()
+        .query_filtered::<&UiGlobalTransform, With<RespawnButton>>()
+        .single(app.world())
+        .unwrap()
+        .translation;
+    run_more(
+        &mut app,
+        &format!(
+            "cursor {} {}\nwait 1\nhold MouseLeft 1\nwait 300\nsettle",
+            at.x, at.y
+        ),
+    );
+    assert_eq!(planet_of_player(&app), HOME);
+    let world = server(&mut app);
+    let (point, stats) = world
+        .query_filtered::<(&RespawnElsewhere, &defaria_core::stats::Stats), With<Connection>>()
+        .single(world)
+        .unwrap();
+    assert_eq!(point.planet, MASSES);
+    assert_eq!(point.point, bed);
+    assert_eq!(stats.health(), stats.health_stat().max);
+}
+
+#[test]
+fn a_planet_transfer_resets_only_local_reserves() {
+    use defaria_core::stats::Stats;
+    let mut app = game(&temp_folder("local-reserves"));
+    run_more(&mut app, "stat warmth 0\nstat hunger 40\nwait 5");
+    let values = |app: &mut App| {
+        let world = server(app);
+        let stats = world
+            .query_filtered::<&Stats, With<Connection>>()
+            .single(world)
+            .unwrap();
+        (
+            stats.get("fixture:warmth").unwrap().value,
+            stats.get("fixture:hunger").unwrap().value,
+        )
+    };
+    assert_eq!(values(&mut app), (0., 40.));
+    go(&mut app, MASSES);
+    assert_eq!(values(&mut app), (100., 40.));
+    go(&mut app, HOME);
+    assert_eq!(values(&mut app), (100., 40.));
+}
+
+/// Saving must retain the world pose, including the fraction which would
+/// round into the next chunk in a single-precision transform.
+#[test]
+fn a_far_teleport_survives_rejoining() {
+    let folder = temp_folder("far-rejoin");
+    let mut app = game(&folder);
+    run_more(
+        &mut app,
+        "tp 999999.999 205.25 -1000000.007\nwait 10\nsettle\nsave\nwait 2",
+    );
+    let target = DVec3::new(
+        999999.999,
+        205.25 - defaria_core::player::EYE_HEIGHT,
+        -1000000.007,
+    );
+    assert!(feet(&mut app).distance(target) < 1e-7);
+    finish_saving(&mut app);
+    let saved = file::read(&folder, player_id(&mut app)).unwrap().unwrap();
+    let written = DVec3::from_array(saved.position.unwrap().feet);
+    assert!(written.distance(target) < 1e-7, "{written} {target}");
+    app.world_mut().write_message(AppExit::Success);
+    app.update();
+    drop(app);
+    let mut app = game(&folder);
+    assert!(feet(&mut app).distance(target) < 1e-7);
+    assert!(client_feet(&mut app).distance(target) < 1e-7);
 }

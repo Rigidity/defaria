@@ -1,6 +1,6 @@
 {
   type: "vein",
   block: { block: "sunstone" },
-  size: [3, 6],
+  size: [2, 5],
   replaces: { block: "stone", when: { ore: "none" } },
 }

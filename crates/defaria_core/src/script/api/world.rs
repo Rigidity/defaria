@@ -64,6 +64,7 @@ pub enum Op {
     Time,
     Schedule,
     Scheduled,
+    LaidItem,
     Storage,
     PlayerData,
     Is,
@@ -103,7 +104,7 @@ pub enum Op {
 }
 
 impl Op {
-    const ALL: [Op; 53] = [
+    const ALL: [Op; 54] = [
         Op::Loaded,
         Op::Id,
         Op::Name,
@@ -123,6 +124,7 @@ impl Op {
         Op::Time,
         Op::Schedule,
         Op::Scheduled,
+        Op::LaidItem,
         Op::Storage,
         Op::PlayerData,
         Op::Is,
@@ -175,6 +177,7 @@ impl Op {
                     | Op::Data
                     | Op::Schedule
                     | Op::Scheduled
+                    | Op::LaidItem
                     | Op::Storage
                     | Op::PlayerData
                     | Op::Player
@@ -198,6 +201,7 @@ impl Op {
             Op::Data => "block.data",
             Op::Schedule => "block:schedule",
             Op::Scheduled => "block:scheduled",
+            Op::LaidItem => "block:laid_item",
             Op::Storage => "storage",
             Op::PlayerData => "player.data",
             Op::Player => "a player's methods",
@@ -762,7 +766,7 @@ pub(crate) fn world_table(lua: &Lua) -> mlua::Result<Table> {
     table.raw_set(
         "wander",
         lua.create_function(|lua, (at, options): (Value, Table)| {
-            let pos = super::block::place(at)?.floor().as_ivec3();
+            let (pos, _) = super::block::place(at)?;
             world_op(lua, current_serial(lua), Op::Wander, pos, options)
         })?,
     )?;
@@ -770,9 +774,7 @@ pub(crate) fn world_table(lua: &Lua) -> mlua::Result<Table> {
         "drop",
         lua.create_function(
             |lua, (id, at, count, properties, data): (Value, Value, Value, Value, Value)| {
-                let at = super::block::place(at)?;
-                let voxel = at.floor().as_ivec3();
-                let at = mlua::Vector::new(at.x, at.y, at.z);
+                let (voxel, at) = super::block::place(at)?;
                 let args = (at, id, count, properties, data);
                 world_op(lua, current_serial(lua), Op::Drop, voxel, args)
             },
@@ -785,9 +787,8 @@ pub(crate) fn world_table(lua: &Lua) -> mlua::Result<Table> {
         table.raw_set(
             name,
             lua.create_function(move |lua, (id, at): (Value, Value)| {
-                let at = super::block::place(at)?;
-                let voxel = at.floor().as_ivec3();
-                let args = (mlua::Vector::new(at.x, at.y, at.z), id);
+                let (voxel, at) = super::block::place(at)?;
+                let args = (at, id);
                 world_op(lua, current_serial(lua), op, voxel, args)
             })?,
         )?;

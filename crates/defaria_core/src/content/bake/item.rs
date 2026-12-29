@@ -98,6 +98,9 @@ fn block_item(
         )?,
     };
     if let Some(file) = file {
+        if !file.def.parts.is_empty() {
+            return Err("a block's item can't have `parts`; they're a tool's".into());
+        }
         if !file.def.properties.is_empty() {
             return Err("a block's item has the block's properties; it can't add its own".into());
         }
@@ -200,6 +203,7 @@ fn block_item(
         action,
         category,
         script,
+        file.is_some_and(|file| file.def.uses_shift),
         fluid_capacity,
         file.and_then(|file| file.def.light)
             .map(check_light)
@@ -354,6 +358,7 @@ fn standalone_item(
         item_def.action,
         category,
         script,
+        item_def.uses_shift,
         fluid_capacity(item_def.fluid_container)?,
         item_def.light.map(check_light).transpose()?,
         item_def.flip_in_hand,
@@ -598,6 +603,7 @@ fn push_item(
     action: Option<ItemAction>,
     category: Option<usize>,
     script: Option<String>,
+    uses_shift: bool,
     fluid_capacity: Option<u64>,
     light: Option<[u8; 3]>,
     flip_in_hand: bool,
@@ -621,6 +627,7 @@ fn push_item(
         category,
         action,
         script,
+        uses_shift,
         fluid_capacity,
         light,
         flip_in_hand,
@@ -629,8 +636,13 @@ fn push_item(
         tool,
         sounds,
         tags,
+        // Filled once every item is in (`item_parts`).
+        parts: Vec::new(),
+        wears: false,
         // Filled once recipes are baked (`teaches`).
         teaches: Vec::new(),
+        // Filled once players are (`wear`).
+        wear: None,
     });
     content.item_states.extend(states);
 }

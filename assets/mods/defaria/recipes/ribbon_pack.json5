@@ -1,0 +1,7 @@
+// A pack from an armful of grass and sticks of any wood, by hand.
+{
+  tags: ["hand"],
+  inputs: [{ item: "tuft", count: 16 }, { item: "stick", count: 4 }],
+  outputs: [{ item: "ribbon_pack" }],
+  time: 3,
+}

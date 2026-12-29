@@ -168,6 +168,7 @@ fn a_block_burns_who_touches_it_and_changes_stats() {
     let mut content = fixture().clone();
     let magma = content.state(block("cobblestone")).block;
     content.blocks[magma].contact = Some(Contact {
+        empties: None,
         damage: 2.0,
         death: "{player} was burned".into(),
         stats: vec![("fixture:hunger".into(), -3.0)],
@@ -282,6 +283,7 @@ fn burning(blocks: &[BlockState]) -> Content {
     for &state in blocks {
         let block = content.state(state).block;
         content.blocks[block].contact = Some(Contact {
+            empties: None,
             damage: 2.0,
             death: "{player} was burned".into(),
             stats: vec![],
@@ -525,4 +527,207 @@ fn the_atmosphere_goes_by_sky_light_and_time() {
         .unwrap()
         .value = 100.0;
     assert!(drained(&mut app) > 50.0);
+}
+
+#[test]
+fn a_brief_touch_burns_immediately_but_is_recoverable() {
+    let mut content = fixture().clone();
+    let lava = content.state(block("lava")).block;
+    content.blocks[lava].contact.as_mut().unwrap().damage = 20.;
+    let mut app = app(content);
+    let (player, _) = spawn_player(&mut app, GameMode::Survival);
+    seconds(&mut app, 1.);
+    for _ in 0..2 {
+        set(&mut app, &[(FEET, block("lava"))]);
+        assert_eq!(stat(&app, player, "health"), MAX_HEALTH - 10.);
+        app.world_mut()
+            .run_system_once(|mut world: Voxels| world.set_fluid(FEET, None))
+            .unwrap();
+        app.update();
+    }
+    seconds(&mut app, 20.);
+    assert_eq!(stat(&app, player, "health"), MAX_HEALTH);
+}
+
+#[test]
+fn breath_depends_on_eyes_and_recovers_in_air() {
+    for fluid in ["oil", "water"] {
+        let mut content = defaria_core::testing::test_content(&[(
+            "stats/breath.json5",
+            r##"{name:"Breath",max:100,color:"#83d9e6",hide_when_full:true,at_none:{damage:2,death:"{player} drowned"}}"##,
+        )]);
+        let home = content
+            .planets
+            .iter_mut()
+            .find(|p| p.id == "fixture:home")
+            .unwrap();
+        home.atmosphere = [(true, -2.), (false, 20.)]
+            .map(|(submerged, rate)| Atmosphere {
+                stat: "test:breath".into(),
+                rate,
+                when: AtmosphereWhen {
+                    submerged: Some(submerged),
+                    ..default()
+                },
+            })
+            .into();
+        let mut app = app(content);
+        let (player, _) = spawn_player(&mut app, GameMode::Survival);
+        let (creative, _) = spawn_player(&mut app, GameMode::Creative);
+        let (beside, _) = spawn_at(
+            &mut app,
+            GameMode::Survival,
+            FEET.as_dvec3() + DVec3::new(2.5, 0., 0.5),
+        );
+        set(&mut app, &[(FEET, block(fluid))]);
+        seconds(&mut app, 3.);
+        assert_eq!(stat(&app, player, "test:breath"), 100.);
+        set(&mut app, &[(FEET + IVec3::Y, block(fluid))]);
+        // Allow for the half-second hazard and one-second stat tick phases.
+        seconds(&mut app, 49.);
+        let remaining = stat(&app, player, "test:breath");
+        assert!((1.0..=4.0).contains(&remaining), "{fluid}: {remaining}");
+        assert_eq!(stat(&app, beside, "test:breath"), 100.);
+        // Use the same stat map as the player file, while still submerged.
+        let saved = app.world().get::<Stats>(player).unwrap().values();
+        let restored = Stats::with_values(&saved, app.world().resource::<Content>());
+        app.world_mut().entity_mut(player).insert(restored);
+        assert_eq!(stat(&app, player, "test:breath"), remaining);
+        assert_eq!(stat(&app, player, "health"), MAX_HEALTH);
+        seconds(&mut app, 2.);
+        assert_eq!(stat(&app, player, "test:breath"), 0.);
+        assert!((94.0..=98.0).contains(&stat(&app, player, "health")));
+        assert_eq!(stat(&app, creative, "test:breath"), 100.);
+        app.world_mut()
+            .run_system_once(|mut world: Voxels| world.set_fluid(FEET + IVec3::Y, None))
+            .unwrap();
+        seconds(&mut app, 4.);
+        assert!(stat(&app, player, "test:breath") < 100.);
+        seconds(&mut app, 2.);
+        assert_eq!(stat(&app, player, "test:breath"), 100.);
+        assert!(app.world().get::<Dead>(player).is_none());
+        set(&mut app, &[(FEET + IVec3::Y, block(fluid))]);
+        // The first dip cost a few health. Start the lethal dive at full health.
+        app.world_mut()
+            .get_mut::<Stats>(player)
+            .unwrap()
+            .health_mut()
+            .value = MAX_HEALTH;
+        seconds(&mut app, 75.);
+        assert!((46.0..=52.0).contains(&stat(&app, player, "health")));
+        seconds(&mut app, 23.);
+        assert!(app.world().get::<Dead>(player).is_none());
+        seconds(&mut app, 3.);
+        assert!(app.world().get::<Dead>(player).is_some());
+        assert_eq!(stat(&app, beside, "health"), MAX_HEALTH);
+        app.world_mut()
+            .get_mut::<Connection>(player)
+            .unwrap()
+            .set_inbox(vec![defaria_core::net::ClientMessage::Respawn]);
+        app.update();
+        assert!(app.world().get::<Dead>(player).is_none());
+        assert_eq!(stat(&app, player, "test:breath"), 100.);
+    }
+}
+
+#[test]
+fn contact_holds_recovery_empty_and_restarts_it_only_for_the_exposed_player() {
+    let mut app = app(fixture().clone());
+    let (wet, _a) = spawn_player(&mut app, GameMode::Survival);
+    let (creative, _b) = spawn_player(&mut app, GameMode::Creative);
+    let (other, _c) = spawn_at(
+        &mut app,
+        GameMode::Survival,
+        FEET.as_dvec3() + DVec3::new(2.5, 0., 0.5),
+    );
+    for entity in [wet, other] {
+        app.world_mut()
+            .get_mut::<Stats>(entity)
+            .unwrap()
+            .health_mut()
+            .value = 60.;
+    }
+    let recovery = "fixture:recovery";
+    set(
+        &mut app,
+        &[(FEET, block("oil")), (FEET + IVec3::X * 2, block("water"))],
+    );
+    assert_eq!(stat(&app, wet, recovery), 0.);
+    seconds(&mut app, 12.);
+    assert_eq!(stat(&app, wet, recovery), 0.);
+    assert_eq!(stat(&app, wet, "health"), 60.);
+    assert_eq!(
+        app.world().get::<Stats>(wet).unwrap().health_stat().max,
+        MAX_HEALTH
+    );
+    assert_eq!(stat(&app, creative, recovery), 10.);
+    assert_eq!(stat(&app, other, recovery), 10.);
+    assert!(stat(&app, other, "health") > 60.);
+    let leave = |app: &mut App| {
+        app.world_mut()
+            .run_system_once(|mut world: Voxels| world.set_fluid(FEET, None))
+            .unwrap();
+    };
+    leave(&mut app);
+    seconds(&mut app, 8.);
+    assert_eq!(stat(&app, wet, recovery), 8.);
+    set(&mut app, &[(FEET, block("oil"))]);
+    assert_eq!(stat(&app, wet, recovery), 0.);
+    leave(&mut app);
+    seconds(&mut app, 9.);
+    assert_eq!(stat(&app, wet, recovery), 9.);
+    assert_eq!(stat(&app, wet, "health"), 60.);
+    seconds(&mut app, 2.);
+    assert_eq!(stat(&app, wet, recovery), 10.);
+    assert!(stat(&app, wet, "health") > 60.);
+}
+
+#[test]
+fn awaiting_a_refuge_does_not_take_contact_damage() {
+    let mut app = app(fixture().clone());
+    let (player, _client) = spawn_player(&mut app, GameMode::Survival);
+    app.world_mut()
+        .entity_mut(player)
+        .insert(crate::respawn_point::CheckAir::Leaving);
+    set(&mut app, &[(FEET, block("lava"))]);
+    seconds(&mut app, 6.);
+    assert_eq!(stat(&app, player, "health"), MAX_HEALTH);
+}
+
+#[test]
+fn sustained_exposure_exhausts_warmth_without_damage_then_recovers() {
+    let mut content = fixture().clone();
+    let id = "fixture:warmth";
+    content.planets[0].atmosphere = vec![Atmosphere {
+        stat: id.into(),
+        rate: -5.5,
+        when: AtmosphereWhen {
+            // Isolate the duration and recovery from varying fixture
+            // skylight. The Home scenario exercises the full predicate.
+            rain: Some([0.8, 1.]),
+            ..default()
+        },
+    }];
+    let mut app = app(content);
+    app.insert_resource(WorldTime { ticks: 0 });
+    let (player, _link) = spawn_player(&mut app, GameMode::Survival);
+    let (creative, _other) = spawn_player(&mut app, GameMode::Creative);
+    let rain = |rain| Weather { rain, until: None };
+    app.insert_resource(rain(0.7));
+    seconds(&mut app, 5.);
+    assert_eq!(stat(&app, player, id), 100.);
+    app.insert_resource(rain(1.));
+    seconds(&mut app, 145.);
+    assert!(stat(&app, player, id) > 25.);
+    seconds(&mut app, 12.);
+    assert!(stat(&app, player, id) < 25.);
+    seconds(&mut app, 100.);
+    assert_eq!(stat(&app, player, id), 0.);
+    assert_eq!(stat(&app, creative, id), 100.);
+    assert_eq!(stat(&app, player, "health"), MAX_HEALTH);
+    app.insert_resource(rain(0.));
+    seconds(&mut app, 7.);
+    assert!(stat(&app, player, id) > 25.);
+    seconds(&mut app, 16.);
+    assert_eq!(stat(&app, player, id), 100.);
 }

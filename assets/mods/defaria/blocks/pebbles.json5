@@ -1,8 +1,9 @@
+// It keeps the ID of the pebbles it replaced, for saved shores and items.
 {
-  name: "Dark Pebbles",
+  name: "Shore Slate",
   model: "cube",
-  textures: { all: "pebbles" },
-  made_of: "sand",
+  textures: { all: "shore_slate" },
+  made_of: "stone",
   hardness: 0.5,
   weight: 1.5,
   category: "natural",

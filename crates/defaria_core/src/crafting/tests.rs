@@ -221,8 +221,8 @@ fn the_base_game_crafts_from_the_terrain() {
     ]);
     for id in [
         "defaria:sticks[wood=defaria:oak]",
-        "defaria:rock_pickaxe[rock=defaria:stone,wood=defaria:oak]",
-        "defaria:wooden_pickaxe[head=defaria:oak,wood=defaria:oak]",
+        "defaria:pickaxe[head=defaria:stone,wood=defaria:oak]",
+        "defaria:pickaxe[head=defaria:oak,wood=defaria:oak]",
         "defaria:torch",
         "defaria:stone_slab[rock=defaria:stone]",
         "defaria:stone_stairs[rock=defaria:stone]",
@@ -241,7 +241,7 @@ fn the_base_game_crafts_from_the_terrain() {
     }
     let pickaxe = recipe(
         &content,
-        "defaria:rock_pickaxe[rock=defaria:stone,wood=defaria:oak]",
+        "defaria:pickaxe[head=defaria:stone,wood=defaria:oak]",
     );
     assert_eq!(
         craftable(&content, &have, pickaxe),
@@ -312,6 +312,15 @@ fn meadow_plants_make_a_light_by_hand() {
     let tile_light = placed_light("defaria:light_tile");
     let lamp_light = placed_light("defaria:wick_lantern");
     assert!(tile_light.iter().max() < lamp_light.iter().max());
+    // The headlamp's levels are the same worn as in the hand, below the
+    // lantern's in every colour, and its brightest is above a tile's.
+    let id = "defaria:wick_headlamp";
+    let worn_light = content.wear(one(id)).unwrap().light;
+    assert_eq!(content.item(id).unwrap().light, Some(worn_light));
+    assert!(worn_light.iter().max() > tile_light.iter().max());
+    for (worn, placed) in worn_light.iter().zip(lamp_light) {
+        assert!(*worn < placed, "{worn_light:?} {lamp_light:?}");
+    }
     for item in [lantern, one("defaria:light_tile")] {
         let mut bar = Hotbar::default();
         bar.0[0] = Some(item);
@@ -421,16 +430,23 @@ fn base_metal_names_follow_the_material_through_crafting() {
             (ingot, 3),
             (content.default_item("defaria:stick").unwrap(), 1),
         ]);
-        for (product, noun) in [
-            (format!("wire[metal={id}]"), "Wire"),
-            (format!("pipe[metal={id}]"), "Pipe"),
+        // The pickaxe's head is made first.
+        for (product, noun, how) in [
+            (format!("wire[metal={id}]"), "Wire", Craftable::Now),
+            (format!("pipe[metal={id}]"), "Pipe", Craftable::Now),
             (
-                format!("metal_pickaxe[metal={id},wood=defaria:oak]"),
+                format!("metal_pickaxe_head[metal={id}]"),
+                "Pickaxe Head",
+                Craftable::Now,
+            ),
+            (
+                format!("pickaxe[head={id},wood=defaria:oak]"),
                 "Pickaxe",
+                Craftable::WithIntermediates,
             ),
         ] {
             let recipe = recipe(&content, &format!("defaria:{product}"));
-            assert_eq!(craftable(&content, &carried, recipe), Craftable::Now);
+            assert_eq!(craftable(&content, &carried, recipe), how, "{product}");
             let (made, _) = recipe.sure_outputs().next().unwrap();
             assert_eq!(name(made), &format!("{metal} {noun}"));
         }
@@ -439,7 +455,7 @@ fn base_metal_names_follow_the_material_through_crafting() {
 
 /// The base game's tools, conduits and machines are made by hand from
 /// ingots, glass, planks, sticks and a furnace: the machines from a casing
-/// made first.
+/// made first, and the tools from their heads.
 #[test]
 fn the_base_games_machines_are_made_from_ingots() {
     let content = Content::load(crate::content::MODS_DIR);
@@ -469,17 +485,33 @@ fn the_base_games_machines_are_made_from_ingots() {
         "defaria:tube[metal=defaria:iron]",
         "defaria:wrench[metal=defaria:iron,wood=defaria:oak]",
         "defaria:bucket",
-        "defaria:metal_pickaxe[metal=defaria:iron,wood=defaria:oak]",
-        "defaria:metal_axe[metal=defaria:copper,wood=defaria:oak]",
-        "defaria:metal_shovel[metal=defaria:gold,wood=defaria:oak]",
-        "defaria:rock_axe[rock=defaria:stone,wood=defaria:oak]",
-        "defaria:rock_shovel[rock=defaria:stone,wood=defaria:oak]",
+        "defaria:metal_pickaxe_head[metal=defaria:iron]",
+        "defaria:metal_axe_head[metal=defaria:copper]",
+        "defaria:rock_axe_head[rock=defaria:stone]",
+        "defaria:rock_shovel_head[rock=defaria:stone]",
+        "defaria:drill_bit[metal=defaria:iron]",
+        "defaria:drill_body[metal=defaria:iron]",
+        "defaria:saw_chain[metal=defaria:iron]",
+        "defaria:chainsaw_body[metal=defaria:iron]",
         "defaria:machine_casing",
         "defaria:crate",
     ] {
         assert_eq!(
             craftable(&content, &carried, recipe(&content, id)),
             Craftable::Now,
+            "{id}"
+        );
+    }
+    for id in [
+        "defaria:pickaxe[head=defaria:iron,wood=defaria:oak]",
+        "defaria:axe[head=defaria:copper,wood=defaria:oak]",
+        "defaria:shovel[head=defaria:stone,wood=defaria:oak]",
+        "defaria:drill[bit=defaria:iron,body=defaria:iron]",
+        "defaria:chainsaw[body=defaria:iron,chain=defaria:iron]",
+    ] {
+        assert_eq!(
+            craftable(&content, &carried, recipe(&content, id)),
+            Craftable::WithIntermediates,
             "{id}"
         );
     }
@@ -510,11 +542,11 @@ fn the_base_games_machines_are_made_from_ingots() {
     }
     // Every tool head mends with its own rock or metal.
     for id in [
-        "defaria:repair_rock_axe[rock=defaria:stone]",
-        "defaria:repair_rock_shovel[rock=defaria:stone]",
-        "defaria:repair_metal_pickaxe[metal=defaria:iron]",
-        "defaria:repair_metal_axe[metal=defaria:copper]",
-        "defaria:repair_metal_shovel[metal=defaria:gold]",
+        "defaria:repair_rock_axe_head[rock=defaria:stone]",
+        "defaria:repair_rock_shovel_head[rock=defaria:stone]",
+        "defaria:repair_metal_pickaxe_head[metal=defaria:iron]",
+        "defaria:repair_metal_axe_head[metal=defaria:copper]",
+        "defaria:repair_metal_shovel_head[metal=defaria:gold]",
     ] {
         assert!(recipe(&content, id).repair.is_some(), "{id}");
     }
@@ -558,44 +590,16 @@ fn a_kept_input_is_needed_once_and_not_used_up() {
     assert_eq!(plan_for(&content, &[(planks, 3)], "test:carve", 3).units, 0);
 }
 
-/// A plan counts only what surely comes; the server's plan rolls the
-/// rest.
+/// A plan counts only the guaranteed sticks, even over a large batch.
 #[test]
-fn outputs_by_chance_are_rolled_into_the_servers_plan() {
+fn a_plan_only_counts_guaranteed_outputs() {
     let content = carving();
-    let knife = content.item("fixture:knife").unwrap().default_state();
+    let knife = content.default_item("fixture:knife").unwrap();
     let planks = item(&content, "fixture:planks", &[("wood", "fixture:oak")]);
     let stick = item(&content, "fixture:stick", &[("wood", "fixture:oak")]);
-    let carve = recipe(&content, "test:carve");
-    let have = have(&[(knife, 1), (planks, 200)]);
-    assert_eq!(
-        plan(&content, &have, carve, 1).steps[0].outputs,
-        [(stick, 2)]
-    );
-    let mut rng = 3;
-    let rolled = plan_rolled(
-        &content,
-        &have,
-        carve,
-        200,
-        crate::recipe_knowledge::Known::All,
-        &mut rng,
-    );
-    let extra = rolled
-        .steps
-        .iter()
-        .filter(|step| step.outputs == [(stick, 3)])
-        .count();
-    assert!(
-        (60..140).contains(&extra),
-        "{extra} of 200 with the extra stick"
-    );
-    assert!(
-        rolled
-            .steps
-            .iter()
-            .all(|step| step.outputs == [(stick, 2)] || step.outputs == [(stick, 3)])
-    );
+    let plan = plan_for(&content, &[(knife, 1), (planks, 200)], "test:carve", 200);
+    assert_eq!(plan.units, 200);
+    assert!(plan.steps.iter().all(|step| step.outputs == [(stick, 2)]));
 }
 
 /// A tool kept along a chain of recipes is found whatever order a

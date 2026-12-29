@@ -22,7 +22,7 @@ wait 60
 inspect Body                                    # sinking slowly
 screenshot target/scenarios/swimming/0-sinking.png
 wait 1
-hold Space 180                                  # up to the surface
+hold Space 240                                  # up to the surface
 wait 1
 inspect Body
 screenshot target/scenarios/swimming/1-surface.png

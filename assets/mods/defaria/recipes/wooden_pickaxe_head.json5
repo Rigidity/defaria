@@ -1,0 +1,10 @@
+// A pickaxe head carved from a log of any wood, by hand.
+{
+  tags: ["hand"],
+  materials: { wood: "#wood" },
+  inputs: [
+    { item: "log", when: { wood: "{wood}" } },
+  ],
+  outputs: [{ item: "pickaxe_head", properties: { material: "{wood}" } }],
+  time: 0.5,
+}

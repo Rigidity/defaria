@@ -16,16 +16,15 @@ use bevy::prelude::*;
 use crate::{
     crosshair::BlockOutlineSystems,
     item_target::TargetedItem,
-    machine_screen::{
-        burning_text, format_energy, format_power, fraction, fuel_only, progress_text, working_text,
-    },
+    machine_screen::{burning_text, fraction, fuel_only, progress_text, working_text},
     mining_hint::tool_words,
     net::{FromServer, ReceiveSystems},
     notice::{self, HudTop, Notices, spawn_notices},
     readouts::eighth,
-    replication::Replica,
+    replication::{DrawnPose, Replica},
     session::GameState,
     settings::PlayerSettings,
+    ui::format::{format_energy, format_power},
     ui::{
         Bar, ItemIcon, UiScreen, UiTheme, bar::DOT, bright_fluid_color, fluid_name, format_fluid,
         line_bar, playing, scale::ROOM,
@@ -35,14 +34,14 @@ use defaria_core::{
     block_edit::{aims_at_fluid, target_with},
     content::{BlockState, Content, ItemState},
     game_mode::{GameMode, item_for_block},
-    hotbar::{ActiveSlot, Hotbar, held_item},
+    hotbar::{self, ActiveSlot, Hotbar},
     inventory::Inventory,
     looked_at::{
         Doing, FluidLine, FluidState, ItemLine, ItemLineState, LineState, LookedAt, MachineDoing,
         MachinePower, PowerLine, PowerRole, Supply, has_more, power_role,
     },
     machine::Tank,
-    mining::aimed_at,
+    mining::{aimed_at, wielded},
     net::ServerMessage,
     player::{Eyes, LocalPlayer},
     recipe::RecipeStatus,
@@ -191,7 +190,7 @@ enum Seen {
 fn seen(
     content: &Content,
     voxels: &Voxels,
-    eyes: &Transform,
+    eyes: &defaria_core::player::EyePose,
     held: Option<ItemState>,
 ) -> Option<Seen> {
     let hit = target_with(held, eyes, content, voxels)?;
@@ -206,6 +205,17 @@ fn seen(
     Some(Seen::Block(aimed.pos, aimed.state))
 }
 
+/// The item put down that lies in the voxel at `pos`, if the server's said
+/// of one.
+fn laid_at(pos: IVec3, replicas: &Query<(&Replica, &DrawnPose)>) -> Option<ItemState> {
+    replicas.iter().find_map(|(replica, pose)| {
+        let Kind::Laid(item) = replica.kind else {
+            return None;
+        };
+        (pose.0.feet.floor().as_ivec3() == pos).then_some(item)
+    })
+}
+
 /// Shows what's under the crosshair, worked out anew when any of it
 /// changes.
 fn show(
@@ -216,7 +226,7 @@ fn show(
     settings: Option<Res<PlayerSettings>>,
     voxels: Voxels,
     mut said: ResMut<Said>,
-    (targeted, replicas): (Res<TargetedItem>, Query<&Replica>),
+    (targeted, replicas): (Res<TargetedItem>, Query<(&Replica, &DrawnPose)>),
     player: Option<
         Single<
             (
@@ -242,7 +252,7 @@ fn show(
     let seen = player.filter(|_| on).and_then(|player| {
         let (eyes, hotbar, active, mode, inventory) = player.into_inner();
         let item = targeted.0.and_then(|item| replicas.get(item).ok());
-        if let Some(Kind::Item(item)) = item.map(|item| item.kind) {
+        if let Some(Kind::Item(item)) = item.map(|(item, _)| item.kind) {
             return Some(Seen::Item(item));
         }
         let held = hotbar.zip(active).and_then(|(h, active)| h.item(*active));
@@ -252,12 +262,21 @@ fn show(
             },
         );
         let seen = seen(&content, &voxels, &eyes.transform(), held);
+        // An item put down is called what it is, not what holds it.
+        if let Some(Seen::Block(pos, state)) = seen
+            && content.is_laid_item(state)
+            && let Some(item) = laid_at(pos, &replicas)
+        {
+            return Some(Seen::Item(item));
+        }
         if let Some(Seen::Block(_, state)) = seen
             && let Some(mode) = mode.filter(|mode| !mode.is_creative())
         {
-            // A tool the player has run out of keeps nothing.
+            // A tool the player has run out of keeps nothing, nor does a
+            // broken one.
             let held = (hotbar.zip(active))
-                .and_then(|(hotbar, active)| held_item(hotbar, *active, inventory, *mode));
+                .and_then(|(bar, active)| hotbar::held(bar, *active, inventory, *mode));
+            let held = wielded(&content, inventory, held);
             kept_with = (content.kept_with(state, held)).map(|needs| {
                 let tool = held.and_then(|item| content.tool(item));
                 tool_words(&needs.kind, tool.is_some_and(|tool| tool.is(&needs.kind)))

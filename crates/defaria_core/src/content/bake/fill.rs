@@ -114,7 +114,7 @@ pub fn with_article(noun: &str) -> String {
 }
 
 /// Names the state an error is about, if the block has properties.
-pub(super) fn in_state(values: &[(String, String)], error: String) -> String {
+pub(in crate::content) fn in_state(values: &[(String, String)], error: String) -> String {
     if values.is_empty() {
         return error;
     }

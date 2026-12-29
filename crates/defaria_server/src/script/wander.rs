@@ -1,10 +1,11 @@
 //! Temporary wandering entities. Scripts choose the poses, the distances
 //! and what makes a good resting place. Only the server chooses a path.
-use bevy::prelude::*;
+use bevy::{math::DVec3, prelude::*};
 use defaria_core::{
     content::{BlockBox, BlockState, Content, matcher},
+    physics::Body,
     player::Player,
-    replication::{Extension, Kind, Part, Replicated, Rig},
+    replication::{Kind, Part, Replicated, Rig},
     script::api::matcher_from_lua,
     world::Voxels,
 };
@@ -53,8 +54,17 @@ fn room(voxels: &Voxels, content: &Content, pos: IVec3) -> bool {
             .is_some_and(|s| content.state(s).collision.contains(&BlockBox::FULL))
 }
 
-fn center(pos: IVec3) -> Vec3 {
-    pos.as_vec3() + Vec3::new(0.5, 0., 0.5)
+/// The server's absolute pose. Only the client rounds it to a Transform,
+/// after subtracting the floating origin.
+#[derive(Component, Reflect, Debug)]
+#[reflect(Component)]
+pub struct WanderPose {
+    pub feet: DVec3,
+    pub extension: f32,
+}
+
+fn center(pos: IVec3) -> DVec3 {
+    pos.as_dvec3() + DVec3::new(0.5, 0., 0.5)
 }
 
 fn part(table: Table) -> mlua::Result<Part> {
@@ -149,8 +159,10 @@ impl Population {
                     wanderer,
                     Replicated(Kind::Wanderer(item)),
                     Rig::try_from(rig).map_err(Error::runtime)?,
-                    Extension::default(),
-                    Transform::from_translation(center(pos)),
+                    WanderPose {
+                        feet: center(pos),
+                        extension: 0.,
+                    },
                 ))
                 .id(),
         );
@@ -201,22 +213,22 @@ fn wander(
     time: Res<Time>,
     voxels: Voxels,
     content: Res<Content>,
-    players: Query<&Transform, With<Player>>,
-    mut all: Query<(Entity, &mut Wanderer, &mut Transform, &mut Extension), Without<Player>>,
+    players: Query<&Body, With<Player>>,
+    mut all: Query<(Entity, &mut Wanderer, &mut WanderPose)>,
 ) {
     let dt = time.delta_secs();
     let open = |pos| room(&voxels, &content, pos);
-    for (id, mut w, mut at, mut extension) in &mut all {
+    for (id, mut w, mut pose) in &mut all {
         if players.is_empty() || !open(w.from) || !open(w.to) {
             commands.entity(id).despawn();
             continue;
         }
-        let range = if w.startled { w.release } else { w.shy };
+        let range = f64::from(if w.startled { w.release } else { w.shy });
         w.startled = players
             .iter()
-            .any(|p| at.translation.distance_squared(p.translation) <= range * range);
+            .any(|p| pose.feet.distance_squared(p.position) <= range * range);
         if w.startled || w.wait > 0. {
-            extension.0 = (extension.0 - dt / w.transition).max(0.);
+            pose.extension = (pose.extension - dt / w.transition).max(0.);
             w.wait = (w.wait - dt).max(0.);
             continue;
         }
@@ -227,12 +239,12 @@ fn wander(
                 continue;
             }
         }
-        extension.0 = (extension.0 + dt / w.transition).min(1.);
-        if extension.0 < 1. {
+        pose.extension = (pose.extension + dt / w.transition).min(1.);
+        if pose.extension < 1. {
             continue;
         }
         w.progress = (w.progress + dt * w.speed).min(1.);
-        at.translation = center(w.from).lerp(center(w.to), w.progress);
+        pose.feet = center(w.from).lerp(center(w.to), f64::from(w.progress));
         if w.progress >= 1. {
             w.last = w.from;
             w.from = w.to;
@@ -269,7 +281,10 @@ mod tests {
         insert_chunk(&mut app, IVec3::ZERO, chunk);
         let player = app
             .world_mut()
-            .spawn((Player::default(), Transform::from_xyz(10., 2., 2.)))
+            .spawn((
+                Player::default(),
+                Body::new(DVec3::new(10., 2., 2.), defaria_core::player::SIZE, 0.),
+            ))
             .id();
         let pos = IVec3::new(3, 2, 2);
         let w = Wanderer {
@@ -295,15 +310,17 @@ mod tests {
             .world_mut()
             .spawn((
                 w,
-                Extension::default(),
-                Transform::from_translation(center(pos)),
+                WanderPose {
+                    feet: center(pos),
+                    extension: 0.,
+                },
             ))
             .id();
         let mut stopped = 0;
         let mut returned = false;
         for _ in 0..60 {
             app.update();
-            let p = app.world().get::<Transform>(entity).unwrap().translation;
+            let p = app.world().get::<WanderPose>(entity).unwrap().feet;
             assert!((3.5..=4.5).contains(&p.x));
             assert_eq!((p.y, p.z), (2., 2.5));
             let body = app.world().get::<Wanderer>(entity).unwrap();

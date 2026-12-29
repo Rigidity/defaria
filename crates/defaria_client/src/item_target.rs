@@ -86,6 +86,7 @@ const FLAT_OUTLINE: f64 = 0.05;
 /// Outlines the box the targeted item is found in while the cursor is
 /// locked: a thin one for an item lying flat.
 fn outline_the_item(
+    origin: crate::origin::Origin,
     mut gizmos: Gizmos,
     cursor: Option<Single<&CursorOptions, With<PrimaryWindow>>>,
     targeted: Res<TargetedItem>,
@@ -101,7 +102,7 @@ fn outline_the_item(
     if model.is_some_and(|model| model.flat) {
         aabb.max.y = pose.0.feet.y + FLAT_OUTLINE;
     }
-    let (min, max) = (aabb.min.as_vec3(), aabb.max.as_vec3());
+    let (min, max) = (origin.local(aabb.min), origin.local(aabb.max));
     let out = Vec3::splat(0.004);
     gizmos.cube(
         Transform::from_translation((min + max) / 2.0).with_scale(max - min + out * 2.0),
@@ -173,7 +174,9 @@ mod tests {
             .id();
         let use_toward = |app: &mut App, at: Vec3| {
             app.world_mut().get_mut::<UseAction>(player).unwrap().0 = Some(Use {
-                eyes: Transform::from_xyz(0.0, 1.6, 0.0).looking_at(at, Vec3::Y),
+                eyes: Transform::from_xyz(0.0, 1.6, 0.0)
+                    .looking_at(at, Vec3::Y)
+                    .into(),
                 target: None,
                 sneak: false,
                 on_item: false,

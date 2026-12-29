@@ -111,7 +111,7 @@ struct PlacedLight;
 
 /// Puts a light of `levels` at `position`, or takes every placed one away.
 fn place_light(
-    In(light): In<Option<(Vec3, Vec3)>>,
+    In(light): In<Option<(bevy::math::DVec3, Vec3)>>,
     mut commands: Commands,
     placed: Query<Entity, With<PlacedLight>>,
 ) {
@@ -125,7 +125,8 @@ fn place_light(
         Name::new("Placed Light"),
         PlacedLight,
         DynamicLight { levels, on: true },
-        Transform::from_translation(position),
+        defaria_client::origin::Anchor(position),
+        Transform::default(),
         DespawnOnExit(defaria_client::session::GameState::Playing),
     ));
 }
@@ -133,7 +134,7 @@ fn place_light(
 /// Puts the local player's eyes at `position`, looking along `yaw` and
 /// `pitch`, flying, so the view stays put.
 fn place_camera(
-    In((position, yaw, pitch)): In<(Vec3, f32, f32)>,
+    In((position, yaw, pitch)): In<(bevy::math::DVec3, f32, f32)>,
     mut commands: Commands,
     mut players: Query<
         (
@@ -162,7 +163,7 @@ fn place_camera(
     if let Some(mut bob) = bob {
         bob.settle();
     }
-    put_eyes(position.as_dvec3(), EYE_HEIGHT, &mut body, &mut transform);
+    put_eyes(position, EYE_HEIGHT, &mut body, &mut transform);
     // The server puts it there too, with its next input.
     commands.entity(entity).insert(Teleported);
     Ok(())

@@ -812,34 +812,26 @@ mod tests {
             .for_each(|pixel| pixel.copy_from_slice(&rgba));
     }
 
-    /// Reads material events from now on; `modified` says whether the
-    /// material was marked modified since.
-    struct MaterialEvents(bevy::ecs::message::MessageCursor<AssetEvent<VoxelMaterial>>);
-
-    impl MaterialEvents {
-        fn new(app: &App) -> Self {
+    /// Count builds over the next frames, reading each frame before Bevy
+    /// can drop earlier material changes.
+    fn material_builds(app: &mut App, frames: usize) -> usize {
+        let material = app.world().resource::<BlockMaterial>().material.id();
+        let mut events = app
+            .world()
+            .resource::<Messages<AssetEvent<VoxelMaterial>>>()
+            .get_cursor_current();
+        let mut builds = 0;
+        for _ in 0..frames {
+            app.update();
             let messages = app
                 .world()
                 .resource::<Messages<AssetEvent<VoxelMaterial>>>();
-            Self(messages.get_cursor_current())
-        }
-
-        fn modified(&mut self, app: &App) -> bool {
-            self.count(app) > 0
-        }
-
-        /// How many times the material was marked modified since the last
-        /// call, which is once per build.
-        fn count(&mut self, app: &App) -> usize {
-            let material = app.world().resource::<BlockMaterial>().material.id();
-            let messages = app
-                .world()
-                .resource::<Messages<AssetEvent<VoxelMaterial>>>();
-            self.0
+            builds += events
                 .read(messages)
                 .filter(|event| event.is_modified(material))
-                .count()
+                .count();
         }
+        builds
     }
 
     /// Other content in place (a server's mods, whose images are in
@@ -962,13 +954,14 @@ mod tests {
     fn changing_a_layer_rebuilds_the_texture_and_updates_the_material() {
         let mut app = app();
         let old = built_texture(&mut app);
-        let mut material_events = MaterialEvents::new(&app);
 
         // Repaint stone solid black, through `get_mut` like a reload.
         let stone = layer(&app, "stone");
         paint(&mut app, &stone, [0, 0, 0, 255]);
-        app.update();
-        app.update();
+        assert!(
+            material_builds(&mut app, 2) > 0,
+            "material wasn't marked modified"
+        );
 
         let new = material_texture(&app);
         assert_ne!(new.id(), old.id(), "rebuilt texture must be a new asset");
@@ -990,11 +983,6 @@ mod tests {
         let at = tile * per_layer as usize;
         let data = texture.data.as_ref().unwrap();
         assert_eq!(data[at..at + 4], darkest.to_u8_array());
-
-        assert!(
-            material_events.modified(&app),
-            "material wasn't marked modified"
-        );
     }
 
     /// Hot reloading an animated image with a different number of frames
@@ -1117,12 +1105,8 @@ mod tests {
     fn the_texture_is_left_alone_while_no_layer_changes() {
         let mut app = app();
         let built = built_texture(&mut app);
-        let mut material_events = MaterialEvents::new(&app);
-        for _ in 0..10 {
-            app.update();
-        }
+        assert_eq!(material_builds(&mut app, 10), 0, "material was rebuilt");
         assert_eq!(material_texture(&app), built);
-        assert!(!material_events.modified(&app), "material was rebuilt");
     }
 
     /// The full-size pixels of fixture texture `fixture:<name>` in the
@@ -1224,17 +1208,11 @@ mod tests {
     fn two_layers_changing_together_build_once() {
         let mut app = app();
         built_texture(&mut app);
-        let mut material_events = MaterialEvents::new(&app);
         for name in ["stone", "dirt"] {
             let layer = layer(&app, name);
             paint(&mut app, &layer, [0, 0, 0, 255]);
         }
-        let mut builds = 0;
-        for _ in 0..6 {
-            app.update();
-            builds += material_events.count(&app);
-        }
-        assert_eq!(builds, 1);
+        assert_eq!(material_builds(&mut app, 6), 1);
     }
 
     /// Swaps every layer's handle for one with no image behind it, so a test
@@ -1269,7 +1247,6 @@ mod tests {
         let mut app = app();
         let missing = reserve_layers(&mut app);
         let reserved = material_texture(&app);
-        let mut material_events = MaterialEvents::new(&app);
         let black = flat_gray(0);
 
         let (last, first) = missing.split_last().unwrap();
@@ -1280,7 +1257,11 @@ mod tests {
                 .unwrap();
             // One frame per layer: each frame reads the previous layer's
             // event while the current layer is already present.
-            app.update();
+            assert_eq!(
+                material_builds(&mut app, 1),
+                0,
+                "built with a layer missing"
+            );
             assert_eq!(
                 material_texture(&app),
                 reserved,
@@ -1291,12 +1272,7 @@ mod tests {
             .resource_mut::<Assets<Image>>()
             .insert(last, black)
             .unwrap();
-        let mut builds = 0;
-        for _ in 0..6 {
-            app.update();
-            builds += material_events.count(&app);
-        }
-        assert_eq!(builds, 1);
+        assert_eq!(material_builds(&mut app, 6), 1);
         assert_ne!(material_texture(&app), reserved);
     }
 
@@ -1307,7 +1283,6 @@ mod tests {
         let mut app = app();
         let missing = reserve_layers(&mut app);
         let reserved = material_texture(&app);
-        let mut material_events = MaterialEvents::new(&app);
         let (last, first) = missing.split_last().unwrap();
         for handle in first {
             app.world_mut()
@@ -1315,20 +1290,18 @@ mod tests {
                 .insert(handle, flat_gray(0))
                 .unwrap();
         }
-        app.update();
-        app.update();
+        assert_eq!(
+            material_builds(&mut app, 2),
+            0,
+            "built with a layer missing"
+        );
         assert_eq!(
             material_texture(&app),
             reserved,
             "built with a layer missing"
         );
         fail(&mut app, last);
-        let mut builds = 0;
-        for _ in 0..6 {
-            app.update();
-            builds += material_events.count(&app);
-        }
-        assert_eq!(builds, 1);
+        assert_eq!(material_builds(&mut app, 6), 1);
         assert_ne!(material_texture(&app), reserved);
     }
 }

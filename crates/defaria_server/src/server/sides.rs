@@ -11,10 +11,17 @@ pub(crate) struct OpenSides {
 }
 
 impl OpenSides {
-    fn valid(&self, index: &BlockEntities, content: &Content, eyes: Vec3, holding: bool) -> bool {
-        let min = self.pos.as_vec3();
+    fn valid(
+        &self,
+        index: &BlockEntities,
+        content: &Content,
+        eyes: bevy::math::DVec3,
+        holding: bool,
+    ) -> bool {
+        let min = self.pos.as_dvec3();
         index.get(self.pos) == Some(self.entity)
-            && eyes.distance(eyes.clamp(min, min + Vec3::ONE)) <= content.player_rules().reach
+            && eyes.distance(eyes.clamp(min, min + bevy::math::DVec3::ONE))
+                <= f64::from(content.player_rules().reach)
             && holding
     }
 }
