@@ -230,7 +230,7 @@ fn full_blocks(content: &Content) -> Arc<Vec<bool>> {
 fn send_far_land(
     settings: Res<StreamingSettings>,
     source: Option<Res<WorldSource>>,
-    loaders: Query<(&GlobalTransform, &ChildOf), With<ChunkLoader>>,
+    loaders: Query<(&GlobalTransform, &ChildOf, &ChunkLoader)>,
     mut connections: Query<(&mut Connection, &mut FarLand)>,
     (map, data, content, time, built): (
         Res<ChunkMap>,
@@ -248,9 +248,9 @@ fn send_far_land(
     ) else {
         // No land to show from afar: there's none to make wherever the
         // players are, so it's all sent around each.
-        for (transform, parent) in &loaders {
+        for (transform, parent, loader) in &loaders {
             if let Ok((_, mut far)) = connections.get_mut(parent.parent()) {
-                far.center = Some(loader_chunk(transform).xz());
+                far.center = Some(loader_chunk(transform, loader).xz());
             }
         }
         return;
@@ -261,12 +261,12 @@ fn send_far_land(
     let full = full.get_or_insert_with(|| full_blocks(&content)).clone();
     let built = built.chunks();
     let now = time.elapsed_secs();
-    for (transform, parent) in &loaders {
+    for (transform, parent, loader) in &loaders {
         let Ok((mut connection, mut far)) = connections.get_mut(parent.parent()) else {
             continue;
         };
         let (connection, far) = (&mut *connection, &mut *far);
-        let center = loader_chunk(transform).xz();
+        let center = loader_chunk(transform, loader).xz();
         if far.center != Some(center) || settings.is_changed() {
             far.center = Some(center);
             let (surface, levels) = (settings.surface, far.levels());

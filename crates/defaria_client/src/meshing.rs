@@ -499,7 +499,7 @@ fn sort_translucent_faces(
         let Ok(coord) = coords.get(parent.parent()) else {
             continue;
         };
-        let eye = eyes - coord.origin().as_vec3();
+        let eye = (eyes - coord.origin().as_dvec3()).as_vec3();
         let at = sort_position(eye, *coord);
         if sorted.0 == Some(at) {
             continue;

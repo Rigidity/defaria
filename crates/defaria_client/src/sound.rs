@@ -112,7 +112,7 @@ impl Plugin for SoundPlugin {
 #[derive(Message, Debug, Clone, Copy, PartialEq)]
 pub struct PlaySound {
     pub sound: u32,
-    pub at: Option<Vec3>,
+    pub at: Option<bevy::math::DVec3>,
 }
 
 /// Every sound played (or that would have been, with nothing to play it
@@ -215,7 +215,7 @@ pub fn decodes(bytes: &[u8]) -> bool {
 #[derive(Component, Reflect, Debug, Clone, Copy, Default, PartialEq)]
 #[reflect(Component)]
 pub struct Strides {
-    pub last: Option<Vec3>,
+    pub last: Option<bevy::math::DVec3>,
     pub walked: f32,
 }
 
@@ -273,7 +273,7 @@ fn sounds_of_block_effects(
         if let Some(sound) = blocked.or_else(|| block_sound(&content, effect.state, event)) {
             sounds.write(PlaySound {
                 sound,
-                at: Some(effect.pos.as_vec3() + Vec3::splat(0.5)),
+                at: Some(effect.pos.as_dvec3() + 0.5),
             });
         }
     }
@@ -328,6 +328,7 @@ fn block_sound(content: &Content, state: BlockState, event: BlockSound) -> Optio
 /// Flying, swimming flat, or a jump to somewhere else, starts the stride
 /// again.
 fn footsteps(
+    origin: crate::origin::Origin,
     content: Res<Content>,
     map: Res<ChunkMap>,
     chunks: Query<&Chunk>,
@@ -347,12 +348,12 @@ fn footsteps(
     for (transform, mut strides, player, drawn) in &mut walkers {
         // A replica's feet are where its pose says, whatever its figure's
         // shape.
-        let feet = drawn.map_or(transform.translation, |drawn| drawn.0.feet.as_vec3());
+        let feet = drawn.map_or_else(|| origin.world(transform.translation), |drawn| drawn.0.feet);
         let last = strides.last.replace(feet);
         let Some(last) = last else {
             continue;
         };
-        let moved = (feet - last).xz().length();
+        let moved = (feet - last).xz().length() as f32;
         // Flying or swimming flat isn't walking (nor is crawling in the
         // swim pose on land, through a low gap: silent for now).
         let swimming = player.is_some_and(|player| player.swimming)
@@ -386,19 +387,20 @@ fn footsteps(
 /// half way up a step, still stands.
 pub fn ground_under(
     content: &Content,
-    feet: Vec3,
+    feet: impl Into<bevy::math::DVec3>,
     block: impl Fn(IVec3) -> Option<VoxelBlock>,
 ) -> Option<Option<u32>> {
-    let half = defaria_core::player::SIZE.x as f32 / 2.0;
+    let feet = feet.into();
+    let half = defaria_core::player::SIZE.x / 2.0;
     let probes = [
-        Vec2::ZERO,
-        Vec2::new(-half, -half),
-        Vec2::new(half, -half),
-        Vec2::new(-half, half),
-        Vec2::new(half, half),
+        bevy::math::DVec2::ZERO,
+        bevy::math::DVec2::new(-half, -half),
+        bevy::math::DVec2::new(half, -half),
+        bevy::math::DVec2::new(-half, half),
+        bevy::math::DVec2::new(half, half),
     ];
     probes.into_iter().find_map(|offset| {
-        let at = (feet + Vec3::new(offset.x, -0.05, offset.y))
+        let at = (feet + bevy::math::DVec3::new(offset.x, -0.05, offset.y))
             .floor()
             .as_ivec3();
         let parts = match block(at)? {
@@ -491,6 +493,7 @@ fn check_sound_files(
 /// on. One sooner after the last than its `gap` is left out, and isn't
 /// counted, unless the last was much further off ([`drowns`]).
 fn play_sounds(
+    origin: crate::origin::Origin,
     mut requests: MessageReader<PlaySound>,
     content: Res<Content>,
     mut log: ResMut<SoundLog>,
@@ -515,7 +518,7 @@ fn play_sounds(
         // One that's nowhere, such as a click, is as near as can be.
         let distance = request.at.map_or(0.0, |at| {
             (listeners.iter())
-                .map(|ear| ear.translation().distance(at))
+                .map(|ear| origin.previous(ear).distance(at) as f32)
                 .fold(f32::INFINITY, f32::min)
         });
         let far = distance > HEARD_WITHIN;
@@ -549,7 +552,8 @@ fn play_sounds(
                 settings
                     .with_spatial(true)
                     .with_spatial_scale(SpatialScale::new(SPATIAL_SCALE)),
-                Transform::from_translation(at),
+                crate::origin::Anchor(at),
+                Transform::from_translation(origin.local(at)),
                 DespawnOnExit(GameState::Playing),
             )),
             // A click, which may be on the menu.

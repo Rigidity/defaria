@@ -3927,16 +3927,16 @@ pub struct GoalDef {
 pub struct ReachDef {
     /// Within `within` blocks of this point.
     #[serde(default)]
-    pub near: Option<[f32; 3]>,
+    pub near: Option<[f64; 3]>,
     /// How near `near` they must be, with `near`. Default 4.
     #[serde(default)]
-    pub within: Option<f32>,
+    pub within: Option<f64>,
     /// Lower than this height.
     #[serde(default)]
-    pub below: Option<f32>,
+    pub below: Option<f64>,
     /// Higher than this height.
     #[serde(default)]
-    pub above: Option<f32>,
+    pub above: Option<f64>,
 }
 
 /// The view from inside a fluid.

@@ -151,6 +151,7 @@ fn forget_outline(mut outline: ResMut<ShipOutline>) {
 /// Finds the outlined ship again every so often, and forgets it once its
 /// pad's controls go or the player's far from it.
 fn follow_ship(
+    origin: crate::origin::Origin,
     time: Res<Time>,
     content: Res<Content>,
     voxels: Voxels,
@@ -161,20 +162,27 @@ fn follow_ship(
         return;
     };
     outline.due -= time.delta_secs();
-    if outline.due > 0.0 {
+    if outline.due > 0.0 && !origin.shifted() {
         return;
     }
     outline.due = EVERY;
     let there = voxels
         .get(at)
         .is_some_and(|state| content.is_launch_control(state));
-    if !there || player.translation.distance(at.as_vec3()) > FAR {
+    if !there
+        || player
+            .translation
+            .distance((at - origin.offset()).as_vec3())
+            > FAR
+    {
         outline.hide();
         return;
     }
     let layout = find(&content, at, |pos| voxels.get(pos));
     // Just over the pad's top.
-    let floor = layout.pad.map_or(f32::MIN, |pad| pad.min.y as f32 + OUT);
+    let floor = layout
+        .pad
+        .map_or(f32::MIN, |pad| (pad.min.y - origin.offset().y) as f32 + OUT);
     let pad = layout.pad.and_then(|pad| content.launch_pad(pad.block));
     let (Some(ship), Some(problem)) = (
         pad.map(|pad| pad.ship_color),
@@ -188,10 +196,17 @@ fn follow_ship(
         (voxels.get(*pos)).is_some_and(|state| !content.state(state).collision.is_empty())
     };
     let hull = layout.blocks.iter().copied().filter(has_shape);
-    let shape = outside(hull.chain(layout.gaps.iter().copied()));
+    let shape = outside(
+        hull.chain(layout.gaps.iter().copied())
+            .map(|p| p - origin.offset()),
+    );
     outline.ship = Lines::around(&shape, floor, ship);
     let wrong = [layout.gaps, layout.in_the_way].concat();
-    outline.problems = Lines::around(&wrong.into_iter().collect(), f32::MIN, problem);
+    outline.problems = Lines::around(
+        &wrong.into_iter().map(|p| p - origin.offset()).collect(),
+        f32::MIN,
+        problem,
+    );
 }
 
 fn draw_ship(

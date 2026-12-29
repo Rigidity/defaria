@@ -292,15 +292,15 @@ fn reconcile(
 
 /// Draws the local player where its body is plus what's left of a
 /// correction, fading it out.
-fn draw_correction(
+pub(crate) fn draw_correction(
     time: Res<Time>,
-    mut players: Query<(&mut Correction, &mut Transform), With<LocalPlayer>>,
+    mut players: Query<(&mut Correction, &mut defaria_core::player::DrawnFeet), With<LocalPlayer>>,
 ) {
-    for (mut correction, mut transform) in &mut players {
+    for (mut correction, mut feet) in &mut players {
         if correction.0 == Vec3::ZERO {
             continue;
         }
-        transform.translation += correction.0;
+        feet.0 += correction.0.as_dvec3();
         correction.0 *= (-time.delta_secs() / CORRECTION_FADE).exp();
         if correction.0.length() < 1e-3 {
             correction.0 = Vec3::ZERO;

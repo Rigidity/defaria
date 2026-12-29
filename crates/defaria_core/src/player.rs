@@ -122,7 +122,7 @@ impl Plugin for PlayerPlugin {
 /// The local player, standing with its feet at `feet` and looking along
 /// `look`.
 pub fn local_player(feet: DVec3, look: Look) -> impl Bundle {
-    (LocalPlayer, player(feet, look))
+    (LocalPlayer, DrawnFeet(feet), player(feet, look))
 }
 
 /// A player, standing with its feet at `feet` and looking along `look`.
@@ -133,6 +133,13 @@ pub fn player(feet: DVec3, look: Look) -> impl Bundle {
         Body::new(feet, SIZE, STEP_HEIGHT),
         Transform::from_translation(feet.as_vec3()).with_rotation(look.yaw_rotation()),
     )
+}
+
+/// The chunk the server loads around and the client waits for. A
+/// player's loader stays at standing eye height even when crouched.
+pub fn eye_chunk(body: &Body) -> IVec3 {
+    let eyes = body.position + DVec3::Y * EYE_HEIGHT;
+    crate::world::ChunkCoord::split(eyes.floor().as_ivec3()).0.0
 }
 
 /// Where players start, and respawn: their feet, and which way they look
@@ -309,7 +316,12 @@ impl Motion {
 
     /// Whether `other` is this one, but for rounding.
     pub fn matches(&self, other: &Motion) -> bool {
+        // Even a tiny correction can change a block or chunk. Loading
+        // uses standing eye height, aiming uses the current eye height.
         self.feet.distance(other.feet) <= MOTION_TOLERANCE
+            && self.feet.floor() == other.feet.floor()
+            && (self.feet.y + EYE_HEIGHT).floor() == (other.feet.y + EYE_HEIGHT).floor()
+            && (self.feet.y + self.eye_height).floor() == (other.feet.y + other.eye_height).floor()
             && self.velocity.distance(other.velocity) <= MOTION_TOLERANCE
             && (self.eye_height - other.eye_height).abs() <= MOTION_TOLERANCE
             && (
@@ -339,6 +351,8 @@ pub struct Teleported;
 /// Where a player's eyes are and which way they look: what it aims from.
 #[derive(QueryData)]
 pub struct Eyes {
+    drawn: Option<&'static DrawnFeet>,
+    body: Option<&'static Body>,
     transform: &'static Transform,
     player: &'static Player,
     look: &'static Look,
@@ -347,8 +361,46 @@ pub struct Eyes {
 impl EyesItem<'_, '_> {
     /// The eyes, in the world: at the eye height drawn this frame above the
     /// feet, looking along the [`Look`].
-    pub fn transform(&self) -> Transform {
-        eyes(self.transform, self.player, self.look)
+    pub fn transform(&self) -> EyePose {
+        // On the server an input-driven player's authoritative feet are
+        // the body's. Only the local view interpolates and smooths them.
+        let feet = self
+            .drawn
+            .map(|feet| feet.0)
+            .or_else(|| self.body.map(|body| body.position))
+            .unwrap_or_else(|| self.transform.translation.as_dvec3());
+        EyePose {
+            translation: feet + DVec3::Y * self.player.drawn_eye_height,
+            rotation: self.look.rotation(),
+        }
+    }
+}
+
+/// The client's interpolated, corrected feet in absolute world coordinates.
+#[derive(Component, Reflect, Debug, Clone, Copy)]
+#[reflect(Component)]
+pub struct DrawnFeet(pub DVec3);
+
+/// A world-space aim, including the position at the instant of a click.
+/// A renderer's Transform would lose sub-block offsets far from spawn.
+#[derive(Reflect, Debug, Default, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct EyePose {
+    pub translation: DVec3,
+    pub rotation: Quat,
+}
+
+impl EyePose {
+    pub fn forward(&self) -> Dir3 {
+        Transform::from_rotation(self.rotation).forward()
+    }
+}
+
+impl From<Transform> for EyePose {
+    fn from(value: Transform) -> Self {
+        Self {
+            translation: value.translation.as_dvec3(),
+            rotation: value.rotation,
+        }
     }
 }
 
@@ -763,13 +815,20 @@ fn ease_eye_height(dt: f64, player: &mut Player) {
 /// whatever the frame rate.
 fn place_the_player(
     time: Res<Time<Fixed>>,
-    mut players: Query<(&Body, &mut Player, &mut Transform), Without<MovedByInputs>>,
+    mut players: Query<
+        (&Body, &mut Player, &mut Transform, Option<&mut DrawnFeet>),
+        Without<MovedByInputs>,
+    >,
 ) {
     let fraction = time.overstep_fraction_f64();
-    for (body, mut player, mut transform) in &mut players {
+    for (body, mut player, mut transform, drawn) in &mut players {
         player.drawn_eye_height = player.previous_eye_height
             + (player.eye_height - player.previous_eye_height) * fraction;
-        transform.translation = body.interpolated(fraction).as_vec3();
+        let feet = body.interpolated(fraction);
+        if let Some(mut drawn) = drawn {
+            drawn.0 = feet;
+        }
+        transform.translation = feet.as_vec3();
     }
 }
 
@@ -795,6 +854,26 @@ pub mod tests {
         testing::insert_chunk,
         world::{CHUNK_VOLUME, Chunk, ChunkCoord, ChunkMap, VoxelFluid},
     };
+
+    #[test]
+    fn motion_tolerance_stops_at_eye_boundaries() {
+        let motion = |height, y| Motion {
+            eye_height: height,
+            feet: DVec3::Y * y,
+            ..Motion::of(
+                &Body::new(DVec3::ZERO, SIZE, STEP_HEIGHT),
+                &Player::default(),
+            )
+        };
+        let epsilon = MOTION_TOLERANCE / 4.0;
+        let crouched = 1.25;
+        for height in [EYE_HEIGHT, crouched] {
+            let before = motion(crouched, 16.0 - height - epsilon);
+            let after = motion(crouched, 16.0 - height + epsilon);
+            assert!(!before.matches(&after));
+            assert!(before.matches(&motion(crouched, before.feet.y - epsilon)));
+        }
+    }
 
     /// The player and its systems in a world of the chunks around
     /// `around` (3×3×3 of them), filled by `fill`, with frames of `frame`.
@@ -866,6 +945,9 @@ pub mod tests {
         entity.insert(Look::from_rotation(eyes.rotation));
         let height = entity.get::<Player>().unwrap().drawn_eye_height;
         let eyes = eyes.translation.as_dvec3();
+        if let Some(mut drawn) = entity.get_mut::<DrawnFeet>() {
+            drawn.0 = feet_below(eyes, height);
+        }
         let mut transform = *entity.get::<Transform>().unwrap();
         match entity.get_mut::<Body>() {
             Some(mut body) => super::put_eyes(eyes, height, &mut body, &mut transform),

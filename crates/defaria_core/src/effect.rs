@@ -39,7 +39,7 @@ pub enum BlockEffectKind {
 #[derive(Message, Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ParticlesAt {
     /// The middle of where it shows.
-    pub at: Vec3,
+    pub at: bevy::math::DVec3,
     /// Which effect, by its index in `Content::particles`.
     pub effect: u32,
 }
@@ -51,7 +51,7 @@ pub struct ParticlesAt {
 /// play it.
 #[derive(Message, Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SoundAt {
-    pub at: Vec3,
+    pub at: bevy::math::DVec3,
     /// Which sound, by its index in `Content::sounds`.
     pub sound: u32,
 }
@@ -59,14 +59,19 @@ pub struct SoundAt {
 impl SoundAt {
     /// The sound that `plays` the engine's own `event`, heard at `at`, if
     /// any does.
-    pub fn game(content: &Content, event: GameSound, at: Vec3) -> Option<Self> {
+    pub fn game(content: &Content, event: GameSound, at: bevy::math::DVec3) -> Option<Self> {
         let sound = content.game_sound(event)?;
         Some(Self { at, sound })
     }
 
     /// As [`game`](Self::game), for something that happened to `item`,
     /// which may have a sound of its own for it.
-    pub fn item(content: &Content, item: ItemState, event: GameSound, at: Vec3) -> Option<Self> {
+    pub fn item(
+        content: &Content,
+        item: ItemState,
+        event: GameSound,
+        at: bevy::math::DVec3,
+    ) -> Option<Self> {
         let sound = content.item_sound(item, event)?;
         Some(Self { at, sound })
     }

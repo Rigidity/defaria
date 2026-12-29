@@ -327,7 +327,7 @@ mod playing {
         let sound = app.world().resource::<Content>().sound(id).unwrap();
         app.world_mut().write_message(PlaySound {
             sound,
-            at: Some(at),
+            at: Some(at.as_dvec3()),
         });
         app.update();
     }
@@ -342,6 +342,33 @@ mod playing {
                 (player.0.clone(), *settings, transform.translation)
             })
             .collect()
+    }
+
+    #[test]
+    fn a_spatial_sound_stays_put_as_the_view_recenters() {
+        use defaria_core::player::{DrawnFeet, LocalPlayer};
+        let mut app = app();
+        app.add_plugins(crate::origin::OriginPlugin);
+        let start = bevy::math::DVec3::X * 9_999_744.0;
+        let player = app
+            .world_mut()
+            .spawn((LocalPlayer, DrawnFeet(start), Transform::default()))
+            .id();
+        app.update();
+        let sound = app
+            .world()
+            .resource::<Content>()
+            .sound("test:ring")
+            .unwrap();
+        app.world_mut().write_message(PlaySound {
+            sound,
+            at: Some(start + bevy::math::DVec3::X * 1.125),
+        });
+        app.update();
+        assert_eq!(players(&mut app)[0].2, Vec3::X * 1.125);
+        app.world_mut().get_mut::<DrawnFeet>(player).unwrap().0.x += 128.0;
+        app.update();
+        assert_eq!(players(&mut app)[0].2, Vec3::X * (1.125 - 128.0));
     }
 
     /// A sound plays where it happens, spatial and fading with distance,
@@ -424,9 +451,9 @@ mod playing {
                 r#"{ files: ["ring"], plays: ["pickup"] }"#,
             ),
         ]);
-        let game = |event| SoundAt::game(&content, event, Vec3::ONE).unwrap();
+        let game = |event| SoundAt::game(&content, event, bevy::math::DVec3::ONE).unwrap();
         let nowhere = SoundAt {
-            at: Vec3::ONE,
+            at: bevy::math::DVec3::ONE,
             sound: content.sounds.len() as u32,
         };
         let heard = [game(GameSound::Pickup), game(GameSound::Eat), nowhere];
@@ -457,7 +484,7 @@ mod playing {
         for at in [far, Vec3::ZERO, Vec3::X, Vec3::Y] {
             app.world_mut().write_message(PlaySound {
                 sound: pop,
-                at: Some(at),
+                at: Some(at.as_dvec3()),
             });
         }
         app.update();
