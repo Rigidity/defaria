@@ -1226,6 +1226,17 @@ fn drilling_needs_room_and_power_and_takes_the_exact_block_once() {
     assert_eq!(bored_voxel(&mut app, shallow), BlockState::AIR);
     assert_eq!(bored_voxel(&mut app, deep), block("fixture:stone"));
     assert_eq!(stored(&app, at), 200);
+    // A blocked output must not keep waking a sleeping item network.
+    let changed = |app: &App| {
+        app.world()
+            .entity(e)
+            .get_ref::<Slots>()
+            .unwrap()
+            .last_changed()
+    };
+    let full = changed(&app);
+    ticks(&mut app, 3);
+    assert_eq!(changed(&app), full);
     let take = |app: &mut App| app.world_mut().get_mut::<Slots>(e).unwrap().0[0].slots[0].take();
     let item = defaria_core::game_mode::item_for_block(content(), ore).unwrap();
     assert_eq!(take(&mut app), Some(ItemStack::one(item)));

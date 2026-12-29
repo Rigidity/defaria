@@ -8,14 +8,17 @@ local messages = {
 }
 
 function on_tick(m)
-	-- One cut a second. A stalled machine checks the shaft just as
-	-- often, even if its buffer stays full. Timers can go backwards
-	-- when the machine moves between worlds.
+	-- A successful cut gets a full second of cooldown. When stalled,
+	-- retry on a clock phase by position, without writing a new timer
+	-- to the chunk every second. Timers can go backwards between worlds.
 	local now = world.time().ticks
 	local data = m.data
 	if now >= data.last and now - data.last < 20 then return end
+	if m.status and m.status ~= messages.mined then
+		if (now + m.pos.x + 3 * m.pos.z) % 20 ~= 0 then return end
+	end
 	local result = m:drill()
-	if result ~= "power" then data.last = now end
+	if result == "mined" then data.last = now end
 	m:set_active(result == "mined")
 	m:set_status(messages[result])
 end
