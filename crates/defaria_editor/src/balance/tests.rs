@@ -843,12 +843,14 @@ fn choosing_disk_restores_its_exact_text_and_reload_clears_a_conflict() {
     assert!(bench.editor.conflicts.is_empty());
     bench.editor.open(&gold.file).unwrap();
     assert!(bench.editor.undo());
+    assert!(bench.editor.number_conflict(&gold.file).is_some());
     bench.outside(&gold, "weight: 5", "weight: 8");
     assert!(bench.editor.save_all().is_err());
     assert!(bench.editor.number_conflict(&gold.file).is_some());
     assert!(bench.editor.docs[&gold.file].text().contains("weight: 8"));
     assert!(bench.on_disk(&gold).contains("hardness: 7 /* disk */"));
     assert!(bench.editor.redo());
+    assert!(!bench.editor.conflicts.contains_key(&gold.file));
     bench.editor.rescan();
     bench.refresh();
     assert!(bench.set(&gold, "weight", "6"));
@@ -1030,6 +1032,15 @@ fn equivalent_spellings_are_not_conflicting_edits() {
     bench.editor.save_all().unwrap();
     assert!(bench.on_disk(&gold).contains("weight: 9,"));
     assert!(bench.on_disk(&gold).contains("hardness: 33.00"));
+    let hardness = crate::value::parse_path("hardness");
+    for (integer, decimal) in [("0", "-0.0"), ("9007199254740993", "9007199254740992.0")] {
+        assert!(!table::same_number(
+            &gold.file,
+            &hardness,
+            Some(&Json::parse(integer).unwrap()),
+            Some(&Json::parse(decimal).unwrap()),
+        ));
+    }
     let file = FileRef::new("demo", "recipes/swap.json5");
     let count = crate::value::parse_path("inputs.0.count");
     assert!(!table::same_number(
@@ -1172,6 +1183,7 @@ fn table_redo_after_undoing_a_conflict_guards_the_reloaded_value() {
         assert!(bench.set(&gold, "hardness", "3"));
         bench.outside(&gold, "1.50", "7");
         assert!(bench.balance.undo(&mut bench.editor));
+        assert!(!bench.editor.conflicts.contains_key(&gold.file));
         assert_eq!(bench.editor.docs[&gold.file].text(), bench.on_disk(&gold));
         if changed_again {
             bench.outside(&gold, "hardness: 7", "hardness: 8");
@@ -1179,8 +1191,8 @@ fn table_redo_after_undoing_a_conflict_guards_the_reloaded_value() {
             assert_eq!(bench.editor.docs[&gold.file].text(), bench.on_disk(&gold));
         } else {
             assert!(bench.balance.redo(&mut bench.editor));
-            assert!(bench.editor.save_all().is_err());
             assert!(bench.editor.number_conflict(&gold.file).is_some());
+            assert!(bench.editor.save_all().is_err());
             assert!(bench.on_disk(&gold).contains("hardness: 7"));
         }
     }

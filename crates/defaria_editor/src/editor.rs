@@ -162,6 +162,13 @@ impl Document {
         self.current.draft.is_some()
     }
 
+    fn has_balance_history(&self) -> bool {
+        std::iter::once(&self.current)
+            .chain(&self.undo)
+            .chain(&self.redo)
+            .any(|s| s.balance != BalanceState::None || s.balance_step.is_some())
+    }
+
     pub fn can_undo(&self) -> bool {
         !self.undo.is_empty()
     }
@@ -645,6 +652,7 @@ impl Editor {
             if back {
                 edit.before = doc.value.as_ref().ok().and_then(|v| v.at(guard)).cloned();
             }
+            self.sync_history_conflicts(file);
             self.generation += 1;
             return true;
         }
@@ -754,6 +762,9 @@ impl Editor {
         let undone = self.current().is_some_and(Document::undo)
             || self.current_image().is_some_and(ImageDoc::undo)
             || self.current_script().is_some_and(ScriptDoc::undo);
+        if undone && let Some(file) = self.open.clone() {
+            self.sync_history_conflicts(&file);
+        }
         self.generation += undone as u64;
         undone
     }
@@ -762,8 +773,32 @@ impl Editor {
         let redone = self.current().is_some_and(Document::redo)
             || self.current_image().is_some_and(ImageDoc::redo)
             || self.current_script().is_some_and(ScriptDoc::redo);
+        if redone && let Some(file) = self.open.clone() {
+            self.sync_history_conflicts(&file);
+        }
         self.generation += redone as u64;
         redone
+    }
+
+    /// Undo and redo can restore a pending choice or remove it before
+    /// the next scan. Keep any warning about a newer version on disk.
+    fn sync_history_conflicts(&mut self, file: &FileRef) {
+        let Some(doc) = self.docs.get(file) else {
+            return;
+        };
+        if !doc.dirty() {
+            self.conflicts.remove(file);
+        } else if !doc.current.number_conflicts.is_empty()
+            || doc.current.balance == BalanceState::NeedsReview
+        {
+            self.conflicts
+                .entry(file.clone())
+                .or_insert_with(|| Some(doc.disk_text.as_bytes().to_vec()));
+        } else if self.conflicts.get(file).and_then(Option::as_deref)
+            == Some(doc.disk_text.as_bytes())
+        {
+            self.conflicts.remove(file);
+        }
     }
 
     /// Compare the actual bytes, even when a write didn't change the size
@@ -863,10 +898,7 @@ impl Editor {
                 // A file edited solely on its own page still uses whole-file
                 // reload and undo. Balance can have steps on either stack.
                 if doc.disk_text != text
-                    && std::iter::once(&doc.current)
-                        .chain(&doc.undo)
-                        .chain(&doc.redo)
-                        .any(|s| s.balance != BalanceState::None || s.balance_step.is_some())
+                    && doc.has_balance_history()
                     && doc.reconcile(&text).is_none()
                 {
                     // Undo can still recover the exact text, but only an
@@ -1414,9 +1446,13 @@ impl Editor {
                 continue;
             };
             if text != doc.disk_text {
-                // Even a clean document can still undo a Balance edit.
-                // Never carry old snapshots verbatim over a newer file.
-                if (!doc.can_undo() && !doc.can_redo()) || doc.reconcile(&text).is_none() {
+                if !doc.has_balance_history() {
+                    // Keep file-page undo, including any reverted JSON5 draft.
+                    let undo = std::mem::take(&mut doc.undo);
+                    *doc = Document::read(doc.file.clone(), text);
+                    doc.undo = undo;
+                } else if doc.reconcile(&text).is_none() {
+                    // Don't restore stale Balance values over a newer file.
                     *doc = Document::read(doc.file.clone(), text);
                 }
                 changed = true;
@@ -2754,6 +2790,30 @@ mod tests {
         editor.open(&rock).unwrap();
         editor.discard_deleted(&rock).unwrap();
         assert!(editor.open.is_none() && !editor.any_dirty());
+        fs::remove_dir_all(root.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn automatic_reload_preserves_a_reverted_file_page_draft() {
+        let root = scratch("draft-rescan");
+        let mut editor = Editor::new(Project::scan(&root));
+        let rock = FileRef::new("demo", "materials/rock.json5");
+        editor.open(&rock).unwrap();
+        editor.current().unwrap().type_json("{ oops".into(), 1.0);
+        editor.reload(&rock).unwrap();
+        let path = editor.project.path_of(&rock);
+        let changed = fs::read_to_string(&path)
+            .unwrap()
+            .replace("weight: 2", "weight: 9");
+        fs::write(&path, &changed).unwrap();
+        editor.rescan();
+        assert_eq!(editor.docs[&rock].text(), changed);
+        assert!(editor.undo());
+        assert_eq!(editor.docs[&rock].text(), "{ oops");
+        assert!(editor.save(&rock).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), changed);
+        assert!(editor.redo());
+        assert_eq!(editor.docs[&rock].text(), changed);
         fs::remove_dir_all(root.parent().unwrap()).unwrap();
     }
 
