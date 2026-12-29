@@ -175,7 +175,7 @@ impl Air<'_, '_> {
                 .planet()
                 .map_or(0., |p| p.sky.time_of_day(ticks as f64)),
             rain: self.weather.as_ref().map_or(0., |weather| weather.rain),
-            submerged: fluids.fluid_at(eyes.as_vec3()).is_some(),
+            submerged: fluids.fluid_at(eyes).is_some(),
         }
     }
 }

@@ -71,7 +71,9 @@ fn follow_the_eyes(
         // the client's fog goes by; else where the loader is.
         let eyes = parent
             .and_then(|parent| players.get(parent.parent()).ok())
-            .map_or(transform.translation(), |eyes| eyes.transform().translation);
+            .map_or(transform.translation().as_dvec3(), |eyes| {
+                eyes.transform().translation
+            });
         let below = underground.at(eyes.floor().as_ivec3());
         under_the_sky.0 = match below {
             true => 0.0,

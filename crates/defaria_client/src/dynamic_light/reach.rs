@@ -23,7 +23,7 @@
 //! voxel at [`REACH_CENTRE`] in it, x fastest, then y, then z, a byte
 //! each, as the shader reads them.
 
-use bevy::prelude::*;
+use bevy::{math::I64Vec3, prelude::*};
 use defaria_core::light::{Crossing, DIRECTIONS};
 #[cfg(test)]
 use defaria_core::light::{LightTable, Lit};
@@ -96,18 +96,18 @@ impl Reach {
     /// some of the eight around the light are closed to it, the middle of the
     /// rest isn't where the light is, and it pays for the way there.
     pub fn blend<'a>(
-        at: IVec3,
+        at: I64Vec3,
         reach: f32,
         floods: impl Iterator<Item = (&'a Flood, f32)> + Clone,
     ) -> Self {
-        let mut blend = Self::dark(at.div_euclid(IVec3::splat(PARTS)));
+        let mut blend = Self::dark(voxel(at));
         if floods.clone().next().is_none() {
             return blend;
         }
-        let at = at.as_vec3() / PARTS as f32;
+        let at = (at - blend.origin.as_i64vec3() * SCALE).as_vec3() / PARTS as f32;
         let middle: Vec3 = floods
             .clone()
-            .map(|(flood, share)| (flood.from.as_vec3() - at + 0.5) * share)
+            .map(|(flood, share)| ((flood.from - blend.origin).as_vec3() - at + 0.5) * share)
             .sum();
         let back = middle.abs().element_sum();
         let (rows, _) = blend.detours.as_chunks_mut::<REACH_SIZE>();
@@ -135,7 +135,7 @@ impl Reach {
                 if missing[x] > 0.999 {
                     continue;
                 }
-                let pos = blend.origin + corner + IVec3::X * x as i32;
+                let pos = corner + IVec3::X * x as i32;
                 let away = (pos.as_vec3() + 0.5 - at).abs();
                 // Where it's dark whatever the detour.
                 let dark = reach + SLACK - away.length();
@@ -181,8 +181,17 @@ fn flood_index(at: IVec3) -> Option<usize> {
 /// A position in [`PARTS`] of a block, as a light is spread from. Rounded
 /// down, so it's in the voxel it was: a light just short of a wall isn't put
 /// in it.
-pub fn in_parts(position: Vec3) -> IVec3 {
-    (position * PARTS as f32).floor().as_ivec3()
+pub fn in_parts(position: Vec3, offset: IVec3) -> I64Vec3 {
+    // Parts need more bits than voxels, including for positions restored
+    // from worlds where scripts could teleport players up to 2^30 blocks.
+    offset.as_i64vec3() * SCALE + (position * PARTS as f32).floor().as_i64vec3()
+}
+
+const SCALE: I64Vec3 = I64Vec3::splat(PARTS as i64);
+
+/// The world voxel containing a position in parts.
+pub fn voxel(at: I64Vec3) -> IVec3 {
+    at.div_euclid(SCALE).as_ivec3()
 }
 
 /// Voxels to go on from, the cheapest to reach first: a stack per cost,
@@ -217,17 +226,16 @@ impl Queue {
 /// own. Each with its share of the light, by how near the light is to it;
 /// together they're 1. None if the light's voxel isn't loaded (see
 /// [`Flood::new`] for `crossing`).
-pub fn starts(at: IVec3, crossing: impl Fn(IVec3) -> Option<Crossing>) -> Vec<(IVec3, f32)> {
-    let parts = IVec3::splat(PARTS);
+pub fn starts(at: I64Vec3, crossing: impl Fn(IVec3) -> Option<Crossing>) -> Vec<(IVec3, f32)> {
     // The one of the eight nearest the box's corner, and how far past its
     // middle the light is. The eight are numbered by a bit an axis, set for
     // the farther of the two along it.
-    let low = (at - parts / 2).div_euclid(parts);
-    let past = (at - (low * PARTS + parts / 2)).as_vec3() / PARTS as f32;
+    let low = voxel(at - SCALE / 2);
+    let past = (at - (low.as_i64vec3() * SCALE + SCALE / 2)).as_vec3() / PARTS as f32;
     let place = |corner: usize| IVec3::from_array([0, 1, 2].map(|a| (corner >> a & 1) as i32));
     let around: [_; 8] = std::array::from_fn(|corner| crossing(low + place(corner)));
 
-    let own = (at.div_euclid(parts) - low).dot(IVec3::new(1, 2, 4)) as usize;
+    let own = (voxel(at) - low).dot(IVec3::new(1, 2, 4)) as usize;
     let mut reached = Vec::with_capacity(8);
     let mut next = vec![own];
     while let Some(corner) = next.pop() {
@@ -341,11 +349,12 @@ impl Flood {
 #[cfg(test)]
 pub fn spread(
     table: &LightTable,
-    at: IVec3,
+    at: impl Into<I64Vec3>,
     reach: f32,
     voxel: impl Fn(IVec3) -> Option<Lit>,
 ) -> Reach {
     let crossing = |pos| Some(table.crossing(voxel(pos)?));
+    let at = at.into();
     let floods: Vec<_> = starts(at, crossing)
         .into_iter()
         .map(|(from, share)| (Flood::new(from, reach, crossing), share))
@@ -391,6 +400,27 @@ mod tests {
     /// `levels` as a detour's kept.
     fn levels(levels: u8) -> u8 {
         levels * PARTS as u8
+    }
+
+    #[test]
+    fn a_fractional_light_casts_the_same_shadow_far_from_spawn() {
+        let table = table();
+        let at = IVec3::new(3, 5, 13);
+        let shadow = |offset: IVec3| {
+            let wall = HashMap::from([(offset + IVec3::X, block("stone"))]);
+            spread(
+                &table,
+                in_parts(at.as_vec3() / PARTS as f32, offset),
+                14.0,
+                world(&wall, &[]),
+            )
+        };
+        let near = shadow(IVec3::ZERO);
+        for offset in [9_999_900, -9_999_900, 1 << 30, -(1 << 30)].map(IVec3::splat) {
+            let far = shadow(offset);
+            assert_eq!(far.origin, near.origin + offset);
+            assert!(near.detours == far.detours);
+        }
     }
 
     /// In the open there's no detour anywhere the light reaches, and it
@@ -719,10 +749,10 @@ mod tests {
     /// A light a hair short of a wall is still on its side of it.
     #[test]
     fn a_light_against_a_wall_stays_out_of_it() {
-        let at = in_parts(Vec3::new(0.99, 0.5, 0.5));
-        assert_eq!(at.div_euclid(IVec3::splat(PARTS)), IVec3::ZERO);
-        let at = in_parts(Vec3::new(-0.01, 0.5, 0.5));
-        assert_eq!(at.div_euclid(IVec3::splat(PARTS)), -IVec3::X);
+        let at = in_parts(Vec3::new(0.99, 0.5, 0.5), IVec3::ZERO);
+        assert_eq!(voxel(at), IVec3::ZERO);
+        let at = in_parts(Vec3::new(-0.01, 0.5, 0.5), IVec3::ZERO);
+        assert_eq!(voxel(at), -IVec3::X);
     }
 
     /// It starts only at voxels it gets to straight from its own: right

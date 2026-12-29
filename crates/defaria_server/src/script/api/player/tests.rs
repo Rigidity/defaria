@@ -44,6 +44,9 @@ function on_use(block, player)
     storage.playing = #world.players()
     storage.first = world.players()[1].id == player.id
     player:damage(10, "was zapped")
+    storage.too_far = pcall(function()
+        player:teleport(vector.create(10000001, 205, 0))
+    end)
     player:teleport(vector.create(1.5, 100, 2.5))
     player:tell("well done")
 end
@@ -370,6 +373,7 @@ fn scripts_reward_hurt_move_and_tell_a_player() {
     // Hurt, as the frame ended.
     let health = app.world().get::<Stats>(ada).unwrap().health();
     assert_eq!(health, MAX_HEALTH - 10.0);
+    assert_eq!(stored(&app, "too_far"), Plain::Bool(false));
     // Moved there.
     let feet = app.world().get::<Body>(ada).unwrap().position;
     assert!(

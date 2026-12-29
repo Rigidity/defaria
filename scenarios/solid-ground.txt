@@ -1,0 +1,85 @@
+# Compare a stick and moss across the chunk boundary with items put down
+# from the hand. Look along the ground, across the tops and into the water.
+camera 64.5 103 66 0 -40
+settle
+time set noon
+weather clear 100000
+fill 55 100 55 75 100 75 soil[turf=grass]
+fill 63 101 64 63 101 64 loose_stick[wood=hushwood]
+fill 64 101 64 65 101 64 velvet_moss
+wait 3
+hold MouseLeft 1
+wait 1
+hold KeyC 1
+wait 40
+give pickaxe[head=luma] 1
+hotbar 1 pickaxe[head=luma]
+hold Digit1 1
+camera 62.5 102.6 65.7 0 -52
+wait 2
+press ShiftLeft
+wait 2
+hold MouseRight 1
+wait 2
+release ShiftLeft
+wait 2
+give bucket 1
+hotbar 1 bucket
+hold Digit1 1
+camera 66.5 102.6 65.7 0 -52
+wait 2
+press ShiftLeft
+wait 2
+hold MouseRight 1
+wait 2
+release ShiftLeft
+hotbar 1 none
+wait 15
+hold KeyC 1
+wait 15
+hold KeyN 1
+wait 5
+camera 64.5 104 64.7 0 -86
+wait 6
+screenshot target/scenarios/solid-ground/overhead.png
+wait 1
+camera 64.5 101.15 65.28 0 -9
+wait 6
+screenshot target/scenarios/solid-ground/moss.png
+wait 1
+camera 63.5 101.032 65.3 0 0
+wait 6
+screenshot target/scenarios/solid-ground/stick.png
+wait 1
+camera 62.5 101.115 65.2 0 -6
+wait 6
+screenshot target/scenarios/solid-ground/pickaxe.png
+wait 1
+camera 66.5 101.032 65.2 0 0
+wait 6
+screenshot target/scenarios/solid-ground/bucket.png
+wait 1
+camera 64 101.32 65.7 0 -13
+wait 6
+screenshot target/scenarios/solid-ground/seam.png
+wait 1
+time set midnight
+light 64 101.6 65 15 11 6
+wait 10
+screenshot target/scenarios/solid-ground/light.png
+wait 1
+light off
+time set noon
+fill 62 101 63 66 101 63 glass
+fill 62 101 65 66 101 65 glass
+fill 61 101 64 61 101 64 glass
+fill 67 101 64 67 101 64 glass
+pour 62 101 64 water 0.08
+pour 63 101 64 water 0.08
+pour 64 101 64 water 0.08
+pour 65 101 64 water 0.08
+pour 66 101 64 water 0.08
+camera 64.5 103.8 64.6 0 -88
+wait 40
+screenshot target/scenarios/solid-ground/water.png
+wait 1

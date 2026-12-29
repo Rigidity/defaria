@@ -427,7 +427,7 @@ pub fn propagate_light(
     table: Res<LightTable>,
     sky: Res<Sky>,
     map: Res<ChunkMap>,
-    loaders: Query<&GlobalTransform, With<ChunkLoader>>,
+    loaders: Query<(&GlobalTransform, &ChunkLoader)>,
     mut chunks: Query<(&'static Chunk, &'static mut ChunkLight)>,
 ) {
     if queue.is_empty() && unsettled.0.is_empty() {
@@ -435,11 +435,7 @@ pub fn propagate_light(
     }
     let near: Vec<IVec3> = loaders
         .iter()
-        .map(|transform| {
-            ChunkCoord::split(transform.translation().floor().as_ivec3())
-                .0
-                .0
-        })
+        .map(|(transform, loader)| crate::streaming::loader_chunk(transform, loader))
         .collect();
     let remesh = queue.run_for(
         &mut EcsChunks {

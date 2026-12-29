@@ -355,7 +355,8 @@ impl LoadedAround {
     /// The box reaches `box_radius` columns out, so a word on it vouches
     /// no further, however far the land's all there: a narrower box's
     /// word still holds inside a wider one.
-    pub fn reach(&self, camera: Vec3, extent: Extent) -> f32 {
+    pub fn reach(&self, camera: impl Into<bevy::math::DVec3>, extent: Extent) -> f32 {
+        let camera = camera.into();
         let level = ChunkCoord::split(camera.floor().as_ivec3()).0.0.y;
         if extent != Extent::Land && (level - self.around.y).abs() > 1 {
             return f32::NEG_INFINITY;
@@ -368,8 +369,8 @@ impl LoadedAround {
             Extent::Box => self.radius.min(self.box_radius as f32 + 1.0),
         };
         let size = CHUNK_SIZE as f32;
-        let middle = (self.around.xz().as_vec2() + 0.5) * size;
-        (radius - 1.5 * SQRT_2) * size - camera.xz().distance(middle)
+        let middle = (self.around.xz().as_dvec2() + 0.5) * f64::from(size);
+        (radius - 1.5 * SQRT_2) * size - camera.xz().distance(middle) as f32
     }
 }
 
@@ -446,7 +447,8 @@ impl LoadedLand {
     /// Whether the distant land has all come around `camera`: the last
     /// word was from its chunk or one next to it (until the server hears
     /// of a jump, the word is the old place's).
-    pub fn far_around(&self, camera: Vec3) -> bool {
+    pub fn far_around(&self, camera: impl Into<bevy::math::DVec3>) -> bool {
+        let camera = camera.into();
         let chunk = ChunkCoord::split(camera.floor().as_ivec3()).0.0;
         self.far
             && self
@@ -458,7 +460,8 @@ impl LoadedLand {
     /// has said is all there, around `camera`'s level: the box it was
     /// loading, or less while that's still coming. `None` with no word
     /// around there.
-    pub fn box_loaded(&self, camera: Vec3) -> Option<f32> {
+    pub fn box_loaded(&self, camera: impl Into<bevy::math::DVec3>) -> Option<f32> {
+        let camera = camera.into();
         let level = ChunkCoord::split(camera.floor().as_ivec3()).0.0.y;
         [self.now, self.before]
             .into_iter()
@@ -471,7 +474,8 @@ impl LoadedLand {
     /// How far sideways from `camera` `extent` is all drawn, in blocks, by
     /// the better of the last word and the one before (see
     /// [`LoadedAround::reach`]).
-    pub fn reach(&self, camera: Vec3, extent: Extent) -> f32 {
+    pub fn reach(&self, camera: impl Into<bevy::math::DVec3>, extent: Extent) -> f32 {
+        let camera = camera.into();
         [self.now, self.before]
             .into_iter()
             .flatten()
@@ -483,15 +487,16 @@ impl LoadedLand {
 /// How far through `shape` from `camera` the nearest of the `undrawn`
 /// chunks is, by its nearest point: at most 1.
 pub fn undrawn_reach(
-    camera: Vec3,
+    camera: impl Into<bevy::math::DVec3>,
     shape: &FogShape,
     undrawn: impl IntoIterator<Item = IVec3>,
 ) -> f32 {
-    let size = CHUNK_SIZE as f32;
+    let camera = camera.into();
+    let size = CHUNK_SIZE as f64;
     // How far `at` is from chunk `low`'s span along one axis: negative
     // below it, positive above, zero inside.
-    let gap = |low: i32, at: f32| {
-        let (low, high) = (low as f32 * size, (low + 1) as f32 * size);
+    let gap = |low: i32, at: f64| {
+        let (low, high) = (low as f64 * size, (low + 1) as f64 * size);
         if at < low {
             low - at
         } else if at > high {
@@ -503,12 +508,12 @@ pub fn undrawn_reach(
     undrawn
         .into_iter()
         .map(|chunk| {
-            let offset = Vec3::new(
+            let offset = bevy::math::DVec3::new(
                 gap(chunk.x, camera.x),
                 gap(chunk.y, camera.y),
                 gap(chunk.z, camera.z),
             );
-            shape.depth(offset)
+            shape.depth(offset.as_vec3())
         })
         .fold(1.0, f32::min)
 }
@@ -572,6 +577,7 @@ fn hear_what_is_loaded(
 /// (waiting for its mesh). With the distant land all come, out to it,
 /// whatever the chunks: what isn't drawn yet is under the distant land.
 fn follow_the_drawn_world(
+    origin: crate::origin::Origin,
     camera: Query<&GlobalTransform, With<EyeView>>,
     settings: Res<StreamingSettings>,
     far: Option<Res<FarLevels>>,
@@ -594,11 +600,11 @@ fn follow_the_drawn_world(
     };
     // Underground: no sky light where the eyes are (see
     // `light::underground`).
-    let under = match underground.at(camera.translation().floor().as_ivec3()) {
+    let under = match underground.at(origin.voxel(camera.translation())) {
         true => 1.0,
         false => 0.0,
     };
-    let camera = camera.translation();
+    let camera = origin.world(camera.translation());
     // As far as the distant land the server sends, if any.
     let settings = &StreamingSettings {
         far: far.map_or(0, |far| far.0),
@@ -770,11 +776,12 @@ fn apply_fog(
 /// right at the eyes out to its `view.distance`, in place of the fog at the
 /// edge of the world.
 fn fog_inside_fluid(
+    origin: crate::origin::Origin,
     fluids: FluidView,
     mut views: Query<(&GlobalTransform, &mut DistanceFog), With<EyeView>>,
 ) {
     for (transform, mut fog) in &mut views {
-        let inside = fluids.fluid_at(transform.translation());
+        let inside = fluids.fluid_at(origin.world(transform.translation()));
         let Some(fluid) = inside.and_then(|kind| fluids.fluid(kind)) else {
             continue;
         };
