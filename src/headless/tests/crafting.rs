@@ -135,6 +135,8 @@ fn picking_a_recipe_and_its_button_craft_it() {
 #[test]
 fn selecting_another_handle_makes_that_pickaxe() {
     let mut app = crafting();
+    // One stick teaches this handle, but the recipe requires two.
+    run_more(&mut app, "give stick[wood=fixture:spruce] 1\nwait 5");
     let at = recipe_at(&mut app, PICKAXE);
     run_more(&mut app, &click("MouseLeft", at));
     run_more(&mut app, "wait 3");

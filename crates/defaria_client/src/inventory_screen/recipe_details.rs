@@ -442,7 +442,7 @@ fn variant_row(panel: &mut ChildSpawnerCommands, theme: &UiTheme, row: &VariantR
                         BackgroundColor(if choice.craftable {
                             color
                         } else {
-                            color.with_alpha(0.4)
+                            color.mix(&theme.button, 0.6)
                         }),
                         Pickable::IGNORE,
                     ));
@@ -572,6 +572,7 @@ pub fn recipe_details(panel: &mut ChildSpawnerCommands, theme: &UiTheme) {
                 list.spawn((
                     DetailsBody::default(),
                     Node {
+                        row_gap: px(1),
                         flex_shrink: 0.0,
                         ..column()
                     },
@@ -686,12 +687,17 @@ fn body(panel: &mut ChildSpawnerCommands, theme: &UiTheme, details: &Details) {
         })
         .with_children(|list| {
             for needed in &details.needs {
-                list.spawn(needed_row(theme, needed));
+                let size = if details.variants.is_empty() {
+                    ROW_ICON
+                } else {
+                    20.0
+                };
+                list.spawn(needed_row(theme, needed, size));
             }
         });
 }
 
-fn needed_row(theme: &UiTheme, needed: &Needed) -> impl Bundle {
+fn needed_row(theme: &UiTheme, needed: &Needed, size: f32) -> impl Bundle {
     let text = |text: String, color: Color| (Text::new(text), theme.text_font(), TextColor(color));
     (
         Node {
@@ -704,8 +710,8 @@ fn needed_row(theme: &UiTheme, needed: &Needed) -> impl Bundle {
             (
                 ItemIcon(needed.icon),
                 Node {
-                    width: px(ROW_ICON),
-                    height: px(ROW_ICON),
+                    width: px(size),
+                    height: px(size),
                     margin: UiRect::left(px(8)),
                     ..default()
                 },
@@ -954,7 +960,10 @@ fn show_ways(
                 }
                 for (id, name) in &wanted {
                     let mut way = row.spawn((WayButton(id.clone()), button(&theme, name.clone())));
-                    way.insert(low_button(&theme));
+                    way.insert(Node {
+                        padding: UiRect::horizontal(px(theme.button_padding)),
+                        ..button_node(&theme)
+                    });
                     if faded(id) {
                         way.insert(Faded);
                     }
