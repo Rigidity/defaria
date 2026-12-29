@@ -652,7 +652,7 @@ fn independent_changes_follow_disk_until_saved() {
     assert_eq!(bench.text(&gold, "hardness"), "3");
     assert_eq!(bench.text(&gold, "stats.tool_damage"), "4");
     assert_eq!(bench.on_disk(&gold), theirs);
-    assert_eq!(bench.editor.dirty_files(), [gold.file.clone()]);
+    assert_eq!(bench.editor.dirty_files(), std::slice::from_ref(&gold.file));
     assert!(bench.editor.conflicts.is_empty());
     assert!(bench.editor.open(&gold.file).is_ok());
     assert!(bench.editor.undo());
@@ -841,6 +841,13 @@ fn choosing_disk_restores_its_exact_text_and_reload_clears_a_conflict() {
     bench.refresh();
     assert_eq!(bench.text(&gold, "hardness"), "7");
     assert!(bench.editor.conflicts.is_empty());
+    bench.editor.open(&gold.file).unwrap();
+    assert!(bench.editor.undo());
+    assert!(bench.editor.save_all().is_err());
+    assert!(bench.on_disk(&gold).contains("hardness: 7 /* disk */"));
+    assert!(bench.editor.redo());
+    bench.editor.rescan();
+    bench.refresh();
     assert!(bench.set(&gold, "weight", "6"));
     bench.editor.save_all().unwrap();
     assert!(bench.on_disk(&gold).contains("hardness: 7 /* disk */"));
@@ -1147,6 +1154,30 @@ fn positional_numbers_in_the_form_can_be_resolved_alongside_balance_edits() {
         assert!(bench.on_disk(&lamp).contains(expected));
         assert!(bench.on_disk(&lamp).contains("weight: 2"));
     }
+}
+
+#[test]
+fn a_file_page_matching_disk_does_not_block_the_next_edit() {
+    let mut bench = Bench::demo("matching-form");
+    let gold = row(GOLD);
+    bench.show(Group::Materials);
+    assert!(bench.set(&gold, "hardness", "3"));
+    bench.outside(&gold, "1.50", "7");
+    bench.editor.rescan();
+    bench.editor.open(&gold.file).unwrap();
+    bench
+        .editor
+        .set(
+            &crate::value::parse_path("hardness"),
+            Json::parse("7").unwrap(),
+        )
+        .unwrap();
+    bench.editor.rescan();
+    bench.refresh();
+    assert!(!bench.editor.any_dirty());
+    assert!(bench.set(&gold, "hardness", "8"));
+    bench.editor.save_all().unwrap();
+    assert!(bench.on_disk(&gold).contains("hardness: 8"));
 }
 
 #[test]

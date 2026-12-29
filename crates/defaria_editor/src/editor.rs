@@ -780,7 +780,6 @@ impl Editor {
                     // Keep undo of Revert based on the latest disk version.
                     doc.reconcile(&text);
                 }
-                doc.current.number_conflicts.clear();
                 doc.balance_edit = false;
                 doc.disk_text = text;
                 doc.revert();
@@ -1310,6 +1309,9 @@ impl Editor {
             if doc.dirty() {
                 continue;
             }
+            // The file page may have matched the disk version exactly.
+            // Only this snapshot is clean. Undo may restore a choice.
+            doc.current.number_conflicts.clear();
             let Ok(text) = fs::read_to_string(project.path_of(&doc.file)) else {
                 continue;
             };
