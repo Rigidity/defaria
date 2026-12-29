@@ -1,0 +1,69 @@
+# Stocked workshop and compact ship in the ship trial. Check both
+# thruster recipes, controls and a real batch of fuel before inspecting
+# the completed pad. The base branch can check a ship but cannot fly it.
+mods trial-mods
+camera 63 75 96 0 -21
+settle
+time set noon
+weather clear
+fill 49 68 79 75 84 101 air
+fill 51 69 82 72 69 99 stone
+fill 62 70 88 65 70 91 ship:launch_pad
+fill 63 71 89 63 71 89 tank
+fill 63 72 89 63 72 89 pipe
+fill 63 73 89 63 73 89 ship:fuel_mixer
+fill 62 73 89 62 73 89 wire[on=east]
+fill 61 73 89 61 73 89 combustion_generator
+# Three separate presses on the same wire. No competing jobs.
+fill 55 70 89 55 70 89 combustion_generator
+fill 55 70 90 59 70 90 wire
+fill 56 70 89 58 70 89 press
+fill 59 70 89 59 70 89 combustion_generator
+wait 5
+put 55 70 89 fuel 3 log
+put 59 70 89 fuel 3 log
+put 56 70 89 input 6 wire[metal=luma]
+put 56 70 89 feed 2 motor
+put 57 70 89 input 4 metal_dust[metal=brindle]
+put 57 70 89 feed 1 motor
+put 58 70 89 input 2 ingot[metal=brindle]
+put 58 70 89 feed 2 circuit
+put 61 73 89 fuel 4 log
+put 63 73 89 input 16 charcoal
+wait 900
+inspect Slots
+network 63 72 89
+camera 68 75 95 38 -21
+wait 5
+screenshot target/scenarios/expedition/mixing.png
+wait 3050
+network 63 72 89
+inspect Tanks
+# Disconnect the mixer and close the cabin. The tank stays in place.
+fill 61 72 89 63 73 89 air
+fill 62 71 89 62 71 89 ship:thruster
+fill 65 71 89 65 71 89 ship:thruster
+fill 62 72 88 65 75 91 planks
+fill 63 73 89 64 74 90 air
+fill 63 74 91 64 74 91 glass
+fill 63 73 89 63 73 89 ship:ship_seat
+fill 64 73 89 64 73 89 ship:life_support
+fill 63 73 90 63 73 90 crate
+fill 65 70 92 65 70 92 ship:launch_controller[facing=south]
+# Carry the return hardware and provisions so the report includes them.
+give ship:launch_pad 16
+give ship:launch_controller 1
+give roasted_blooms 3
+give axe 1
+give pickaxe 1
+give shovel 1
+camera 65.5 73 94.5 0 -50
+wait 5
+hold MouseLeft 1
+wait 2
+hold MouseRight 1
+wait 20
+camera 69 76 98 25 -24
+wait 10
+screenshot target/scenarios/expedition/packed.png
+wait 1

@@ -1,10 +1,11 @@
+// Wind extra coils, or use powder from the crusher instead.
 {
-  tags: ["hand"],
+  tags: ["pressing"],
   inputs: [
-    { item: "defaria:machine_casing", count: 2 },
-    { item: "defaria:ingot", when: { metal: "defaria:luma" }, count: 20 },
-    { item: "defaria:pipe", count: 2 },
+    { item: "defaria:wire", when: { metal: "defaria:luma" }, count: 6 },
+    { item: "defaria:motor", count: 2 },
+    { energy: 6000 },
   ],
   outputs: [{ item: "thruster" }],
-  time: 6,
+  time: 12,
 }

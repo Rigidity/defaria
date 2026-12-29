@@ -1,10 +1,10 @@
-// A 5 by 5 pad takes 39 Brindle ingots and 13 smooth stone.
+// Four batches cover a 4 by 4 ship. Bring a second set for the return.
 {
   tags: ["hand"],
   inputs: [
-    { item: "defaria:ingot", when: { metal: "defaria:brindle" }, count: 3 },
+    { item: "defaria:alloy_plate", count: 2 },
     { item: "defaria:smooth_stone" },
   ],
-  outputs: [{ item: "launch_pad", count: 2 }],
-  time: 1,
+  outputs: [{ item: "launch_pad", count: 4 }],
+  time: 2,
 }

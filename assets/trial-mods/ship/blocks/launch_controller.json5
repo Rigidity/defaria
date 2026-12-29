@@ -2,7 +2,7 @@
 // enough for a pad.
 {
   name: "Launch Controller",
-  description: "Put it beside a launch pad, and use it to check the ship there",
+  description: "Check the ship beside its pad. Pack a spare pad and controller for the return.",
   properties: {
     // Facing you: the opposite of the way you look.
     facing: {
