@@ -3285,12 +3285,21 @@ and tanks (a player, a tube, a pipe, a script), it runs on them the same.
 A recipe tagged `hand` is one the player makes by hand, in survival,
 from the inventory screen: from what they carry, with no grid. It takes
 and gives only items (fluids or energy in one are an error) and gives
-at least one. The screen shows one slot per recipe file, each of its
-material combinations that the player can make (the first, faded, when
-they can make none), with its first item output; hovering one says what
-it takes, how many of each they have, and how many they can make.
-Clicking crafts one (right click five, Shift as many as they can, or
-ten of a `unique` item, each of which is its own inventory entry).
+at least one. The screen groups recipes by the item they give first. A
+`+` marks an item with several known states. Shapes such as stairs and slabs
+are separate items, and a repair has its own slot while there's a worn tool.
+
+Click a slot to see what it takes. Each property that varies among known
+states gets a row of choices. Material swatches use the mod's palettes.
+A dim choice shows what it would take to make it. Where several recipes
+give the same state, choose among them under the ingredients. The slot
+remembers the choice for this world, starting with the first one the
+player can make. A search narrows the states first. **Can make** counts
+the item once if any matching recipe works.
+
+Click the picked slot again to craft one. Right click crafts five and
+Shift crafts as many as possible, up to ten of a `unique` item, each of
+which is its own inventory entry.
 
 Only recipes the player **knows** show and are made, as the recipe
 asked for or to make its ingredients. A recipe is known once the player

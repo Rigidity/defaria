@@ -165,7 +165,27 @@ fn selecting_another_handle_makes_that_pickaxe() {
     let mut buttons = app
         .world_mut()
         .query::<(&MakeButton, Has<bevy::ui::InteractionDisabled>)>();
-    assert!(buttons.iter(app.world()).all(|(_, disabled)| disabled));
+    assert_eq!(
+        buttons
+            .iter(app.world())
+            .filter(|(_, disabled)| *disabled)
+            .count(),
+        3
+    );
+    let mut variants = app.world_mut().query::<&VariantButton>();
+    assert_eq!(
+        variants.iter(app.world()).count(),
+        4,
+        "two heads and two handles"
+    );
+    let mut children = app.world_mut().query::<&Children>();
+    let world = app.world();
+    let icons = children
+        .query(world)
+        .iter_descendants(list)
+        .filter(|&e| world.get::<defaria_client::ui::ItemIcon>(e).is_some())
+        .count();
+    assert_eq!(icons, 3, "the result and two ingredients");
     run_more(
         &mut app,
         "hold KeyE 1\nwait 3\ngive stick[wood=fixture:spruce] 2\nwait 3\nhold KeyE 1\nwait 4",
@@ -180,6 +200,37 @@ fn selecting_another_handle_makes_that_pickaxe() {
         &[("head", "fixture:stone"), ("handle", "fixture:spruce")],
     );
     assert_eq!(inventory(&mut app).count(result), 1);
+}
+
+/// Picking up materials while holding down a choice must not eat the click.
+#[test]
+fn a_variant_press_survives_an_inventory_change() {
+    let mut app = crafting();
+    run_more(&mut app, "give stick[wood=fixture:spruce] 1\nwait 5");
+    let at = recipe_at(&mut app, PICKAXE);
+    run_more(&mut app, &click("MouseLeft", at));
+    run_more(&mut app, "wait 3");
+    let other = "fixture:rock_pickaxe[rock=fixture:stone,wood=fixture:spruce]";
+    let at = button_at(&mut app, VariantButton(other.into()));
+    run_more(
+        &mut app,
+        &format!(
+            "cursor {} {}\nwait 2\npress MouseLeft\nwait 2\ngive stick[wood=fixture:spruce] 2\nwait 5\nrelease MouseLeft\nwait 3",
+            at.x, at.y
+        ),
+    );
+    assert_eq!(
+        app.world().resource::<PickedRecipe>().current.as_deref(),
+        Some(other)
+    );
+    let mut buttons = app
+        .world_mut()
+        .query::<(&MakeButton, Has<bevy::ui::InteractionDisabled>)>();
+    assert!(
+        buttons
+            .iter(app.world())
+            .any(|(button, disabled)| *button == MakeButton::One && !disabled)
+    );
 }
 
 /// Clicking the picked recipe again makes one, and a button over the grid

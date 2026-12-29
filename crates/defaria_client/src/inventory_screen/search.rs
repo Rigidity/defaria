@@ -118,14 +118,34 @@ impl ItemQuery {
             && self.words.iter().all(|word| name.contains(word.as_str()))
     }
 
+    /// The crafting grid groups item states, so allow searching for the
+    /// values listed beside the name as well as those in the name itself.
+    pub(super) fn matches_recipe(&self, content: &Content, item: ItemState) -> bool {
+        if self.words.is_empty() {
+            return self.matches_filters(content, item);
+        }
+        content
+            .item_full_name(item)
+            .is_some_and(|name| self.matches_name(&name))
+            && self.matches_filters(content, item)
+    }
+
     pub fn matches(&self, content: &Content, item: ItemState) -> bool {
+        content
+            .item_name(item)
+            .is_some_and(|name| self.matches_name(name))
+            && self.matches_filters(content, item)
+    }
+
+    fn matches_name(&self, name: &str) -> bool {
+        let name = name.to_lowercase();
+        self.words.iter().all(|word| name.contains(word.as_str()))
+    }
+
+    fn matches_filters(&self, content: &Content, item: ItemState) -> bool {
         let Some(info) = content.item_state(item) else {
             return false;
         };
-        let name = info.name.to_lowercase();
-        if !self.words.iter().all(|word| name.contains(word.as_str())) {
-            return false;
-        }
         let category = content.item_category(item);
         let in_category = |wanted: &String| {
             category.is_some_and(|category| {

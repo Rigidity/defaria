@@ -377,7 +377,7 @@ fn shown_recipes(
                 .len();
             let matches = group
                 .iter()
-                .filter(|(_, state)| filter.0.matches(content, *state))
+                .filter(|(_, state)| filter.0.matches_recipe(content, *state))
                 .map(|&(recipe, state)| {
                     let craftable =
                         status(content, inventory, have, recipe, known) != Craftable::No;
@@ -1197,8 +1197,8 @@ mod tests {
         assert_eq!(first, "1-3 Oak Stick, Glass (25%) (1 s)");
     }
 
-    /// Of a templated recipe's combinations, only those the player can
-    /// make show, or the first, faded, if none; the search narrows them.
+    /// A tile defaults to the first matching state the player can make,
+    /// or the first match, faded, if none.
     #[test]
     fn the_grid_shows_what_can_be_made() {
         let content = fixture();
@@ -1300,6 +1300,38 @@ mod tests {
         picks.pick(content, spruce);
         picks.pick(content, "fixture:sticks[wood=fixture:oak]");
         assert_eq!(tile("", &picks), (spruce.into(), true, true));
+    }
+
+    #[test]
+    fn learning_another_state_adds_a_marker_but_another_way_does_not() {
+        let mut app = App::new();
+        let oak = "fixture:planks[wood=fixture:oak]".to_owned();
+        let split = "fixture:split_planks[wood=fixture:oak]".to_owned();
+        let spruce = "fixture:planks[wood=fixture:spruce]".to_owned();
+        let mut known = std::collections::BTreeSet::from([oak.clone()]);
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(fixture().clone())
+            .init_resource::<UiTheme>()
+            .init_resource::<ShowRecipes>()
+            .init_resource::<PickedRecipe>()
+            .add_systems(Update, refresh_recipes);
+        app.world_mut().spawn((LocalPlayer, Inventory::new()));
+        app.world_mut().spawn(RecipeGrid::default());
+        for (learn, markers) in [(oak.clone(), 0), (split, 0), (spruce, 1)] {
+            known.insert(learn);
+            app.insert_resource(KnownByServer(Some(known.clone())));
+            app.update();
+            assert_eq!(tiles(&mut app), [(oak.clone(), true)]);
+            let world = app.world_mut();
+            assert_eq!(
+                world
+                    .query::<&Text>()
+                    .iter(world)
+                    .filter(|text| text.0 == "+")
+                    .count(),
+                markers
+            );
+        }
     }
 
     /// An item two recipes make is one tile: for the one picked, or else one

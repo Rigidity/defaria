@@ -13,7 +13,11 @@
 
 use std::collections::BTreeMap;
 
-use bevy::{prelude::*, ui::InteractionDisabled, ui_widgets::Activate};
+use bevy::{
+    prelude::*,
+    ui::{InteractionDisabled, Pressed},
+    ui_widgets::Activate,
+};
 
 use super::{
     crafting::{
@@ -761,6 +765,8 @@ fn show_details(
     player: Option<Single<Ref<Inventory>, With<LocalPlayer>>>,
     mut bodies: Query<(Entity, &mut DetailsBody)>,
     mut scroll: Query<&mut ScrollPosition, With<DetailsScroll>>,
+    holding: Query<(), (With<VariantButton>, With<Pressed>)>,
+    mut pending: Local<bool>,
     mut rows: Query<&mut Visibility, With<MakeRow>>,
     buttons: Query<(Entity, &MakeButton, &Children, Has<InteractionDisabled>)>,
     mut can_make: Query<&mut Text, With<CanMake>>,
@@ -772,7 +778,13 @@ fn show_details(
     let new = bodies.iter().any(|(_, body)| body.0.is_none());
     let changed =
         picked.is_changed() || inventory.is_changed() || known.is_changed() || content.is_changed();
-    if bodies.is_empty() || !(new || changed) {
+    if bodies.is_empty() || !(new || changed || *pending) {
+        return;
+    }
+    // Rebuilding the body would remove the pressed button before Bevy
+    // delivers its click. Hold it through a pickup or a queued craft.
+    *pending = !holding.is_empty();
+    if *pending {
         return;
     }
     let details = (picked.current.as_ref())
@@ -1076,6 +1088,11 @@ mod tests {
                 r#"{tags:"hand",inputs:[{item:"fixture:glass"}],
                outputs:[{item:"part",properties:{cut:"square"}}], time:1}"#,
             ),
+            (
+                "recipes/d.json5",
+                r#"{tags:"hand",inputs:[{item:"fixture:glass"}],
+               outputs:[{item:"part",properties:{finish:"gloss",size:"large"}}], time:1}"#,
+            ),
         ]);
         let ids = ["test:a".to_owned(), "test:b".to_owned()].into();
         let rows = variants(
@@ -1094,6 +1111,21 @@ mod tests {
             assert_eq!(choice.recipe, "test:b", "moves both values together");
             assert!(!choice.craftable);
             assert!(choice.swatch.is_none());
+        }
+        // Two ways to get a large part, both changing two properties.
+        // Keep the first row (profile) and adjust the finish instead.
+        let rows = variants(
+            &content,
+            &default(),
+            content.recipe("test:a").unwrap(),
+            Known::All,
+        );
+        let size = rows.iter().find(|row| row.label == "Size").unwrap();
+        assert_eq!(size.choices[1].recipe, "test:d");
+        let query = super::super::search::ItemQuery::parse("round part");
+        for id in ["test:a", "test:b", "test:c", "test:d"] {
+            let item = content.recipe(id).unwrap().makes().unwrap();
+            assert_eq!(query.matches_recipe(&content, item), id == "test:b");
         }
     }
 
