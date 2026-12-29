@@ -1,32 +1,28 @@
 {
-  "source": "drafts/plants/home-twisted-sapling_2.png",
-  "down": 1,
+  "source": "drafts/plants/airy-green-sapling_6.png",
   "layers": {
     "sapling_bark": {
       "key": "b",
       "colors": [
-        "#4b4446",
-        "#585052",
-        "#856552",
-        "#ddac81",
-        "#fbe5c9"
+        "#513b3c",
+        "#614241",
+        "#6f4e4b"
       ],
       "levels": [
-        0,
-        6
+        2,
+        5
       ]
     },
     "sapling_leaves": {
       "key": "l",
       "colors": [
-        "#00371b",
-        "#004b3e",
-        "#055f5e",
-        "#239ba9",
-        "#98e9de"
+        "#64784b",
+        "#619350",
+        "#78a457",
+        "#9cc163"
       ],
       "levels": [
-        0,
+        3,
         7
       ]
     }

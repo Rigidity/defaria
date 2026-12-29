@@ -1,32 +1,29 @@
 {
-  "source": "drafts/plants/glowing-wick-stalks_3.png",
+  "source": "drafts/plants/mint-buds-on-stems_1.png",
   "down": 1,
   "layers": {
     "wick_tip_bud": {
       "key": "b",
       "colors": [
-        "#003533",
-        "#034d48",
-        "#06675d",
-        "#1fecbf",
-        "#c1ffdb"
+        "#148f8a",
+        "#34b1a5",
+        "#6dccb7",
+        "#adeac9"
       ],
       "levels": [
-        0,
+        2,
         7
       ]
     },
     "wick_tip_stalk": {
       "key": "s",
       "colors": [
-        "#2b111c",
-        "#2d121d",
-        "#3c1b28",
-        "#4b2132",
-        "#542537"
+        "#481860",
+        "#6f2b7e",
+        "#865aa5"
       ],
       "levels": [
-        0,
+        2,
         6
       ]
     }

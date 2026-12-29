@@ -1,15 +1,14 @@
 {
-  "source": "drafts/plants/home-pompom-sapling_2.png",
+  "source": "drafts/plants/airy-mint-sapling_7.png",
   "down": 1,
   "layers": {
     "wickwood_sapling_leaves": {
       "key": "l",
       "colors": [
-        "#d05e28",
-        "#da642c",
-        "#f6793f",
-        "#ffc6b4",
-        "#ffc8b5"
+        "#107079",
+        "#21828c",
+        "#369ba2",
+        "#8ed7d0"
       ],
       "levels": [
         3,
@@ -19,14 +18,11 @@
     "wickwood_sapling_bark": {
       "key": "b",
       "colors": [
-        "#0c193c",
-        "#0d1d3e",
-        "#003d43",
-        "#025055",
-        "#04676a"
+        "#4d245b",
+        "#713777"
       ],
       "levels": [
-        1,
+        3,
         6
       ]
     }

@@ -1,7 +1,7 @@
 // Glowing buds on plum stalks, the colours of a Wickwood.
 {
   layers: [
-    { image: "wick_tip_stalk", palette: ["#2b101c", "#2f141e", "#3d1b28", "#461e2e", "#4c2334", "#552739"] },
+    { image: "wick_tip_stalk", palette: ["#33203a", "#4d2d4c", "#6b4062", "#8f6385"] },
     { image: "wick_tip_bud", palette: ["#023332", "#075751", "#0a8471", "#0eb094", "#1ee3bc", "#c1ffdb"] },
   ],
 }
