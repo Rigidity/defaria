@@ -529,7 +529,7 @@ wait 50",
         "{shown:?} vs {at}"
     );
     let mut origin = bevy::ecs::system::SystemState::<defaria_client::origin::Origin>::new(world);
-    assert!(origin.get(world).world(local).distance(shown.feet) < 0.0001);
+    assert!(origin.get(world).unwrap().world(local).distance(shown.feet) < 0.0001);
     std::fs::write(mods.join("fixture").join(FIRST.0), FIRST.1).unwrap();
     play_until(&mut app, "reload-mods", |app| {
         chat_says(app, "Mods reloaded")
