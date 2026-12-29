@@ -922,25 +922,30 @@ impl BlockEntityPart for Slots {
     }
 }
 
-#[test]
-fn a_ship_can_restore_a_bin_with_gaps_but_not_missing_cargo() {
-    use crate::content::{block, fixture};
-    let content = fixture();
-    let state = block("bin");
-    let mut bin = Slots::new(state, content).unwrap();
-    let group = &mut bin.0[0];
-    for name in ["fixture:stone", "fixture:crate"] {
-        assert!(
-            group
-                .insert(content, ItemStack::one(content.default_item(name).unwrap()))
-                .is_none()
-        );
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_ship_can_restore_a_bin_with_gaps_but_not_missing_cargo() {
+        use crate::content::{block, fixture};
+        let content = fixture();
+        let state = block("bin");
+        let mut bin = Slots::new(state, content).unwrap();
+        let group = &mut bin.0[0];
+        for name in ["fixture:stone", "fixture:crate"] {
+            assert!(
+                group
+                    .insert(content, ItemStack::one(content.default_item(name).unwrap()))
+                    .is_none()
+            );
+        }
+        group.take(0, 1).unwrap();
+        assert!(group.slots[0].is_none());
+        let saved = bin.save(content);
+        let mut loaded = Slots::load(&saved, Slots::VERSION, state, content).unwrap();
+        assert!(loaded.preserves(&saved, content));
+        loaded.0[0].take(0, 1).unwrap();
+        assert!(!loaded.preserves(&saved, content));
     }
-    group.take(0, 1).unwrap();
-    assert!(group.slots[0].is_none());
-    let saved = bin.save(content);
-    let mut loaded = Slots::load(&saved, Slots::VERSION, state, content).unwrap();
-    assert!(loaded.preserves(&saved, content));
-    loaded.0[0].take(0, 1).unwrap();
-    assert!(!loaded.preserves(&saved, content));
 }
