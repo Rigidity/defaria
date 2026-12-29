@@ -4,6 +4,8 @@
 //! changing blocks near the hook's own, blocks' `data`, and machines'
 //! parts (`machine.rs`).
 
+mod drill;
+
 use std::cell::RefCell;
 
 use bevy::{ecs::system::SystemParam, prelude::*};
@@ -27,6 +29,7 @@ use crate::{
         schedule::{MAX_TICKS, ScheduleQueue, Scheduled, ScheduledTicks},
         storage::ScriptStorage,
     },
+    simulation::FrozenChunks,
     streaming::ChunkEdited,
 };
 use defaria_core::identity::PlayerId;
@@ -77,6 +80,7 @@ pub struct ScriptWorld<'w, 's> {
     data: Query<'w, 's, &'static mut BlockData>,
     laid: Query<'w, 's, &'static LaidItem>,
     map: Res<'w, ChunkMap>,
+    frozen: Option<Res<'w, FrozenChunks>>,
     lights: Query<'w, 's, &'static ChunkLight>,
     machines: Query<'w, 's, MachineParts>,
     networks: Option<Res<'w, Networks>>,
@@ -155,6 +159,7 @@ impl<'w, 's> ScriptWorld<'w, 's> {
             data,
             laid,
             map,
+            frozen,
             lights,
             machines,
             networks,
@@ -179,6 +184,7 @@ impl<'w, 's> ScriptWorld<'w, 's> {
             data,
             laid,
             map,
+            frozen: frozen.as_deref(),
             lights,
             machines,
             networks: networks.as_deref(),
@@ -197,6 +203,7 @@ impl<'w, 's> ScriptWorld<'w, 's> {
             also: Vec::new(),
             tables: Vec::new(),
             generate: 0,
+            may_drill: false,
             features: 0,
             drops: 0,
             shown: 0,
@@ -257,10 +264,13 @@ impl WorldCall<'_, '_, '_> {
 
     /// Lets the machine at the call's origin make up to `energy` with
     /// `m.energy:generate(n)` during the call: its definition's
-    /// `max_generate` share of a network tick, for `on_tick`. Without it,
-    /// a call makes none.
-    pub fn allow_generating(self, energy: u64) -> Self {
-        self.0.borrow_mut().generate = energy;
+    /// `max_generate` share of a network tick. Also allows one `m:drill()`
+    /// on a machine equipped for it. Only `on_tick` has these allowances.
+    pub fn machine_tick(self, energy: u64) -> Self {
+        let mut call = self.0.borrow_mut();
+        call.generate = energy;
+        call.may_drill = true;
+        drop(call);
         self
     }
 
@@ -340,6 +350,7 @@ pub(super) struct Call<'a, 'w, 's> {
     data: &'a mut Query<'w, 's, &'static mut BlockData>,
     laid: &'a Query<'w, 's, &'static LaidItem>,
     map: &'a ChunkMap,
+    frozen: Option<&'a FrozenChunks>,
     lights: &'a Query<'w, 's, &'static ChunkLight>,
     pub(super) machines: &'a mut Query<'w, 's, MachineParts>,
     pub(super) networks: Option<&'a Networks>,
@@ -362,6 +373,8 @@ pub(super) struct Call<'a, 'w, 's> {
     tables: Vec<(Kept, Table)>,
     /// What the origin's machine may still make in this call.
     pub(super) generate: u64,
+    /// One attempt in the machine’s own network tick.
+    may_drill: bool,
     /// How many features the call has placed (`world.place_feature`).
     features: u32,
     /// How many times it has dropped items (`world.drop`) or broken a

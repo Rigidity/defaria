@@ -1,0 +1,19 @@
+// A short reach and a single-item buffer to exercise backpressure.
+{
+  name: "Borer",
+  model: "cube",
+  textures: { side: "energy_port", up: "item_port", down: "machine_top" },
+  hardness: 2,
+  weight: 4,
+  category: "machines",
+  script: "borer",
+  machine: {
+    ports: [
+      { faces: ["west", "east"], network: "electric", role: "consume" },
+      { faces: ["up"], network: "item", role: "output" },
+    ],
+    energy: { capacity: 1000, max_in: 500 },
+    slots: { output: { count: 1, size: 1 } },
+    drill: { slots: "output", blocks: ["stone", "soil"], radius: 1, depth: 3, energy: 100 },
+  },
+}

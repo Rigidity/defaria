@@ -31,7 +31,7 @@
 
 use std::{collections::VecDeque, time::Instant};
 
-use bevy::prelude::*;
+use bevy::{ecs::message::MessageCursor, platform::collections::HashSet, prelude::*};
 use mlua::Lua;
 
 use super::{
@@ -39,7 +39,7 @@ use super::{
     hooks::{DropWarning, HookSettings, HookSystems, ScriptIndex},
 };
 use crate::{
-    block_entity::{BlockEntities, BlockEntity},
+    block_entity::{BlockEntities, BlockEntity, follow_block_changes},
     catch_up::{CatchUpHooks, CatchUpSystems},
     fluid_network::FluidSystems,
     machine::Ports,
@@ -53,6 +53,7 @@ use defaria_core::{
         Caller, ScriptRuntime,
         hook::{ON_CATCH_UP, ON_RECIPE_FINISHED, ON_TICK},
     },
+    world::VoxelChanged,
 };
 
 pub struct MachineScriptPlugin;
@@ -60,12 +61,18 @@ pub struct MachineScriptPlugin;
 impl Plugin for MachineScriptPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<MachineTickPhase>()
+            .init_resource::<ReplacedMachines>()
+            .add_systems(Update, note_synced_edits.after(follow_block_changes))
             .init_resource::<PendingRecipeHooks>()
             .init_resource::<CatchUpHooks>()
             .add_systems(Update, run_catch_up_hooks.after(CatchUpSystems))
             .add_systems(
                 FixedUpdate,
-                (run_recipe_hooks.run_if(on_network_tick), run_machine_ticks)
+                (
+                    note_replacements,
+                    run_recipe_hooks.run_if(on_network_tick),
+                    run_machine_ticks,
+                )
                     .chain()
                     .in_set(MachineScriptSystems)
                     .in_set(NetworkTick::Machines)
@@ -115,6 +122,38 @@ pub struct MachineTickPhase {
     next: Vec<Option<IVec3>>,
 }
 
+/// A voxel edit can precede FixedUpdate. Don't run a new machine's
+/// script on the previous one's parts, even if the same kind was put back.
+#[derive(Resource, Default)]
+struct ReplacedMachines {
+    edits: MessageCursor<VoxelChanged>,
+    positions: HashSet<IVec3>,
+}
+
+fn note_replacements(
+    mut replaced: ResMut<ReplacedMachines>,
+    edits: Res<Messages<VoxelChanged>>,
+    content: Res<Content>,
+) {
+    let ReplacedMachines {
+        edits: cursor,
+        positions,
+    } = &mut *replaced;
+    for edit in cursor.read(&edits) {
+        if content.machine(edit.before).is_some()
+            && content.state(edit.before).block != content.state(edit.after).block
+        {
+            positions.insert(edit.pos);
+        }
+    }
+}
+
+// Block entities follow all edits in Update, after RemeshChunks.
+fn note_synced_edits(mut replaced: ResMut<ReplacedMachines>, edits: Res<Messages<VoxelChanged>>) {
+    replaced.edits = edits.get_cursor_current();
+    replaced.positions.clear();
+}
+
 impl MachineTickPhase {
     /// Whether every machine has had its `on_tick` for the last network
     /// tick: its last slot has run.
@@ -146,6 +185,7 @@ fn run_machine_ticks(
         (With<MachineActive>, Without<crate::simulation::Frozen>),
     >,
     mut runtime: ResMut<ScriptRuntime>,
+    replaced: Res<ReplacedMachines>,
     mut world: ScriptWorld,
 ) {
     let steps = steps_per_network_tick(&fixed);
@@ -166,7 +206,9 @@ fn run_machine_ticks(
     phase.next.resize(steps as usize, None);
     let mut due: Vec<(IVec3, &str, u64)> = machines
         .iter()
-        .filter(|(block, _)| tick_slot(block.pos, steps) == step)
+        .filter(|(block, _)| {
+            tick_slot(block.pos, steps) == step && !replaced.positions.contains(&block.pos)
+        })
         .filter(|(_, ports)| {
             !ports.is_some_and(|ports| {
                 ports
@@ -215,7 +257,7 @@ fn run_machine_ticks(
         {
             continue;
         }
-        let call = world.begin(Some(pos)).allow_generating(generate);
+        let call = world.begin(Some(pos)).machine_tick(generate);
         // Errors are logged, and disable the machine's script, in the
         // runtime.
         let _ = runtime.call_scoped(Caller::Block(pos), script, ON_TICK, |lua, scope, hook| {
@@ -261,6 +303,7 @@ impl PendingRecipeHooks {
 /// runs doesn't get it.
 fn run_recipe_hooks(
     mut finished: MessageReader<RecipeFinished>,
+    replaced: Res<ReplacedMachines>,
     mut pending: ResMut<PendingRecipeHooks>,
     block_entities: Res<BlockEntities>,
     settings: Res<HookSettings>,
@@ -281,7 +324,7 @@ fn run_recipe_hooks(
             break;
         }
         let (done, entity) = pending.hooks.pop_front().expect("it isn't empty");
-        if block_entities.get(done.pos) != entity {
+        if replaced.positions.contains(&done.pos) || block_entities.get(done.pos) != entity {
             // Not the machine that finished it.
             continue;
         }

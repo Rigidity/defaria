@@ -8,7 +8,8 @@
 //! the engine's solvers use ([`EnergyBuffer::fill`], [`Tank::drain`],
 //! [`SlotGroup::insert`], ...), and moves things rather than making them:
 //! fluid and items only between the machine's own tanks and slots, or
-//! between a tank and the world next to it, and energy is made only by
+//! between a tank and the world next to it, or a drilled block into its
+//! slots. Energy is made only by
 //! `generate`, up to the definition's `max_generate`, in `on_tick`.
 
 use bevy::prelude::*;
@@ -35,6 +36,7 @@ use defaria_core::{
 
 /// A machine, as its own hooks see it: everything a [`BlockRef`] has, and
 ///
+/// - `m:drill()`: one powered cut, if equipped, in `on_tick`;
 /// - `m.energy`: its energy buffer ([`EnergyRef`]), or nil;
 /// - `m.tanks`: its tanks by name ([`TankRef`]);
 /// - `m.slots`: its slot groups by name ([`SlotsRef`]);
@@ -175,6 +177,7 @@ impl UserData for MachineRef {
 
     fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
         add_block_methods(methods);
+        methods.add_method("drill", |lua, m, ()| m.op(lua, Op::Drill, ()));
         methods.add_method(
             "set_port",
             |lua, m, args: (String, String, String, Option<String>)| m.op(lua, Op::SetPort, args),
@@ -366,6 +369,9 @@ impl Call<'_, '_, '_> {
             .block_entities
             .get(pos)
             .ok_or_else(|| mlua::Error::runtime("the machine isn't there any more"))?;
+        if op == Op::Drill {
+            return lua.pack(self.drill(lua, pos, entity)?);
+        }
         let mut args = args.into_iter();
         let mut arg = move || args.next().unwrap_or(Value::Nil);
         let Ok((energy, tanks, slots, ports, sides, active, status)) =

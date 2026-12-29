@@ -100,10 +100,11 @@ pub enum Op {
     SlotGet,
     SlotCount,
     SlotMove,
+    Drill,
 }
 
 impl Op {
-    const ALL: [Op; 53] = [
+    const ALL: [Op; 54] = [
         Op::Loaded,
         Op::Id,
         Op::Name,
@@ -157,6 +158,7 @@ impl Op {
         Op::SlotGet,
         Op::SlotCount,
         Op::SlotMove,
+        Op::Drill,
     ];
 
     /// Whether it's a machine handle's, for the machine the call is about.

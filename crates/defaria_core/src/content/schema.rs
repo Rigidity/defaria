@@ -1204,6 +1204,10 @@ pub struct MachineDef {
     /// `right`) and a pump or outlet go by.
     #[serde(default)]
     pub facing: Option<String>,
+    /// Lets its script mine one matching block into its slots with
+    /// `m:drill()` in `on_tick`. It needs energy and a slot group.
+    #[serde(default)]
+    pub drill: Option<DrillDef>,
     /// It draws fluid from the world in front of it into a tank.
     #[serde(default)]
     pub pump: Option<PumpDef>,
@@ -1252,6 +1256,25 @@ struct SlotGroupSpec {
     /// title case.
     #[serde(default)]
     label: Option<String>,
+}
+
+/// What a machine's script can reach with `m:drill()`.
+#[derive(Deserialize, JsonSchema, Debug, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct DrillDef {
+    /// The blocks it can mine. Only mineable states that drop themselves
+    /// and have no block entity or script.
+    #[schemars(extend("x-ref" = "blocks"))]
+    pub blocks: MatcherDef,
+    /// Blocks to each side in X and Z, 0 to 2. A radius of 1 cuts a 3 by 3 shaft.
+    pub radius: u32,
+    /// How many layers below the machine it can reach, 1 to 32.
+    pub depth: u32,
+    /// Joules spent per block mined, at least 1.
+    pub energy: u32,
+    /// The slot group that receives the block. Left out, the only one.
+    #[serde(default)]
+    pub slots: Option<String>,
 }
 
 /// A machine's `pump`: how fast it draws, how far it reaches, and which

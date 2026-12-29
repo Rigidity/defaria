@@ -1,0 +1,11 @@
+{
+  tags: ["hand"],
+  inputs: [
+    { item: "machine_casing" },
+    { item: "alloy_plate", count: 2 },
+    { item: "motor" },
+    { item: "circuit" },
+  ],
+  outputs: [{ item: "quarry" }],
+  time: 4,
+}

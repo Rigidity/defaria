@@ -89,7 +89,7 @@ pub use feature::{
 pub use heat::{HeatLook, MAX_SHAKE};
 pub use kit::Kit;
 pub use machine::{
-    Burns, Emits, EnergySpec, FluidMover, Gauge, ItemFilter, MAX_PUMP_REACH, MAX_SLOT_SIZE,
+    Burns, Drill, Emits, EnergySpec, FluidMover, Gauge, ItemFilter, MAX_PUMP_REACH, MAX_SLOT_SIZE,
     MAX_SLOTS, Machine, MachinePort, MachineRecipes, Pump, SlotGroupSpec, TankSpec, resolve_face,
 };
 #[cfg(any(test, feature = "test-support"))]

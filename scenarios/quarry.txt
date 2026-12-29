@@ -1,0 +1,37 @@
+# Real base-game machines. Observe the shallow pit before and after
+# opening a route for the output. The bottom layer of planks stays put.
+# cargo headless scenarios/quarry.txt --radius 4
+camera 48.5 86 51 0 -40
+settle
+fill 42 78 40 54 90 52 air
+fill 42 78 40 54 78 52 planks
+fill 42 79 40 54 80 52 stone
+fill 47 80 43 49 80 43 stone[ore=luma]
+fill 47 79 44 49 79 44 stone[ore=brindle]
+fill 48 81 44 48 81 44 quarry
+fill 46 81 44 46 81 44 combustion_generator
+fill 47 81 44 47 81 44 wire[on=east]
+fill 51 81 44 51 81 44 crate
+wait 6
+put 46 81 44 fuel 1 log
+wait 630
+network 47 81 44
+inspect Slots
+inspect MachineStatus
+screenshot target/scenarios/quarry/cut.png
+wait 1
+fill 48 82 44 51 82 44 tube
+wait 760
+network 49 82 44
+inspect Slots
+inspect MachineStatus
+screenshot target/scenarios/quarry/shaft.png
+wait 1
+camera 51.5 81.5 47.5 0 0
+wait 4
+hold MouseLeft 1
+wait 2
+hold MouseRight 1
+wait 10
+screenshot target/scenarios/quarry/delivery.png
+wait 1

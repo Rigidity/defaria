@@ -364,7 +364,7 @@ A hook's `block` is a handle on a block by position:
 
 A hook can change only its own block and the six next to it
 (`block:neighbour(face):set(...)`); changing anything further is an
-error (`world.place_feature`, which the engine runs, and the logs of a
+error (`world.place_feature`, a [machine’s](#machines) `m:drill()`, and the logs of a
 tree [being felled](#felling-trees) aside). An item's `on_use` can change the block the player looks at and
 the six next to it. Any loaded block can be read; the `data` of one out
 of reach is a read-only copy. A position further
@@ -566,6 +566,7 @@ handle is the machine's own **machine handle**, `m`: everything a
 | `m.ports` | Its ports, a list of `{ face, source, kind, role, network, frozen }`: the face (`"north"`), the current world face of its declared source (for `set_port`), the network kind's id, the role (`"produce"`), the id of the network joined to it or nil, and whether that network is frozen. |
 | `m.active` | Whether it looks like it's working: in its `active_state`. A machine with less than half the power it needs isn't, though it works on some ticks. |
 | `m:set_active(on)` | Sets it working or not, which puts its block in its `active_state` (or back). A recipe machine, or one with `energy.use`, sets this itself every tick, over the script's. Returns whether it changed. |
+| `m:drill()` | For a machine with [`drill`](modding.md#machines), once per `on_tick` only. Returns `"mined"` after moving one real block into its slots and spending the energy, or `"power"` (not charged), `"full"` (the next item doesn't fit), `"unloaded"` (part of the shaft is outside simulation), `"blocked"` (obstructions) or `"empty"` (shaft clear). A failed attempt leaves the energy, slots and world alone. Calling it again this tick, in another hook or on a machine without a drill is an error. |
 | `m.status` | What it last said it's doing, or nil. |
 | `m:set_port(kind, face, role, source?)` | Sets one side of this machine as a wrench would. Give the full network id, a world face, and `"input"`, `"output"`, `"store"` or `"off"`. For several matching routes, give the original world face of the declared port to copy, including its filter. Storage can also be restricted to input or output. Returns whether it changed. Connections and `m.ports` update when the server next rebuilds the network index. |
 | `m:reset_ports()` | Restores this machine's declared layout. Returns whether it changed. |
@@ -608,7 +609,7 @@ Each of these returns how much moved.
 **Nothing is made or lost.** These go through the same code the
 engine's own machines use, and they only move things: fluid and items
 between the machine's own tanks and slots, or between a tank and the
-world next to it; energy only out of the machine, spent. A script makes
+world next to it, or a block from the drill’s shaft into a slot. A drill spends energy only for a successful cut. A script makes
 energy only with `generate`, within the `max_generate` its definition
 gives it; fluid it can't make at all, and items only as any script can,
 by `world.drop` and `player:give`, or `set`ting a plain block that's then mined (that's what recipes and a
@@ -1053,7 +1054,7 @@ in `MachineScriptSystems`), with a `MachineRef` made by
 `MachineRef::create(lua, pos)` for the call's origin. `ScriptWorld` reaches
 the machine's `EnergyBuffer`, `Tanks`, `Slots`, `Ports` and
 `MachineActive`; `api::handle(lua, pos, machine)` makes a machine handle
-or a block handle. `WorldCall::allow_generating(n)` lets the call's
+or a block handle. `WorldCall::machine_tick(n)` allows one attempt to drill and lets the call's
 machine make up to `n` joules (`on_tick` gives it the tick's share of
 `max_generate`); without it, `generate` makes nothing.
 `RecipeFinished` messages, from the recipe machines, run

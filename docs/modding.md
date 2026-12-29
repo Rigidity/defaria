@@ -2365,6 +2365,26 @@ Every field is optional; `machine: {}` is a machine with nothing.
   out, any item passes. `filter: { materials: "#wood" }` takes planks
   and logs of every wood; `filter: ["planks", "#fuel"]` planks and
   anything tagged `fuel`.
+- **`drill`** lets a [machine script](scripting.md#machines) call
+  `m:drill()` once in `on_tick`. For example,
+  `drill: { blocks: ["stone", "soil"], radius: 1, depth: 24, energy: 500, slots: "output" }`
+  spends 500 joules to mine one block into `output` (omit `slots` for a
+  single group). The buffer must hold at least one cut, costing at least
+  1 joule. The script chooses how often to try and what to show.
+  - `radius` (0–2) extends to each side, so 1 digs a 3×3 shaft.
+    `depth` (1–32) counts layers below the machine. The shallowest reachable
+    block goes first, north to south then west to east. No cursor is saved.
+    Each attempt with enough energy costs one script step per voxel in
+    the entire shaft.
+  - `blocks` is a [matcher](#matching-blocks-and-items). Only mineable
+    blocks without a script, block entity or custom drops qualify, and
+    only states their own item places exactly. This includes placed
+    blocks. The drill substitutes for the tool.
+  - Each column needs clear air above its target. Fluid, two halves in
+    one voxel, missing content, obstructing blocks and frozen or unloaded
+    chunks stop that column. A drill leaves supports in place under
+    anything resting on them and waits for missing neighbours. It never
+    spends power on a blocked cut or cuts when the output has no room.
 - **`emits`**, for creative and test machines: `{ item, slots }` keeps
   the slot group `slots` (left out, the only one) full of `item`, in its
   default state, out of nothing, so tubes can take it away. The base

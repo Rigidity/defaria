@@ -7,11 +7,13 @@
 //! components that hold what's in them. See "Machines" in
 //! `docs/modding.md`.
 
+use std::{collections::BTreeMap, sync::Arc};
+
 use super::{
     BlockState, Content, Direction, FULL_FLUID, Property, Recipe,
     bake::{Mix, fluids_named, rotation, title_case},
     check_namespace,
-    matcher::item_states,
+    matcher::{block_states, item_states},
     offset_of, qualify,
     schema::{Attribute, MachineDef, MachineRecipesDef, PortFace, PortRole, Solver},
 };
@@ -57,6 +59,8 @@ pub struct Machine {
     pub recipes: Option<MachineRecipes>,
     /// The side it faces, in this state: its `facing` property's value.
     pub front: Option<Direction>,
+    /// What a scripted machine can mine into its slots.
+    pub drill: Option<Drill>,
     /// It draws fluid from the world in front of it.
     pub pump: Option<Pump>,
     /// It pours fluid into the world in front of it.
@@ -82,6 +86,18 @@ pub struct Burns {
     pub slots: usize,
     /// Watts while it burns.
     pub power: u64,
+}
+
+/// The bounds and cost of one scripted extraction.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Drill {
+    /// The block states it can take, each with its exact block item.
+    pub targets: Arc<BTreeMap<BlockState, ItemState>>,
+    pub radius: i32,
+    pub depth: i32,
+    pub energy: u64,
+    /// An index into [`Machine::slots`].
+    pub slots: usize,
 }
 
 /// A pump: what it draws, and from how far.
@@ -367,6 +383,7 @@ pub(super) struct MachineMix {
     recipes: Option<MachineRecipes>,
     filters: Vec<ItemFilter>,
     emits: Option<Emits>,
+    drill: Option<Drill>,
     pump: Option<Pump>,
     outlet: Option<FluidMover>,
     gauge: Option<Gauge>,
@@ -619,6 +636,32 @@ impl MachineMix {
                 })
             })
             .transpose()?;
+        let drill = def
+            .drill
+            .as_ref()
+            .map(|drill| {
+                if drill.radius > 2 || !(1..=32).contains(&drill.depth) {
+                    return Err(
+                        "machine `drill` needs a radius of 0 to 2 and a depth of 1 to 32"
+                            .to_string(),
+                    );
+                }
+                if drill.energy == 0 || energy.is_none() {
+                    return Err(
+                        "machine `drill` needs an energy buffer and a positive energy cost".into(),
+                    );
+                }
+                let names: Vec<&str> = slots.iter().map(|group| group.name.as_str()).collect();
+                Ok(Drill {
+                    targets: Arc::default(),
+                    radius: drill.radius as i32,
+                    depth: drill.depth as i32,
+                    energy: drill.energy.into(),
+                    slots: pick("slot group", "slots", drill.slots.as_deref(), &names)
+                        .map_err(|error| format!("machine `drill` {error}"))?,
+                })
+            })
+            .transpose()?;
         let outlet = (def.outlet.as_ref())
             .map(|outlet| mover("outlet", outlet.rate, outlet.tank.as_deref()))
             .transpose()?;
@@ -809,6 +852,7 @@ impl MachineMix {
             recipes,
             filters,
             emits,
+            drill,
             pump,
             outlet,
             gauge,
@@ -907,6 +951,11 @@ impl MachineMix {
                 ));
             }
         }
+        if let (Some(drill), Some(energy)) = (&self.drill, &energy)
+            && drill.energy > energy.capacity
+        {
+            return Err("machine `drill.energy` exceeds its `energy.capacity`".into());
+        }
         // Relative ports follow facing even on blocks without a rotated model.
         let sides = if let Some(front) = facing {
             let left = resolve_face(PortFace::Left, facing).unwrap();
@@ -935,6 +984,7 @@ impl MachineMix {
             filters: self.filters.clone(),
             emits: self.emits.clone(),
             front: facing,
+            drill: self.drill.clone(),
             pump: self.pump,
             outlet: self.outlet,
             gauge: self.gauge,
@@ -1070,14 +1120,45 @@ pub(super) fn bake_machine_items(
             filters.push(ItemFilter { items });
         }
     }
-    if filters.is_empty() {
+    let mut targets = BTreeMap::new();
+    if let Some(drill) = &def.drill {
+        let matched = block_states(&drill.blocks, namespace, content)
+            .map_err(|error| format!("machine `drill.blocks`: {error}"))?;
+        // One inverse lookup per definition, shared across all its states.
+        // Break ties like item_for_block: the first exact match wins.
+        // Don't substitute a later variant if that drop has another id.
+        for (i, item) in content.item_states.iter().enumerate() {
+            let Some(state) = item.block else { continue };
+            if matched.binary_search(&state).is_err() {
+                continue;
+            }
+            let block = content.block_of(state);
+            if block.mineable
+                && !block.has_block_entity()
+                && block.script.is_none()
+                && content.state(state).drops.is_none()
+            {
+                targets.entry(state).or_insert(ItemState(i as u32));
+            }
+        }
+        targets.retain(|&state, item| {
+            content.item_of(*item).unwrap().id == content.block_of(state).id
+        });
+        if targets.is_empty() {
+            return Err("machine `drill.blocks` matches no mineable, unscripted plain block that drops itself".into());
+        }
+    } else if filters.is_empty() {
         return Ok(());
     }
+    let targets = Arc::new(targets);
     let block = &content.blocks[index];
     let states = block.first_state as usize..(block.first_state + block.state_count) as usize;
     for state in &mut content.states[states] {
         if let Some(machine) = &mut state.machine {
             machine.filters = filters.clone();
+            if let Some(drill) = &mut machine.drill {
+                drill.targets = targets.clone();
+            }
         }
     }
     Ok(())

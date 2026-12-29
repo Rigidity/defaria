@@ -528,6 +528,30 @@ fn pumps_outlets_and_gauges_are_named() {
 fn behaviour_mistakes_are_reported() {
     for (machine, error) in [
         (
+            r#"{ drill: { blocks: "thing", radius: 3, depth: 10, energy: 1 } }"#,
+            "radius of 0 to 2",
+        ),
+        (
+            r#"{ drill: { blocks: "thing", radius: 1, depth: 33, energy: 1 } }"#,
+            "depth of 1 to 32",
+        ),
+        (
+            r#"{ slots: { a: 1 }, drill: { blocks: "thing", radius: 0, depth: 2, energy: 1 } }"#,
+            "needs an energy buffer",
+        ),
+        (
+            r#"{ energy: { capacity: 2 }, slots: { a: 1 }, drill: { blocks: "thing", radius: 0, depth: 2, energy: 0 } }"#,
+            "positive energy cost",
+        ),
+        (
+            r#"{ energy: { capacity: 2 }, slots: { a: 1 }, drill: { blocks: "thing", radius: 0, depth: 1, energy: 3 } }"#,
+            "`drill.energy` exceeds",
+        ),
+        (
+            r#"{ energy: { capacity: 2 }, slots: { a: 1 }, drill: { blocks: "thing", radius: 0, depth: 1, energy: 1, slots: "missing" } }"#,
+            "machine `drill`",
+        ),
+        (
             r#"{ tanks: { a: { capacity: 1 } }, pump: { rate: 1 } }"#,
             "needs its `facing`",
         ),
@@ -797,4 +821,81 @@ fn a_burning_machine_names_its_fuel_and_power() {
             content.errors
         );
     }
+}
+
+#[test]
+fn drilling_only_collects_plain_blocks_and_uses_the_hand_mined_variant() {
+    let load = |extra: &str| {
+        let rig = format!(
+            r#"{{
+            model: "quad", textures: {{ all: "a" }},
+            machine: {{
+                energy: {{ capacity: 10 }}, slots: {{ output: 1 }},
+                drill: {{ blocks: ["sealed", "scripted", "chest", "custom", "other"{extra}],
+                          radius: 0, depth: 1, energy: 1 }}
+            }}
+        }}"#
+        );
+        test_mod(&[
+            ("blocks/rig.json5", &rig),
+            (
+                "blocks/other.json5",
+                r#"{ model: "quad", textures: { all: "a" }, item: false }"#,
+            ),
+            ("items/alias.json5", r#"{ texture: "a", block: "other" }"#),
+            ("items/other.json5", r#"{ texture: "a", block: "other" }"#),
+            (
+                "blocks/sealed.json5",
+                r#"{ model: "quad", textures: { all: "a" }, mineable: false }"#,
+            ),
+            (
+                "blocks/scripted.json5",
+                r#"{ model: "quad", textures: { all: "a" }, script: "s" }"#,
+            ),
+            ("scripts/s.luau", "return {}"),
+            (
+                "blocks/chest.json5",
+                r#"{ model: "quad", textures: { all: "a" }, machine: { slots: { items: 1 } } }"#,
+            ),
+            (
+                "blocks/custom.json5",
+                r#"{ model: "quad", textures: { all: "a" }, drops: [] }"#,
+            ),
+            (
+                "blocks/plain.json5",
+                r#"{ model: "quad", textures: { all: "a" }, item: false }"#,
+            ),
+            (
+                "items/plain.json5",
+                r#"{ texture: "a", block: "plain", properties: { grade: ["raw", "refined"] } }"#,
+            ),
+        ])
+    };
+    let content = load(r#", "plain""#);
+    assert!(content.errors.is_empty(), "{:#?}", content.errors);
+    let rig = content.default_state("test:rig").unwrap();
+    let plain = content.default_state("test:plain").unwrap();
+    let drill = content.machine(rig).unwrap().drill.as_ref().unwrap();
+    assert_eq!(drill.targets.len(), 1);
+    assert_eq!(
+        drill.targets[&plain],
+        crate::game_mode::item_for_block(&content, plain).unwrap()
+    );
+
+    let other = content.default_state("test:other").unwrap();
+    assert_eq!(
+        crate::game_mode::item_for_block(&content, other),
+        content.default_item("test:alias")
+    );
+    assert!(!drill.targets.contains_key(&other));
+
+    let invalid = load("");
+    assert!(
+        invalid
+            .errors
+            .iter()
+            .any(|error| error.contains("matches no mineable")),
+        "{:#?}",
+        invalid.errors
+    );
 }
