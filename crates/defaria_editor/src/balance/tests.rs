@@ -1209,6 +1209,28 @@ fn table_redo_cannot_replay_a_pending_choice_after_a_file_page_edit() {
 }
 
 #[test]
+fn completing_a_json_draft_keeps_the_previous_table_step() {
+    let mut bench = Bench::demo("undo-after-draft");
+    let gold = row(GOLD);
+    bench.show(Group::Materials);
+    assert!(bench.set(&gold, "hardness", "3"));
+    bench.editor.open(&gold.file).unwrap();
+    let doc = bench.editor.current().unwrap();
+    let text = doc.text();
+    doc.type_json(text.replace("weight: 5", "weight: "), 1.0);
+    assert!(doc.has_draft());
+    doc.type_json(text.replace("weight: 5", "weight: 6"), 2.0);
+    assert!(bench.balance.undo(&mut bench.editor));
+    bench.refresh();
+    assert_eq!(bench.text(&gold, "weight"), "6");
+    assert_eq!(bench.text(&gold, "hardness"), "1.5");
+    assert!(bench.balance.redo(&mut bench.editor));
+    bench.refresh();
+    assert_eq!(bench.text(&gold, "weight"), "6");
+    assert_eq!(bench.text(&gold, "hardness"), "3");
+}
+
+#[test]
 fn table_undo_cannot_revive_a_discarded_or_unresolved_predecessor() {
     for pending in [false, true] {
         let mut bench = Bench::demo("undo-predecessor");

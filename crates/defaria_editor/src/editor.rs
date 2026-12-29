@@ -173,7 +173,10 @@ impl Document {
         if next == self.current {
             return;
         }
-        next.balance_step = None;
+        // A draft sits over the same source until it parses again.
+        if next.draft.is_none() {
+            next.balance_step = None;
+        }
         let grouped = self
             .last_edit
             .zip(now)
@@ -857,7 +860,15 @@ impl Editor {
         } else {
             let text = fs::read_to_string(path).map_err(|e| format!("{file}: {e}"))?;
             if let Some(doc) = self.docs.get_mut(file) {
-                if doc.disk_text != text && doc.reconcile(&text).is_none() {
+                // A file edited solely on its own page still uses whole-file
+                // reload and undo. Balance can have steps on either stack.
+                if doc.disk_text != text
+                    && std::iter::once(&doc.current)
+                        .chain(&doc.undo)
+                        .chain(&doc.redo)
+                        .any(|s| s.balance != BalanceState::None || s.balance_step.is_some())
+                    && doc.reconcile(&text).is_none()
+                {
                     // Undo can still recover the exact text, but only an
                     // explicit whole-file decision can overwrite this version.
                     for step in doc.undo.iter_mut().chain([&mut doc.current]) {
