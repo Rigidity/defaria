@@ -344,7 +344,17 @@ exec /bin/cp "$@"
         for repair in (False, True):
             if repair:
                 shutil.copy2(self.source / lib, self.target / nested)
-                self.invoke(fail=True, PATH=self.fake_tool("codesign", "exit 1\n"))
+                # Kill the relocation helper with its scratch copy still present.
+                before = set(self.target.rglob("*"))
+                self.invoke(fail=True, PATH=self.fake_tool("codesign", 'kill -KILL "$PPID"; exit 1\n'))
+                self.assertEqual(set(self.target.rglob("*")), before)
+                self.assertEqual((self.target / nested).read_bytes(), (self.source / lib).read_bytes())
+                # A rebuild that replaced the file while signing must win.
+                tool = self.fake_tool("codesign", """
+cp -p "$BUILT" "$BUILT.new" && mv "$BUILT.new" "$BUILT" || exit 1
+exec /usr/bin/codesign "$@"
+""")
+                self.invoke(fail=True, PATH=tool, BUILT=self.target / nested)
                 self.assertEqual((self.target / nested).read_bytes(), (self.source / lib).read_bytes())
             self.invoke()
             for path in (lib, nested):

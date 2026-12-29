@@ -133,7 +133,7 @@ linked_dylibs() {
 # differing blocks to a clone. Publish atomically even on a repair of an
 # already seeded target, where a failed edit could leave an unsigned dylib.
 relocate_dylib() {
-    python3 - "$1" "$2" <<'PYTHON'
+    python3 - "$1" "$2" "$new" <<'PYTHON'
 import os
 from pathlib import Path
 from subprocess import run
@@ -142,7 +142,7 @@ from tempfile import TemporaryDirectory
 
 lib = Path(sys.argv[1])
 original = lib.stat()
-with TemporaryDirectory(dir=lib.parent) as tmp:
+with TemporaryDirectory(dir=sys.argv[3]) as tmp:
     signed = Path(tmp) / lib.name
     patched = Path(tmp) / "patched"
     run(["cp", "-cp", lib, signed], check=True)
@@ -157,6 +157,9 @@ with TemporaryDirectory(dir=lib.parent) as tmp:
                 dst.write(block)
         dst.truncate()
     os.utime(patched, ns=(original.st_atime_ns, original.st_mtime_ns))
+    current = lib.stat()
+    if not os.path.samestat(original, current) or original.st_mtime_ns != current.st_mtime_ns:
+        sys.exit(f"seed-worktree-target: {lib} changed during repair")
     os.replace(patched, lib)
 PYTHON
 }
@@ -164,6 +167,11 @@ PYTHON
 own_dylibs() {
     [ "$(uname)" = Darwin ] || return 0
     libs=$(linked_dylibs "$1")
+    # Keep scratch files out of existing profiles too, even after a kill.
+    if [ "$1" = "$target" ] && [ -n "$libs" ]; then
+        begin_stage
+        mkdir "$new"
+    fi
     while IFS= read -r lib; do
         [ -n "$lib" ] || continue
         dest=$target/${lib#"$1"/}
@@ -227,7 +235,7 @@ recover_stage() {
     fi
 }
 
-stage_copy() {
+begin_stage() {
     # A kill just before creating or just after removing the marker leaves
     # an empty directory. Never take over a nonempty unmarked directory.
     if [ -d "$stage" ]; then
@@ -237,6 +245,10 @@ stage_copy() {
     trap finish_stage EXIT
     touch "$stage/.in-progress"
     new=$stage/new
+}
+
+stage_copy() {
+    begin_stage
     if [ -d "$seed" ]; then
         copy "$seed" "$new"
         check_seed

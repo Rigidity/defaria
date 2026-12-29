@@ -44,8 +44,9 @@ dev build.
   filesystems with reflinks can share disk blocks until a file changes.
   On macOS the script gives each Bevy dylib a local install name and signs it
   in a temporary copy, then writes only the changed blocks to a clone. Allow
-  temporary space for one dylib. On APFS, `du` counts shared blocks in every
-  worktree. The seed script test checks private bytes on supported volumes.
+  temporary space for two dylibs. Run repairs in an existing checkout only
+  while its build is idle. On APFS, `du` counts shared blocks in every worktree.
+  The seed script test checks private bytes on supported volumes.
 
   Without copy-on-write (including across volumes), budget a full copy per
   worktree and temporary space for another copy when updating the seed.
