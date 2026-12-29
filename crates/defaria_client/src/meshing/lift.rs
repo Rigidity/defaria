@@ -470,7 +470,7 @@ fn watch(
             let local = eye - pose.translation - piece.translation;
             let at = local.floor().as_ivec3();
             if sorted.0 != Some(at)
-                && let Some(mesh) = meshes.get_mut(&mesh.0)
+                && let Some(mut mesh) = meshes.get_mut(&mesh.0)
             {
                 mesh.insert_indices(faces.indices_from(local));
                 sorted.0 = Some(at);
