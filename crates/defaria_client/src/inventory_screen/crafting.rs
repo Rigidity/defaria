@@ -781,7 +781,9 @@ fn click_recipe(
         return;
     }
     let again = picked.current.as_ref() == Some(&entry.recipe);
-    picked.pick(&content, &entry.recipe);
+    if !again {
+        picked.pick(&content, &entry.recipe);
+    }
     let unique = content
         .recipe(&entry.recipe)
         .is_some_and(|recipe| unique_output(&content, recipe));

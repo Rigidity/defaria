@@ -14,9 +14,7 @@
 use std::collections::BTreeMap;
 
 use bevy::{
-    prelude::*,
-    ui::{InteractionDisabled, Pressed},
-    ui_widgets::Activate,
+    picking::events::PointerState, prelude::*, ui::InteractionDisabled, ui_widgets::Activate,
 };
 
 use super::{
@@ -765,7 +763,8 @@ fn show_details(
     player: Option<Single<Ref<Inventory>, With<LocalPlayer>>>,
     mut bodies: Query<(Entity, &mut DetailsBody)>,
     mut scroll: Query<&mut ScrollPosition, With<DetailsScroll>>,
-    holding: Query<(), (With<VariantButton>, With<Pressed>)>,
+    variants: Query<(), With<VariantButton>>,
+    pointers: Option<Res<PointerState>>,
     mut pending: Local<bool>,
     mut rows: Query<&mut Visibility, With<MakeRow>>,
     buttons: Query<(Entity, &MakeButton, &Children, Has<InteractionDisabled>)>,
@@ -783,7 +782,16 @@ fn show_details(
     }
     // Rebuilding the body would remove the pressed button before Bevy
     // delivers its click. Hold it through a pickup or a queued craft.
-    *pending = !holding.is_empty();
+    // A stationary pointer can scroll off a button before release, leaving
+    // its Pressed marker behind. The pointer itself always ends the press.
+    *pending = pointers.is_some_and(|state| {
+        state.pointer_buttons.values().any(|button| {
+            button
+                .pressing
+                .keys()
+                .any(|&entity| variants.contains(entity))
+        })
+    });
     if *pending {
         return;
     }
@@ -1013,7 +1021,9 @@ fn pick_way(
         .get(pressed.entity)
         .map(|way| &way.0)
         .or_else(|_| variants.get(pressed.entity).map(|variant| &variant.0));
-    if let Ok(id) = id {
+    if let Ok(id) = id
+        && picked.current.as_ref() != Some(id)
+    {
         picked.pick(&content, id);
     }
 }
@@ -1430,6 +1440,20 @@ mod tests {
         for words in ["Stone Pickaxe (Handle: Oak)", "have 7", "made first"] {
             assert!(said.contains(&words), "{words}: {said:?}");
         }
+
+        // Scrolling the button out from under the pointer can leave it
+        // marked Pressed even after release. Clearing the pick must still
+        // hide Make and reset the scroll for the next item.
+        world.init_resource::<PointerState>();
+        let mut variants = world.query_filtered::<Entity, With<VariantButton>>();
+        let choice = variants.iter(world).next().unwrap();
+        world.entity_mut(choice).insert(bevy::ui::Pressed);
+        let mut scroll = world.query_filtered::<&mut ScrollPosition, With<DetailsScroll>>();
+        scroll.single_mut(world).unwrap().0.y = 32.0;
+        world.resource_mut::<PickedRecipe>().current = None;
+        app.update();
+        assert_eq!(row(&mut app), Visibility::Hidden);
+        assert_eq!(scroll.single(app.world()).unwrap().0.y, 0.0);
     }
 
     /// The screen can close in the frame the pick or what's carried
