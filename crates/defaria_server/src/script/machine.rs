@@ -31,7 +31,7 @@
 
 use std::{collections::VecDeque, time::Instant};
 
-use bevy::{ecs::message::MessageCursor, prelude::*};
+use bevy::{ecs::message::MessageCursor, platform::collections::HashSet, prelude::*};
 use mlua::Lua;
 
 use super::{
@@ -61,13 +61,18 @@ pub struct MachineScriptPlugin;
 impl Plugin for MachineScriptPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<MachineTickPhase>()
+            .init_resource::<ReplacedMachines>()
             .add_systems(Update, note_synced_edits.after(follow_block_changes))
             .init_resource::<PendingRecipeHooks>()
             .init_resource::<CatchUpHooks>()
             .add_systems(Update, run_catch_up_hooks.after(CatchUpSystems))
             .add_systems(
                 FixedUpdate,
-                (run_recipe_hooks.run_if(on_network_tick), run_machine_ticks)
+                (
+                    note_replacements,
+                    run_recipe_hooks.run_if(on_network_tick),
+                    run_machine_ticks,
+                )
                     .chain()
                     .in_set(MachineScriptSystems)
                     .in_set(NetworkTick::Machines)
@@ -115,13 +120,38 @@ pub struct MachineTickPhase {
     /// For each slot, the machine its turn starts with next (see
     /// [`run_machine_ticks`]).
     next: Vec<Option<IVec3>>,
-    /// The edits whose block entities already have their new parts.
-    synced: MessageCursor<VoxelChanged>,
+}
+
+/// A voxel edit can precede FixedUpdate. Don't run a new machine's
+/// script on the previous one's parts, even if the same kind was put back.
+#[derive(Resource, Default)]
+struct ReplacedMachines {
+    edits: MessageCursor<VoxelChanged>,
+    positions: HashSet<IVec3>,
+}
+
+fn note_replacements(
+    mut replaced: ResMut<ReplacedMachines>,
+    edits: Res<Messages<VoxelChanged>>,
+    content: Res<Content>,
+) {
+    let ReplacedMachines {
+        edits: cursor,
+        positions,
+    } = &mut *replaced;
+    for edit in cursor.read(&edits) {
+        if content.machine(edit.before).is_some()
+            && content.state(edit.before).block != content.state(edit.after).block
+        {
+            positions.insert(edit.pos);
+        }
+    }
 }
 
 // Block entities follow all edits in Update, after RemeshChunks.
-fn note_synced_edits(mut phase: ResMut<MachineTickPhase>, edits: Res<Messages<VoxelChanged>>) {
-    phase.synced = edits.get_cursor_current();
+fn note_synced_edits(mut replaced: ResMut<ReplacedMachines>, edits: Res<Messages<VoxelChanged>>) {
+    replaced.edits = edits.get_cursor_current();
+    replaced.positions.clear();
 }
 
 impl MachineTickPhase {
@@ -155,8 +185,8 @@ fn run_machine_ticks(
         (With<MachineActive>, Without<crate::simulation::Frozen>),
     >,
     mut runtime: ResMut<ScriptRuntime>,
-    content: Res<Content>,
-    mut access: ParamSet<(Res<Messages<VoxelChanged>>, ScriptWorld)>,
+    replaced: Res<ReplacedMachines>,
+    mut world: ScriptWorld,
 ) {
     let steps = steps_per_network_tick(&fixed);
     let step = if clock.due {
@@ -174,23 +204,11 @@ fn run_machine_ticks(
         return;
     }
     phase.next.resize(steps as usize, None);
-    // Edits can precede FixedUpdate. Never run a new block's script
-    // on parts that still belong to the old machine, even if the same
-    // block was removed and put back before Update.
-    let replaced: bevy::platform::collections::HashSet<_> = phase
-        .synced
-        .clone()
-        .read(&access.p0())
-        .filter(|edit| {
-            content.state(edit.before).block != content.state(edit.after).block
-                && content.machine(edit.before).is_some()
-        })
-        .map(|edit| edit.pos)
-        .collect();
-    let mut world = access.p1();
     let mut due: Vec<(IVec3, &str, u64)> = machines
         .iter()
-        .filter(|(block, _)| tick_slot(block.pos, steps) == step && !replaced.contains(&block.pos))
+        .filter(|(block, _)| {
+            tick_slot(block.pos, steps) == step && !replaced.positions.contains(&block.pos)
+        })
         .filter(|(_, ports)| {
             !ports.is_some_and(|ports| {
                 ports
@@ -285,6 +303,7 @@ impl PendingRecipeHooks {
 /// runs doesn't get it.
 fn run_recipe_hooks(
     mut finished: MessageReader<RecipeFinished>,
+    replaced: Res<ReplacedMachines>,
     mut pending: ResMut<PendingRecipeHooks>,
     block_entities: Res<BlockEntities>,
     settings: Res<HookSettings>,
@@ -305,7 +324,7 @@ fn run_recipe_hooks(
             break;
         }
         let (done, entity) = pending.hooks.pop_front().expect("it isn't empty");
-        if block_entities.get(done.pos) != entity {
+        if replaced.positions.contains(&done.pos) || block_entities.get(done.pos) != entity {
             // Not the machine that finished it.
             continue;
         }

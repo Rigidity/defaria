@@ -1348,6 +1348,7 @@ fn drilling_waits_for_the_replacement_machines_own_parts() {
         })
         .unwrap();
     world.resource_mut::<NetworkClock>().due = true;
+    world.run_system_once(note_replacements).unwrap();
     world.run_system_once(run_machine_ticks).unwrap();
     assert_eq!(bored_voxel(&mut app, below), stone);
     assert_eq!(stored(&app, at), 100);
@@ -1357,4 +1358,25 @@ fn drilling_waits_for_the_replacement_machines_own_parts() {
     ticks(&mut app, 3);
     assert_eq!(bored_voxel(&mut app, below), BlockState::AIR);
     assert_eq!(stored(&app, at), 0);
+}
+
+#[test]
+fn a_recipe_cannot_finish_on_a_replacement_before_its_parts_are_rebuilt() {
+    let mut app = app();
+    let pos = v(4, 4, 4);
+    set(&mut app, &[(pos, block("test:oven"))]);
+    let world = app.world_mut();
+    world.write_message(RecipeFinished {
+        pos,
+        recipe: "fixture:smelt_ore[ore=fixture:iron]".into(),
+    });
+    world
+        .run_system_once(move |mut voxels: Voxels| {
+            assert!(voxels.set(pos, BlockState::AIR));
+            assert!(voxels.set(pos, block("test:oven")));
+        })
+        .unwrap();
+    world.run_system_once(note_replacements).unwrap();
+    world.run_system_once(run_recipe_hooks).unwrap();
+    assert_eq!(int(&app, pos, "done"), 0);
 }
