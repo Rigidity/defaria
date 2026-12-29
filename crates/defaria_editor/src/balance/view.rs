@@ -68,7 +68,7 @@ pub fn show(
     balance.refresh(editor, facts.content, facts.refs);
     let current = facts.content.map(|(of, _)| of) == Some(editor.generation);
     toolbar(ui, editor, balance, current);
-    changed_while_typing(ui, editor, balance);
+    let settled = changed_while_typing(ui, editor, balance);
     balance.refresh(editor, facts.content, facts.refs);
     if let Some(place) = &balance.reveal
         && !balance.order.rows.contains(&place.row)
@@ -81,6 +81,15 @@ pub fn show(
     let act = grid(ui, editor, balance, facts, current);
     if !matches!(act, Some(Act::Finish(Some(_)))) {
         balance.held.clear();
+    }
+    if let Some(place) = settled {
+        // Typing goes on in the cell. Not before it's drawn, or the click on
+        // the button would take the keyboard from it.
+        match &mut balance.active {
+            Some(active) => active.focus = true,
+            None => _ = balance.begin(&place),
+        }
+        return None;
     }
     match act? {
         Act::Begin(place) => {
@@ -126,8 +135,10 @@ pub fn show(
             } else if way.is_some()
                 && let Some(active) = &mut balance.active
             {
-                // Back to it from Enter or Tab, to put it right.
+                // Back to it from Enter or Tab, to put it right. What was
+                // typed after wasn't meant for it.
                 active.focus = true;
+                balance.held.clear();
             }
         }
         Act::Cancel => balance.leave(editor),
@@ -224,11 +235,11 @@ pub fn save(editor: &mut Editor, balance: &mut Balance) {
 }
 
 /// What to do about a cell whose number changed while it was typed in.
-fn changed_while_typing(ui: &mut Ui, editor: &mut Editor, balance: &mut Balance) {
+/// Returns the cell once that's chosen.
+fn changed_while_typing(ui: &mut Ui, editor: &mut Editor, balance: &mut Balance) -> Option<Place> {
     let waiting = |active: &&Active| active.changed || active.lost;
-    let Some(active) = balance.active.as_ref().filter(waiting) else {
-        return;
-    };
+    let active = balance.active.as_ref().filter(waiting)?;
+    let place = active.place.clone();
     let now = balance.now_at(active);
     let typed = match active.text.trim() {
         "" => "leaving it out".to_string(),
@@ -263,9 +274,8 @@ fn changed_while_typing(ui: &mut Ui, editor: &mut Editor, balance: &mut Balance)
             }
         });
     });
-    if let Some(mine) = mine {
-        balance.settle(mine, editor);
-    }
+    balance.settle(mine?, editor);
+    Some(place)
 }
 
 fn grid(
@@ -756,8 +766,17 @@ fn typed_after(events: &mut Vec<Event>) -> Vec<Event> {
     let Some(end) = events.iter().position(goes_on) else {
         return Vec::new();
     };
-    let (typed, rest) = (events.split_off(end + 1).into_iter())
-        .partition(|event| matches!(event, Event::Key { .. } | Event::Text(_) | Event::Paste(_)));
+    let (typed, rest) = (events.split_off(end + 1).into_iter()).partition(|event| {
+        matches!(
+            event,
+            Event::Key { .. }
+                | Event::Text(_)
+                | Event::Paste(_)
+                | Event::Copy
+                | Event::Cut
+                | Event::Ime(_)
+        )
+    });
     events.extend::<Vec<_>>(rest);
     typed
 }
@@ -776,6 +795,15 @@ fn typing(ui: &mut Ui, balance: &mut Balance, rect: Rect, cell: &Cell) -> Option
         state.store(ui.ctx(), id);
         ui.memory_mut(|memory| memory.request_focus(id));
     } else if active.refocus && active.keyboard && ui.memory(|memory| memory.focused().is_none()) {
+        ui.memory_mut(|memory| memory.request_focus(id));
+    } else if active.keyboard
+        && ui.memory(|memory| memory.focused().is_none())
+        && ui
+            .input(|input| input.events.iter().find_map(ending))
+            .is_some_and(|(key, _)| key != Key::Escape)
+    {
+        // egui took it for an Escape pressed after Tab or Enter in the same
+        // frame, which is for the next cell.
         ui.memory_mut(|memory| memory.request_focus(id));
     }
     active.refocus = false;

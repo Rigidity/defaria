@@ -1052,7 +1052,7 @@ fn frame_in(
     state: &mut EditorUi,
     keys: &[egui::Event],
     focused: bool,
-) {
+) -> Vec<egui::epaint::ClippedShape> {
     let input = egui::RawInput {
         screen_rect: Some(Rect::from_min_size(
             Default::default(),
@@ -1064,6 +1064,25 @@ fn frame_in(
     };
     let mut output = ctx.run_ui(input, |ui| ui::draw(ui.ctx(), editor, state, 0.0));
     output.textures_delta.clear();
+    output.shapes
+}
+
+/// Where some text is drawn.
+fn find_text(
+    ctx: &egui::Context,
+    editor: &mut Editor,
+    state: &mut EditorUi,
+    text: &str,
+) -> egui::Pos2 {
+    let shapes = frame_in(ctx, editor, state, &[], true);
+    (shapes.iter())
+        .find_map(|clipped| match &clipped.shape {
+            egui::Shape::Text(shape) if shape.galley.text() == text => {
+                Some(shape.pos + shape.galley.size() / 2.0)
+            }
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("`{text}` isn't shown"))
 }
 
 fn press(key: egui::Key, modifiers: egui::Modifiers) -> egui::Event {
@@ -1204,6 +1223,44 @@ fn typing_moves_between_cells_and_nothing_typed_is_lost() {
         frame(&ctx, editor, &mut state, &[]);
     }
 
+    // With Escape after, which is for the next cell, and with what's for
+    // the next one when this one's is refused.
+    for (keys, hardness, left) in [
+        (
+            vec![text("31"), enter.clone(), press(egui::Key::Escape, none)],
+            "31",
+            None,
+        ),
+        (
+            vec![text("32"), tab.clone(), press(egui::Key::Escape, none)],
+            "32",
+            None,
+        ),
+        (
+            vec![text("1,5"), tab.clone(), text("33"), tab.clone()],
+            "32",
+            Some("1,5"),
+        ),
+        (vec![tab.clone(), egui::Event::Cut], "32", Some("")),
+    ] {
+        assert!(state.balance.begin(&place(&gold, "hardness")));
+        for _ in 0..3 {
+            frame(&ctx, editor, &mut state, &[]);
+        }
+        frame(&ctx, editor, &mut state, &keys);
+        frame(&ctx, editor, &mut state, &[]);
+        assert_eq!(shown(&state, &gold, "hardness").as_deref(), Some(hardness));
+        let active = state.balance.active.take();
+        assert_eq!(
+            active.map(|active| active.text).as_deref(),
+            left,
+            "{keys:?}"
+        );
+        frame(&ctx, editor, &mut state, &[]);
+    }
+    assert!(state.balance.undo(editor));
+    assert!(state.balance.undo(editor));
+
     // A row that's only shown while it's typed in goes with it, and the
     // search stays.
     assert!(state.balance.begin(&place(&gold, "hardness")));
@@ -1239,14 +1296,25 @@ fn typing_moves_between_cells_and_nothing_typed_is_lost() {
     assert!(state.balance.begin(&place(&tin, "weight")));
     frame(&ctx, editor, &mut state, &[]);
     frame(&ctx, editor, &mut state, &[text("8")]);
+    // With what's typed in the same frame, or for the next cell.
     let save = press(egui::Key::S, egui::Modifiers::COMMAND);
-    frame(&ctx, editor, &mut state, &[save]);
+    let typed = [text("4"), back, text("17"), save.clone()];
+    frame(&ctx, editor, &mut state, &typed);
+    frame(&ctx, editor, &mut state, &[]);
+    frame(&ctx, editor, &mut state, &[]);
     assert!(!editor.any_dirty());
+    assert_eq!(shown(&state, &tin, "weight").as_deref(), Some("84"));
+    assert_eq!(shown(&state, &tin, "hardness").as_deref(), Some("17"));
+    assert!(state.balance.begin(&place(&tin, "weight")));
+    frame(&ctx, editor, &mut state, &[]);
+    frame(&ctx, editor, &mut state, &[text("8"), save]);
+    assert!(!editor.any_dirty());
+    frame(&ctx, editor, &mut state, &[]);
     let on_disk = |editor: &Editor, row: &RowKey| {
         fs::read_to_string(editor.project.path_of(&row.file)).unwrap()
     };
     assert!(on_disk(editor, &gold).contains("hardness: 4"));
-    assert!(on_disk(editor, &tin).contains("hardness: 7, weight: 8"));
+    assert!(on_disk(editor, &tin).contains("hardness: 17, weight: 8"));
 
     // So does leaving for the files, unless it can't be taken.
     assert!(state.balance.begin(&place(&tin, "weight")));
@@ -1316,6 +1384,45 @@ fn a_cell_that_comes_back_has_the_keyboard_it_had() {
         frame(&ctx, editor, &mut state, &[typed("5")]);
         let active = state.balance.active.as_ref().unwrap();
         assert_eq!((active.text.as_str(), active.lost), (then, false));
+    }
+}
+
+/// Settling a number that changed while it was typed in goes on in its cell.
+#[test]
+fn typing_goes_on_after_choosing_whose_number_to_use() {
+    let mut bench = Bench::demo("chosen");
+    let ctx = egui::Context::default();
+    let mut state = EditorUi::default();
+    state.view = View::Balance;
+    let gold = row(GOLD);
+    let path = bench.path(&gold);
+    let editor = &mut bench.editor;
+    let text = |text: &str| egui::Event::Text(text.into());
+    for _ in 0..3 {
+        frame(&ctx, editor, &mut state, &[]);
+    }
+    for (button, typed, outside, then) in
+        [("Use mine", "81", "6", "81"), ("Drop mine", "82", "7", "7")]
+    {
+        let at = state.balance.rect(&gold, "weight").unwrap().center();
+        click(&ctx, editor, &mut state, at);
+        frame(&ctx, editor, &mut state, &[text(typed)]);
+        fs::write(&path, format!("{{ name: \"Gold\", weight: {outside} }}")).unwrap();
+        editor.rescan();
+        frame(&ctx, editor, &mut state, &[]);
+        let at = find_text(&ctx, editor, &mut state, button);
+        click(&ctx, editor, &mut state, at);
+        let active = state.balance.active.as_ref().expect(button);
+        assert_eq!(active.place.row, gold);
+        assert_eq!(active.place.column, "weight");
+        assert_eq!((active.began.as_str(), active.text.as_str()), (then, then));
+        frame(&ctx, editor, &mut state, &[text("9")]);
+        let active = state.balance.active.as_ref().expect(button);
+        assert_eq!(active.text, "9", "typed over all of it");
+        let escape = press(egui::Key::Escape, egui::Modifiers::NONE);
+        frame(&ctx, editor, &mut state, &[escape]);
+        editor.save_all().unwrap();
+        frame(&ctx, editor, &mut state, &[]);
     }
 }
 

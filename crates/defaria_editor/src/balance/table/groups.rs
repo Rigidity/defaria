@@ -361,7 +361,7 @@ pub fn tools(facts: &Facts) -> Table {
 }
 
 const OWN_FACTOR: &str = "What this multiplies its material's number by. Change it to tune \
-    this one and leave everything else made of the material alone. Left out, it's 1.";
+    this in every material it's made of, and nothing else. Left out, it's 1.";
 
 /// What a number averaged from materials' stats is multiplied by, which is
 /// its own, where the stats are shared with everything made of them.

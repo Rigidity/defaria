@@ -479,6 +479,11 @@ impl Balance {
         (self.active.as_ref()).is_some_and(|active| active.text.trim() != active.began)
     }
 
+    /// Whether something typed is still to be given to the cell it's for.
+    pub fn holds_keys(&self) -> bool {
+        !self.held.is_empty()
+    }
+
     /// Undoes the last change made here, whichever file it was to: only the
     /// cell, if its file has changed since. Returns whether it did.
     pub fn undo(&mut self, editor: &mut Editor) -> bool {

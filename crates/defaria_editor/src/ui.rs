@@ -152,6 +152,9 @@ pub fn draw(ctx: &Context, editor: &mut Editor, ui_state: &mut EditorUi, now: f6
     if ui_state.view == View::Balance {
         egui::CentralPanel::default_margins()
             .show(&mut root, |ui| balance(ui, editor, ui_state, &errors));
+        // After it, as it takes what's typed as it's drawn, and what comes
+        // before this in the same frame is to be saved too.
+        save_shortcut(ctx, editor, ui_state);
     } else {
         Panel::left("files")
             .resizable(true)
@@ -166,12 +169,17 @@ pub fn draw(ctx: &Context, editor: &mut Editor, ui_state: &mut EditorUi, now: f6
     quit_window(ctx, editor, ui_state);
 }
 
-fn shortcuts(ctx: &Context, editor: &mut Editor, ui_state: &mut EditorUi) {
+fn save_shortcut(ctx: &Context, editor: &mut Editor, ui_state: &mut EditorUi) {
     if ctx.input_mut(|input| input.consume_shortcut(&SAVE)) {
         save_all(editor, ui_state);
     }
-    // What's typed in a cell has a history of its own until it's taken.
-    if ui_state.view == View::Balance && ui_state.balance.typing() {
+}
+
+fn shortcuts(ctx: &Context, editor: &mut Editor, ui_state: &mut EditorUi) {
+    if ui_state.view != View::Balance {
+        save_shortcut(ctx, editor, ui_state);
+    } else if ui_state.balance.typing() || ui_state.balance.holds_keys() {
+        // What's typed in a cell has a history of its own until it's taken.
         return;
     }
     if ctx.input_mut(|input| input.consume_shortcut(&REDO)) {
