@@ -1,6 +1,7 @@
 use bevy::{
     app::SubApp,
     asset::AssetId,
+    math::DVec3,
     mesh::{BaseMeshPipelineKey, MeshVertexBufferLayouts},
     pbr::{
         MeshTransforms, RenderMeshInstanceCpu, RenderMeshInstanceGpu,
@@ -19,6 +20,7 @@ use bevy::{
 };
 
 use super::*;
+use crate::origin::draw_around;
 use defaria_core::perlin::splitmix64;
 
 /// Evenly from 0 to 1, the same every run.
@@ -39,13 +41,18 @@ fn direction(state: &mut u64) -> Vec3 {
     }
 }
 
-fn blocks(cube: LandCube) -> f32 {
-    (CHUNK_SIZE << cube.level) as f32
+fn blocks(cube: LandCube) -> f64 {
+    (CHUNK_SIZE << cube.level) as f64
 }
 
 /// The cubes a line of sight goes through, nearest first, where `split`
 /// says which are made of smaller ones.
-fn seen_along(eye: Vec3, to: Vec3, length: f32, split: impl Fn(LandCube) -> bool) -> Vec<LandCube> {
+fn seen_along(
+    eye: DVec3,
+    to: DVec3,
+    length: f64,
+    split: impl Fn(LandCube) -> bool,
+) -> Vec<LandCube> {
     let mut cubes = Vec::new();
     let mut gone = 0.0;
     while gone < length {
@@ -54,7 +61,7 @@ fn seen_along(eye: Vec3, to: Vec3, length: f32, split: impl Fn(LandCube) -> bool
             .rev()
             .map(|level| LandCube {
                 level,
-                coord: (at / (CHUNK_SIZE << level) as f32).floor().as_ivec3(),
+                coord: (at / (CHUNK_SIZE << level) as f64).floor().as_ivec3(),
             })
             .find(|&cube| cube.level == 0 || !split(cube))
             .unwrap();
@@ -64,28 +71,33 @@ fn seen_along(eye: Vec3, to: Vec3, length: f32, split: impl Fn(LandCube) -> bool
         let leaves = (0..3)
             .filter(|&axis| to[axis] != 0.0)
             .map(|axis| {
-                let side = (cube.coord[axis] + (to[axis] > 0.0) as i32) as f32 * blocks(cube);
+                let side = f64::from(cube.coord[axis] + (to[axis] > 0.0) as i32) * blocks(cube);
                 (side - eye[axis]) / to[axis]
             })
-            .fold(f32::INFINITY, f32::min);
+            .fold(f64::INFINITY, f64::min);
         gone = leaves.max(gone + 0.01);
     }
     cubes
 }
 
 /// Along any line of sight, a cube is always drawn after the ones behind
-/// it, whatever the mix of sizes: chunks alone, and distant land.
+/// it, whatever the mix of sizes: chunks alone, and distant land. Far out
+/// too, drawn around an origin near the eyes, which needn't be on a border
+/// of the bigger cubes.
 #[test]
 fn a_cube_is_nearer_than_every_cube_behind_it() {
     let state = &mut 81;
     let mut depth_wrong = 0;
     for ray in 0..2_000 {
-        let eye = Vec3::from_array(std::array::from_fn(|_| random(state) * 400.0 - 200.0));
-        let to = direction(state);
+        let origin = [IVec3::ZERO, IVec3::new(1_000_096, -64, -9_999_968)][ray / 2 % 2];
+        let local = Vec3::from_array(std::array::from_fn(|_| random(state) * 400.0 - 200.0));
+        let eye = origin.as_dvec3() + local.as_dvec3();
+        let near = |cube: LandCube| nearness(local, origin, cube);
+        let to = direction(state).as_dvec3().normalize();
         // Bigger further out, as distant land's are, or chunks alone.
         let far = ray % 2 == 0;
         let split = |cube: LandCube| {
-            let min = cube.coord.as_vec3() * blocks(cube);
+            let min = cube.coord.as_dvec3() * blocks(cube);
             let gap = eye.distance(eye.clamp(min, min + blocks(cube)));
             !far || gap < 2.0 * blocks(cube)
         };
@@ -93,16 +105,16 @@ fn a_cube_is_nearer_than_every_cube_behind_it() {
         assert!(cubes.len() > 5);
         // A view with the line of sight somewhere in it, and a mesh
         // somewhere in each cube.
-        let view = (to + direction(state) * 0.7).normalize();
-        let depths: Vec<f32> = (cubes.iter())
+        let view = (to + direction(state).as_dvec3() * 0.7).normalize();
+        let depths: Vec<f64> = (cubes.iter())
             .map(|&cube| {
-                let within = Vec3::from_array(std::array::from_fn(|_| random(state)));
-                view.dot((cube.coord.as_vec3() + within) * blocks(cube) - eye)
+                let within = DVec3::from_array(std::array::from_fn(|_| random(state).into()));
+                view.dot((cube.coord.as_dvec3() + within) * blocks(cube) - eye)
             })
             .collect();
         for (i, pair) in cubes.windows(2).enumerate() {
             assert!(
-                nearness(eye, pair[0]) > nearness(eye, pair[1]),
+                near(pair[0]) > near(pair[1]),
                 "{pair:?} along {to} from {eye}"
             );
             depth_wrong += (depths[i] >= depths[i + 1]) as usize;
@@ -122,7 +134,7 @@ fn finer_land_is_drawn_over_the_coarser_it_replaces() {
         coord: IVec3::ZERO,
     };
     let eye = Vec3::new(-50.0, 20.0, 10.0);
-    let near = |cube: LandCube| nearness(eye, cube);
+    let near = |cube: LandCube| nearness(eye, IVec3::ZERO, cube);
     for piece in 0..8 {
         let eighth = tile.child(piece);
         assert!(near(tile.into()) < near(eighth.into()));
@@ -164,16 +176,20 @@ fn drawn_order(eye: Vec3, meshes: &[(TransparentSortingInfo3d, Option<LandCube>)
 /// As [`drawn_order`], with some of `meshes`, by their places in it, on a
 /// side of the land, and some `moved` since Bevy first saw them, so that
 /// their middles are there now. The same whichever way Bevy keeps where
-/// meshes are: for the GPU to work out what to draw from, or not.
+/// meshes are, for the GPU to work out what to draw from or not, and
+/// wherever in the world the view is drawn around.
 fn drawn_order_with(
     eye: Vec3,
     meshes: &[(TransparentSortingInfo3d, Option<LandCube>)],
     sides: &[(usize, LandSide)],
     moved: &[(usize, Vec3)],
 ) -> Vec<usize> {
-    let [on_gpu, on_cpu] = [true, false].map(|gpu| draw(eye, meshes, sides, moved, gpu));
-    assert_eq!(on_gpu, on_cpu);
-    on_gpu
+    let here = draw(eye, meshes, sides, moved, true, IVec3::ZERO);
+    let far_out = IVec3::new(1_000_096, -64, -9_999_968);
+    for (gpu, origin) in [(false, IVec3::ZERO), (true, far_out), (false, far_out)] {
+        assert_eq!(here, draw(eye, meshes, sides, moved, gpu, origin));
+    }
+    here
 }
 
 fn draw(
@@ -182,6 +198,7 @@ fn draw(
     sides: &[(usize, LandSide)],
     moved: &[(usize, Vec3)],
     gpu: bool,
+    origin: IVec3,
 ) -> Vec<usize> {
     let mut render = SubApp::new();
     render.add_schedule(Render::base_schedule()).add_systems(
@@ -191,10 +208,12 @@ fn draw(
     let mut app = App::new();
     app.insert_sub_app(RenderApp, render);
     app.add_plugins(DrawOrderPlugin);
+    draw_around(app.world_mut(), origin, IVec3::ZERO);
     let entities: Vec<Entity> = (meshes.iter())
         .map(|&(_, cube)| {
             let mut mesh = app.world_mut().spawn_empty();
-            if let Some(cube) = cube {
+            if let Some(mut cube) = cube {
+                cube.coord += origin / (CHUNK_SIZE << cube.level) as i32;
                 mesh.insert(cube);
             }
             mesh.id()
@@ -372,7 +391,7 @@ fn whats_in_the_world_goes_with_the_cube_its_in() {
 }
 
 /// What moves is drawn by where it is now: Bevy still has where it was
-/// when it was first seen. Land's own middle is left alone.
+/// when it was first seen. Land moves too, when the origin shifts.
 #[test]
 fn what_moves_is_drawn_where_it_has_got_to() {
     let eye = Vec3::new(8.0, 8.0, 60.0);
@@ -386,13 +405,13 @@ fn what_moves_is_drawn_where_it_has_got_to() {
     ];
     assert_eq!(drawn_order(eye, &meshes), [3, 4, 2, 1, 0]);
     let moved = [
-        // (In front of what's moved into its chunk, were it to move.)
+        // (In front of what moves into its chunk, and behind it before.)
         (2, Vec3::new(8.0, 8.0, 12.0)),
         (0, Vec3::new(8.0, 8.0, 10.0)),
         (3, Vec3::new(8.0, 8.0, -7.0)),
         (4, Vec3::new(8.0, 8.0, -9.0)),
     ];
-    assert_eq!(drawn_order_with(eye, &meshes, &[], &moved), [4, 3, 2, 0, 1]);
+    assert_eq!(drawn_order_with(eye, &meshes, &[], &moved), [4, 3, 0, 2, 1]);
 }
 
 /// A raindrop on the far side of a pond's middle is drawn over the pond,

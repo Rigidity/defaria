@@ -19,7 +19,9 @@
 //! middle is in, and everything in one cube is left in Bevy's order, by
 //! depth. Bevy works a mesh's middle out when it's first seen or its mesh
 //! changes, but not when it moves, so what moves is followed here
-//! ([`follow_moving_meshes`]).
+//! ([`follow_moving_meshes`]). Everything does when the view's origin
+//! shifts (`crate::origin`). Cubes are places in the world, so the origin is
+//! taken off theirs to compare them with what's drawn around it.
 //! Rain goes before or after the land in its cube instead ([`LandSide`]).
 //! What's in hand is still drawn last.
 //!
@@ -43,7 +45,7 @@ use bevy::{
     },
 };
 
-use crate::hand::material::DRAWN_LAST;
+use crate::{hand::material::DRAWN_LAST, origin::Origin};
 use defaria_core::{
     far::{Child, MAX_LEVELS, Tile},
     world::{CHUNK_SIZE, ChunkCoord},
@@ -60,7 +62,11 @@ impl Plugin for DrawOrderPlugin {
         render
             .init_resource::<Extracted<LandCube>>()
             .init_resource::<Extracted<LandSide>>()
-            .add_systems(ExtractSchedule, (extract::<LandCube>, extract::<LandSide>))
+            .init_resource::<DrawnAround>()
+            .add_systems(
+                ExtractSchedule,
+                (extract::<LandCube>, extract::<LandSide>, extract_origin),
+            )
             .add_systems(
                 Render,
                 (
@@ -127,18 +133,19 @@ impl From<Child> for LandCube {
 /// How many sizes of cube there are.
 const LEVELS: usize = MAX_LEVELS as usize + 1;
 
-/// How near `cube` is to `eye`, to compare with others: what's behind
-/// comes before what's in front of it. By the middles of the cubes it's in
-/// (or is), from the biggest size down; past its own size, before
-/// anything smaller in it (the finer land that's replacing it).
-fn nearness(eye: Vec3, cube: LandCube) -> [FloatOrd; LEVELS] {
+/// How near `cube` is to `eye`, which is from `origin`, to compare with
+/// others: what's behind comes before what's in front of it. By the
+/// middles of the cubes it's in (or is), from the biggest size down; past
+/// its own size, before anything smaller in it (the finer land that's
+/// replacing it).
+fn nearness(eye: Vec3, origin: IVec3, cube: LandCube) -> [FloatOrd; LEVELS] {
     std::array::from_fn(|i| {
         let level = MAX_LEVELS - i as u8;
         FloatOrd(match level.checked_sub(cube.level) {
             Some(up) => {
-                let size = (CHUNK_SIZE << level) as f32;
-                let middle = ((cube.coord >> up as i32).as_vec3() + 0.5) * size;
-                -middle.distance_squared(eye)
+                let size = (CHUNK_SIZE << level) as i32;
+                let middle = (cube.coord >> up as i32) * size + size / 2;
+                -(middle - origin).as_vec3().distance_squared(eye)
             }
             None => f32::NEG_INFINITY,
         })
@@ -162,6 +169,7 @@ impl Turn {
     /// and on `side` of the land around it if it says so.
     fn of(
         eye: Vec3,
+        origin: IVec3,
         info: &TransparentSortingInfo3d,
         cube: Option<LandCube>,
         side: Option<LandSide>,
@@ -172,14 +180,16 @@ impl Turn {
                 Self::Last
             }
             TransparentSortingInfo3d::Sorted { mesh_center, .. } => {
-                let cube = cube
-                    .unwrap_or_else(|| ChunkCoord::split(mesh_center.floor().as_ivec3()).0.into());
+                let cube = cube.unwrap_or_else(|| {
+                    let voxel = origin.saturating_add(mesh_center.floor().as_ivec3());
+                    ChunkCoord::split(voxel).0.into()
+                });
                 let side = match side {
                     Some(LandSide::Behind) => -1,
                     None => 0,
                     Some(LandSide::InFront) => 1,
                 };
-                Self::InWorld(nearness(eye, cube), side)
+                Self::InWorld(nearness(eye, origin, cube), side)
             }
         }
     }
@@ -208,12 +218,19 @@ fn extract<T: Component + Copy>(
     extracted.0.extend(changed.iter().map(|(e, it)| (e, *it)));
 }
 
-/// Updates the middle of every mesh that isn't land to where it is this
-/// frame. Bevy doesn't when it moves, so a raindrop would be sorted by
-/// where it started falling. Land doesn't move.
+/// The block the view is drawn around this frame.
+#[derive(Resource, Default)]
+struct DrawnAround(IVec3);
+
+fn extract_origin(origin: Extract<Origin>, mut around: ResMut<DrawnAround>) {
+    around.0 = origin.offset();
+}
+
+/// Updates the middle of every mesh to where it is this frame. Bevy doesn't
+/// when it moves, so a raindrop would be sorted by where it started
+/// falling, and land by where it was before the origin shifted.
 fn follow_moving_meshes(
     mut phases: ResMut<ViewSortedRenderPhases<Transparent3d>>,
-    cubes: Res<Extracted<LandCube>>,
     instances: Res<RenderMeshInstances>,
     buffers: Option<Res<BatchedInstanceBuffers<MeshUniform, MeshInputUniform>>>,
     meshes: Res<RenderAssets<RenderMesh>>,
@@ -222,8 +239,7 @@ fn follow_moving_meshes(
         let TransparentSortingInfo3d::Sorted { mesh_center, .. } = &mut item.sorting_info else {
             continue;
         };
-        if !cubes.0.contains_key(&*entity)
-            && let Some((mesh, place)) = mesh_now(entity, &instances, buffers.as_deref())
+        if let Some((mesh, place)) = mesh_now(entity, &instances, buffers.as_deref())
             && let Some(mesh) = meshes.get(mesh)
         {
             *mesh_center = place.transform_point3(mesh.aabb_center);
@@ -234,7 +250,7 @@ fn follow_moving_meshes(
 /// The mesh `entity` is drawn with, and where it is this frame. As Bevy's
 /// `get_mesh_instance_world_from_local`, but that looks through every place
 /// in the buffer that's been freed, which can be thousands once a lot of
-/// land has unloaded, and this is for every raindrop.
+/// land has unloaded, and this is for every see-through mesh.
 fn mesh_now(
     entity: MainEntity,
     instances: &RenderMeshInstances,
@@ -266,6 +282,7 @@ fn order_by_cube(
     mut phases: ResMut<ViewSortedRenderPhases<Transparent3d>>,
     cubes: Res<Extracted<LandCube>>,
     sides: Res<Extracted<LandSide>>,
+    around: Res<DrawnAround>,
 ) {
     for view in &views {
         let Some(phase) = phases.get_mut(&view.retained_view_entity) else {
@@ -274,7 +291,13 @@ fn order_by_cube(
         let eye = view.world_from_view.translation();
         phase.items.sort_by_cached_key(|(_, entity), item| {
             let (cube, side) = (cubes.0.get(&**entity), sides.0.get(&**entity));
-            Turn::of(eye, &item.sorting_info, cube.copied(), side.copied())
+            Turn::of(
+                eye,
+                around.0,
+                &item.sorting_info,
+                cube.copied(),
+                side.copied(),
+            )
         });
     }
 }

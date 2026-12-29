@@ -1,0 +1,56 @@
+# Glass, water and rain a million blocks out, where what's drawn is placed
+# around an origin near the player that shifts as they go: each pair of
+# screenshots, before and after a shift, must look the same (#81).
+#
+# East, the tank of glass-tank.txt on a chunk border (x 1000112), and its
+# blue glass in front of red. West, a greenhouse in the rain, across the
+# border the origin shifts at (x -1000128): every drop outside is tinted.
+# Run: cargo headless scenarios/glass-far-out.txt
+mods test-mods                                            # the engine's test content
+hold MouseLeft 1
+hotbar 1 none
+time set noon
+camera 1000000 215 48 41 -20
+settle
+camera 1000127.9 215 48 41 -20
+settle
+fill 1000102 205 22 1000127 205 82 soil[turf=fixture:grass]
+fill 1000106 206 26 1000118 206 38 soil[soil=fixture:sand]
+fill 1000106 207 26 1000118 210 38 stained_glass[color=fixture:red_glass]
+fill 1000107 207 27 1000117 210 37 water
+fill 1000107 210 27 1000117 210 37 air
+fill 1000111 207 30 1000112 211 34 stained_glass[color=fixture:yellow_glass]
+fill 1000112 208 71 1000112 210 72 stained_glass[color=fixture:blue_glass]
+fill 1000112 208 79 1000112 208 79 stained_glass[color=fixture:blue_glass]
+fill 1000111 208 72 1000111 210 74 stained_glass[color=fixture:red_glass]
+fill 1000111 208 64 1000111 208 64 stained_glass[color=fixture:red_glass]
+wait 45
+settle
+press KeyD
+wait 1
+screenshot target/scenarios/glass-far-out/0-tank-before.png
+wait 3
+screenshot target/scenarios/glass-far-out/1-tank-after.png
+wait 1
+release KeyD
+camera 1000120 209.5 63 137 0      # blue in front of red
+settle
+screenshot target/scenarios/glass-far-out/2-blue-before-red.png
+wait 1
+weather rain 1 6000
+camera -1000000 215.6 45.5 0 15
+settle
+camera -1000127.9 215.6 45.5 0 15
+settle
+fill -1000134 213 40 -1000122 213 51 stone
+fill -1000134 214 40 -1000122 218 51 stained_glass[color=fixture:green_glass]
+fill -1000133 214 41 -1000123 217 50 air
+wait 240
+settle
+press KeyA
+wait 1
+screenshot target/scenarios/glass-far-out/3-greenhouse-before.png
+wait 3
+screenshot target/scenarios/glass-far-out/4-greenhouse-after.png
+wait 1
+release KeyA

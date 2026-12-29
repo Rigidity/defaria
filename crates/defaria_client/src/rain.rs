@@ -423,6 +423,15 @@ mod tests {
         let (under, beside) = (Vec3::new(-7.5, 6.0, 8.5), Vec3::new(-6.5, 6.0, 8.5));
         assert_eq!(side(&mut app, under), LandSide::Behind);
         assert_eq!(side(&mut app, beside), LandSide::InFront);
+
+        // The same places, as the origin shifts: the camera's still where
+        // it was drawn last frame, around the one before.
+        let (now, previous) = (IVec3::new(96, 0, -64), IVec3::new(-32, 64, 0));
+        crate::origin::draw_around(app.world_mut(), now, previous);
+        let drawn = |eyes: Vec3| eyes - previous.as_vec3();
+        assert_eq!(side(&mut app, drawn(under)), LandSide::Behind);
+        assert_eq!(side(&mut app, drawn(beside)), LandSide::InFront);
+        assert_eq!(side(&mut app, drawn(inside)), LandSide::Behind);
     }
 
     /// As many streaks fall as the rain is hard, around the camera, and
