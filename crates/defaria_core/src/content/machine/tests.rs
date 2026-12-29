@@ -536,7 +536,11 @@ fn behaviour_mistakes_are_reported() {
             "depth of 1 to 32",
         ),
         (
-            r#"{ drill: { blocks: "thing", radius: 0, depth: 2, energy: 0 } }"#,
+            r#"{ slots: { a: 1 }, drill: { blocks: "thing", radius: 0, depth: 2, energy: 1 } }"#,
+            "needs an energy buffer",
+        ),
+        (
+            r#"{ energy: { capacity: 2 }, slots: { a: 1 }, drill: { blocks: "thing", radius: 0, depth: 2, energy: 0 } }"#,
             "positive energy cost",
         ),
         (

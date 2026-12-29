@@ -8,14 +8,19 @@ local messages = {
 }
 
 function on_tick(m)
-	-- A successful cut gets a full second of cooldown. When stalled,
-	-- spread retries by position without writing idle timers to disk.
-	-- Other planets sample the clock once per frame, so allow a full
-	-- frame (up to five ticks) to pass without missing the window.
+	-- A cut empties the 500 J buffer. At 500 W the network refills
+	-- it in one second, even when several ticks share a frame.
 	local now = world.time().ticks
 	local data = m.data
-	if now >= data.last and now - data.last < 20 then return end
-	if not m.active and (now + m.pos.x + 3 * m.pos.z) % 20 >= 6 then return end
+	if m.active then
+		-- Keep the lamp on while charging. Give the display an extra
+		-- frame (up to five ticks) before reporting a power failure.
+		if m.energy.room > 0 and now >= data.last and now - data.last < 25 then return end
+	elseif (now + m.pos.x + 3 * m.pos.z) % 20 >= 6 then
+		-- Spread idle retries across positions without writing idle
+		-- timers to disk. Other planets sample time once per frame.
+		return
+	end
 	local result = m:drill()
 	if result == "mined" then data.last = now end
 	m:set_active(result == "mined")
