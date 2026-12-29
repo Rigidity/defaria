@@ -31,7 +31,7 @@
 
 use std::{collections::VecDeque, time::Instant};
 
-use bevy::prelude::*;
+use bevy::{ecs::message::MessageCursor, prelude::*};
 use mlua::Lua;
 
 use super::{
@@ -39,7 +39,7 @@ use super::{
     hooks::{DropWarning, HookSettings, HookSystems, ScriptIndex},
 };
 use crate::{
-    block_entity::{BlockEntities, BlockEntity, BlockEntityChanges},
+    block_entity::{BlockEntities, BlockEntity, follow_block_changes},
     catch_up::{CatchUpHooks, CatchUpSystems},
     fluid_network::FluidSystems,
     machine::Ports,
@@ -53,6 +53,7 @@ use defaria_core::{
         Caller, ScriptRuntime,
         hook::{ON_CATCH_UP, ON_RECIPE_FINISHED, ON_TICK},
     },
+    world::VoxelChanged,
 };
 
 pub struct MachineScriptPlugin;
@@ -60,6 +61,7 @@ pub struct MachineScriptPlugin;
 impl Plugin for MachineScriptPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<MachineTickPhase>()
+            .add_systems(Update, note_synced_edits.after(follow_block_changes))
             .init_resource::<PendingRecipeHooks>()
             .init_resource::<CatchUpHooks>()
             .add_systems(Update, run_catch_up_hooks.after(CatchUpSystems))
@@ -113,6 +115,13 @@ pub struct MachineTickPhase {
     /// For each slot, the machine its turn starts with next (see
     /// [`run_machine_ticks`]).
     next: Vec<Option<IVec3>>,
+    /// The edits whose block entities already have their new parts.
+    synced: MessageCursor<VoxelChanged>,
+}
+
+// Block entities follow all edits in Update, after RemeshChunks.
+fn note_synced_edits(mut phase: ResMut<MachineTickPhase>, edits: Res<Messages<VoxelChanged>>) {
+    phase.synced = edits.get_cursor_current();
 }
 
 impl MachineTickPhase {
@@ -146,12 +155,8 @@ fn run_machine_ticks(
         (With<MachineActive>, Without<crate::simulation::Frozen>),
     >,
     mut runtime: ResMut<ScriptRuntime>,
-    changes: Res<BlockEntityChanges>,
     content: Res<Content>,
-    mut access: ParamSet<(
-        Res<Messages<defaria_core::world::VoxelChanged>>,
-        ScriptWorld,
-    )>,
+    mut access: ParamSet<(Res<Messages<VoxelChanged>>, ScriptWorld)>,
 ) {
     let steps = steps_per_network_tick(&fixed);
     let step = if clock.due {
@@ -172,8 +177,8 @@ fn run_machine_ticks(
     // Edits can precede FixedUpdate. Never run a new block's script
     // on parts that still belong to the old machine, even if the same
     // block was removed and put back before Update.
-    let replaced: bevy::platform::collections::HashSet<_> = changes
-        .0
+    let replaced: bevy::platform::collections::HashSet<_> = phase
+        .synced
         .clone()
         .read(&access.p0())
         .filter(|edit| {

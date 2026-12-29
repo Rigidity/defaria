@@ -827,13 +827,19 @@ fn drilling_only_collects_plain_blocks_and_uses_the_hand_mined_variant() {
             model: "quad", textures: {{ all: "a" }},
             machine: {{
                 energy: {{ capacity: 10 }}, slots: {{ output: 1 }},
-                drill: {{ blocks: ["sealed", "scripted", "chest", "custom"{extra}],
+                drill: {{ blocks: ["sealed", "scripted", "chest", "custom", "other"{extra}],
                           radius: 0, depth: 1, energy: 1 }}
             }}
         }}"#
         );
         test_mod(&[
             ("blocks/rig.json5", &rig),
+            (
+                "blocks/other.json5",
+                r#"{ model: "quad", textures: { all: "a" }, item: false }"#,
+            ),
+            ("items/alias.json5", r#"{ texture: "a", block: "other" }"#),
+            ("items/other.json5", r#"{ texture: "a", block: "other" }"#),
             (
                 "blocks/sealed.json5",
                 r#"{ model: "quad", textures: { all: "a" }, mineable: false }"#,
@@ -871,6 +877,13 @@ fn drilling_only_collects_plain_blocks_and_uses_the_hand_mined_variant() {
         drill.targets[&plain],
         crate::game_mode::item_for_block(&content, plain).unwrap()
     );
+
+    let other = content.default_state("test:other").unwrap();
+    assert_eq!(
+        crate::game_mode::item_for_block(&content, other),
+        content.default_item("test:alias")
+    );
+    assert!(!drill.targets.contains_key(&other));
 
     let invalid = load("");
     assert!(

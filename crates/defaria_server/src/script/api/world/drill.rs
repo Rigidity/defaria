@@ -23,7 +23,7 @@ impl Call<'_, '_, '_> {
         else {
             return Err(mlua::Error::runtime("the machine has no `drill`"));
         };
-        let Ok((Some(mut energy), _, Some(mut slots), ..)) = self.machines.get_mut(entity) else {
+        let Ok((Some(mut energy), _, Some(slots), ..)) = self.machines.get_mut(entity) else {
             return Err(mlua::Error::runtime(
                 "the machine is missing its energy or slots",
             ));
@@ -39,7 +39,7 @@ impl Call<'_, '_, '_> {
             Err(reason) => return Ok(reason),
         };
         let stack = ItemStack::new(item, 1);
-        let Some(output) = slots.0.get_mut(drill.slots) else {
+        let Some(mut output) = slots.filter_map_unchanged(|s| s.0.get_mut(drill.slots)) else {
             return Err(mlua::Error::runtime(
                 "the drill is missing its output slot group",
             ));
