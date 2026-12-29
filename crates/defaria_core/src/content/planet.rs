@@ -2763,7 +2763,17 @@ mod tests {
                 &line,
                 1,
             );
-            load(&planet)
+            Content::from_mods(test_mods(&[
+                ("planets/mine.json5", &planet),
+                (
+                    "features/rock.json5",
+                    r#"{ type: "block", block: "fixture:stone" }"#,
+                ),
+                (
+                    "features/cap.json5",
+                    r#"{ type: "block", block: "fixture:mushroom" }"#,
+                ),
+            ]))
         };
         let content = load(r#"[{ feature: "fixture:tuft", to: 0 }, { feature: "fixture:fern" }]"#);
         assert!(content.errors.is_empty(), "{:#?}", content.errors);
@@ -2772,6 +2782,26 @@ mod tests {
         assert_eq!(cover.kinds.len(), 2);
         assert_eq!(cover.kinds[0].to, 0.0);
         assert_eq!(cover.kinds[1].blocks.end, cover.blocks.len());
+        // They go only where all of them can stand: a mushroom on rock, but
+        // not one that's beside a tuft in the list. What needs no support
+        // goes on the top alone, and so does a list with it.
+        let on = |feature: &str| {
+            let content = load(feature);
+            assert!(content.errors.is_empty(), "{:#?}", content.errors);
+            let planet = content.planets.iter().find(|p| p.id.starts_with("test:"));
+            let cover = &planet.unwrap().covers[0];
+            let rock = cover.on.contains(&planet.unwrap().ground.rock);
+            (cover.top_only, cover.on.len(), rock)
+        };
+        let (tuft, cap) = (r#"{ feature: "fixture:tuft" }"#, r#"{ feature: "cap" }"#);
+        let rock = r#"{ feature: "rock" }"#;
+        let tufts = on(&format!("[{tuft}]"));
+        assert!(!tufts.0 && tufts.1 > 0 && !tufts.2, "{tufts:?}");
+        let caps = on(&format!("[{cap}]"));
+        assert!(!caps.0 && caps.2, "{caps:?}");
+        assert_eq!(on(&format!("[{tuft}, {cap}]")), tufts);
+        assert_eq!(on(&format!("[{cap}, {tuft}]")), tufts);
+        assert_eq!(on(&format!("[{tuft}, {rock}]")), (true, 1, false));
         for (feature, error) in [
             (
                 "[]",

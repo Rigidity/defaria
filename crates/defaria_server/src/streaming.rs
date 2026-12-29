@@ -802,7 +802,7 @@ fn open_world(
             // Another planet of a world that's open: its first's server
             // writes the file, and may be about to.
             let open = match &to_play {
-                Some(_) => defaria_core::save::read_open_world(&folder.0)?,
+                Some(_) => defaria_core::save::read_world(&folder.0)?,
                 None => None,
             };
             let info = match open {

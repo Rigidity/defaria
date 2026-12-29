@@ -1,0 +1,16 @@
+// What comes apart but never wears out: a lump of metal on a stick.
+{
+  name: "{head} Mallet",
+  properties: {
+    head: { materials: "#metal", default: "iron" },
+    handle: { materials: "#wood", default: "oak" },
+  },
+  texture: { texture: "wrench", materials: { head: "{head}", handle: "{handle}" } },
+  unique: true,
+  hardness: { materials: { head: 3, handle: 1 } },
+  parts: {
+    head: { item: "ingot" },
+    handle: { item: "stick" },
+  },
+  category: "tools",
+}

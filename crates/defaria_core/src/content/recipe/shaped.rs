@@ -143,8 +143,8 @@ impl Shape<'_> {
     }
 
     /// The item states of this shape that `item`, a block's, is cut into: in
-    /// its materials, whatever its properties the shape leaves out. None if
-    /// it doesn't come in the shape.
+    /// its materials. None if it doesn't come in the shape, or has what the
+    /// shape leaves out: a slab of ore-bearing stone would be plain stone's.
     fn pieces(&self, item: ItemState) -> Vec<ItemState> {
         let block = self
             .content
@@ -156,6 +156,17 @@ impl Shape<'_> {
         let Some(pieces) = self.content.item(&shaped_id(self.id, &block.id)) else {
             return Vec::new();
         };
+        let plain = self.content.item_state(block.default_state());
+        let kept = |name: &String| {
+            !self.def.properties.contains_key(name)
+                && (pieces.properties.iter()).any(|property| property.name == *name)
+        };
+        let left_out = (info.values.iter())
+            .filter(|(name, _)| !kept(name))
+            .any(|value| plain.is_some_and(|plain| !plain.values.contains(value)));
+        if left_out {
+            return Vec::new();
+        }
         (pieces.first_state..pieces.first_state + pieces.state_count)
             .map(ItemState)
             .filter(|&piece| {

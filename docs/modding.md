@@ -3233,7 +3233,8 @@ combinations work is an error.
 - For each shape, the blocks it takes and gives that come in the shape are
   its pieces instead, in the same materials. The rest stays as it is: the
   dye, anything with `keep`, energy, the time, and blocks not cut into the
-  shape.
+  shape. A block with something the shape leaves out (`shaped: false`), such
+  as ore in stone, has no pieces.
 - It takes as many pieces as the shape's own `recipe` cuts the blocks into,
   rounded down (at least 1): four blocks are eight slabs, or five stairs.
   What it gives keeps the recipe's proportions. Where either would be over

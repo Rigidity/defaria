@@ -6,7 +6,6 @@ use super::*;
 struct Survey {
     area: [usize; 3],
     borders: [usize; 3],
-    runs: [usize; 3],
 }
 
 fn survey(planet: &Planet, seed: u64) -> Survey {
@@ -24,12 +23,9 @@ fn survey(planet: &Planet, seed: u64) -> Survey {
             }
             stats.area[here] += 1;
             for prior in [left, above[col]] {
-                if prior != Some(here) {
-                    stats.runs[here] += 1;
-                    if let Some(other) = prior {
-                        // The pair is indexed by the biome it leaves out.
-                        stats.borders[3 - other - here] += 1;
-                    }
+                if let Some(other) = prior.filter(|&other| other != here) {
+                    // The pair is indexed by the biome it leaves out.
+                    stats.borders[3 - other - here] += 1;
                 }
             }
             left = Some(here);
@@ -54,10 +50,6 @@ fn broad_regions_can_all_meet_without_a_strip_in_between() {
             stats.area.iter().all(|&n| n > 65536 / 6),
             "{seed}: {stats:?}"
         );
-        // Mean contiguous run along both axes, in blocks, counting partial
-        // runs at the edges.
-        let widths: [usize; 3] = std::array::from_fn(|i| 32 * stats.area[i] / stats.runs[i]);
-        println!("{seed} mean widths {widths:?}");
     }
 }
 

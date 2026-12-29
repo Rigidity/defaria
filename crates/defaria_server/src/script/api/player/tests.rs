@@ -147,6 +147,8 @@ function on_use(block, player)
     player:change_stat("health", 20)
     player:change_stat("fixture:hunger", -25)
     player:learn("fixture:split_planks")
+    -- Its bricks' slabs too.
+    player:learn("fixture:smooth_bricks")
     player:wear_tool(5)
     storage.done = player:quest_done("fixture:waystone")
     for i = 1, 6 do
@@ -717,14 +719,20 @@ fn scripts_care_for_a_player() {
             "{lost}"
         );
         let knowledge = app.world().get::<RecipeKnowledge>(ada).unwrap();
-        let split: Vec<_> = (content().recipes.iter())
-            .filter(|recipe| recipe.template() == "fixture:split_planks")
-            .map(|recipe| recipe.id.clone())
-            .collect();
+        let of = |template: &str| -> Vec<String> {
+            (content().recipes.iter())
+                .filter(|recipe| recipe.template() == template)
+                .map(|recipe| recipe.id.clone())
+                .collect()
+        };
+        let split = of("fixture:split_planks");
         assert!(split.len() > 1, "a combination for each wood");
-        let learned = if survival { split.len() } else { 0 };
+        let slabs = of("fixture:smooth_bricks(fixture:slab)");
+        assert!(!slabs.is_empty());
+        let taught = [split, slabs, of("fixture:smooth_bricks")].concat();
+        let learned = if survival { taught.len() } else { 0 };
         assert_eq!(knowledge.learned.len(), learned);
-        assert!(knowledge.learned.iter().all(|id| split.contains(id)));
+        assert!(knowledge.learned.iter().all(|id| taught.contains(id)));
         let worn = if survival { wear_units(5.0) } else { 0 };
         assert_eq!(wear_of(&app, ada, pickaxe), Some(worn));
         let notices: Vec<(String, String)> = (client.receive().into_iter())

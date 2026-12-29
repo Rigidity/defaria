@@ -185,10 +185,8 @@ fn read_format<T: serde::de::DeserializeOwned>(
     newest: u32,
 ) -> Result<Option<T>, String> {
     let shown = path.display();
-    let text = match std::fs::read_to_string(path) {
-        Ok(text) => text,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(format!("can't read {shown}: {error}")),
+    let Some(text) = read_text(path)? else {
+        return Ok(None);
     };
     if let Ok(Versions { format, .. }) = json5::from_str(&text)
         && format > newest
@@ -198,19 +196,31 @@ fn read_format<T: serde::de::DeserializeOwned>(
              and this one reads up to {newest})"
         ));
     }
-    json5::from_str(&text)
-        .map(Some)
-        .map_err(|error| format!("can't read {shown}: {error}"))
+    parse(path, &text).map(Some)
+}
+
+/// The text of the file at `path`: none if there's no file.
+fn read_text(path: &Path) -> Result<Option<String>, String> {
+    match std::fs::read_to_string(path) {
+        Ok(text) => Ok(Some(text)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(format!("can't read {}: {error}", path.display())),
+    }
+}
+
+/// What `text`, the JSON5 file at `path`'s, says.
+fn parse<T: serde::de::DeserializeOwned>(path: &Path, text: &str) -> Result<T, String> {
+    json5::from_str(text).map_err(|error| format!("can't read {}: {error}", path.display()))
 }
 
 /// Reads the `world.json5` in `folder`, if there is one, without writing
 /// anything. An error if this build can't open the world.
-fn read_world(folder: &Path) -> Result<Option<WorldInfo>, String> {
+pub fn read_world(folder: &Path) -> Result<Option<WorldInfo>, String> {
     let path = folder.join(WORLD_FILE);
-    let versions: Option<Versions> = std::fs::read_to_string(&path)
-        .ok()
-        .and_then(|text| json5::from_str(&text).ok());
-    if let Some(Versions { format, generator }) = versions {
+    let Some(text) = read_text(&path)? else {
+        return Ok(None);
+    };
+    if let Ok(Versions { format, generator }) = json5::from_str(&text) {
         let generator = generator.unwrap_or(0);
         let age = if format > WORLD_FORMAT || generator > GENERATOR {
             Some("a newer")
@@ -228,7 +238,7 @@ fn read_world(folder: &Path) -> Result<Option<WorldInfo>, String> {
             ));
         }
     }
-    read_format(&path, "world", WORLD_FORMAT)
+    parse(&path, &text).map(Some)
 }
 
 /// Reads the world's `world.json5`, or writes a new one with `seed` for a
@@ -251,13 +261,6 @@ pub fn open_world(folder: &Path, seed: u64, planet: &str) -> Result<WorldInfo, S
     // was last played (see `list_worlds`).
     info.write(folder)?;
     Ok(info)
-}
-
-/// What the `world.json5` of the world in `folder` says, which another
-/// planet's server has open: as [`open_world`], but that nothing is written,
-/// as that server writes the file. None if there's no file.
-pub fn read_open_world(folder: &Path) -> Result<Option<WorldInfo>, String> {
-    read_world(folder)
 }
 
 /// What the `world.json5` in `folder` says, without writing it: none if
@@ -720,12 +723,12 @@ mod tests {
     #[test]
     fn an_open_world_is_read_as_it_is() {
         let folder = temp_folder("read-open-world");
-        assert_eq!(read_open_world(&folder), Ok(None));
+        assert_eq!(read_world(&folder), Ok(None));
         let opened = open_world(&folder, 0, "a:home").unwrap();
         let path = folder.join(WORLD_FILE);
         std::fs::create_dir(folder.join("world.json5.tmp")).unwrap();
         let before = std::fs::read(&path).unwrap();
-        assert_eq!(read_open_world(&folder), Ok(Some(opened)));
+        assert_eq!(read_world(&folder), Ok(Some(opened)));
         assert_eq!(std::fs::read(&path).unwrap(), before);
     }
 
