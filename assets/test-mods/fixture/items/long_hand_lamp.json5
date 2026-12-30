@@ -1,0 +1,9 @@
+// Standalone item for a light carried and laid down, using the lamp icon.
+{
+  name: "Long Hand Lamp",
+  texture: "lamp",
+  light: [5, 4, 2],
+  extended_light: true,
+  weight: 1,
+  category: "tools",
+}

@@ -853,15 +853,21 @@ mod tests {
             let inside = (1..4).contains(&x) && (-2..2).contains(&y);
             pos.z == 0 && (0..=4).contains(&x) && (-3..=2).contains(&y) && !inside
         };
-        let reach = spread(&table(), IVec3::splat(PARTS / 2), 15.0, |pos| {
+        let around = |pos| {
             let block = if pos == IVec3::ZERO {
                 slab
             } else {
                 BlockState::AIR
             };
             ring(pos).then(|| Lit::from(block))
-        });
+        };
+        let at = IVec3::splat(PARTS / 2);
+        let reach = spread(&table(), at, 15.0, around);
         assert_eq!(reach.at(-IVec3::Y), UNREACHED - 1);
+        // A long box keeps the entire 16-block detour in eighths
+        // after the first eight blocks in sixteenths.
+        let long = spread(&table(), at, 22.0, around);
+        assert_eq!(long.at(-IVec3::Y), 128 + 8 * 8);
     }
 
     /// The light is spread a little past where it ends, for the shader to

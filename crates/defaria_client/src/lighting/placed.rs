@@ -93,8 +93,6 @@ const SHORT: usize = 3usize.pow(3);
 const LONG: usize = 5usize.pow(3);
 const _: () = assert!(MAX_LIGHT as usize <= CHUNK_SIZE && MAX_REACH as usize <= 2 * CHUNK_SIZE);
 
-const _: () = assert!((MAX_LIGHT as usize) <= CHUNK_SIZE);
-
 /// Supplement to the original levels, in the same fractional levels
 /// already used by vertices (17 steps per level).
 #[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]

@@ -246,6 +246,7 @@ fn held_block_and_worn_light_choose_their_own_curve() {
     let mut bar = Hotbar::default();
     bar.0[0] = Some(item("fixture:long_cap"));
     bar.0[1] = Some(item("fixture:long_lamp"));
+    bar.0[2] = Some(item("fixture:long_hand_lamp"));
     let by = |slot| {
         light(
             content,
@@ -258,6 +259,7 @@ fn held_block_and_worn_light_choose_their_own_curve() {
         .visual_sources()
         .collect::<Vec<_>>()
     };
+    assert_eq!(by(2), [([5, 4, 2], true), ([4, 9, 6], true)]);
     assert_eq!(by(0), [([4, 9, 6], false), ([4, 9, 6], true)]);
     assert_eq!(by(1), [([4, 9, 6], true), ([15, 14, 12], true)]);
 }
