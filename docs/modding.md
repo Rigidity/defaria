@@ -352,6 +352,7 @@ same stats another mod's do, so its metals work in that mod's wires. A mod addin
 | `max_temperature` | The hottest it holds, in kelvin | iron 1811, copper 1358, gold 1337, woods 570 |
 | `tool_damage` | As a tool's head, how much hardness each hit takes off a block (see [mining and tools](#tools)) | iron 1, stone 0.7 |
 | `tool_level` | As a tool's head, its level | iron 2, stone 1 |
+| `tool_interval` | Seconds between tool hits when the tool reads this material stat | 0.25 |
 | `tool_durability` | As a tool's head, how much use it has in it before it breaks | iron 540, stone 390 |
 | `tool_heating`, `tool_cooling` | As the body of a tool that [heats up](#tools-that-heat-up), how much it heats each second it works and cools each it doesn't | (the base game's metals) |
 
@@ -2723,8 +2724,15 @@ kind:
   out per state like `stats`, whose stat is `tool_damage`:
   `{ materials: { head: 1 }, default: 0.35 }` is the head material's, or
   0.35 for one without it.
-- **`interval`**: seconds between hits, 0.05 to 5 (default: a bare
-  [hand's](#players), 0.25).
+- **`interval`** gives seconds between hits, independent of damage. Omit it
+  for the current planet's [bare hand interval](#players), or write a
+  number such as `interval: 0.1`. As an attribute it reads `tool_interval`
+  from material `stats`. With `stats: { tool_interval: 0.2 }` on a material,
+  `interval: { materials: { head: 1 }, default: 0.25 }` gives a pickaxe
+  with that head 0.2 seconds per hit and one without the stat 0.25.
+  A drill can use `interval: { materials: { bit: 1 }, base: 0.5 }` to take
+  half its bit's time. Every resolved interval must be 0.05 to 5 seconds
+  inclusive, before any speedup from heat.
 - **`level`**: what it counts as against the level a block needs
   (default 0). An attribute, whose stat is `tool_level`.
 - **`durability`**: how much use it has in it (see below). An attribute,

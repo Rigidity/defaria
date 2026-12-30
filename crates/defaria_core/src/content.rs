@@ -663,14 +663,11 @@ pub struct BlockTool {
 }
 
 /// What an item is as a tool, whatever its state; the rest are its states'
-/// stats [`TOOL_DAMAGE`], [`TOOL_LEVEL`] and [`TOOL_DURABILITY`]. See
+/// stats such as [`TOOL_DAMAGE`] and [`TOOL_INTERVAL`]. See
 /// [`Content::tool`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct Tool {
     pub kinds: Vec<String>,
-    /// Seconds between its hits.
-    /// `None` for a bare hand's.
-    pub interval: Option<f32>,
     /// What each hit that does damage wears it by.
     pub wear: f32,
     /// Whether it's held to a block rather than swung.
@@ -736,8 +733,9 @@ impl ToolStats<'_> {
     }
 }
 
-/// The item stats a tool's `damage`, `level` and `durability` are kept as.
+/// The item stats a tool's `damage`, `interval`, `level` and `durability` are kept as.
 pub const TOOL_DAMAGE: &str = "tool_damage";
+pub const TOOL_INTERVAL: &str = "tool_interval";
 pub const TOOL_LEVEL: &str = "tool_level";
 pub const TOOL_DURABILITY: &str = "tool_durability";
 /// And its `heat`'s `heating` and `cooling`.
@@ -1683,7 +1681,10 @@ impl Content {
         Some(ToolStats {
             kinds: &tool.kinds,
             damage: stats.get(TOOL_DAMAGE).copied().unwrap_or(0.0),
-            interval: (tool.interval).unwrap_or(self.player_rules().hand.interval),
+            interval: stats
+                .get(TOOL_INTERVAL)
+                .copied()
+                .unwrap_or_else(|| self.player_rules().hand.interval),
             level: stats.get(TOOL_LEVEL).copied().unwrap_or(0.0),
             durability: self.durability(item),
             wear: wear_units(tool.wear),

@@ -24,6 +24,7 @@
   tool: {
     kind: "shovel",
     damage: { materials: { head: 1 }, default: 0.35 },
+    interval: { materials: { head: 1 }, default: 0.25 },
     level: { materials: { head: 1 }, default: 0 },
   },
   category: "tools",

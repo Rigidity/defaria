@@ -11,5 +11,5 @@
   tool: { kind: "pickaxe", level: 1 },
   weight: 3,
   // Conducts poorly, but takes the heat of lava.
-  stats: { conductivity: 0.17, throughput: 1, max_temperature: 1811, tool_damage: 1, tool_level: 2, tool_durability: 540 },
+  stats: { conductivity: 0.17, throughput: 1, max_temperature: 1811, tool_damage: 1, tool_interval: 0.25, tool_level: 2, tool_durability: 540 },
 }

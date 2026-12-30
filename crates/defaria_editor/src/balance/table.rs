@@ -804,50 +804,46 @@ fn stat_column(stat: &str) -> String {
 
 /// The states worth a row of their own: every combination of the
 /// properties that change `what`, with the others at their defaults.
-fn telling_states<S: Copy, T: PartialEq>(
+fn telling_states<'a, S: Copy, T: PartialEq>(
     properties: &[Property],
-    default: &[(String, String)],
+    states: impl Iterator<Item = Values<'a>>,
     state: impl Fn(&[(&str, &str)]) -> Option<S>,
     what: impl Fn(S) -> T,
 ) -> Vec<(S, String)> {
-    let at = |changes: &[(&str, &str)]| {
-        let values: Vec<(&str, &str)> = default
+    // An optional material may only affect an average when another
+    // property is away from its default. Compare each state with the
+    // one that resets just that property.
+    let mut telling = vec![false; properties.len()];
+    let mut rows = Vec::new();
+    for values in states {
+        let mut at: Vec<_> = values
             .iter()
-            .map(|(name, value)| {
-                let changed = changes.iter().find(|(changed, _)| changed == name);
-                (name.as_str(), changed.map_or(value.as_str(), |(_, v)| *v))
-            })
+            .map(|(n, v)| (n.as_str(), v.as_str()))
             .collect();
-        state(&values)
-    };
-    let Some(usual) = at(&[]) else {
-        return Vec::new();
-    };
-    let usual = what(usual);
-    let telling: Vec<&Property> = properties
-        .iter()
-        .filter(|property| {
-            (property.values.iter())
-                .filter_map(|value| at(&[(&property.name, value)]))
-                .any(|state| what(state) != usual)
-        })
-        .collect();
-    let mut combinations: Vec<Vec<(&str, &str)>> = vec![Vec::new()];
-    for property in telling {
-        combinations = combinations
-            .iter()
-            .flat_map(|before| {
-                property.values.iter().map(|value| {
-                    [&before[..], &[(property.name.as_str(), value.as_str())]].concat()
-                })
-            })
-            .collect();
+        let Some(current) = state(&at) else { continue };
+        let actual = what(current);
+        for (i, property) in properties.iter().enumerate() {
+            if telling[i] || at[i].1 == property.values[0] {
+                continue;
+            }
+            let saved = at[i].1;
+            at[i].1 = &property.values[0];
+            telling[i] = state(&at).is_some_and(|other| what(other) != actual);
+            at[i].1 = saved;
+        }
+        rows.push((current, values));
     }
-    combinations
-        .into_iter()
-        .filter_map(|values| {
-            let label: Vec<String> = values.iter().map(|(n, v)| format!("{n}={v}")).collect();
-            Some((at(&values)?, label.join(",")))
+    rows.into_iter()
+        .filter_map(|(current, values)| {
+            let mut label = Vec::new();
+            for (i, (name, value)) in values.iter().enumerate() {
+                if telling[i] {
+                    label.push(format!("{name}={value}"));
+                } else if *value != properties[i].values[0] {
+                    return None;
+                }
+            }
+            Some((current, label.join(",")))
         })
         .collect()
 }

@@ -4346,10 +4346,10 @@ pub struct ItemToolDef {
     /// attribute, whose materials' stat is `tool_damage`. A block breaks
     /// once its hardness is gone.
     pub damage: Attribute,
-    /// Seconds between its hits. Left out, a bare hand's (the `hand` of
-    /// the planet's `players/` file).
+    /// Seconds between hits (0.05 to 5), fixed or from the materials'
+    /// `tool_interval` stat. Left out, the planet's bare hand interval.
     #[serde(default)]
-    pub interval: Option<f32>,
+    pub interval: Option<Attribute>,
     /// Its level, against the one a block needs: an attribute, whose
     /// materials' stat is `tool_level`. Default 0.
     #[serde(default)]
