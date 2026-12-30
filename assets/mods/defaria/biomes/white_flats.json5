@@ -3,7 +3,6 @@
   climate: { inland: [-0.22, 0.16], smooth: [-0.14, 1] },
   land: { hills: 0.31, rugged: 0.18, rivers: 0.6, plateaus: 0.25 },
   features: [
-    { feature: "porous_seam", placement: { type: "depth", depth: [0, 2], cell: 16, count: 1.5 } },
     { feature: "salt_slab", placement: { type: "rocks", cell: 66, count: 1.3 } },
   ],
 }

@@ -3,7 +3,7 @@
   name: "{material} Pickaxe Head",
   properties: { material: { materials: ["#rock", "#metal"], default: "greystone" } },
   texture: { texture: "pickaxe_head", materials: { material: "{material}" } },
-  description: "{material.description}\nVeyrite ore needs a Brindle, Luma or Veyrite head.",
+  description: "{material.description}\nVeyrite ore needs a metal head.",
   // Each wears on its own.
   unique: true,
   hardness: { materials: { material: 1 } },

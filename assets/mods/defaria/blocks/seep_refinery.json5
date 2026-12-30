@@ -1,6 +1,6 @@
 {
   name: "Seep Refinery",
-  description: "Damp metal in on top, spent metal out below. Pipe seep from back to side for binder.",
+  description: "Pump Amber Seep into either side or pour it in by bucket. Collect Amber Binder below.",
   properties: {
     lit: ["false", "true"],
     // Face the player on placement. South shows the front in the icon.
@@ -13,7 +13,8 @@
   // The cube's north face is the front; it turns to face `facing`.
   textures: {
     side: "fluid_port",
-    up: "item_port",
+    up: "machine_side",
+    south: "machine_side",
     down: "item_port",
     north: "seep_refinery_front",
   },
@@ -31,20 +32,15 @@
     facing: "facing",
     ports: [
       { faces: ["front", "back", "left", "right", "up", "down"], network: "electric", role: "consume" },
-      { faces: ["up"], network: "item", role: "input", slots: "input" },
       { faces: ["down"], network: "item", role: "output", slots: "output" },
-      { faces: ["back"], network: "fluid", role: "output", tank: "outlet" },
       { faces: ["left", "right"], network: "fluid", role: "input", tank: "feed" },
     ],
-    // Separate tanks let a line collect the liquid or feed it back around
-    // the corner. A pump can supply the same inlet from an underground pool.
     tanks: {
       feed: { capacity: 4, accepts: "amber_seep", label: "Side intake" },
-      outlet: { capacity: 4, accepts: "amber_seep", label: "Back outlet" },
     },
     energy: { capacity: 4000, max_in: 500 },
-    slots: { input: { count: 1, label: "Damp metal" }, output: 2 },
-    recipes: { tags: "seep_refining", inputs: ["input", "feed"], outputs: ["output", "outlet"] },
+    slots: { output: 1 },
+    recipes: { tags: "seep_refining", inputs: ["feed"], outputs: ["output"] },
     active_state: { lit: "true" },
     sound: "machine",
   },

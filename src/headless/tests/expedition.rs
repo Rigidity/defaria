@@ -399,11 +399,36 @@ fn stalled_quarries_restart_even_when_the_planet_clock_skips_ticks() {
 }
 
 #[test]
-fn seep_refinery_recovers_metal_and_fuels_a_tank_from_ore_and_a_pool() {
+fn silven_makes_light_hulls_and_pumped_amber_fuels_the_ship() {
     let mut app = workshop(include_str!("../../../scenarios/seep-refinery.txt"));
     let world = server(&mut app);
-    for (x, item) in [(48, "defaria:porous_plate"), (54, "defaria:light_hull")] {
-        check_delivery(world, IVec3::new(x, 83, 44), "output", item, 4);
+    check_delivery(
+        world,
+        IVec3::new(54, 83, 44),
+        "output",
+        "defaria:light_hull",
+        4,
+    );
+    let content = world.resource::<Content>();
+    for (x, id) in [(48, "defaria:metal_chunk"), (44, "defaria:ingot")] {
+        let entity = world
+            .resource::<BlockEntities>()
+            .get(IVec3::new(x, 83, 44))
+            .unwrap();
+        let output = world.get::<Slots>(entity).unwrap().group("output").unwrap();
+        let expected = content
+            .item(id)
+            .unwrap()
+            .state(&[("metal", "defaria:silven")])
+            .unwrap();
+        assert!(
+            output
+                .slots
+                .iter()
+                .flatten()
+                .any(|s| s.item == expected && s.count == 1),
+            "{output:?}"
+        );
     }
     let tank = world
         .resource::<BlockEntities>()
@@ -414,14 +439,13 @@ fn seep_refinery_recovers_metal_and_fuels_a_tank_from_ore_and_a_pool() {
             .get::<Tanks>(tank)
             .unwrap()
             .total("defaria:rocket_fuel"),
-        8000
+        4000
     );
 
     // A 4×4 roof of the same area frees 8 or 14 weight for freight.
-    let content = world.resource::<Content>();
     let roof = |id| content.state(content.default_state(id).unwrap()).weight * 16.0;
     let planks = roof("defaria:planks");
-    assert_eq!(planks - roof("defaria:porous_plate"), 8.0);
+    assert_eq!(planks - roof("defaria:silven_plate"), 8.0);
     assert_eq!(planks - roof("defaria:light_hull"), 14.0);
 }
 
@@ -467,8 +491,17 @@ fn suggested_landing_has_a_clear_walk_into_the_seep() {
             };
             assert_eq!(read(at), (feet, None), "{at}");
         }
-        assert_eq!(read(IVec3::new(61, 20, 81)).0, "defaria:porous_metal");
-        assert_eq!(read(IVec3::new(62, 20, 77)).0, "defaria:damp_porous_metal");
+        for at in [IVec3::new(61, 20, 81), IVec3::new(62, 20, 77)] {
+            let (coord, local) = ChunkCoord::split(at);
+            let block = terrain.chunk(coord).at(local);
+            assert!(
+                content
+                    .state(block)
+                    .values
+                    .iter()
+                    .any(|(k, v)| k == "ore" && v == "defaria:silven")
+            );
+        }
         let liquid = read(IVec3::new(59, 20, 68)).1.unwrap();
         assert_eq!(content.block_of(liquid.kind).id, "defaria:amber_seep");
         let sites = terrain.structures(IVec2::splat(-950), IVec2::splat(950));
@@ -557,7 +590,7 @@ fn eshara_has_local_soils_and_ore_bearing_rock() {
         "defaria:basin_rock",
     ];
     for rock in rocks {
-        for ore in ["none", "defaria:brindle", "defaria:luma"] {
+        for ore in ["none", "defaria:brindle", "defaria:luma", "defaria:silven"] {
             let state = content
                 .block_state("defaria:stone", &[("rock", rock), ("ore", ore)])
                 .unwrap();

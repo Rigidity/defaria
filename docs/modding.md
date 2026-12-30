@@ -375,6 +375,7 @@ still use `tool_damage`.
 | Saltstone | 0.52 | 0.52 | 0.22 | 1 | 85 |
 | Finstone | 0.85 | 0.85 | 0.25 | 1 | 220 |
 | Basin Rock | 0.72 | 0.72 | 0.29 | 1 | 440 |
+| Silven | 1.1 | 1 | 0.23 | 2 | 360 |
 | Brindle | 1 | 1.08 | 0.27 | 2 | 1000 |
 | Luma | 1.5 | 1.5 | 0.25 | 2 | 460 |
 | Veyrite | 2.4 | 2.208 | 0.23 | 3 | 1500 |
@@ -383,6 +384,7 @@ And its drill and chainsaw bodies:
 
 | Body | `tool_heating` | `tool_cooling` | Works from cold to overheating |
 |---|---|---|---|
+| Silven | 0.2 | 1 | 5 seconds |
 | Brindle | 0.22 | 0.8 | 4.5 seconds |
 | Veyrite | 0.18 | 1 | 5.6 seconds |
 | Luma | 0.16 | 1.2 | 6.3 seconds |

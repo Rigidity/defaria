@@ -1,6 +1,6 @@
 {
   thread: "First expedition",
-  title: "Two uses for a roof",
+  title: "Refining Amber Seep",
   analyse: "amber_binder",
-  text: "Extend the roof with four Solar Panels. Wire them together underneath. In full sun they can run a Seep Refinery while the seam below turns damp. A Quarry can lift the damp blocks. Move along the seam when it runs out.\n\nFeed the refinery from above. Three pipes around a rear corner return the liquid to a side inlet. A full block of seep makes four binders. Stand a Separator and a Fuel Mixer below the refinery and join their tops to its base with tubes. The Separator takes spent metal and the mixer takes binder. To make hull panels instead, route binder to the back of a Press and plates to its top."
+  text: "A full bucket of Amber Seep yields four binders in a powered Seep Refinery. For continuous production, face a Pump into the pool and pipe it to either side of the refinery. Connect four Solar Panels in full sun.\n\nTube the bottom to a Fuel Mixer for rocket fuel, or to the back of a Press. Feed Silven Plates into the top of the Press for four Light Hull panels per binder."
 }

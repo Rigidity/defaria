@@ -5,7 +5,7 @@
 // data. Wires join it on any side: one lying on its cells shades nothing.
 {
   name: "Solar Panel",
-  description: "Veyrite cells turn daylight into power. Keep the top clear and shade porous metal below.",
+  description: "Veyrite cells turn daylight into power. Keep the top clear for full power.",
   model: "cube",
   textures: {
     side: "energy_port",

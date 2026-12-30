@@ -1,4 +1,4 @@
-# Compare each soil, host rock, Brindle and Luma ore, and brick at noon.
+# Compare each soil, host rock, Brindle, Silven and Luma ore, and brick at noon.
 planet defaria:near
 time set noon
 camera 65.5 103.4 95.5 0 -13
@@ -9,6 +9,7 @@ fill 61 101 88 63 102 88 stone[rock=saltstone]
 fill 61 103 88 63 103 88 soil[soil=salt_dust]
 fill 61 101 88 61 101 88 stone[rock=saltstone,ore=brindle]
 fill 63 101 88 63 101 88 stone[rock=saltstone,ore=luma]
+fill 62 101 88 62 101 88 stone[rock=saltstone,ore=silven]
 give loose_stone[rock=saltstone] 4
 give pickaxe[head=saltstone] 1
 give axe[head=saltstone] 1
@@ -18,6 +19,7 @@ fill 64 101 88 66 102 88 stone[rock=finstone]
 fill 64 103 88 66 103 88 soil[soil=rust_sand]
 fill 64 101 88 64 101 88 stone[rock=finstone,ore=brindle]
 fill 66 101 88 66 101 88 stone[rock=finstone,ore=luma]
+fill 65 101 88 65 101 88 stone[rock=finstone,ore=silven]
 give loose_stone[rock=finstone] 4
 give pickaxe[head=finstone] 1
 give axe[head=finstone] 1
@@ -27,11 +29,14 @@ fill 67 101 88 69 102 88 stone[rock=basin_rock]
 fill 67 103 88 69 103 88 soil[soil=volcanic_grit]
 fill 67 101 88 67 101 88 stone[rock=basin_rock,ore=brindle]
 fill 69 101 88 69 101 88 stone[rock=basin_rock,ore=luma]
+fill 68 101 88 68 101 88 stone[rock=basin_rock,ore=silven]
 give loose_stone[rock=basin_rock] 4
 give pickaxe[head=basin_rock] 1
 give axe[head=basin_rock] 1
 give shovel[head=basin_rock] 1
 fill 64 100 90 66 100 90 pipe[metal=finstone]
+fill 61 100 90 63 100 90 silven_plate
+fill 67 100 90 69 100 90 light_hull
 wait 90
 screenshot target/scenarios/eshara/materials.png
 wait 2

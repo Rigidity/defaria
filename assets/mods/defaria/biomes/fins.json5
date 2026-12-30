@@ -11,6 +11,6 @@
     { feature: "fin_blade", placement: { type: "rocks", cell: 96, count: 0.75 } },
     { feature: "rust_fall", placement: { type: "rocks", cell: 48, count: 1.35 } },
     { feature: "loose_stone", placement: { type: "surface", chance: 0.016 } },
-    { feature: "porous_seam", placement: { type: "depth", depth: [0, 8], cell: 16, count: 7 } },
+    { feature: "silven_ore", placement: { type: "depth", depth: [2, 12], cell: 16, count: 2.5, contained: true } },
   ],
 }

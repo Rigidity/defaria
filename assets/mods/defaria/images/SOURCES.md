@@ -142,8 +142,7 @@ in `scripts/layers/` convert each draft into its grayscale layers.
 ## Eshara
 
 Retro Diffusion Craft drafts in defaria-art. The Bellows and Amber Seep
-settings use strips in `work/` made from the drafts below. One seam keeps
-its pore pattern as it darkens and drains. Both canisters use the same
+settings use strips in `work/` made from the drafts below. Both canisters use the same
 cylinder with different casing and band colours. Only the refinery window
 changes colour when running.
 
@@ -155,12 +154,12 @@ changes colour when running.
 | `white_crust` | `drafts/terrain/white-salt-plates_4.png` | `a26a2dbe-dd26-4ac6-be1d-9b09f9cf0111` |
 | `finstone` | `drafts/terrain/rust-fin-bands_4.png` | `08be6073-53c3-46b2-a471-c7bb1040f7dc` |
 | `basin_rock` | `drafts/terrain/basin-cinder_2.png` | `e45056f2-2592-414c-9a53-bde29f86ca25` |
-| `porous_metal` | `drafts/ores/honey-pore-seam_3.png` | `8a461abd-657f-4f6e-9d9e-17fbcdbfb217` |
+| `silven_plate` | `drafts/building/tread-plate_2.png` | `c6427b64-c5bd-474d-be74-2a9fa38ac63f` |
+| `silven_ore` | `drafts/ores/ore-bluewhite-foil_1.png` | `6fa6d4e5-e936-49e8-b8ac-61a63458fee6` |
 | `amber_seep` | `drafts/fluids/resin-ripples_3.png` | `0da55b2a-8816-4db0-9b02-05851851e0d5` |
 | `light_hull` | `drafts/ships/ribbed-hull-panel_1.png` | `fb567df0-df77-4773-af9f-30ec9a3cbb92` |
 | `amber_binder` | `drafts/materials/amber-resin-lump_4.png` | `5b79d3bc-b872-45f8-88be-c77709132323` |
 | `air_canister` | `drafts/gear/air-cylinder_1.png` | `38729302-1f90-43db-8163-1a1889f5bcb6` |
-| `porous_plate` | `drafts/building/perforated-alloy_1.png` | `fcf31489-f169-4dd3-93ba-a2d71ca04524` |
 | `seep_refinery_front` | `drafts/machines/retort-porthole_3_front.png` | `6a6d84de-26cf-4077-bc97-446d14faac24` |
 | `glass_threads` | `drafts/plants/hanging-glass-threads_2.png` | `1bbf6922-b1c9-41cb-8370-8ec0b6b63277` |
 | `bellows` | `drafts/plants/bellows-fronds_{1,2}.png` | `fd07866b-4c5d-4f13-9d1a-fd723c178174` |

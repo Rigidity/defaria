@@ -1,6 +1,6 @@
 {
   name: "Separator",
-  description: "Splits ore from rock. Doubles the plate yield of dry or spent Porous Metal.",
+  description: "Splits ore into a chunk and its host rock.",
   properties: {
     lit: ["false", "true"],
     // Face the player on placement. South shows the front in the icon.

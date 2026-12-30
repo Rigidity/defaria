@@ -67,6 +67,7 @@ back to the side of the press. Use one job at a time per press.
 | 3 Luma wires | 1 plate | — | 1 motor |
 | 3 Luma wires | 1 glass or 1 Glow Paste | ¼ | 1 circuit with glass, 2 with paste |
 | 1 Veyrite ingot | 1 glass | ¼ | 4 circuits |
+| 1 Silven Plate | 1 Amber Binder | — | 4 Light Hull panels |
 
 To automate motors, make plates in one press and place a second below it. Route the
 **first press's bottom to the second's back**. Run a crate of Luma wire
@@ -151,34 +152,28 @@ TK.T        ####        #SL#        #..#        ####
 
 ## The landing wash
 
-Follow the seam north under the red bank to x 64, z 69.
+Walk north under the red bank to x 64, z 69.
 Stand in Bellows to refill oxygen. Use a canister if the way back is long.
 Cover slows the drain, especially at midday. Look above pools for Glass
 Threads to upgrade a canister.
 
-1. Extend the roof over pale Porous Metal. Use the rock to check its shade.
-   Mine a darkened block and squeeze it by hand for Amber Binder and spent
-   metal. Use the binder in hand to record the refinery plan.
-2. Split dry or spent metal into two Porous Plates, or run it through a
-   Separator for four. A plate replaces a whole cabin block. Put a plate
-   and a binder in a powered Press for four Light Hull panels. Compare
-   the same ship with each roof at the controller. Replacing a 4×4 Sailwood
-   roof frees 8 weight with plates and 14 with panels. Unload the old roof
-   before comparing.
-3. On the next trip, roof a seam with Solar Panels. Wire four together
-   underneath to power a Seep Refinery in full sun. Face a Pump into an
-   amber pool and pipe it to one side. Or feed damp metal in from above
-   and run three pipes around a back corner to the side. One block of
-   seep makes four binders. A Quarry can feed the line as the seam darkens.
-4. Tube the refinery's base to the tops of a Separator and a Fuel Mixer.
-   The Separator recovers plates and the mixer makes one block of rocket
-   fuel per binder. Power both machines separately or expand the canopy.
-   Pipe the fuel into a tank. For hull production instead, send binder to
-   the back of a Press and plates to its top.
+1. Mine the silver-blue Silven ore by the hollow. Crack it by hand or
+   use a Separator. Smelt the chunk with charcoal or Volcanite, then
+   shape the ingot by hand into one Silven Plate.
+2. Bring a bucket of Amber Seep to a powered Seep Refinery or face a Pump
+   into the pool and pipe it to either side. Look for more pools underground,
+   especially in the Black Basins. Four Solar Panels in full sun can run the
+   refinery. A full block of seep makes four binders.
+3. Feed the refinery's output from below to a Fuel Mixer for one block of
+   rocket fuel per binder, or send it to the back of a powered Press.
+   Feed a Silven Plate through the top for four Light Hull panels.
+4. Compare the same ship at the controller with three different roofs.
+   Replacing a 4×4 Sailwood roof frees 8 weight with Silven Plates and
+   14 with Light Hull panels. Unload the old roof before comparing.
 
 Dig through Salt Dust in the White Flats, Rust Sand in the Fins, or
 Volcanic Grit in the Black Basins. Follow the exposed rock across the
-biome edges. Brindle and Luma can occur in all three kinds of rock.
+biome edges. Silven, Brindle and Luma can occur in all three kinds of rock.
 Try four matching loose stones for a tool head. Saltstone is light and
 brittle, Finstone cuts hard, and Basin Rock lasts longest. Hollow out
 a plain Finstone block by hand to make a pipe that carries lava.
@@ -201,7 +196,7 @@ name below. Screenshots go under `target/scenarios/`.
 | `eshara-materials.txt` | Three soils over their rocks, ores and bricks, with a Finstone pipe |
 | `eshara-walk.txt` | Walk in, refill oxygen, walk back to the landing |
 | `eshara-shade.txt` | Night, a solar roof and two portable air supplies |
-| `seep-refinery.txt` | Solar refining, spent metal recovery, fuel and hull panels |
+| `seep-refinery.txt` | Solar refining, Silven separation and smelting, fuel and hull panels |
 
 To skip manufacturing and inspect example hulls, run
 `cargo play -- --mods trial-mods` in a separate fresh world. Use
