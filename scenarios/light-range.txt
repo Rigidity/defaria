@@ -11,7 +11,8 @@ fill 61 64 35 67 70 75 air
 fill 61 64 44 61 70 44 planks
 fill 67 64 44 67 70 44 planks
 fill 64 64 64 64 64 64 lamp
-wait 50
+# Let the transition to midnight finish before comparing.
+wait 180
 screenshot target/range/placed-default.png
 wait 1
 fill 64 64 64 64 64 64 long_lamp
