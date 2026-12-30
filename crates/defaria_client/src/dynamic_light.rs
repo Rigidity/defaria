@@ -825,7 +825,7 @@ mod tests {
         let far = (0..MAX_DYNAMIC_LIGHTS).map(|i| ((), light(5.0), Vec3::X * (100.0 + i as f32)));
         // Farther away, but bright enough to reach the camera.
         let bright = ((), light(15.0), Vec3::X * 20.0);
-        let near = ((), light(5.0), Vec3::X * 2.0);
+        let near = ((), light(5.0), Vec3::X * 4.0);
         let drawn = nearest(Vec3::ZERO, far.chain([bright, near]));
         let lighting = lighting_of(
             Color::WHITE,
@@ -834,10 +834,9 @@ mod tests {
                 .map(|(_, light, at)| (light, at, IVec3::ZERO, None)),
         );
         assert_eq!(lighting.dynamic_count, MAX_DYNAMIC_LIGHTS as u32);
-        // The near light's reach covers the camera by 3, the bright one's
-        // covers it by 2.
-        assert_eq!(lighting.dynamic[0].position.x, 2.0);
-        assert_eq!(lighting.dynamic[1].position.x, 20.0);
+        // The bright light covers the camera by two blocks, the near one by one.
+        assert_eq!(lighting.dynamic[0].position.x, 20.0);
+        assert_eq!(lighting.dynamic[1].position.x, 4.0);
         assert!(lighting.dynamic.iter().all(|l| l.position.x < 100.0 + 14.0));
     }
 

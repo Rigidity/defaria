@@ -42,7 +42,14 @@ fn hue_follows_peak_across_a_chunk_border_through_the_extended_tail() {
     let mut content = fixture().clone();
     let lamp = block("lamp");
     chunk.put(AT, lamp);
-    for rgb in [[3, 7, 15], [15, 11, 5], [14, 12, 8], [6, 4, 2]] {
+    for rgb in [
+        [3, 7, 15],
+        [15, 11, 5],
+        [14, 12, 8],
+        [13, 7, 3],
+        [12, 7, 3],
+        [6, 4, 2],
+    ] {
         content.states[lamp.0 as usize].light = rgb;
         let mut tints = Tints::default();
         refresh(&mut tints, &content, &chunk, Some(&Chunk::default()), HERE);
