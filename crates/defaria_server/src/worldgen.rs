@@ -2898,12 +2898,12 @@ mod tests {
                         assert!(!pool.contains(pos + side), "{pos}");
                     }
                 }
-                // Air or overhanging branches only at the surface. Lower, fluid would rise
-                // into it to level with the rest.
+                // Branches can hang over open water. Below the surface,
+                // a gap would let fluid rise to level with the rest.
                 let over = at(pos + IVec3::Y);
                 assert!(
                     over == own
-                        || (over.is_air() || is_tree(&terrain.blocks, over))
+                        || (over.is_air() || pool.open && is_tree(&terrain.blocks, over))
                             && pos.y == pool.surface
                         || solid(over),
                     "{} over the fluid at {pos}, under the surface at {}",
@@ -2914,7 +2914,7 @@ mod tests {
             for &pos in &pool.air {
                 let here = at(pos);
                 assert!(
-                    here.is_air() || terrain.blocks.is_leaves(here),
+                    here.is_air() || pool.open && is_tree(&terrain.blocks, here),
                     "{here:?} in the air of the pool at {}",
                     pool.middle
                 );
