@@ -3761,7 +3761,7 @@ is under [Hazards](#hazards), and its **`music`** under
   mending: { delay: 10, time: 60 }, // optional: how damaged blocks mend, in seconds
   grave: "gravestone",              // the block a dead player's things are left in
   gravity: 1,                       // optional: how hard it pulls, 1 being usual
-  name: "Home",                     // optional: what players see it called
+  name: "Alderra",                  // optional: what players see it called
   space: { orbit: 10, climb: 2, landing: [64, 21, 92], radius: 16, flight_seconds: 4 },   // optional: where it is for ships, below
   sky: { ... },                     // its days and colours, below
   weather: { ... },                 // optional: how it rains, below
@@ -5517,10 +5517,10 @@ items, though they're kept for when it's back.
 The trials there are now:
 
 - `ship` adds a sample yard and Far World for testing flight range.
-  [Ships](#ships), fuel, Home and Near World are in the base game.
+  [Ships](#ships), fuel, Alderra and Eshara are in the base game.
   In a fresh trial world use
   `/planet ship:yard` to reach five sample ships. Use the controls
-  beside the westernmost pad, choose Near World and launch. Mine a
+  beside the westernmost pad, choose Eshara and launch. Mine a
   way out of the cabin after landing. Use `/planet defaria:home` to
   go home. See `scenarios/ship-pad.txt` for the checks and
   `scenarios/ship-flight.txt` for a trip from home.

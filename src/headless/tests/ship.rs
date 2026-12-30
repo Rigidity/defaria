@@ -1677,10 +1677,7 @@ mod flight {
         run_more(&mut app, "type 6\nwait 3");
         let next = button_at(&mut app, "Next planet");
         click(&mut app, next);
-        assert!(text_shown(
-            &mut app,
-            "Near World\nEnter three whole numbers"
-        ));
+        assert!(text_shown(&mut app, "Eshara\nEnter three whole numbers"));
         click(&mut app, field);
         run_more(&mut app, "hold End 1\nhold Backspace 1\nwait 3");
         let launch = button_at(&mut app, "Launch");

@@ -1,0 +1,61 @@
+planet defaria:near
+camera 64.5 23 91 0 4
+settle
+wait 220
+screenshot target/scenarios/eshara/approach.png
+wait 1
+camera 64.5 22.56 79.5 0 -35
+wait 8
+screenshot target/scenarios/eshara/stair.png
+wait 1
+camera 64.5 17.4 71 0 -12
+wait 8
+fluids 58 13 63 70 18 69
+screenshot target/scenarios/eshara/grove.png
+wait 1
+camera 68.5 17.4 69 65 -12
+wait 8
+screenshot target/scenarios/eshara/threads.png
+wait 1
+camera 75 29 104 22 -6
+settle
+wait 8
+screenshot target/scenarios/eshara/land.png
+wait 1
+camera 38 28 79 -75 4
+settle
+wait 30
+screenshot target/scenarios/eshara/star.png
+wait 1
+camera 75 29 104 22 -6
+settle
+time set midnight
+wait 40
+screenshot target/scenarios/eshara/dark.png
+wait 1
+# A regional ruin on the default seed. Look through the missing roof.
+time set noon
+camera 34 34 137 31 -37
+settle
+wait 70
+screenshot target/scenarios/eshara/extraction.png
+wait 1
+camera 17.5 22.6 128 0 -2
+settle
+wait 12
+hold MouseLeft 1
+wait 3
+hold MouseRight 1
+wait 25
+clues
+screenshot target/scenarios/eshara/record.png
+wait 2
+hold Escape 1
+wait 8
+camera 35.5 22.6 118.5 90 -2
+wait 8
+hold MouseRight 1
+wait 25
+clues
+screenshot target/scenarios/eshara/shift.png
+wait 2

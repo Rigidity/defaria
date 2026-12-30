@@ -176,6 +176,10 @@ Threads to upgrade a canister.
    Pipe the fuel into a tank. For hull production instead, send binder to
    the back of a Press and plates to its top.
 
+Look for a row of empty tanks in the Black Basins. Use the two glowing
+plates to read the records in the journal. Look up over each cut in
+the ground to see which sections of the roof are missing.
+
 ## Jump to a milestone
 
 These headless demonstrations use stocked test scenes. Run
@@ -190,6 +194,9 @@ name below. Screenshots go under `target/scenarios/`.
 | `quarry.txt` | Two layers disappear and the crate gets the rock and ore |
 | `field-notes.txt` | Open tasks, an analysed ingot and a running line |
 | `expedition.txt` | Both thruster routes, fuel transfer, launch and arrival |
+| `eshara.txt` | The fin, its pool and the abandoned extraction site on the default seed |
+| `eshara-walk.txt` | Walk in, refill oxygen, walk back to the landing |
+| `eshara-shade.txt` | Night, a solar roof and two portable air supplies |
 | `seep-refinery.txt` | Solar refining, spent metal recovery, fuel and hull panels |
 
 To skip manufacturing and inspect example hulls, run

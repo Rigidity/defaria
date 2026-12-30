@@ -1,4 +1,4 @@
-# Depart from the home planet for Near World. Leave the pad behind.
+# Depart from the home planet for Eshara. Leave the pad behind.
 # cargo headless scenarios/ship-flight.txt --radius 4
 camera 66.5 73 95.5 0 -50          # over the pad's controls, looking north
 settle

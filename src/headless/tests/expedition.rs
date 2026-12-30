@@ -424,3 +424,67 @@ fn seep_refinery_recovers_metal_and_fuels_a_tank_from_ore_and_a_pool() {
     assert_eq!(planks - roof("defaria:porous_plate"), 8.0);
     assert_eq!(planks - roof("defaria:light_hull"), 14.0);
 }
+
+/// The suggested flight must work even on a seed with a cave under the shelf.
+/// Check generated chunks, including the fluid layer, before the ship arrives.
+#[test]
+fn suggested_landing_has_a_clear_walk_into_a_breathing_fin() {
+    use defaria_core::{content::MODS_DIR, world::ChunkCoord};
+    use defaria_server::worldgen::{Terrain, TerrainSettings};
+
+    let mut content = Content::load(MODS_DIR);
+    content.set_planet("defaria:near").unwrap();
+    let planet = content.planet().unwrap();
+    let landing = planet.space.as_ref().unwrap().landing;
+    for seed in [TerrainSettings::default().seed, 1, 98] {
+        let terrain = Terrain::new(seed, planet);
+        let mut chunks = std::collections::HashMap::new();
+        let mut read = |at: IVec3| {
+            let (coord, local) = ChunkCoord::split(at);
+            let chunk = chunks.entry(coord).or_insert_with(|| terrain.chunk(coord));
+            (
+                content.block_of(chunk.at(local)).id.as_str(),
+                chunk.fluid_at(local),
+            )
+        };
+        for x in -8..8 {
+            for z in -8..8 {
+                let at = landing + IVec3::new(x, 0, z);
+                assert_eq!(read(at - IVec3::Y), ("defaria:white_crust", None));
+                for y in 0..16 {
+                    assert_eq!(read(at + IVec3::Y * y), ("air", None));
+                }
+            }
+        }
+        for north in 0..=23 {
+            let down = (north - 16_i32).clamp(0, 6);
+            let at = landing - IVec3::new(0, down, north);
+            assert_ne!(read(at - IVec3::Y).0, "air");
+            assert_eq!(read(at + IVec3::Y), ("air", None));
+            let feet = if north == 23 {
+                "defaria:bellows"
+            } else {
+                "air"
+            };
+            assert_eq!(read(at), (feet, None), "{at}");
+        }
+        assert_eq!(read(IVec3::new(62, 20, 81)).0, "defaria:porous_metal");
+        assert_eq!(read(IVec3::new(62, 20, 77)).0, "defaria:damp_porous_metal");
+        let liquid = read(IVec3::new(61, 14, 65)).1.unwrap();
+        assert_eq!(content.block_of(liquid.kind).id, "defaria:amber_seep");
+        let ruins: Vec<_> = terrain
+            .structures(IVec2::splat(-640), IVec2::splat(640))
+            .into_iter()
+            .filter(|site| site.structure.id == "defaria:extraction_site")
+            .collect();
+        assert!(!ruins.is_empty());
+        let closest = ruins
+            .iter()
+            .min_by_key(|site| site.min.distance_squared(landing))
+            .unwrap();
+        println!(
+            "Nearest extraction site on {seed} at {} turned {}",
+            closest.min, closest.turns
+        );
+    }
+}

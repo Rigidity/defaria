@@ -1,0 +1,7 @@
+{
+  name: "White Flats",
+  land: { hills: 0.5 },
+  features: [
+    { feature: "porous_seam", placement: { type: "depth", depth: [0, 2], cell: 16, count: 1.5 } },
+  ],
+}

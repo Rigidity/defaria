@@ -7,8 +7,8 @@
   star: "#fff1c2",
   orbits: [
     { at: 0.62, size: 0.75 },
-    { planet: "home", at: 0.15 },
     { planet: "near", at: 0.9 },
+    { planet: "home", at: 0.15 },
     { at: 0.36, size: 1.35 },
     { at: 0.11, size: 1.1 },
   ],

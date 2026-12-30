@@ -1,0 +1,7 @@
+{
+  title: "Maintenance order",
+  thread: "The empty tanks",
+  read: "maintenance_record",
+  connects: ["last_shift"],
+  text: "All three tanks empty on inspection. Day crew reports a wind shear. The roof bolts were found sorted by size in a tray.\n\nClassify as sabotage. Refit the missing strips and draw a full load before the next crossing.",
+}

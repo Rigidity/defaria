@@ -1,6 +1,6 @@
 // The first planet. All four regions share the sea and caves.
 {
-  name: "Home",
+  name: "Alderra",
   space: { orbit: 10, climb: 2, landing: [64, 33, 92], radius: 16, flight_seconds: 4 },
   // Health, reach and the like: players/human.json5.
   player: "human",

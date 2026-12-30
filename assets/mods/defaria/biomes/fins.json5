@@ -1,0 +1,9 @@
+{
+  name: "The Fins",
+  ground: { top: { block: "finstone" }, soil: { block: "finstone" } },
+  features: [
+    { feature: "fin_blade", placement: { type: "rocks", cell: 36, count: 1.3, clearing: 32 } },
+    { feature: "breathing_fin", placement: { type: "structures", cell: 64, chance: 0.6 } },
+    { feature: "porous_seam", placement: { type: "depth", depth: [0, 8], cell: 16, count: 7 } },
+  ],
+}
