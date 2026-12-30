@@ -1,9 +1,9 @@
-// Converts each charcoal to one block of rocket fuel. Sixteen fill a tank.
-// Wires join any side, tubes put charcoal in
+// Converts each charcoal or Amber Binder to one block of rocket fuel. Sixteen fill a tank.
+// Wires join any side, tubes put either in
 // through its top, and pipes take the fuel from its sides and bottom.
 {
   name: "Fuel Mixer",
-  description: "Power it and pipe fuel out below. Use charcoal in hand for a cabin plan.",
+  description: "Feed charcoal or Amber Binder above. Pipe fuel out below. Use charcoal in hand for a cabin plan.",
   properties: {
     // Facing you: the opposite of the way you look.
     facing: {
@@ -37,7 +37,7 @@
       { faces: ["left", "right", "down"], network: "fluid", role: "output" },
     ],
     energy: { capacity: 10000, max_in: 1000 },
-    slots: { input: { count: 1, label: "Charcoal" } },
+    slots: { input: { count: 1, label: "Fuel stock" } },
     tanks: { output: { capacity: 4, accepts: "rocket_fuel" } },
     recipes: "fuel_mixing",
   },

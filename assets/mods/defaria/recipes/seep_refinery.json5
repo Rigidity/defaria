@@ -1,0 +1,6 @@
+{
+  tags: ["hand"],
+  inputs: [{ item: "machine_casing" }, { item: "pipe", count: 3 }, { item: "glass" }],
+  outputs: [{ item: "seep_refinery" }],
+  time: 3,
+}

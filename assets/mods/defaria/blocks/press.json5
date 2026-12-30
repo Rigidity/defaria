@@ -37,11 +37,11 @@
       { faces: ["left", "right"], network: "fluid", role: "input" },
       {
         faces: ["up"], network: "item", role: "input", slots: "input",
-        filter: ["ingot", "wire", "machine_casing", { item: "metal_dust", when: { metal: "brindle" } }],
+        filter: ["ingot", "porous_plate", "wire", "machine_casing", { item: "metal_dust", when: { metal: "brindle" } }],
       },
       {
         faces: ["back"], network: "item", role: "input", slots: "feed",
-        filter: { not: ["ingot", "wire", "machine_casing", { item: "metal_dust", when: { metal: "brindle" } }] },
+        filter: { not: ["ingot", "porous_plate", "wire", "machine_casing", { item: "metal_dust", when: { metal: "brindle" } }] },
       },
       { faces: ["down"], network: "item", role: "output", slots: "output" },
     ],

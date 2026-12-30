@@ -1,0 +1,9 @@
+{
+  line: "Eshara",
+  title: "Under the fin",
+  text: "Oxygen drains fastest in midday sun. From the suggested landing, look north for steps under the fin. Stand in Bellows to breathe. Extend the roof over pale Porous Metal. Use the rock to check its shade, then mine the darkened seam with a pick. Squeeze it by hand for binder and spent metal.",
+  goals: [
+    { have: "damp_porous_metal", text: "Collect damp metal" },
+    { have: "amber_binder", text: "Recover Amber Binder" },
+  ],
+}

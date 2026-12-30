@@ -1,0 +1,9 @@
+{
+  line: "Eshara",
+  title: "More room for cargo",
+  text: "Split dry or spent metal by hand for two Porous Plates, or get four in a Separator. Replace planks with plates to halve wall weight. For an even lighter cabin, feed plates into the top of a powered Press and Amber Binder into its back. Compare the weight at the Launch Controller.",
+  goals: [
+    { have: "porous_plate", text: "Collect a Porous Plate" },
+    { have: "light_hull", count: 4, text: "Collect Light Hull panels" },
+  ],
+}

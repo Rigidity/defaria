@@ -1,0 +1,7 @@
+// Only a quarter of the refinery's yield survives hand extraction.
+{
+  tags: ["hand"],
+  inputs: [{ item: "damp_porous_metal" }],
+  outputs: [{ item: "amber_binder" }, { item: "spent_porous_metal" }],
+  time: 2,
+}

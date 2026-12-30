@@ -1,0 +1,20 @@
+{
+  name: "Amber Seep",
+  description: "Pump into the side of a Seep Refinery or pour it in by bucket.",
+  contact: { empties: "recovery" },
+  fluid: {
+    rate: 6,
+    speed: 4,
+    fall: 0.7,
+    film: 0.125,
+    ripple: 0.01,
+    move_speed: 0.35,
+    view: { color: "#9c4a14", distance: 2 },
+    temperature: 303,
+  },
+  double_sided: true,
+  textures: { all: "amber_seep" },
+  weight: 1,
+  category: "natural",
+  tags: ["tankable"],
+}

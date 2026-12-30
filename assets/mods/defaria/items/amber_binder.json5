@@ -1,0 +1,8 @@
+{
+  name: "Amber Binder",
+  description: "Use in hand for refinery plans. Press with Porous Plate or feed a Fuel Mixer.",
+  texture: "amber_binder",
+  upright_in_hand: true,
+  weight: 0.25,
+  category: "materials",
+}

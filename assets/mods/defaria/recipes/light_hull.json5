@@ -1,0 +1,6 @@
+{
+  tags: ["pressing"],
+  inputs: [{ item: "porous_plate" }, { item: "amber_binder" }, { energy: 1500 }],
+  outputs: [{ item: "light_hull", count: 4 }],
+  time: 3,
+}

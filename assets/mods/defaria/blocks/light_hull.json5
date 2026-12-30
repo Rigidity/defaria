@@ -1,0 +1,10 @@
+{
+  name: "Light Hull",
+  description: "Eight panels weigh as much as one block of Sailwood planks. Replace cabin walls to carry more cargo.",
+  model: "cube",
+  textures: { all: "light_hull" },
+  hardness: 2,
+  weight: 0.125,
+  category: "building",
+  sounds: { break: "metal_break", place: "metal", hit: "metal_hit", step: "stone_step" },
+}

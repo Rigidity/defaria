@@ -1,0 +1,6 @@
+{
+  tags: ["separating"],
+  inputs: [{ item: "porous_metal" }, { energy: 1000 }],
+  outputs: [{ item: "porous_plate", count: 4 }],
+  time: 2,
+}

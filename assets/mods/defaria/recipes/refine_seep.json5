@@ -1,0 +1,6 @@
+{
+  tags: ["seep_refining"],
+  inputs: [{ fluid: "amber_seep", amount: 0.25 }, { energy: 200 }],
+  outputs: [{ item: "amber_binder" }],
+  time: 1,
+}
