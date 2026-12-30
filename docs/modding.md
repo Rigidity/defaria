@@ -372,6 +372,9 @@ still use `tool_damage`.
 | Greystone | 0.65 | 0.65 | 0.25 | 1 | 200 |
 | Duskrock | 0.6 | 0.6 | 0.25 | 1 | 350 |
 | Roskar | 0.9 | 0.9 | 0.25 | 1 | 140 |
+| Saltstone | 0.52 | 0.52 | 0.22 | 1 | 85 |
+| Finstone | 0.85 | 0.85 | 0.25 | 1 | 220 |
+| Basin Rock | 0.72 | 0.72 | 0.29 | 1 | 440 |
 | Brindle | 1 | 1.08 | 0.27 | 2 | 1000 |
 | Luma | 1.5 | 1.5 | 0.25 | 2 | 460 |
 | Veyrite | 2.4 | 2.208 | 0.23 | 3 | 1500 |
@@ -1460,7 +1463,7 @@ properties: {
   rule, on any side. By a network, it's a conduit on the same network
   kind and in the same group (or both in none), on any side, or (once
   machines have them) a block with a port of that kind on that face. So
-  pipes join pipes (of any metal), and wires join wires, but not each
+  pipes join pipes (of any material), and wires join wires, but not each
   other. They're set as the block is placed, whenever a neighbour
   changes, and when a chunk loads beside it; a side facing a part of the
   world that isn't loaded keeps its value.

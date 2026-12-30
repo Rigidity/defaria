@@ -1,7 +1,7 @@
 // The last patches of evaporite on the exposed floor of the old sea.
 {
   type: "vein",
-  block: { block: "white_crust" },
+  block: { block: "soil", properties: { soil: "salt_dust", turf: "none" } },
   size: [18, 54],
-  replaces: "basin_rock",
+  replaces: { block: "soil", when: { soil: "volcanic_grit" } },
 }

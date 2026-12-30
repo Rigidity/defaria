@@ -156,7 +156,6 @@ changes colour when running.
 | `amber_seep` | `drafts/fluids/resin-ripples_3.png` | `0da55b2a-8816-4db0-9b02-05851851e0d5` |
 | `light_hull` | `drafts/ships/ribbed-hull-panel_1.png` | `fb567df0-df77-4773-af9f-30ec9a3cbb92` |
 | `amber_binder` | `drafts/materials/amber-resin-lump_4.png` | `5b79d3bc-b872-45f8-88be-c77709132323` |
-| `record_plate` | `drafts/story/glyph-terminal_3_front.png` | `ca504120-d112-457f-ba5d-d0346178ed75` |
 | `air_canister` | `drafts/gear/air-cylinder_1.png` | `38729302-1f90-43db-8163-1a1889f5bcb6` |
 | `porous_plate` | `drafts/building/perforated-alloy_1.png` | `fcf31489-f169-4dd3-93ba-a2d71ca04524` |
 | `seep_refinery_front` | `drafts/machines/retort-porthole_3_front.png` | `6a6d84de-26cf-4077-bc97-446d14faac24` |

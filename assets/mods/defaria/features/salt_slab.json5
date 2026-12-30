@@ -1,1 +1,1 @@
-{ type: "rock", block: { block: "white_crust" }, form: "outcrop", size: [1, 4], height: [1, 2], rough: 0.36 }
+{ type: "rock", block: { block: "stone", properties: { rock: "saltstone" } }, form: "outcrop", size: [1, 4], height: [1, 2], rough: 0.36 }

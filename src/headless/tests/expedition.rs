@@ -479,28 +479,10 @@ fn suggested_landing_has_a_clear_walk_into_the_seep() {
                 .count(),
             1
         );
-        let ruins: Vec<_> = sites
-            .iter()
-            .filter(|s| s.structure.id == "defaria:extraction_site")
-            .collect();
-        assert!(!ruins.is_empty(), "no ruins on seed {seed}");
-        for site in &ruins {
-            for x in [site.min.x, site.min.x + site.size.x - 1] {
-                for z in [site.min.z, site.min.z + site.size.z - 1] {
-                    assert!(terrain.top(x, z).abs_diff(site.min.y + 3) <= 3);
-                }
-            }
-        }
-        let closest = ruins
-            .iter()
-            .min_by_key(|site| site.min.distance_squared(landing))
-            .unwrap();
-        println!(
-            "Nearest extraction site on {seed} at {} turned {} of {}",
-            closest.min,
-            closest.turns,
-            ruins.len()
-        );
+        assert!(sites.iter().all(|site| matches!(
+            site.structure.id.as_str(),
+            "defaria:landing_shelf" | "defaria:seep_hollow"
+        )));
 
         // A walk across the old seabed should have long easy stretches
         // between its scarps. Sample sixteen-block walks in both directions.
@@ -539,4 +521,87 @@ fn suggested_landing_has_a_clear_walk_into_the_seep() {
         assert!(high - low >= 12);
         assert!(regions.iter().all(|n| *n > 0));
     }
+}
+
+#[test]
+fn eshara_has_local_soils_and_ore_bearing_rock() {
+    use defaria_core::{content::MODS_DIR, world::ChunkCoord};
+    use defaria_server::worldgen::{Terrain, TerrainSettings};
+
+    let mut content = Content::load(MODS_DIR);
+    content.set_planet("defaria:near").unwrap();
+    let terrain = Terrain::new(TerrainSettings::default().seed, content.planet().unwrap());
+    let mut found = std::collections::HashSet::new();
+    for x in [-420, -160, 60, 320, 550] {
+        for z in [-460, -210, 90, 300, 520] {
+            let top = terrain.top(x, z);
+            for y in [top - 1, top - 24] {
+                let chunk = terrain.chunk(ChunkCoord::split(IVec3::new(x, y, z)).0);
+                found.extend(chunk.voxels().iter().copied());
+            }
+        }
+    }
+    for soil in [
+        "defaria:salt_dust",
+        "defaria:rust_sand",
+        "defaria:volcanic_grit",
+    ] {
+        let state = content
+            .block_state("defaria:soil", &[("soil", soil)])
+            .unwrap();
+        assert!(found.contains(&state), "{soil}");
+    }
+    let rocks = [
+        "defaria:saltstone",
+        "defaria:finstone",
+        "defaria:basin_rock",
+    ];
+    for rock in rocks {
+        for ore in ["none", "defaria:brindle", "defaria:luma"] {
+            let state = content
+                .block_state("defaria:stone", &[("rock", rock), ("ore", ore)])
+                .unwrap();
+            assert!(found.contains(&state), "{ore} in {rock}");
+        }
+    }
+    for state in found {
+        if matches!(
+            content.block_of(state).id.as_str(),
+            "defaria:stone" | "defaria:loose_stone"
+        ) {
+            assert!(
+                content
+                    .state(state)
+                    .values
+                    .iter()
+                    .any(|(key, value)| key == "rock" && rocks.contains(&value.as_str()))
+            );
+        }
+    }
+}
+
+#[test]
+fn finstone_pipe_can_carry_lava() {
+    let content = Content::load(defaria_core::content::MODS_DIR);
+    let pipe = content
+        .block_state("defaria:pipe", &[("metal", "defaria:finstone")])
+        .unwrap();
+    let lava = content.default_state("defaria:lava").unwrap();
+    let limit = content
+        .state(pipe)
+        .conduit
+        .as_ref()
+        .unwrap()
+        .max_temperature
+        .unwrap();
+    assert!(
+        limit
+            >= content
+                .state(lava)
+                .fluid
+                .as_ref()
+                .unwrap()
+                .temperature
+                .unwrap()
+    );
 }

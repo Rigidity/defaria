@@ -1,0 +1,10 @@
+{
+  name: "Volcanic Grit",
+  tags: ["soil"],
+  palette: ["#35313c", "#3e3a44", "#48444e", "#56505a"],
+  images: { soil: "basin_rock", soil_turf: "basin_rock" },
+  hardness: 0.6,
+  tool: { kind: "shovel" },
+  weight: 1.7,
+  sounds: { all: "soil", hit: "soil_hit", step: "sand_step" },
+}

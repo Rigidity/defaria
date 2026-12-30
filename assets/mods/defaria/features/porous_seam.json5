@@ -2,5 +2,5 @@
   type: "vein",
   block: { block: "porous_metal" },
   size: [6, 13],
-  replaces: ["white_crust", "finstone", "basin_rock", { block: "stone", when: { ore: "none" } }],
+  replaces: ["soil", { block: "stone", when: { ore: "none" } }],
 }

@@ -26,7 +26,6 @@
     drill: {
       blocks: [
         "stone", "soil", "shore_slate", "petrified_wood",
-        "white_crust", "finstone", "basin_rock",
         "damp_porous_metal", "spent_porous_metal",
       ],
       radius: 1, depth: 24, energy: 500,

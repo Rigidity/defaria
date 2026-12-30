@@ -40,30 +40,3 @@ settle
 wait 60
 screenshot target/scenarios/eshara/fins.png
 wait 1
-# A regional ruin on the default seed. Look through the missing roof.
-time set noon
-camera -80 29 -268 121 -37
-settle
-wait 70
-screenshot target/scenarios/eshara/extraction.png
-wait 1
-camera -89.5 11.6 -248.5 90 -2
-settle
-wait 12
-hold MouseLeft 1
-wait 3
-hold MouseRight 1
-wait 25
-clues
-screenshot target/scenarios/eshara/record.png
-wait 2
-hold Escape 1
-wait 8
-camera -98.5 11.6 -265.5 -180 -2
-settle
-wait 8
-hold MouseRight 1
-wait 25
-clues
-screenshot target/scenarios/eshara/shift.png
-wait 2

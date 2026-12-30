@@ -1,0 +1,12 @@
+{
+  name: "Saltstone",
+  description: "Light enough for a spare tool. The edge chips quickly.",
+  tags: ["rock"],
+  palette: ["#b7a898", "#cec4b4", "#e6ded0", "#f7f1df"],
+  images: { stone: "white_crust", ore: "white_crust", mossy_stone: "white_crust" },
+  hardness: 0.85,
+  tool: { kind: "pickaxe" },
+  weight: 0.85,
+  stats: { tool_damage: 0.52, mining_damage: 0.52, tool_interval: 0.22, tool_level: 1, tool_durability: 85 },
+  sounds: { all: "stone", step: "stone_step" },
+}

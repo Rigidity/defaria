@@ -1,1 +1,1 @@
-{ type: "rock", block: { block: "finstone" }, form: "outcrop", size: [1, 4], height: [2, 7], rough: 0.54 }
+{ type: "rock", block: { block: "stone", properties: { rock: "finstone" } }, form: "outcrop", size: [1, 4], height: [2, 7], rough: 0.54 }

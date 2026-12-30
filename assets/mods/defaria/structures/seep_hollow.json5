@@ -2,12 +2,12 @@
 {
   key: {
     ".": "air",
-    "w": "white_crust",
-    "k": "basin_rock",
+    "w": "stone[rock=saltstone]",
+    "k": "stone[rock=basin_rock]",
     "d": "porous_metal",
     "m": "damp_porous_metal",
     "a": "amber_seep",
-    "f": "finstone",
+    "f": "stone[rock=finstone]",
     "t": "glass_threads",
     "b": "bellows",
   },

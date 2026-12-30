@@ -2,8 +2,8 @@
 {
   key: {
     ".": "air",
-    "w": "white_crust",
-    "k": "basin_rock",
+    "w": "stone[rock=saltstone]",
+    "k": "stone[rock=basin_rock]",
     "d": "porous_metal",
   },
   layers: [

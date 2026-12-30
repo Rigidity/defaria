@@ -1,0 +1,37 @@
+# Compare each soil, host rock, Brindle and Luma ore, and brick at noon.
+planet defaria:near
+time set noon
+camera 65.5 103.4 95.5 0 -13
+settle
+fill 54 99 82 76 99 100 stone[rock=basin_rock]
+fill 61 100 88 63 100 88 stone_bricks[rock=saltstone]
+fill 61 101 88 63 102 88 stone[rock=saltstone]
+fill 61 103 88 63 103 88 soil[soil=salt_dust]
+fill 61 101 88 61 101 88 stone[rock=saltstone,ore=brindle]
+fill 63 101 88 63 101 88 stone[rock=saltstone,ore=luma]
+give loose_stone[rock=saltstone] 4
+give pickaxe[head=saltstone] 1
+give axe[head=saltstone] 1
+give shovel[head=saltstone] 1
+fill 64 100 88 66 100 88 stone_bricks[rock=finstone]
+fill 64 101 88 66 102 88 stone[rock=finstone]
+fill 64 103 88 66 103 88 soil[soil=rust_sand]
+fill 64 101 88 64 101 88 stone[rock=finstone,ore=brindle]
+fill 66 101 88 66 101 88 stone[rock=finstone,ore=luma]
+give loose_stone[rock=finstone] 4
+give pickaxe[head=finstone] 1
+give axe[head=finstone] 1
+give shovel[head=finstone] 1
+fill 67 100 88 69 100 88 stone_bricks[rock=basin_rock]
+fill 67 101 88 69 102 88 stone[rock=basin_rock]
+fill 67 103 88 69 103 88 soil[soil=volcanic_grit]
+fill 67 101 88 67 101 88 stone[rock=basin_rock,ore=brindle]
+fill 69 101 88 69 101 88 stone[rock=basin_rock,ore=luma]
+give loose_stone[rock=basin_rock] 4
+give pickaxe[head=basin_rock] 1
+give axe[head=basin_rock] 1
+give shovel[head=basin_rock] 1
+fill 64 100 90 66 100 90 pipe[metal=finstone]
+wait 90
+screenshot target/scenarios/eshara/materials.png
+wait 2

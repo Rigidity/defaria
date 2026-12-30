@@ -31,11 +31,11 @@
     stars: { count: 1500, color: "#ece5ff", size: 0.35 },
   },
   ground: {
-    top: { block: "white_crust" },
-    soil: { block: "white_crust" },
+    top: { block: "soil", properties: { soil: "salt_dust", turf: "none" } },
+    soil: { block: "soil", properties: { soil: "salt_dust", turf: "none" } },
     depth: 2,
-    rock: { block: "stone", properties: { rock: "duskrock" } },
-    shore: { block: "white_crust" },
+    rock: { block: "stone", properties: { rock: "basin_rock" } },
+    shore: { block: "soil", properties: { soil: "salt_dust", turf: "none" } },
   },
   // A dried sea. The shelf along the old high-water mark is salt,
   // the collapsed centre basalt, the exposed scarps oxidised beds.
@@ -44,9 +44,9 @@
     region_scale: 260, depth: 96, scale: 58, octaves: 2, squash: 7,
     deposit_weight: 0.58, intrusion_weight: 0.42,
     materials: [
-      { material: "duskrock", bias: 0.05, inland: -0.65, deep: 0.45 },
-      { material: "roskar", inland: 0.6, rugged: 0.45 },
-      { material: "ivrel", bias: -0.18, river: 0.55 },
+      { material: "basin_rock", bias: 0.05, inland: -0.65, deep: 0.45 },
+      { material: "finstone", inland: 0.6, rugged: 0.45 },
+      { material: "saltstone", bias: 0.08, river: 0.55 },
     ],
   },
   sea: { fluid: { block: "amber_seep" }, level: -192, area: 16777216 },
@@ -68,7 +68,7 @@
       height: [[0,-2,0], [0.52,0,0], [0.78,2,16], [0.92,8,46], [1,12,16]],
     },
     rock_line: 65,
-    cliff: 2.2,
+    cliff: 0.85,
     cliffs: { step: 4, ledge: 0.52, scale: 120 },
     overhangs: { scale: 60, squash: 3, octaves: 2, depth: 3 },
     // Dry washes cut both the shelf and the older mesas.

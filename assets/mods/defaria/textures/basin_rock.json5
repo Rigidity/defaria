@@ -1,5 +1,0 @@
-{
-  layers: [
-    { image: "basin_rock", palette: ["#1c1923", "#2a2932", "#3c3b44", "#504d54"] },
-  ],
-}

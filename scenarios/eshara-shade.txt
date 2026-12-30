@@ -4,7 +4,7 @@ planet defaria:near
 camera 64.5 102.56 92.5 0 -20
 settle
 time set midnight
-fill 59 100 84 69 100 94 white_crust
+fill 59 100 84 69 100 94 stone[rock=saltstone]
 fill 61 100 89 61 100 89 spent_porous_metal
 fill 62 100 89 67 100 89 porous_metal
 wait 60

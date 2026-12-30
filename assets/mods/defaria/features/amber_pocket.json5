@@ -5,5 +5,5 @@
   depth: [3, 5],
   lobes: [2, 4],
   gap: [1, 2],
-  rim: { block: "basin_rock" },
+  rim: { block: "stone", properties: { rock: "basin_rock" } },
 }

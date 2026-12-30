@@ -176,9 +176,12 @@ Threads to upgrade a canister.
    Pipe the fuel into a tank. For hull production instead, send binder to
    the back of a Press and plates to its top.
 
-Look for a row of empty tanks in the Black Basins. Use the two glowing
-plates to read the records in the journal. Look up over each cut in
-the ground to see which sections of the roof are missing.
+Dig through Salt Dust in the White Flats, Rust Sand in the Fins, or
+Volcanic Grit in the Black Basins. Follow the exposed rock across the
+biome edges. Brindle and Luma can occur in all three kinds of rock.
+Try four matching loose stones for a tool head. Saltstone is light and
+brittle, Finstone cuts hard, and Basin Rock lasts longest. Hollow out
+a plain Finstone block by hand to make a pipe that carries lava.
 
 ## Jump to a milestone
 
@@ -194,7 +197,8 @@ name below. Screenshots go under `target/scenarios/`.
 | `quarry.txt` | Two layers disappear and the crate gets the rock and ore |
 | `field-notes.txt` | Open tasks, an analysed ingot and a running line |
 | `expedition.txt` | Both thruster routes, fuel transfer, launch and arrival |
-| `eshara.txt` | The landing wash, its pool and the abandoned extraction site on the default seed |
+| `eshara.txt` | The landing wash, its pool and the exposed rock in all three biomes |
+| `eshara-materials.txt` | Three soils over their rocks, ores and bricks, with a Finstone pipe |
 | `eshara-walk.txt` | Walk in, refill oxygen, walk back to the landing |
 | `eshara-shade.txt` | Night, a solar roof and two portable air supplies |
 | `seep-refinery.txt` | Solar refining, spent metal recovery, fuel and hull panels |
