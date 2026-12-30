@@ -1,0 +1,44 @@
+{
+  "source": "drafts/gear/air-cylinder_1.png",
+  "layers": {
+    "items/air_canister": {
+      "key": "s",
+      "colors": [
+        "#ffffff",
+        "#cac9c9",
+        "#8b8b8c",
+        "#525152"
+      ],
+      "levels": [
+        0,
+        7
+      ]
+    },
+    "items/canister_band": {
+      "key": "b",
+      "colors": [
+        "#2184d1",
+        "#4eafe7",
+        "#103d78",
+        "#0c3064"
+      ],
+      "levels": [
+        0,
+        7
+      ]
+    },
+    "items/canister_valve": {
+      "key": "v",
+      "colors": [
+        "#9c6039",
+        "#613720",
+        "#eba73b",
+        "#221206"
+      ],
+      "levels": [
+        0,
+        7
+      ]
+    }
+  }
+}

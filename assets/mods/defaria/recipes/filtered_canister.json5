@@ -1,0 +1,6 @@
+{
+  tags: ["hand"],
+  inputs: [{ item: "air_canister" }, { item: "glass_threads" }],
+  outputs: [{ item: "filtered_canister" }],
+  time: 1,
+}

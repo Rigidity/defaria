@@ -1,0 +1,12 @@
+{
+  "source": "drafts/ships/ribbed-hull-panel_1.png",
+  "layers": {
+    "light_hull": {
+      "key": "s",
+      "levels": [
+        0,
+        7
+      ]
+    }
+  }
+}

@@ -1,0 +1,5 @@
+{
+  layers: [
+    { image: "amber_binder", palette: ["#46200e", "#9f3904", "#e97b09", "#ffc629", "#fff09d"] },
+  ],
+}

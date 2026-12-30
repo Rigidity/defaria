@@ -1,0 +1,6 @@
+{
+  layers: [
+    { image: "porous_metal", palette: ["#867a72", "#b1a191", "#dfcfb4", "#f5e5cb"] },
+    { image: "metal_pores", palette: ["#3f444b", "#64727a", "#a3bac1", "#f0fbff"] },
+  ],
+}

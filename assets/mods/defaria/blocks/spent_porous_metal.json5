@@ -1,0 +1,10 @@
+{
+  name: "Spent Porous Metal",
+  description: "Drained of amber. Still yields plates by hand or in a separator.",
+  model: "cube",
+  textures: { all: "spent_porous_metal" },
+  made_of: "greystone",
+  hardness: 2,
+  weight: 3,
+  category: "natural",
+}

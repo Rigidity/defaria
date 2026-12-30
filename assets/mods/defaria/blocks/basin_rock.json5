@@ -1,0 +1,10 @@
+{
+  name: "Basin Rock",
+  model: "cube",
+  textures: { all: "basin_rock" },
+  made_of: "greystone",
+  hardness: 1.2,
+  weight: 2,
+  category: "natural",
+  sounds: { all: "stone", step: "stone_step" },
+}

@@ -1,0 +1,12 @@
+{
+  name: "Porous Metal",
+  description: "Mine for plates or roof it first to draw out amber. Use to check for shade.",
+  model: "cube",
+  textures: { all: "porous_metal" },
+  made_of: "greystone",
+  hardness: 2,
+  // The liquid is already inside, even before it beads on the surface.
+  weight: 4,
+  category: "natural",
+  script: "porous_metal",
+}

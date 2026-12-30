@@ -1,4 +1,4 @@
-// Fifty seconds of breath, then about fifty more at full health. Surfacing restores an empty reserve in five.
+// On Alderra, surfacing restores an empty reserve in five seconds. Eshara needs Bellows or stored air.
 {
   breath: true,
   name: "Oxygen",
@@ -7,5 +7,5 @@
   order: 2,
   hide_when_full: true,
   warns: { below: 25 },
-  at_none: { damage: 2, death: "{player} drowned" },
+  at_none: { damage: 2, death: "{player} ran out of air" },
 }

@@ -1,0 +1,5 @@
+{
+  layers: [
+    { image: "finstone", palette: ["#692e28", "#924130", "#b45438", "#d77a50"] },
+  ],
+}

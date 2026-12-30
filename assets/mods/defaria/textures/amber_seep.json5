@@ -1,0 +1,6 @@
+{
+  layers: [
+    { image: "amber_seep", material: "amber_seep" },
+  ],
+  animation: { frame_time: 1.8, blend: true, scroll: 0.35 },
+}

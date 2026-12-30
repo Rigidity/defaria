@@ -3,7 +3,7 @@
 // underneath, with energy sockets on the sides.
 {
   name: "Quarry",
-  description: "Digs 3×3 down 24, even placed stone. Wire the side, tube out the top. Clear plants first.",
+  description: "Digs 3×3 down 24, even placed stone. Wire the side, tube out the top. Clear plants and shade porous metal first.",
   properties: { lit: ["false", "true"] },
   model: "cube",
   textures: { side: "energy_port", up: "item_port", down: "crusher_front" },
@@ -24,7 +24,11 @@
     energy: { capacity: 500, max_in: 500 },
     slots: { output: 4 },
     drill: {
-      blocks: ["stone", "soil", "shore_slate", "petrified_wood"],
+      blocks: [
+        "stone", "soil", "shore_slate", "petrified_wood",
+        "white_crust", "finstone", "basin_rock",
+        "damp_porous_metal", "spent_porous_metal",
+      ],
       radius: 1, depth: 24, energy: 500,
     },
     active_state: { lit: "true" },

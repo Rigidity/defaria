@@ -1,0 +1,33 @@
+{
+  "source": "work/bellows/breath.png",
+  "note": "Two centered fans from bellows-fronds, variants 1 and 2. Both shifted down one pixel to root the stem at ground level, then stacked in that order.",
+  "layers": {
+    "bellows_stem": {
+      "key": "s",
+      "colors": [
+        "#0a635e",
+        "#146765",
+        "#3fa893",
+        "#869c96",
+        "#99afa9"
+      ],
+      "levels": [
+        0,
+        7
+      ]
+    },
+    "bellows": {
+      "key": "b",
+      "colors": [
+        "#9adcc8",
+        "#aaf4dc",
+        "#d2fff0",
+        "#feffff"
+      ],
+      "levels": [
+        0,
+        7
+      ]
+    }
+  }
+}

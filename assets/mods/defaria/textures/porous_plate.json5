@@ -1,0 +1,5 @@
+{
+  layers: [
+    { image: "porous_plate", palette: ["#374154", "#748891", "#aec2c7", "#e3edeb"] },
+  ],
+}

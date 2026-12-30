@@ -1,0 +1,12 @@
+{
+  "source": "drafts/terrain/basin-cinder_2.png",
+  "layers": {
+    "basin_rock": {
+      "key": "s",
+      "levels": [
+        0,
+        7
+      ]
+    }
+  }
+}
