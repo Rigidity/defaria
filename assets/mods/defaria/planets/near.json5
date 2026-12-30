@@ -53,32 +53,32 @@
   shape: {
     type: "land",
     height: 21,
-    hills: { scale: 58, octaves: 3, height: 9 },
+    hills: { scale: 114, octaves: 2, height: 4 },
     continents: {
-      scale: 305, octaves: 3,
-      height: [[-1,-25,0], [-0.6,-15,18], [-0.32,-4,16], [-0.1,0,0], [0.18,0,0], [0.34,9,35], [0.7,19,12], [1,34,0]],
+      scale: 370, octaves: 2,
+      height: [[-1,-12,0], [-0.6,-8,8], [-0.32,-2,10], [-0.1,0,0], [0.18,0,0], [0.34,4,18], [0.7,10,8], [1,15,0]],
       mountains: [[-1,0.18,0], [-0.48,0.7,0], [-0.15,0.15,0], [0.22,0.8,1], [0.5,1,0]],
     },
     erosion: {
-      scale: 144, octaves: 2,
+      scale: 230, octaves: 2,
       ruggedness: [[-1,1,0], [-0.28,0.9,0], [0.22,0.46,-1], [0.78,0.12,0]],
     },
     peaks: {
-      scale: 102, octaves: 2,
-      height: [[0,-6,0], [0.52,1,8], [0.78,7,34], [0.92,23,95], [1,32,45]],
+      scale: 195, octaves: 2,
+      height: [[0,-2,0], [0.52,0,0], [0.78,2,16], [0.92,8,46], [1,12,16]],
     },
     rock_line: 65,
     cliff: 2.2,
-    cliffs: { step: 6, ledge: 0.77, scale: 74 },
-    overhangs: { scale: 32, squash: 3, octaves: 2, depth: 6 },
+    cliffs: { step: 4, ledge: 0.52, scale: 120 },
+    overhangs: { scale: 60, squash: 3, octaves: 2, depth: 3 },
     // Dry washes cut both the shelf and the older mesas.
-    rivers: { scale: 198, octaves: 3, width: 0.019, banks: 0.13, bed: 12, reach: 17 },
-    plateaus: { scale: 216, octaves: 2, threshold: 0.4, edge: 0.23, height: 21 },
+    rivers: { scale: 335, octaves: 2, width: 0.035, banks: 0.21, bed: 17, reach: 8 },
+    plateaus: { scale: 340, octaves: 2, threshold: 0.46, edge: 0.32, height: 12 },
     shelves: [
       // High bank above the seep and a level patch just large enough for the hull.
-      { at: [54, 57], height: 38, area: { radius: 3, edge: 25 } },
-      { at: [76, 64], height: 26, area: { radius: 2, edge: 21 } },
-      { at: [64, 92], height: 21, area: { radius: 11.5, edge: 24 } },
+      { at: [54, 57], height: 32, area: { radius: 4, edge: 39 } },
+      { at: [76, 64], height: 25, area: { radius: 2, edge: 28 } },
+      { at: [64, 92], height: 21, area: { radius: 11.5, edge: 37 } },
     ],
     caves: {
       depth: 108,
@@ -99,7 +99,7 @@
     { feature: "luma_ore", placement: { type: "depth", depth: [4, 52], cell: 16, count: 5, contained: true } },
     { feature: "porous_seam", placement: { type: "depth", depth: [3, 34], cell: 16, count: 5 } },
     { feature: "amber_pocket", placement: { type: "pools", depth: [12, 65], cell: 80, count: 1.5 } },
-    { feature: "loose_stone", placement: { type: "surface", chance: 0.018 } },
+    { feature: "loose_stone", placement: { type: "surface", chance: 0.009 } },
   ],
   biomes: {
     // Use the same inland and erosion fields for relief and exposed material.

@@ -1,22 +1,29 @@
 planet defaria:near
+time set noon
 camera 64.5 22.56 91.5 0 3
 settle
-wait 185
+wait 175
 screenshot target/scenarios/eshara/north.png
 wait 1
-camera 64.5 22.56 91.5 -90 4
-wait 5
-screenshot target/scenarios/eshara/east.png
-wait 1
-camera 72 54 129 12 -28
+camera 72 51 139 12 -32
 settle
-wait 15
+wait 175
 screenshot target/scenarios/eshara/descent.png
 wait 1
-camera 112.5 -1.44 92.5 117 9
+camera 164 48 -90 45 -34
 settle
-wait 15
+wait 175
+screenshot target/scenarios/eshara/flats.png
+wait 1
+camera -200 46 318 -55 -30
+settle
+wait 175
 screenshot target/scenarios/eshara/basin.png
+wait 1
+camera 64.5 22.56 91.5 -90 4
+settle
+wait 90
+screenshot target/scenarios/eshara/east.png
 wait 1
 camera 64.5 22.56 79.5 0 -9
 settle
@@ -28,24 +35,19 @@ wait 10
 fluids 54 18 63 66 24 72
 screenshot target/scenarios/eshara/hollow.png
 wait 1
-camera 64.5 22.56 -99.5 170 3
-settle
-wait 40
-screenshot target/scenarios/eshara/flats.png
-wait 1
-camera 64.5 34.56 188.5 180 -4
+camera 64.5 39 188.5 180 -12
 settle
 wait 60
 screenshot target/scenarios/eshara/fins.png
 wait 1
 # A regional ruin on the default seed. Look through the missing roof.
 time set noon
-camera 91 10 12 121 -37
+camera -80 29 -268 121 -37
 settle
 wait 70
 screenshot target/scenarios/eshara/extraction.png
 wait 1
-camera 78.5 -5.4 31.5 90 -2
+camera -89.5 11.6 -248.5 90 -2
 settle
 wait 12
 hold MouseLeft 1
@@ -57,7 +59,7 @@ screenshot target/scenarios/eshara/record.png
 wait 2
 hold Escape 1
 wait 8
-camera 69.5 -5.4 14.5 -180 -2
+camera -98.5 11.6 -265.5 -180 -2
 settle
 wait 8
 hold MouseRight 1

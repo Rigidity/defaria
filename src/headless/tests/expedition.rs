@@ -502,6 +502,22 @@ fn suggested_landing_has_a_clear_walk_into_the_seep() {
             ruins.len()
         );
 
+        // A walk across the old seabed should have long easy stretches
+        // between its scarps. Sample sixteen-block walks in both directions.
+        let mut walks = 0;
+        let mut gentle = 0;
+        for x in (-768..=768).step_by(32) {
+            for z in (-768..=768).step_by(32) {
+                let start = terrain.top(x, z);
+                for end in [terrain.top(x + 16, z), terrain.top(x, z + 16)] {
+                    walks += 1;
+                    gentle += usize::from(start.abs_diff(end) <= 2);
+                }
+            }
+        }
+        println!("Gentle stretches on {seed}: {gentle}/{walks}");
+        assert!(gentle * 4 >= walks * 3);
+
         // Sample across both axes to catch a return to the flat start and
         // to make sure all three landscapes still occur beyond it.
         let mut regions = [0; 3];
