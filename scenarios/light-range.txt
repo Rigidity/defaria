@@ -1,0 +1,71 @@
+# Compare the far end of a tunnel and the pool on the open deck.
+# The lamp sits on a chunk corner. The dark end is over 22 steps away.
+camera 64.5 67 70 0 -10
+settle
+weather clear 100000
+time set midnight
+hotbar 1 none
+fill 36 63 34 92 63 80 stone_bricks
+fill 60 64 34 68 71 76 stone
+fill 61 64 35 67 70 75 air
+fill 61 64 44 61 70 44 planks
+fill 67 64 44 67 70 44 planks
+fill 64 64 64 64 64 64 torch
+wait 30
+screenshot target/range/torch.png
+wait 1
+fill 64 64 64 64 64 64 air
+camera 64.5 66 64.5 0 -9
+hotbar 1 torch
+wait 40
+screenshot target/range/held.png
+wait 1
+hotbar 1 none
+camera 64.5 79 81 0 -40
+fill 60 64 34 68 71 76 air
+fill 64 64 64 64 64 64 lamp
+wait 35
+screenshot target/range/night.png
+wait 1
+memory
+timing
+fill 64 64 64 64 64 64 air
+wait 4
+fill 64 64 64 64 64 64 lamp
+wait 4
+fill 64 64 64 64 64 64 air
+wait 4
+fill 64 64 64 64 64 64 lamp
+wait 4
+fill 64 64 64 64 64 64 air
+wait 4
+fill 64 64 64 64 64 64 lamp
+wait 4
+fill 64 64 64 64 64 64 air
+wait 4
+fill 64 64 64 64 64 64 lamp
+wait 4
+fill 64 64 64 64 64 64 air
+wait 4
+fill 64 64 64 64 64 64 lamp
+wait 4
+fill 64 64 64 64 64 64 air
+wait 4
+fill 64 64 64 64 64 64 lamp
+wait 4
+fill 64 64 64 64 64 64 air
+wait 4
+fill 64 64 64 64 64 64 lamp
+wait 4
+fill 64 64 64 64 64 64 air
+wait 4
+fill 64 64 64 64 64 64 lamp
+wait 4
+timing
+hotbar 1 torch
+hold MouseLeft 1
+wait 30
+timing
+hold KeyW 90
+hold KeyS 90
+timing

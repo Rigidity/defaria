@@ -242,7 +242,7 @@ pub fn held_light(levels: Vec3) -> impl Bundle {
 struct Basis {
     /// Where it is, in parts of a block ([`in_parts`]).
     at: I64Vec3,
-    /// Its brightest channel's level, rounded up.
+    /// Visible reach, rounded up.
     levels: u8,
     covered: Covered,
 }
@@ -317,7 +317,9 @@ impl Kept {
         for (entity, light, position) in drawn {
             let at = in_parts(*position, offset);
             let voxel = reach::voxel(at);
-            let levels = light.levels.max_element().clamp(0.0, 255.0).ceil() as u8;
+            let levels = crate::lighting::reach(light.levels.max_element())
+                .clamp(0.0, 255.0)
+                .ceil() as u8;
             let basis = Basis {
                 at,
                 levels,
@@ -429,7 +431,7 @@ impl Kept {
 #[derive(Clone)]
 struct Spreading {
     snapshot: Arc<Snapshot>,
-    /// Its brightest channel's level.
+    /// Visible reach in blocks.
     levels: f32,
     /// Whether the frame waits for it.
     now: bool,
@@ -690,7 +692,8 @@ fn nearest<K>(
     let mut lit: Vec<(f32, (K, DynamicLight, Vec3))> = lights
         .filter(|(_, light, _)| light.on && light.levels.max_element() > 0.0)
         .map(|(key, light, position)| {
-            let gap = position.distance(viewer) - light.levels.max_element();
+            let gap =
+                position.distance(viewer) - crate::lighting::reach(light.levels.max_element());
             (gap, (key, light, position))
         })
         .collect();
@@ -723,7 +726,7 @@ fn lighting_of<'a>(
             1
         };
         lighting.dynamic[index] = GpuDynamicLight {
-            position: position.extend(light.levels.max_element()),
+            position: position.extend(crate::lighting::reach(light.levels.max_element())),
             origin: origin.extend(n as i32),
         };
         lighting.dynamic_count += 1;
@@ -785,7 +788,7 @@ mod tests {
         );
         assert_eq!(lit.dynamic_count, 1);
         assert_eq!(lit.dynamic[0].origin.w, 2);
-        assert_eq!(lit.dynamic[0].position.w, 15.);
+        assert_eq!(lit.dynamic[0].position.w, 22.);
         assert_eq!(lit.sources[0][0], Vec4::new(0., 0., 1., 8.));
         assert_eq!(lit.sources[0][1], Vec4::new(1., 0., 0., 15.));
     }
@@ -832,7 +835,7 @@ mod tests {
         );
         assert_eq!(lighting.dynamic_count, MAX_DYNAMIC_LIGHTS as u32);
         // The near light's reach covers the camera by 3, the bright one's
-        // misses by 5.
+        // covers it by 2.
         assert_eq!(lighting.dynamic[0].position.x, 2.0);
         assert_eq!(lighting.dynamic[1].position.x, 20.0);
         assert!(lighting.dynamic.iter().all(|l| l.position.x < 100.0 + 14.0));
@@ -958,7 +961,7 @@ mod tests {
         let lit = lighting(&app);
         assert_eq!(lit.dynamic_count, 1);
         let position = lit.dynamic[0].position;
-        assert!(position.distance(at.extend(15.0)) < 1e-4, "{position}");
+        assert!(position.distance(at.extend(22.0)) < 1e-4, "{position}");
         assert_eq!(lit.sources[0][0], crate::lighting::tint(levels));
         app.world_mut().despawn(light);
         app.update();
@@ -1080,7 +1083,10 @@ mod tests {
     #[test]
     fn a_light_is_spread_into_chunks_as_they_load() {
         let (mut app, _) = lit_app(&[IVec3::ZERO], 14.0, Vec3::new(14.5, 8.5, 8.5));
-        let across = IVec3::new(18, 8, 8);
+        // Eighteen steps from a level-14 source, past two borders.
+        defaria_core::testing::insert_chunk(&mut app, 2 * IVec3::X, air());
+        app.update();
+        let across = IVec3::new(32, 8, 8);
         assert_eq!(first_reach(&app).at(across), UNREACHED, "not loaded");
         defaria_core::testing::insert_chunk(&mut app, IVec3::X, air());
         app.update();

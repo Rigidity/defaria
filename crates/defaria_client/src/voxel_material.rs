@@ -135,7 +135,7 @@ pub struct Lighting {
     /// How many of `dynamic` are in use.
     pub dynamic_count: u32,
     pub dynamic: [GpuDynamicLight; MAX_DYNAMIC_LIGHTS],
-    /// Linear tints and their individual ranges, grouped by light position.
+    /// Linear tints and their authored peaks, grouped by light position.
     pub sources: [[Vec4; defaria_core::light::MAX_LIGHT as usize]; MAX_DYNAMIC_LIGHTS],
 }
 
@@ -742,14 +742,25 @@ mod tests {
         for line in [
             format!("const REACH_SIZE: i32 = {REACH_SIZE};"),
             format!("const UNREACHED: f32 = {UNREACHED}.0;"),
-            format!("const REACH_PARTS: f32 = {PARTS}.0;"),
+            format!("const REACH_PARTS: f32 = {}.0;", PARTS / 2),
+            "return select(max(packed * 0.5, packed - 64.0), UNREACHED, packed == UNREACHED);"
+                .into(),
             format!(
                 "sources: array<array<vec4<f32>, {}>, MAX_DYNAMIC_LIGHTS>,",
                 defaria_core::light::MAX_LIGHT
             ),
             "let cost = away + around / REACH_PARTS;".into(),
             "let source = lighting.sources[i][j];".into(),
-            "let level = max(source.w - cost, 0.0) * facing;".into(),
+            format!(
+                "let tail = (remaining + {}.0) * ({}.0 / {}.0);",
+                crate::lighting::EXTRA,
+                crate::lighting::KNEE,
+                crate::lighting::KNEE + crate::lighting::EXTRA
+            ),
+            format!(
+                "let level = max(remaining, select(0.0, max(tail, 0.0), source.w >= {}.0)) * facing;",
+                crate::lighting::BRIGHT
+            ),
             "result = max(result, source.rgb * brightness(vec3<f32>(level)));".into(),
             "origin: vec4<i32>,".into(),
         ] {

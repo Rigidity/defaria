@@ -680,13 +680,18 @@ none of the block's models has is an error.
 ```
 
 `light` makes the block give off light: a level from 0 to 15 for each of
-red, green and blue. The highest level sets the reach. A level-15 lamp
-lights up to 14 blocks away, losing one level per step before filters.
+red, green and blue. The highest level sets the visible reach. At peaks
+13 to 15 the renderer stretches the last ten levels over 17 steps. A
+level-15 lamp still loses one level per step for the first five steps,
+then fades to zero at step 22. A level-14 torch fades out at step 21.
+At peaks up to 12 the light loses one level per step throughout.
+Filters spend extra steps. These distances apply to both placed and
+carried light.
 For drawing, the three levels give its colour at the source. The whole
 colour fades with the strongest level. Where pools overlap, the brighter
 contribution wins in each channel after fading. In dim light the renderer
 brightens colours with low luminance and mixes in some neutral light.
-Scripts still read the integer levels, which fall separately per channel.
+Scripts still read the integer levels, which fall one per step per channel before filters.
 A block that gives off light is drawn fully lit, unless its `glows`
 says otherwise. Variants can set `light` too; a later one replaces an
 earlier one's.
@@ -697,7 +702,7 @@ everyone who can see the player carrying it. The light is the state its
 item places, at the eyes, and moves with them. It
 goes where block light from there would: it stops at walls and at the
 sides blocks cover, is dimmed by water and goes around corners, though
-in the open it reaches a round distance as far as the levels say, not
+in the open it reaches a round distance instead of
 block light's diamond (see `crates/defaria_client/src/dynamic_light.rs`).
 
 **`glows`** says which faces glow instead, by their texture slot, and how

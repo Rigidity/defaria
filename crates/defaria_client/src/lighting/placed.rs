@@ -1,15 +1,10 @@
-//! Color correction for placed lights. The server's block levels are
-//! still authoritative for gameplay, sky, reach and pure primaries. But
-//! subtracting distance separately from a weaker channel loses the tint.
-//! Carry that channel along the same paths at the peak's strength here.
-//!
-//! For source levels c <= p and cost d, B(c-d) <= B(c)*B(p-d)/B(p)
-//! for our zero-based exponential B. So the corrected values only ever
-//! add to the old ones. We need no second flood for white or primaries.
-//! Only chunks reached by a mixed source keep the extra three bytes per
-//! voxel, regardless of how many tints overlap.
+//! Rendering supplement to server light. Carry each source's tint at
+//! peak strength, and extend bright sources including white and primaries.
+//! Both corrections only add to the server levels. A filter or detour
+//! spends the same path budget as on the server before the visual fade.
 
-use super::{brightness, tint};
+use super::tint;
+use super::{BRIGHT, EXTRA, KNEE};
 use bevy::{
     platform::collections::{HashMap, HashSet},
     prelude::*,
@@ -85,7 +80,11 @@ impl Sample {
 
 type Rgb = [u8; 3];
 
-const _: () = assert!((MAX_LIGHT as usize) <= CHUNK_SIZE);
+const MAX_REACH: u8 = MAX_LIGHT + EXTRA;
+const RADIUS: i32 = (MAX_REACH as usize - 1).div_ceil(CHUNK_SIZE) as i32;
+const SIDE: i32 = 2 * RADIUS + 1;
+const SLOTS: usize = SIDE.pow(3) as usize;
+const CENTER: usize = SLOTS / 2;
 
 /// Supplement to the original levels, in the same fractional levels
 /// already used by vertices (17 steps per level).
@@ -113,18 +112,18 @@ impl Colors {
         }
     }
 
-    fn put(&mut self, index: usize, color: Rgb, level: u8, dim: u8) {
+    fn put(&mut self, index: usize, color: Rgb, level: u8, dim: u8, extended: bool) {
         let row = &mut self.rows[index / CHUNK_SIZE];
         if *row == 0 {
             self.values.push([[0; 3]; CHUNK_SIZE]);
             *row = self.values.len() as u16;
         }
         let entry = &mut self.values[*row as usize - 1][index % CHUNK_SIZE];
-        raise(entry, faded(color, level));
+        raise(entry, fade(color, level, extended));
         if dim != 0 {
             raise(
                 self.under.entry(index as u16).or_default(),
-                faded(color, level.saturating_sub(dim)),
+                fade(color, level.saturating_sub(dim), extended),
             );
         }
     }
@@ -205,7 +204,7 @@ impl Tints {
     }
 
     /// An edit (including closing a path, losing a chunk or removing a
-    /// source) can only affect its own chunk and the 26 around it. A
+    /// source) can only affect chunks within RADIUS. A
     /// weaker channel changing needn't change any of the server's levels.
     pub fn refresh<'a>(
         &mut self,
@@ -241,29 +240,48 @@ impl Tints {
             return;
         }
 
+        // Include old fields for removal and sources for newly opened paths.
+        // A second ring is only needed on an axis, never two at once.
+        let nearby = |center: ChunkCoord| {
+            center.around(RADIUS).filter(move |c| {
+                let gap = ((c.0 - center.0).abs() - IVec3::ONE).max(IVec3::ZERO);
+                gap.element_sum() * (CHUNK_SIZE as i32) < i32::from(MAX_REACH)
+            })
+        };
         let mut affected = HashSet::new();
         for coord in changed {
-            if coord
-                .around(1)
-                .any(|c| self.sources.contains_key(&c) || self.field.contains_key(&c))
+            // Newly opened paths must start at an existing lit neighbour
+            // or a new emitter. A removed chunk can leave a lit neighbour.
+            if self.sources.contains_key(&coord)
+                || coord.around(1).any(|c| self.field.contains_key(&c))
             {
-                affected.extend(coord.around(1));
+                affected.extend(nearby(coord).filter(|&c| read(c).is_some()));
             }
         }
         let mut groups = HashSet::new();
         for &target in &affected {
-            groups.extend(target.around(1).filter(|c| self.sources.contains_key(c)));
+            groups.extend(nearby(target).filter(|c| self.sources.contains_key(c)));
         }
         let table = self.table.get_or_insert_with(|| LightTable::new(content));
         let mut next = HashMap::new();
         for center in groups {
-            let chunks: [_; 27] = std::array::from_fn(|i| {
+            let chunks: [_; SLOTS] = std::array::from_fn(|i| {
                 let i = i as i32;
-                let coord = ChunkCoord(center.0 + IVec3::new(i % 3, i / 3 % 3, i / 9) - IVec3::ONE);
+                let coord = ChunkCoord(
+                    center.0 + IVec3::new(i % SIDE, i / SIDE % SIDE, i / (SIDE * SIDE))
+                        - IVec3::splat(RADIUS),
+                );
                 Some((coord, read(coord)?, affected.contains(&coord)))
             });
-            self.flood
-                .spread(&self.sources[&center], table, content, &chunks, &mut next);
+            // Different curves can cross. Prune dominated rays only within
+            // the same curve, then combine their faded contributions.
+            for extended in [false, true] {
+                let lamps = &self.sources[&center];
+                if lamps.iter().any(|l| (l.strength > MAX_LIGHT) == extended) {
+                    self.flood
+                        .spread(lamps, extended, table, content, &chunks, &mut next);
+                }
+            }
         }
         for coord in affected {
             let before = self.field.remove(&coord);
@@ -332,11 +350,11 @@ fn emitters(content: &Content, chunk: &Chunk) -> Vec<Ray> {
         for state in [block, fluid] {
             let rgb = content.state(*state).light;
             let peak = rgb[0].max(rgb[1]).max(rgb[2]);
-            if rgb.iter().any(|&c| c > 0 && c < peak) {
+            if peak >= BRIGHT || rgb.iter().any(|&c| c > 0 && c < peak) {
                 rays.push(Ray {
-                    address: (13 * CHUNK_VOLUME + index) as u32,
+                    address: (CENTER * CHUNK_VOLUME + index) as u32,
                     color: unit(rgb),
-                    strength: peak,
+                    strength: super::reach(f32::from(peak)) as u8,
                 });
             }
         }
@@ -350,8 +368,10 @@ fn emitters(content: &Content, chunk: &Chunk) -> Vec<Ray> {
 /// because a stronger light passed through.
 #[derive(Default)]
 struct Flood {
-    buckets: [Vec<Ray>; MAX_LIGHT as usize + 1],
-    best: Vec<Rgb>,
+    buckets: [Vec<Ray>; MAX_REACH as usize + 1],
+    // Reuse only the chunks a flood actually visited. Clearing the whole
+    // five-chunk cube for every little glow costs more than spreading it.
+    best: Vec<Vec<Rgb>>,
 }
 
 fn raise(dest: &mut Rgb, other: Rgb) -> bool {
@@ -362,7 +382,7 @@ fn raise(dest: &mut Rgb, other: Rgb) -> bool {
     *dest != old
 }
 
-/// The 27 chunks are consecutive, the source chunk in the middle.
+/// The chunks are consecutive, the source chunk in the middle.
 /// One step from each local index, including strides across a chunk
 /// boundary. A level-15 lamp dies before it can step out of this box.
 fn strides() -> &'static [[i32; 6]] {
@@ -373,7 +393,8 @@ fn strides() -> &'static [[i32; 6]] {
                 DIRECTIONS.map(|delta| {
                     let (offset, local) = ChunkCoord::split(Chunk::position_of(index) + delta);
                     let c = offset.0;
-                    (c.x + 3 * c.y + 9 * c.z) * CHUNK_VOLUME as i32 + Chunk::index_of(local) as i32
+                    (c.x + SIDE * c.y + SIDE * SIDE * c.z) * CHUNK_VOLUME as i32
+                        + Chunk::index_of(local) as i32
                         - index as i32
                 })
             })
@@ -383,32 +404,47 @@ fn strides() -> &'static [[i32; 6]] {
 }
 
 fn faded(color: Rgb, level: u8) -> Rgb {
+    fade(color, level, false)
+}
+
+fn fade(color: Rgb, budget: u8, extended: bool) -> Rgb {
     use std::sync::LazyLock;
-    static LEVELS: LazyLock<[[u8; 256]; MAX_LIGHT as usize + 1]> = LazyLock::new(|| {
-        std::array::from_fn(|level| {
-            std::array::from_fn(|t| {
-                let power = brightness(level as u8) * t as f32 / 255.;
-                let black = super::LEVEL_FALLOFF.powi(MAX_LIGHT as i32);
-                let value =
-                    MAX_LIGHT as f32 - (power * (1. - black) + black).log(super::LEVEL_FALLOFF);
-                (value * 17.).round() as u8
+    type Curve = [[u8; 256]; MAX_REACH as usize + 1];
+    static LEVELS: LazyLock<[Curve; 2]> = LazyLock::new(|| {
+        std::array::from_fn(|extended| {
+            std::array::from_fn(|level| {
+                std::array::from_fn(|t| {
+                    let remaining = level as f32;
+                    let level = if extended == 1 {
+                        (remaining - f32::from(EXTRA))
+                            .max(remaining * f32::from(KNEE) / f32::from(KNEE + EXTRA))
+                    } else {
+                        remaining
+                    };
+                    let power = super::power(level) * t as f32 / 255.;
+                    let black = super::LEVEL_FALLOFF.powi(MAX_LIGHT as i32);
+                    let value =
+                        MAX_LIGHT as f32 - (power * (1. - black) + black).log(super::LEVEL_FALLOFF);
+                    (value * 17.).round() as u8
+                })
             })
         })
     });
-    color.map(|v| LEVELS[level as usize][v as usize])
+    color.map(|v| LEVELS[extended as usize][budget as usize][v as usize])
 }
 
 impl Flood {
     fn spread(
         &mut self,
         lamps: &[Ray],
+        extended: bool,
         table: &LightTable,
         content: &Content,
-        chunks: &[Option<(ChunkCoord, &Chunk, bool)>; 27],
+        chunks: &[Option<(ChunkCoord, &Chunk, bool)>; SLOTS],
         out: &mut HashMap<ChunkCoord, Colors>,
     ) {
         let offsets = strides();
-        let mut result: [_; 27] = std::array::from_fn(|i| {
+        let mut result: [_; SLOTS] = std::array::from_fn(|i| {
             let (coord, _, write) = chunks[i]?;
             if write { out.remove(&coord) } else { None }
         });
@@ -437,17 +473,20 @@ impl Flood {
                 };
                 result[slot]
                     .get_or_insert_with(Colors::new)
-                    .put(index, ray.color, level, dim);
+                    .put(index, ray.color, level, dim, extended);
             }
             let offer = table.offered(voxel, level, 1, 0);
             if offer > 0 {
                 buckets[offer as usize].push(ray);
             }
         };
-        let Some((center_coord, center, write_center)) = chunks[13] else {
+        let Some((center_coord, center, write_center)) = chunks[CENTER] else {
             return;
         };
         for &lamp in lamps {
+            if (lamp.strength > MAX_LIGHT) != extended {
+                continue;
+            }
             // A lamp outside the changed region only matters if its
             // shortest unobstructed path could reach a rewritten chunk.
             if !write_center {
@@ -468,10 +507,12 @@ impl Flood {
             enter(lamp, voxel, lamp.strength, &mut self.buckets);
         }
         if self.buckets.iter().any(|b| !b.is_empty()) {
-            self.best.resize(27 * CHUNK_VOLUME, [0; 3]);
-            self.best.fill([0; 3]);
+            self.best.resize_with(SLOTS, Vec::new);
+            for chunk in &mut self.best {
+                chunk.clear();
+            }
         }
-        for offer in (1..MAX_LIGHT).rev() {
+        for offer in (1..MAX_REACH).rev() {
             while let Some(ray) = self.buckets[offer as usize].pop() {
                 let addr = ray.address as usize;
                 let index = addr % CHUNK_VOLUME;
@@ -482,7 +523,11 @@ impl Flood {
                 let voxel = Lit::at(from, index);
                 for (direction, delta) in offsets[index].into_iter().enumerate() {
                     let next = addr.wrapping_add_signed(delta as isize);
-                    let best = &mut self.best[next];
+                    let best = &mut self.best[next / CHUNK_VOLUME];
+                    if best.is_empty() {
+                        best.resize(CHUNK_VOLUME, [0; 3]);
+                    }
+                    let best = &mut best[next % CHUNK_VOLUME];
                     if (0..3).all(|i| best[i] >= ray.color[i]) {
                         continue;
                     }

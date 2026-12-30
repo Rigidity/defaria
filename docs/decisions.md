@@ -3,6 +3,22 @@
 Choices made deliberately simple for now, with what's wrong with them and
 what should replace them. Newest first.
 
+## Stretch the visible tail of bright lights (2026-12-30)
+
+**Decision.** The client keeps the near falloff and extends the last
+ten levels of lights with a peak of at least 13 by seven steps. This
+includes bright fluids and equipment. Dim glows keep their old reach.
+The two curves can cross, so placed lights spread separately by curve
+before mixing. White and primary lights also use the client flood when
+extended. Gameplay, saves and network light stay unchanged.
+
+**Limits.** This is a rendering experiment. The threshold makes a step
+between peaks 12 and 13. If two lights of equal brightness need different
+ranges, put reach on emitters in mod data and carry it with each source
+in equipment replication. Client edits can now affect light two chunks
+away. The renderer can only follow paths in loaded chunks, so at the
+view boundary a distant pool can fill in as its source streams in.
+
 ## Fade a whole tint over the lamp's reach (2026-12-29)
 
 **Context.** Subtracting one from each level turns amber red and a
@@ -1664,16 +1680,16 @@ Until now they shone through walls.
 
 **Decision.** The client spreads each drawn light through the voxels
 around it by block light's own rules (`LightTable::crossing`, tested
-against the server's flood fill's), within a box 32 voxels a side, and
+against the server's flood fill's), within a box 48 voxels a side, and
 keeps each voxel's *detour*: how much more the light lost getting there
 than the straight line along the axes, or that it doesn't get there. The
-boxes go to the shader in a storage buffer (half a megabyte with every
+boxes go to the shader in a storage buffer (1.69 MiB with every
 light drawn), which takes the detour off the light's level less its
 straight distance, blended across a face with its neighbours as the
 mesher blends block light, leaving out voxels it doesn't reach.
 
 What a light reaches follows where it is, to a sixteenth of a block, and
-detours are kept in sixteenths of a level. At first it was spread from
+detours in sixteenths up to eight levels and eighths beyond. At first it was spread from
 the middle of its voxel in whole levels, so everything it lit under water
 or around a corner jumped by up to two levels each time it crossed into
 the next. Now it's spread from the middles of all the voxels around it

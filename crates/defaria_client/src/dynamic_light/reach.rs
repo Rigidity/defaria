@@ -14,7 +14,7 @@
 //! The light is spread from the middles of voxels ([`Flood`]): not only its
 //! own, but each of the eight whose middles are around it ([`starts`]). Its
 //! detours are a blend of theirs, by how near it is to each
-//! ([`Reach::blend`]), kept in parts of a level ([`PARTS`]). So they change
+//! ([`Reach::blend`]), kept in parts of a level ([`pack_detour`]). So they change
 //! a little at a time as it moves, rather than all at once as it crosses
 //! into the next voxel, and a flood does for as long as the light is near
 //! where it's from.
@@ -29,17 +29,26 @@ use defaria_core::light::{Crossing, DIRECTIONS};
 use defaria_core::light::{LightTable, Lit};
 
 /// The voxels a side of a light's box.
-pub const REACH_SIZE: usize = 32;
+pub const REACH_SIZE: usize = 48;
 /// Where the light's own voxel is in its box, along each axis.
-pub const REACH_CENTRE: i32 = 16;
+pub const REACH_CENTRE: i32 = REACH_SIZE as i32 / 2;
 /// The bytes a light's box takes.
 pub const REACH_BYTES: usize = REACH_SIZE * REACH_SIZE * REACH_SIZE;
 /// The detour of a voxel the light doesn't reach.
 pub const UNREACHED: u8 = u8::MAX;
-/// The parts of a level detours are kept in (the shader's `REACH_PARTS`),
-/// and of a block a light's position is rounded down to. The most a byte
-/// holds is then nearly 16 levels, more than any light has.
+/// Sixteenths of a block for positions and short detours.
 pub const PARTS: i32 = 16;
+
+/// Keep the precision near corners. Past 8 blocks, use eighths so a
+/// detour up to 23.75 still fits beside the sentinel. The shader
+/// decodes into eighths before interpolating (see detour_at).
+fn pack_detour(taken: f32) -> u8 {
+    let parts = taken * PARTS as f32;
+    parts
+        .min(64. + parts * 0.5)
+        .round()
+        .clamp(0., f32::from(UNREACHED - 1)) as u8
+}
 
 /// How far a light may move, in blocks, before what it was last spread to
 /// no longer does for where it is.
@@ -148,8 +157,7 @@ impl Reach {
                 if taken >= dark {
                     continue;
                 }
-                let parts = (taken * PARTS as f32).round();
-                *detour = parts.clamp(0.0, f32::from(UNREACHED - 1)) as u8;
+                *detour = pack_detour(taken);
             }
         }
         blend
@@ -399,7 +407,7 @@ mod tests {
 
     /// `levels` as a detour's kept.
     fn levels(levels: u8) -> u8 {
-        levels * PARTS as u8
+        pack_detour(f32::from(levels))
     }
 
     #[test]
@@ -436,7 +444,7 @@ mod tests {
         // At the edge of its reach, kept for the shader's nearer measure
         // (`SLACK`), and cut at the box's.
         assert_eq!(reach.at(IVec3::new(15, 0, 0)), 0);
-        assert_eq!(reach.at(IVec3::new(0, 0, 16)), UNREACHED);
+        assert_eq!(reach.at(IVec3::new(0, 0, 17)), UNREACHED);
         assert_eq!(reach.at(IVec3::new(12, 12, 0)), UNREACHED);
     }
 
@@ -574,7 +582,7 @@ mod tests {
             let away = (at - (pos * PARTS + PARTS / 2)).as_vec3().length();
             // Dark is dark, however far past it.
             let detour = f32::from(reach.at(pos));
-            ((away + detour) / PARTS as f32).min(14.0)
+            (away / PARTS as f32 + (detour * 0.5).max(detour - 64.) / 8.).min(14.0)
         };
         let mut worst = (0.0, String::new());
         let mut last: Option<(IVec3, Reach)> = None;
@@ -795,8 +803,8 @@ mod tests {
         assert_eq!(reach.at(over), levels(2) + 2 * 7);
     }
 
-    /// The longest way round is still a way round: a detour of more than a
-    /// byte holds isn't kept as none.
+    /// The longest way round is still a way round: even sixteen extra
+    /// steps fit in one byte.
     #[test]
     fn a_long_detour_is_a_long_one() {
         // The light's voxel is closed underneath, and only a ring of voxels
@@ -815,7 +823,7 @@ mod tests {
             };
             ring(pos).then(|| Lit::from(block))
         });
-        assert_eq!(reach.at(-IVec3::Y), UNREACHED - 1);
+        assert_eq!(reach.at(-IVec3::Y), 192);
     }
 
     /// The light is spread a little past where it ends, for the shader to

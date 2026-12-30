@@ -63,7 +63,7 @@ struct Lighting {
     sky: vec4<f32>,
     dynamic_count: u32,
     dynamic: array<DynamicLight, MAX_DYNAMIC_LIGHTS>,
-    // One linear tint per distinct reach at a position. position.w is
+    // One linear tint per distinct peak at a position. position.w is
     // the longest reach, origin.w the number of sources at that point.
     sources: array<array<vec4<f32>, 15>, MAX_DYNAMIC_LIGHTS>,
 };
@@ -108,12 +108,12 @@ struct ModelFace {
 
 // Each dynamic light's detours, a box after another in the lights' order:
 // REACH_SIZE voxels a side, x fastest, then y, then z, a byte each, packed
-// four to a word, lowest first, in parts of a level (REACH_PARTS). As in
+// four to a word, lowest first. Decode to REACH_PARTS per level as in
 // crates/defaria_client/src/dynamic_light/reach.rs.
 @group(constants::MATERIAL_BIND_GROUP) @binding(5) var<storage, read> reach: array<u32>;
-const REACH_SIZE: i32 = 32;
+const REACH_SIZE: i32 = 48;
 const REACH_WORDS: u32 = u32(REACH_SIZE * REACH_SIZE * REACH_SIZE) / 4u;
-const REACH_PARTS: f32 = 16.0;
+const REACH_PARTS: f32 = 8.0;
 // The detour of a voxel a light doesn't reach, as it's kept.
 const UNREACHED: f32 = 255.0;
 
@@ -394,7 +394,9 @@ fn detour_at(light: u32, origin: vec3<i32>, voxel: vec3<i32>) -> f32 {
     }
     let index = u32(at.x + REACH_SIZE * (at.y + REACH_SIZE * at.z));
     let word = reach[light * REACH_WORDS + index / 4u];
-    return f32(extractBits(word, (index % 4u) * 8u, 8u));
+    // Decode pack_detour into eighths before blending.
+    let packed = f32(extractBits(word, (index % 4u) * 8u, 8u));
+    return select(max(packed * 0.5, packed - 64.0), UNREACHED, packed == UNREACHED);
 }
 
 // Dynamic light `light`'s detour where `front` is (half a block in front
@@ -471,7 +473,11 @@ fn dynamic_light(position: vec3<f32>, normal: vec3<f32>, voxel: vec3<i32>, sides
         let cost = away + around / REACH_PARTS;
         for (var j = 0; j < light.origin.w; j = j + 1) {
             let source = lighting.sources[i][j];
-            let level = max(source.w - cost, 0.0) * facing;
+            // Match lighting::placed. Each source keeps its own peak even
+            // when a brighter item at the same position casts the shadows.
+            let remaining = source.w - cost;
+            let tail = (remaining + 7.0) * (10.0 / 17.0);
+            let level = max(remaining, select(0.0, max(tail, 0.0), source.w >= 13.0)) * facing;
             result = max(result, source.rgb * brightness(vec3<f32>(level)));
         }
     }
