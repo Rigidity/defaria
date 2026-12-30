@@ -1,5 +1,5 @@
-# The base game's tools in several materials, to judge their art: every one
-# in the inventory, then some in hand with rock and metal heads.
+# The base game's tools in several materials, to judge their art: rock and metal
+# heads in hand, then the grouped inventory overview.
 # Run: cargo headless scenarios/tool-art.txt
 camera 64 70 92 0 30             # flying, against the sky
 hotbar 1 pickaxe[head=greystone,handle=sailwood]
@@ -60,7 +60,3 @@ type category:tools
 wait 2
 screenshot target/scenarios/tool-art/10-inventory.png
 wait 1
-cursor 840 351                   # the list, to see the rest of it
-scroll -20
-wait 5
-screenshot target/scenarios/tool-art/11-inventory-end.png

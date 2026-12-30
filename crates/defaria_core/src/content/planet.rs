@@ -848,6 +848,11 @@ pub fn bake_planet(
             content.block_of(fluid).id
         ));
     }
+    let strata = def
+        .strata
+        .as_ref()
+        .map(|d| bake_strata(d, ground.rock, namespace, content))
+        .transpose()?;
     let shape = bake_shape(&def.shape)?;
     let (
         Features {
@@ -863,6 +868,7 @@ pub fn bake_planet(
         &def.features,
         def.biomes.as_ref(),
         ground,
+        strata.as_ref(),
         namespace,
         content,
     )?;
@@ -950,11 +956,7 @@ pub fn bake_planet(
         sky,
         weather,
         ground,
-        strata: def
-            .strata
-            .as_ref()
-            .map(|d| bake_strata(d, ground.rock, namespace, content))
-            .transpose()?,
+        strata,
         sea: Sea {
             fluid,
             level: level("sea.level", def.sea.level)?,
@@ -979,6 +981,7 @@ fn bake_regions(
     placements: &[PlacedFeatureDef],
     biomes: Option<&PlanetBiomesDef>,
     ground: Ground,
+    strata: Option<&Strata>,
     namespace: &str,
     content: &Content,
 ) -> Result<(Features, Option<Biomes>), String> {
@@ -1001,7 +1004,7 @@ fn bake_regions(
         };
         cover.top_only =
             (cover.blocks.iter()).any(|&block| content.block_of(block).support.is_none());
-        cover.on = stood_on(cover, grounds, content);
+        cover.on = stood_on(cover, grounds, strata, content);
         if cover.on.is_empty() {
             let from = match cover.biome {
                 Some(biome) => format!("`biomes`: `list` {}: its `features`", biome + 1),
@@ -1790,11 +1793,29 @@ fn bake_cover(
 }
 
 /// Which blocks of `grounds` `cover` stands on (see [`Cover::on`]).
-fn stood_on(cover: &Cover, grounds: &[Ground], content: &Content) -> Vec<BlockState> {
+fn stood_on(
+    cover: &Cover,
+    grounds: &[Ground],
+    strata: Option<&Strata>,
+    content: &Content,
+) -> Vec<BlockState> {
     let mut on: Vec<BlockState> = (grounds.iter())
         .flat_map(|ground| match cover.top_only {
             true => vec![ground.top],
-            false => vec![ground.top, ground.shore, ground.rock],
+            false => {
+                let mut states = vec![ground.top, ground.shore];
+                if let Some(strata) = strata {
+                    states.extend(
+                        strata
+                            .materials
+                            .iter()
+                            .map(|(_, table)| table[ground.rock.0 as usize]),
+                    );
+                } else {
+                    states.push(ground.rock);
+                }
+                states
+            }
         })
         .filter(|&ground| (cover.blocks.iter()).all(|&block| content.supports(block, ground)))
         .collect();

@@ -2300,6 +2300,35 @@ mod tests {
         assert_eq!(cap.feeds, [("defaria:hunger".to_string(), 8.0)]);
     }
 
+    #[test]
+    fn veyrite_needs_a_metal_pick_in_every_host_rock() {
+        use crate::mining::{Blocked, hit_rule};
+        let content = Content::load(MODS_DIR);
+        let stone = content.block("defaria:stone").unwrap();
+        let pick = content.item("defaria:pickaxe").unwrap();
+        let rocks = [
+            "defaria:greystone",
+            "defaria:ivrel",
+            "defaria:roskar",
+            "defaria:duskrock",
+        ];
+        let metals = ["defaria:luma", "defaria:brindle", "defaria:veyrite"];
+        for rock in rocks {
+            for ore in metals {
+                let block = stone.state(&[("rock", rock), ("ore", ore)]).unwrap();
+                for head in rocks.into_iter().chain(metals) {
+                    let tool = pick.state(&[("head", head)]).unwrap();
+                    let result = hit_rule(&content, block, Some(tool));
+                    if ore == "defaria:veyrite" && rocks.contains(&head) {
+                        assert_eq!(result, Err(Blocked::Level), "{rock} {ore} {head}");
+                    } else {
+                        assert!(result.is_ok(), "{rock} {ore} {head} {result:?}");
+                    }
+                }
+            }
+        }
+    }
+
     /// With nothing but bare hands, a new player of the base game can get a
     /// rock pickaxe, axe and shovel from what the land has, by hand alone,
     /// and with those, before any furnace, what's made of the leaves an axe
@@ -2558,7 +2587,7 @@ mod tests {
         let axe = ids("log planks crate");
         let hand = ids(
             "leaves ribbon_grass rattlebrush loose_stone loose_stick foldleaf duskbell pinlight \
-             cinderbloom milkcap sapling glass \
+             cinderbloom honeybell marshcap silverreed stillbloom raftleaf milkcap sapling glass \
              stained_glass thatch torch bedroll lamp powered_lamp wool \
              wick_tip velvet_moss wick_lantern light_tile laid_item",
         );

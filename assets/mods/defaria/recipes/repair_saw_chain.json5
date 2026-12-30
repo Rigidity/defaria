@@ -3,6 +3,6 @@
   tags: ["hand"],
   materials: { metal: "#metal" },
   inputs: [{ item: "ingot", when: { metal: "{metal}" } }],
-  repair: { item: "saw_chain", when: { metal: "{metal}" }, share: 0.3 },
+  repair: { item: "saw_chain", when: { metal: "{metal}" }, share: 0.35 },
   time: 1,
 }

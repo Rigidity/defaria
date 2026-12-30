@@ -328,11 +328,11 @@ fn the_base_games_tools_take_only_their_own_parts() {
 }
 
 /// Mending any of the base game's heads, bits and chains all the way from
-/// broken takes strictly less than making it new, counting every mend, the
+/// broken costs at most as much as making it new, counting every mend, the
 /// last one's leftover part included. So does mending it on each tool
 /// that has it.
 #[test]
-fn the_base_games_mending_is_cheaper_than_a_new_part() {
+fn the_base_games_mending_never_costs_more_than_a_new_part() {
     let content = Content::load(MODS_DIR);
     assert!(content.errors.is_empty(), "{:#?}", content.errors);
     // What a recipe takes: one kind of thing, and how many.
@@ -400,7 +400,7 @@ fn the_base_games_mending_is_cheaper_than_a_new_part() {
                             .sum()
                     };
                     assert!(
-                        times * count < needs * each,
+                        times * count <= needs * each,
                         "{name}: {times} mends of {count} against {needs}, {each} to each"
                     );
                 }

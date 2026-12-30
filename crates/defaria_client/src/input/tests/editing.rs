@@ -291,24 +291,38 @@ fn right_click_places_the_active_block_against_the_face() {
 
 #[test]
 fn placing_on_a_fluid_keeps_the_water_below() {
-    let (mut app, left, _) = app();
-    let mut hotbar = player(&mut app).0;
-    hotbar.assign(0, fixture().default_item("fixture:floating_stone"));
-    set_hotbar(&mut app, hotbar);
-    app.world_mut()
-        .get_mut::<Chunk>(left)
-        .unwrap()
-        .fill_fluid_at(IVec3::new(12, 1, 5), block("water"));
-    look_at(
-        &mut app,
-        Vec3::new(11.5, 4.0, 5.5),
-        Vec3::new(1.0, -2.0, 0.0),
-    );
-    app.update();
-    press_key(&mut app, KeyCode::Digit1);
-    click(&mut app, MouseButton::Right);
-    assert_eq!(voxel(&app, left, 12, 2, 5), block("stone"));
-    assert_eq!(fluid(&app, left, 12, 1, 5), FULL_FLUID);
+    for (item, plant) in [
+        ("floating_stone", BlockState::AIR),
+        ("floating_stone", block("tuft")),
+        ("stone", block("tuft")),
+    ] {
+        let (mut app, left, _) = app();
+        let mut hotbar = player(&mut app).0;
+        hotbar.assign(0, fixture().default_item(&format!("fixture:{item}")));
+        set_hotbar(&mut app, hotbar);
+        let mut chunk = app.world_mut().get_mut::<Chunk>(left).unwrap();
+        chunk.set(12, 0, 5, block("soil"));
+        chunk.set(12, 1, 5, plant);
+        app.world_mut()
+            .get_mut::<Chunk>(left)
+            .unwrap()
+            .fill_fluid_at(IVec3::new(12, 1, 5), block("water"));
+        look_at(
+            &mut app,
+            Vec3::new(11.5, 4.0, 5.5),
+            Vec3::new(1.0, -2.0, 0.0),
+        );
+        app.update();
+        press_key(&mut app, KeyCode::Digit1);
+        click(&mut app, MouseButton::Right);
+        if item == "stone" {
+            assert_eq!(voxel(&app, left, 12, 1, 5), block("stone"));
+        } else {
+            assert_eq!(voxel(&app, left, 12, 1, 5), plant);
+            assert_eq!(voxel(&app, left, 12, 2, 5), block("stone"));
+            assert_eq!(fluid(&app, left, 12, 1, 5), FULL_FLUID);
+        }
+    }
 }
 
 /// The crosshair passes through fluids to the block behind, and a

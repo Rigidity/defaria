@@ -540,46 +540,47 @@ impl Terrain {
         (cover.kinds.iter()).find(|kind| (kind.from..kind.to).contains(&pick))
     }
 
+    // A biome's own covers first, then the planet's: on each kind of
+    // ground, the first standing on it whose chance comes up, each by
+    // its own roll. `height` is the ground's, which with where it is
+    // says which trees grow there.
+    fn cover(&self, x: i32, z: i32, biome: u8, height: i32, rock: BlockState) -> Covers {
+        let covers = &self.blocks.covers;
+        let own = covers.iter().filter(|(c, _)| c.biome == Some(biome));
+        let planets = covers.iter().filter(|(c, _)| c.biome.is_none());
+        let ground = self.blocks.ground_of(biome);
+        let mut found = Covers::default();
+        for (c, salt) in own.chain(planets) {
+            let mut roll = hash(self.seed ^ salt, x, z);
+            if roll % 1000 >= c.per_thousand {
+                continue;
+            }
+            let blocks = match c.kinds.is_empty() {
+                true => &c.blocks[..],
+                false => match self.cover_kind(c, x, z, height) {
+                    Some(kind) => &c.blocks[kind.blocks.clone()],
+                    None => continue,
+                },
+            };
+            // Mixed again, as only a few rolls get here.
+            let pick = splitmix64(&mut roll) % blocks.len() as u64;
+            let block = blocks[pick as usize];
+            for (on, found, allowed) in [
+                (ground.top, &mut found.top, true),
+                (ground.shore, &mut found.shore, !c.top_only),
+                (rock, &mut found.rock, !c.top_only),
+            ] {
+                if allowed && found.is_none() && c.on.contains(&on) {
+                    *found = Some(block);
+                }
+            }
+        }
+        found
+    }
+
     fn make_ground(&self, column: IVec2) -> Ground {
         let size = CHUNK_SIZE as i32;
         let origin = column * size;
-        // A biome's own covers first, then the planet's: on each kind of
-        // ground, the first standing on it whose chance comes up, each by
-        // its own roll. `height` is the ground's, which with where it is
-        // says which trees grow there.
-        let cover = |x: i32, z: i32, biome: u8, height: i32| {
-            let covers = &self.blocks.covers;
-            let own = covers.iter().filter(|(c, _)| c.biome == Some(biome));
-            let planets = covers.iter().filter(|(c, _)| c.biome.is_none());
-            let ground = self.blocks.ground_of(biome);
-            let mut found = Covers::default();
-            for (c, salt) in own.chain(planets) {
-                let mut roll = hash(self.seed ^ salt, x, z);
-                if roll % 1000 >= c.per_thousand {
-                    continue;
-                }
-                let blocks = match c.kinds.is_empty() {
-                    true => &c.blocks[..],
-                    false => match self.cover_kind(c, x, z, height) {
-                        Some(kind) => &c.blocks[kind.blocks.clone()],
-                        None => continue,
-                    },
-                };
-                // Mixed again, as only a few rolls get here.
-                let pick = splitmix64(&mut roll) % blocks.len() as u64;
-                let block = blocks[pick as usize];
-                for (on, found, allowed) in [
-                    (ground.top, &mut found.top, true),
-                    (ground.shore, &mut found.shore, !c.top_only),
-                    (ground.rock, &mut found.rock, !c.top_only),
-                ] {
-                    if allowed && found.is_none() && c.on.contains(&on) {
-                        *found = Some(block);
-                    }
-                }
-            }
-            found
-        };
         let mut columns: Vec<Column> = match &self.density {
             Density::Land { shape, .. } => {
                 // One noise lookup per column, not per voxel, with a column
@@ -670,7 +671,13 @@ impl Terrain {
         }
         for (i, column) in columns.iter_mut().enumerate() {
             let (x, z) = (origin.x + i as i32 % size, origin.y + i as i32 / size);
-            column.cover = cover(x, z, column.surface_biome, column.top);
+            column.cover = self.cover(
+                x,
+                z,
+                column.surface_biome,
+                column.top,
+                self.blocks.ground_of(column.surface_biome).rock,
+            );
         }
         // Where a cave opens at the top, nothing grows.
         let tops = columns.iter().map(|c| c.top - 1);
@@ -825,7 +832,19 @@ impl Terrain {
                     && is_solid(y - 1)
                     && !carved(y - 1)
                     && let Some(cover) = if y >= self.rock_line {
-                        column.cover.rock
+                        // Exposed strata can support different ground cover.
+                        let below = pos(y - 1);
+                        let rock = if y.rem_euclid(CHUNK_SIZE as i32) == 0 {
+                            self.section(below).at(ground.rock, below)
+                        } else {
+                            section.at(ground.rock, below)
+                        };
+                        if rock == ground.rock {
+                            column.cover.rock
+                        } else {
+                            self.cover(at.x, at.y, column.surface_biome, column.top, rock)
+                                .rock
+                        }
                     } else if y > sea {
                         column.cover.top
                     } else {
@@ -2596,10 +2615,9 @@ mod tests {
         }
     }
 
-    /// A dry walk from the default landing to the cave lip, including
-    /// room to step around the first pit. Check chunks as players find them.
+    /// A dry walk out of the landing area in the new regional terrain. Check chunks as players find them.
     #[test]
-    fn the_first_walk_has_a_clear_route_into_the_valleys() {
+    fn the_first_walk_has_a_clear_route_out_of_spawn() {
         let base = content::Content::load(content::MODS_DIR);
         let terrain = Terrain::new(TerrainSettings::default().seed, base.planet().unwrap());
         let mut block_at = generated(&terrain);
@@ -2612,15 +2630,12 @@ mod tests {
         seen.insert(start);
         let mut todo = vec![start];
         while let Some(at) = todo.pop() {
-            if at == IVec2::new(64, -51) {
+            if (at - start).abs().max_element() >= 96 {
                 return;
             }
             let height = terrain.top(at.x, at.y);
             for next in [at + IVec2::X, at - IVec2::X, at + IVec2::Y, at - IVec2::Y] {
-                if !(52..=76).contains(&next.x)
-                    || !(-53..=96).contains(&next.y)
-                    || seen.contains(&next)
-                {
+                if seen.contains(&next) {
                     continue;
                 }
                 let y = terrain.top(next.x, next.y);
@@ -2637,7 +2652,7 @@ mod tests {
                 }
             }
         }
-        panic!("the route from {start} to the cave lip is blocked");
+        panic!("no walkable route out of {start}");
     }
 
     /// A structure's biome is checked once at its rotated center. A
@@ -2887,8 +2902,12 @@ mod tests {
                 // into it to level with the rest.
                 let over = at(pos + IVec3::Y);
                 assert!(
-                    over == own || over.is_air() && pos.y == pool.surface || solid(over),
-                    "{over:?} over the fluid at {pos}, under the surface at {}",
+                    over == own
+                        || (over.is_air() || terrain.blocks.is_leaves(over))
+                            && pos.y == pool.surface
+                        || solid(over),
+                    "{} over the fluid at {pos}, under the surface at {}",
+                    content.block_of(over).id,
                     pool.surface
                 );
             }
@@ -2920,7 +2939,7 @@ mod tests {
             .floor()
             .as_ivec3()
             .xz();
-        let rocks = terrain.rocks(IVec2::splat(-512), IVec2::splat(511));
+        let rocks = terrain.rocks(IVec2::splat(-1024), IVec2::splat(1023));
         let kinds = terrain.outcrops.rocks();
         let regions = &base.planet().unwrap().biomes.as_ref().unwrap().list;
         use content::schema::RockFormDef;

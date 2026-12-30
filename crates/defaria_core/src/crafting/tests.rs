@@ -458,7 +458,7 @@ fn base_metal_names_follow_the_material_through_crafting() {
             "defaria:stone",
             &[("rock", "defaria:greystone"), ("ore", id)],
         );
-        assert_eq!(name(ore), &format!("{metal} Ore in Stone"));
+        assert_eq!(name(ore), &format!("{metal} Ore in Greystone"));
         let chunk = item(&content, "defaria:metal_chunk", &[("metal", id)]);
         assert_eq!(name(chunk), &format!("{metal} Chunk"));
         let melt = recipe(&content, &format!("defaria:smelt_metal_chunk[metal={id}]"));

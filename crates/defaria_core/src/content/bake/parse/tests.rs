@@ -192,3 +192,18 @@ fn a_patch_to_a_broken_definition_isnt_to_nothing() {
     assert!(errors.contains("materials/broken.json5"), "{errors}");
     assert!(!errors.contains("which isn't there"), "{errors}");
 }
+
+#[test]
+fn duplicate_patches_across_folders_report_both_paths() {
+    let first = "patches/fixture/materials/a/oak.json5";
+    let second = "patches/fixture/materials/b/oak.json5";
+    let loaded = Content::from_mods(test_mods(&[(first, "{}"), (second, "{}")]));
+    assert!(
+        loaded
+            .errors
+            .iter()
+            .any(|message| message.contains(first) && message.contains(second)),
+        "{:?}",
+        loaded.errors
+    );
+}

@@ -355,7 +355,15 @@ pub fn placing_for(
     bodies: impl Iterator<Item = Aabb>,
 ) -> Option<Placing> {
     let item_block = content.item_state(item)?.block?;
-    placing_block_for(content, voxels, using, item_block, mode, bodies)
+    placing_block_for(
+        content,
+        voxels,
+        using,
+        item_block,
+        aims_at_fluid(content, Some(item)),
+        mode,
+        bodies,
+    )
 }
 
 /// [`placing_for`], of the block `item_block`, whatever's in hand: what an
@@ -366,11 +374,12 @@ pub fn placing_block_for(
     voxels: &Voxels,
     using: &Use,
     item_block: BlockState,
+    targets_fluid: bool,
     mode: GameMode,
     mut bodies: impl Iterator<Item = Aabb>,
 ) -> Option<Placing> {
     let hit = using.target?;
-    let mut placing = placing(content, voxels, hit, item_block, &using.eyes)?;
+    let mut placing = placing(content, voxels, hit, item_block, targets_fluid, &using.eyes)?;
     let rests = |pos: IVec3, block: BlockState| {
         content.support_side(block).is_none_or(|side| {
             voxels
@@ -455,12 +464,11 @@ fn placement(
     voxels: &Voxels,
     hit: Hit,
     block: BlockState,
+    targets_fluid: bool,
 ) -> Option<(IVec3, Direction)> {
-    // A ray that hit fluid picked its surface. Its voxel often holds
-    // air, but the placement goes against the face, not into that air.
+    // A fluid hit picks the surface even when a plant shares the voxel.
     let (replaced, fluid) = voxels.get_with_fluid(hit.block)?;
-    let into =
-        (fluid.is_none() || replaced != BlockState::AIR) && replaces(content, replaced, block);
+    let into = (!targets_fluid || fluid.is_none()) && replaces(content, replaced, block);
     if !into {
         return hit.place_at();
     }
@@ -499,9 +507,10 @@ fn placing(
     voxels: &Voxels,
     hit: Hit,
     item_block: BlockState,
+    targets_fluid: bool,
     camera: &EyePose,
 ) -> Option<Placing> {
-    let (pos, face) = placement(content, voxels, hit, item_block)?;
+    let (pos, face) = placement(content, voxels, hit, item_block, targets_fluid)?;
     // Where the click is, in the placed block's voxel. Into a plant, it's
     // as though on the middle of the face hit, since the click is on the
     // plant, not the side of the voxel.

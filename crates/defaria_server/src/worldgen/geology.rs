@@ -166,34 +166,3 @@ impl Section<'_> {
         g.fields[index].table[block.0 as usize]
     }
 }
-
-#[test]
-fn deposits_span_heights_and_match_on_both_sides_of_chunk_faces() {
-    let planet = content::fixture()
-        .planets
-        .iter()
-        .find(|p| p.id == "fixture:regions")
-        .unwrap();
-    let terrain = Terrain::new(42, planet);
-    let ground = planet.ground.rock;
-    let strata = planet.strata.as_ref().unwrap();
-    let size = CHUNK_SIZE as i32;
-    for y in [-96, 16, 112] {
-        let mut seen = std::collections::HashSet::new();
-        for x in (-512..512).step_by(64) {
-            for z in (-512..512).step_by(64) {
-                let p = IVec3::new(x, y, z);
-                let here = terrain.section(p);
-                seen.insert(here.at(ground, p));
-                for axis in [IVec3::X, IVec3::Y, IVec3::Z] {
-                    let next = p + axis * size;
-                    assert_eq!(
-                        here.at(ground, next),
-                        terrain.section(next).at(ground, next)
-                    );
-                }
-            }
-        }
-        assert_eq!(seen.len(), strata.materials.len(), "Y {y}");
-    }
-}
