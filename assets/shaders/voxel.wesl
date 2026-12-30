@@ -63,9 +63,9 @@ struct Lighting {
     sky: vec4<f32>,
     dynamic_count: u32,
     dynamic: array<DynamicLight, MAX_DYNAMIC_LIGHTS>,
-    // One linear tint per distinct peak at a position. position.w is
+    // One linear tint per peak and curve at a position. position.w is
     // the longest reach, origin.w the number of sources at that point.
-    sources: array<array<vec4<f32>, 15>, MAX_DYNAMIC_LIGHTS>,
+    sources: array<vec4<f32>>,
 };
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var blocks: texture_2d_array<f32>;
@@ -107,15 +107,15 @@ struct ModelFace {
 @group(constants::MATERIAL_BIND_GROUP) @binding(4) var<storage, read> faces: array<ModelFace>;
 
 // Each dynamic light's detours, a box after another in the lights' order:
-// REACH_SIZE voxels a side, x fastest, then y, then z, a byte each, packed
-// four to a word, lowest first. Decode to REACH_PARTS per level as in
+// 32 or 48 voxels a side, x fastest, then y, then z, a byte each, packed
+// four to a word, lowest first, in parts of a level (REACH_PARTS). As in
 // crates/defaria_client/src/dynamic_light/reach.rs.
 @group(constants::MATERIAL_BIND_GROUP) @binding(5) var<storage, read> reach: array<u32>;
-const REACH_SIZE: i32 = 48;
-const REACH_WORDS: u32 = u32(REACH_SIZE * REACH_SIZE * REACH_SIZE) / 4u;
-const REACH_PARTS: f32 = 8.0;
+const REACH_SIZE: i32 = 32;
+const LONG_SIZE: i32 = 48;
+const REACH_PARTS: f32 = 16.0;
 // The detour of a voxel a light doesn't reach, as it's kept.
-const UNREACHED: f32 = 255.0;
+const UNREACHED: f32 = 512.0;
 
 // The packed vertex's fields: word, lowest bit and width. Must match
 // crates/defaria_client/src/meshing/packed.rs.
@@ -387,16 +387,17 @@ fn surface_light(sky: vec3<f32>, block: vec3<f32>) -> vec3<f32> {
 
 // Dynamic light `light`'s detour at world voxel `voxel`, in parts of a
 // level: UNREACHED outside its box.
-fn detour_at(light: u32, origin: vec3<i32>, voxel: vec3<i32>) -> f32 {
+fn detour_at(base: u32, size: i32, origin: vec3<i32>, voxel: vec3<i32>) -> f32 {
     let at = voxel - origin;
-    if any(at < vec3<i32>(0)) || any(at >= vec3<i32>(REACH_SIZE)) {
+    if any(at < vec3<i32>(0)) || any(at >= vec3<i32>(size)) {
         return UNREACHED;
     }
-    let index = u32(at.x + REACH_SIZE * (at.y + REACH_SIZE * at.z));
-    let word = reach[light * REACH_WORDS + index / 4u];
-    // Decode pack_detour into eighths before blending.
+    let index = u32(at.x + size * (at.y + size * at.z));
+    let word = reach[base + index / 4u];
     let packed = f32(extractBits(word, (index % 4u) * 8u, 8u));
-    return select(max(packed * 0.5, packed - 64.0), UNREACHED, packed == UNREACHED);
+    if packed == 255.0 { return UNREACHED; }
+    if size == LONG_SIZE { return max(packed, 2.0 * (packed - 64.0)); }
+    return packed;
 }
 
 // Dynamic light `light`'s detour where `front` is (half a block in front
@@ -407,8 +408,8 @@ fn detour_at(light: u32, origin: vec3<i32>, voxel: vec3<i32>) -> f32 {
 // blocks) are left out, and so is the diagonal one when neither between
 // is reached, so light doesn't round a wall's corner. In parts of a level;
 // UNREACHED if it doesn't reach the voxel itself.
-fn detour(light: u32, origin: vec3<i32>, voxel: vec3<i32>, front: vec3<f32>, normal: vec3<f32>) -> f32 {
-    let own = detour_at(light, origin, voxel);
+fn detour(base: u32, size: i32, origin: vec3<i32>, voxel: vec3<i32>, front: vec3<f32>, normal: vec3<f32>) -> f32 {
+    let own = detour_at(base, size, origin, voxel);
     let axis = abs(normal);
     if own >= UNREACHED || max(axis.x, max(axis.y, axis.z)) < 0.99 {
         return own;
@@ -423,11 +424,11 @@ fn detour(light: u32, origin: vec3<i32>, voxel: vec3<i32>, front: vec3<f32>, nor
     let tb = abs(dot(offset, vec3<f32>(b)));
     var total = own * (1.0 - ta) * (1.0 - tb);
     var weight = (1.0 - ta) * (1.0 - tb);
-    let along_a = detour_at(light, origin, voxel + toward * a);
-    let along_b = detour_at(light, origin, voxel + toward * b);
+    let along_a = detour_at(base, size, origin, voxel + toward * a);
+    let along_b = detour_at(base, size, origin, voxel + toward * b);
     var diagonal = UNREACHED;
     if along_a < UNREACHED || along_b < UNREACHED {
-        diagonal = detour_at(light, origin, voxel + toward * (a + b));
+        diagonal = detour_at(base, size, origin, voxel + toward * (a + b));
     }
     let taps = array<f32, 3>(along_a, along_b, diagonal);
     let weights = array<f32, 3>(ta * (1.0 - tb), (1.0 - ta) * tb, ta * tb);
@@ -445,23 +446,30 @@ fn detour(light: u32, origin: vec3<i32>, voxel: vec3<i32>, front: vec3<f32>, nor
 fn dynamic_light(position: vec3<f32>, normal: vec3<f32>, voxel: vec3<i32>, sides: u32) -> vec3<f32> {
     var result = vec3<f32>(0.0);
     let front = position + normal * 0.5;
+    var next_box = 0u;
+    var next_source = 0;
     for (var i = 0u; i < min(lighting.dynamic_count, MAX_DYNAMIC_LIGHTS); i = i + 1u) {
         let light = lighting.dynamic[i];
         let away = distance(light.position.xyz, front);
         let brightest = light.position.w;
+        let size = select(REACH_SIZE, LONG_SIZE, brightest > MAX_LIGHT);
+        let first = next_source;
+        next_source += light.origin.w;
+        let base = next_box;
+        next_box += u32(size * size * size) / 4u;
         if away >= brightest {
             continue;
         }
         var around = UNREACHED;
         if sides == 0u {
-            around = detour(i, light.origin.xyz, voxel, front, normal);
+            around = detour(base, size, light.origin.xyz, voxel, front, normal);
         } else {
             // A light above the film can be inside the voxel itself
             // (which blocks its spread), or reach it through an opening.
-            around = detour_at(i, light.origin.xyz, voxel);
+            around = detour_at(base, size, light.origin.xyz, voxel);
             for (var side = 0u; side < 5u; side = side + 1u) {
                 if (sides & (1u << side)) != 0u {
-                    around = min(around, detour_at(i, light.origin.xyz, voxel + SIDES[side]));
+                    around = min(around, detour_at(base, size, light.origin.xyz, voxel + SIDES[side]));
                 }
             }
         }
@@ -472,12 +480,14 @@ fn dynamic_light(position: vec3<f32>, normal: vec3<f32>, voxel: vec3<i32>, sides
         let facing = saturate(1.0 + 2.0 * dot(normal, to_light) / max(length(to_light), 1e-4));
         let cost = away + around / REACH_PARTS;
         for (var j = 0; j < light.origin.w; j = j + 1) {
-            let source = lighting.sources[i][j];
-            // Match lighting::placed. Each source keeps its own peak even
-            // when a brighter item at the same position casts the shadows.
-            let remaining = source.w - cost;
-            let tail = (remaining + 7.0) * (10.0 / 17.0);
-            let level = max(remaining, select(0.0, max(tail, 0.0), source.w >= 13.0)) * facing;
+            let source = lighting.sources[first + j];
+            var level = source.w - cost;
+            if source.w < 0.0 {
+                let peak = -source.w;
+                let budget = peak + min(peak, 7.0) - cost;
+                level = max(budget - 7.0, budget * 0.5);
+            }
+            level = max(level, 0.0) * facing;
             result = max(result, source.rgb * brightness(vec3<f32>(level)));
         }
     }

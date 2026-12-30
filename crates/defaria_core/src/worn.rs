@@ -25,7 +25,7 @@ use bevy::prelude::*;
 use crate::{
     content::{Content, ItemState},
     game_mode::GameMode,
-    hotbar::{ActiveSlot, Hotbar, item_light},
+    hotbar::{ActiveSlot, Hotbar, item_source},
     inventory::{Inventory, ItemStack},
     net::Bind,
     replication::HandLight,
@@ -146,7 +146,7 @@ pub fn max_weight(content: &Content, worn: &Worn) -> f32 {
 }
 
 /// The light a player gives off, grouped by reach, from what's in
-/// their hand ([`item_light`]) and what they wear. The same on their client
+/// their hand ([`item_source`]) and what they wear. The same on their client
 /// and the server, for what other players see.
 pub fn light(
     content: &Content,
@@ -156,12 +156,12 @@ pub fn light(
     mode: GameMode,
     worn: Option<&Worn>,
 ) -> HandLight {
-    let held = item_light(content, hotbar, active, inventory, mode);
+    let held = item_source(content, hotbar, active, inventory, mode);
     let stacks = worn.iter().flat_map(|worn| worn.0.values());
-    HandLight::combine(
-        std::iter::once(held)
-            .chain(stacks.filter_map(|stack| Some(content.wear(stack.item)?.light))),
-    )
+    HandLight::combine(held.into_iter().chain(stacks.filter_map(|stack| {
+        let wear = content.wear(stack.item)?;
+        Some((wear.light, wear.extended_light))
+    })))
 }
 
 /// The slot `item` would be put in, over `worn`: the first it goes in

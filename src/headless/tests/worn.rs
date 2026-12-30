@@ -409,6 +409,19 @@ fn another_player_sees_the_light_worn() {
     super::multiplayer::first_player_holds(&mut game, "fixture:lamp");
     game.run(0, "wait 5");
     assert_eq!(sources(&mut game), [[4, 9, 6], [15, 14, 12]]);
+    super::multiplayer::first_player_holds(&mut game, "fixture:long_lamp");
+    game.run(0, "wait 5");
+    let world = game.clients[1].world_mut();
+    let mut lights =
+        world.query_filtered::<&defaria_core::replication::HandLight, With<ReplicaHandLight>>();
+    assert_eq!(
+        lights
+            .single(world)
+            .unwrap()
+            .visual_sources()
+            .collect::<Vec<_>>(),
+        [([4, 9, 6], false), ([15, 14, 12], true)]
+    );
     wear(&mut game, false);
     super::multiplayer::first_player_holds(&mut game, "fixture:lamp");
     game.run(0, "wait 5");

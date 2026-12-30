@@ -1128,10 +1128,14 @@ impl Neighborhood {
                     .into_iter()
                     .flatten()
                 {
-                    for (level, emitted) in light
-                        .emission
-                        .iter_mut()
-                        .zip(crate::lighting::placed::one_step(source.light))
+                    for (level, emitted) in
+                        light
+                            .emission
+                            .iter_mut()
+                            .zip(crate::lighting::placed::one_step(
+                                source.light,
+                                source.extended_light,
+                            ))
                     {
                         *level = (*level).max(emitted);
                     }

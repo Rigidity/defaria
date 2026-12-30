@@ -698,6 +698,10 @@ pub struct BlockDef {
     /// The light the block gives off: red, green and blue levels, 0 to 15.
     #[serde(default)]
     pub light: Option<[u8; 3]>,
+    /// Stretch the last seven levels of this light over twice the distance.
+    /// Visual only. Off by default. Also inherited when held.
+    #[serde(default)]
+    pub extended_light: Option<bool>,
     /// Which of its faces glow, by their texture slot, and how brightly
     /// each is drawn at least, however dark it is: a light level, 0 to 15.
     /// The others are lit as any block's are. Left out, a block that gives
@@ -4107,6 +4111,10 @@ pub struct VariantDef {
     /// The light the block gives off: red, green and blue levels, 0 to 15.
     #[serde(default)]
     pub light: Option<[u8; 3]>,
+    /// Stretch the last seven levels of this light over twice the distance.
+    /// Visual only. Inherits the previous value unless set.
+    #[serde(default)]
+    pub extended_light: Option<bool>,
     /// Which of its faces glow and how brightly, replacing the block's.
     #[serde(default)]
     pub glows: Option<BTreeMap<String, u8>>,
@@ -4254,6 +4262,10 @@ pub struct ItemDef {
     /// to 15 each. Left out, that of the block it places.
     #[serde(default)]
     pub light: Option<[u8; 3]>,
+    /// Stretch the last seven levels of this light over twice the distance.
+    /// Visual only. With no item light, both settings come from the block.
+    #[serde(default)]
+    pub extended_light: Option<bool>,
     /// Its icon is turned over when it's drawn in a player's hand, along
     /// the line from its bottom left corner to its top right one. The hand
     /// holds an icon by its bottom left corner with its right side to the
@@ -4325,6 +4337,10 @@ pub struct WearDef {
     /// each colour shows. Left out, none.
     #[serde(default)]
     pub light: Option<[u8; 3]>,
+    /// Stretch the last seven levels of this light over twice the distance.
+    /// Visual only. Applies while worn, independently of the hand.
+    #[serde(default)]
+    pub extended_light: Option<bool>,
 }
 
 /// What something worn adds to the rules of the player wearing it.

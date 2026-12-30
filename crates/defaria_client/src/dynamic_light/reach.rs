@@ -14,13 +14,13 @@
 //! The light is spread from the middles of voxels ([`Flood`]): not only its
 //! own, but each of the eight whose middles are around it ([`starts`]). Its
 //! detours are a blend of theirs, by how near it is to each
-//! ([`Reach::blend`]), kept in parts of a level ([`pack_detour`]). So they change
+//! ([`Reach::blend`]), kept in parts of a level ([`PARTS`]). So they change
 //! a little at a time as it moves, rather than all at once as it crosses
 //! into the next voxel, and a flood does for as long as the light is near
 //! where it's from.
 //!
-//! The voxels are kept in a box [`REACH_SIZE`] on a side with the light's
-//! voxel at [`REACH_CENTRE`] in it, x fastest, then y, then z, a byte
+//! The voxels are kept in a box 32 or 48 on a side with the light's
+//! voxel at the centre in it, x fastest, then y, then z, a byte
 //! each, as the shader reads them.
 
 use bevy::{math::I64Vec3, prelude::*};
@@ -29,26 +29,28 @@ use defaria_core::light::{Crossing, DIRECTIONS};
 use defaria_core::light::{LightTable, Lit};
 
 /// The voxels a side of a light's box.
-pub const REACH_SIZE: usize = 48;
+pub const REACH_SIZE: usize = 32;
 /// Where the light's own voxel is in its box, along each axis.
-pub const REACH_CENTRE: i32 = REACH_SIZE as i32 / 2;
+#[cfg(test)]
+pub const REACH_CENTRE: i32 = 16;
+pub const LONG_SIZE: usize = 48;
+
+pub fn size(reach: f32) -> usize {
+    if reach > f32::from(defaria_core::light::MAX_LIGHT) {
+        LONG_SIZE
+    } else {
+        REACH_SIZE
+    }
+}
 /// The bytes a light's box takes.
+#[cfg(test)]
 pub const REACH_BYTES: usize = REACH_SIZE * REACH_SIZE * REACH_SIZE;
 /// The detour of a voxel the light doesn't reach.
 pub const UNREACHED: u8 = u8::MAX;
-/// Sixteenths of a block for positions and short detours.
+/// The parts of a level detours are kept in (the shader's `REACH_PARTS`),
+/// and of a block a light's position is rounded down to. The most a byte
+/// holds is then nearly 16 levels, enough for ordinary lights.
 pub const PARTS: i32 = 16;
-
-/// Keep the precision near corners. Past 8 blocks, use eighths so a
-/// detour up to 23.75 still fits beside the sentinel. The shader
-/// decodes into eighths before interpolating (see detour_at).
-fn pack_detour(taken: f32) -> u8 {
-    let parts = taken * PARTS as f32;
-    parts
-        .min(64. + parts * 0.5)
-        .round()
-        .clamp(0., f32::from(UNREACHED - 1)) as u8
-}
 
 /// How far a light may move, in blocks, before what it was last spread to
 /// no longer does for where it is.
@@ -62,11 +64,6 @@ pub const MOVED: f32 = 0.8;
 /// spread to.
 const SLACK: f32 = 1.3 + MOVED;
 
-/// The voxels a side of a [`Flood`]'s box, and where the one it's from is in
-/// it. A voxel more each way than a [`Reach`]'s, as it may be from the next
-/// one to the light's.
-const FLOOD_SIZE: usize = REACH_SIZE + 2;
-const FLOOD_CENTRE: i32 = REACH_CENTRE + 1;
 /// How far beyond a light's own [`Reach`] what it's spread through goes,
 /// along each axis.
 pub const FLOOD_MARGIN: i32 = 2;
@@ -76,16 +73,16 @@ pub const FLOOD_MARGIN: i32 = 2;
 pub struct Reach {
     /// The voxel at the corner of the box (index 0).
     pub origin: IVec3,
-    /// [`REACH_BYTES`] detours, one a voxel.
+    /// Packed detours, one a voxel.
     pub detours: Vec<u8>,
 }
 
 impl Reach {
     /// The box around the voxel `from`, with nothing in it reached.
-    pub fn dark(from: IVec3) -> Self {
+    pub fn dark(from: IVec3, side: usize) -> Self {
         Self {
-            origin: from - IVec3::splat(REACH_CENTRE),
-            detours: vec![UNREACHED; REACH_BYTES],
+            origin: from - IVec3::splat(side as i32 / 2),
+            detours: vec![UNREACHED; side.pow(3)],
         }
     }
 
@@ -109,7 +106,19 @@ impl Reach {
         reach: f32,
         floods: impl Iterator<Item = (&'a Flood, f32)> + Clone,
     ) -> Self {
-        let mut blend = Self::dark(voxel(at));
+        if size(reach) == LONG_SIZE {
+            Self::blend_box::<LONG_SIZE>(at, reach, floods)
+        } else {
+            Self::blend_box::<REACH_SIZE>(at, reach, floods)
+        }
+    }
+
+    fn blend_box<'a, const SIDE: usize>(
+        at: I64Vec3,
+        reach: f32,
+        floods: impl Iterator<Item = (&'a Flood, f32)> + Clone,
+    ) -> Self {
+        let mut blend = Self::dark(voxel(at), SIDE);
         if floods.clone().next().is_none() {
             return blend;
         }
@@ -119,17 +128,20 @@ impl Reach {
             .map(|(flood, share)| ((flood.from - blend.origin).as_vec3() - at + 0.5) * share)
             .sum();
         let back = middle.abs().element_sum();
-        let (rows, _) = blend.detours.as_chunks_mut::<REACH_SIZE>();
+        let (rows, _) = blend.detours.as_chunks_mut::<SIDE>();
         for (row, detours) in rows.iter_mut().enumerate() {
-            let corner = IVec3::new(0, (row % REACH_SIZE) as i32, (row / REACH_SIZE) as i32);
+            let corner = IVec3::new(0, (row % SIDE) as i32, (row / SIDE) as i32);
             // What it costs on average from the floods that get to each
             // voxel, and the share of those that don't.
-            let mut costs = [back; REACH_SIZE];
-            let mut missing = [0.0; REACH_SIZE];
+            let mut costs = [back; SIDE];
+            let mut missing = [0.0; SIDE];
             for (flood, share) in floods.clone() {
-                let start = flood_index(blend.origin + corner - flood.from + FLOOD_CENTRE)
-                    .expect("a flood's box covers the light's");
-                let from = &flood.costs[start..start + REACH_SIZE];
+                let start = index(
+                    blend.origin + corner - flood.from + (SIDE as i32 / 2 + 1),
+                    SIDE + 2,
+                )
+                .expect("a flood's box covers the light's");
+                let from = &flood.costs[start..start + SIDE];
                 for ((cost, missing), &from) in costs.iter_mut().zip(&mut missing).zip(from) {
                     let reached = from != UNREACHED;
                     *cost += if reached {
@@ -157,7 +169,16 @@ impl Reach {
                 if taken >= dark {
                     continue;
                 }
-                *detour = pack_detour(taken);
+                // In long boxes only, store detours beyond eight blocks
+                // in eighths, preserving sixteenths near corners.
+                let parts = taken * PARTS as f32;
+                let parts = if SIDE == LONG_SIZE {
+                    parts.min(64. + parts * 0.5)
+                } else {
+                    parts
+                }
+                .round();
+                *detour = parts.clamp(0.0, f32::from(UNREACHED - 1)) as u8;
             }
         }
         blend
@@ -167,7 +188,15 @@ impl Reach {
     /// outside the box.
     #[cfg(test)]
     pub fn at(&self, pos: IVec3) -> u8 {
-        index(pos - self.origin, REACH_SIZE).map_or(UNREACHED, |i| self.detours[i])
+        index(
+            pos - self.origin,
+            if self.detours.len() == REACH_BYTES {
+                REACH_SIZE
+            } else {
+                LONG_SIZE
+            },
+        )
+        .map_or(UNREACHED, |i| self.detours[i])
     }
 }
 
@@ -179,11 +208,6 @@ fn index(at: IVec3, size: usize) -> Option<usize> {
         return None;
     }
     Some((at.x + size * (at.y + size * at.z)) as usize)
-}
-
-/// The same in a [`Flood`]'s box.
-fn flood_index(at: IVec3) -> Option<usize> {
-    index(at, FLOOD_SIZE)
 }
 
 /// A position in [`PARTS`] of a block, as a light is spread from. Rounded
@@ -278,7 +302,7 @@ pub fn starts(at: I64Vec3, crossing: impl Fn(IVec3) -> Option<Crossing>) -> Vec<
 #[derive(Debug)]
 pub struct Flood {
     pub from: IVec3,
-    /// The levels lost getting to each voxel of its box, [`FLOOD_SIZE`] a
+    /// The levels lost getting to each voxel of its box, two more voxels a
     /// side, and to the faces lit from it: [`UNREACHED`] if it doesn't.
     costs: Vec<u8>,
 }
@@ -290,13 +314,27 @@ impl Flood {
     /// than [`FLOOD_MARGIN`] outside the box of a light it's one of the
     /// [`starts`] of.
     pub fn new(from: IVec3, reach: f32, crossing: impl Fn(IVec3) -> Option<Crossing>) -> Self {
+        if size(reach) == LONG_SIZE {
+            Self::spread::<LONG_SIZE>(from, reach, crossing)
+        } else {
+            Self::spread::<REACH_SIZE>(from, reach, crossing)
+        }
+    }
+
+    fn spread<const SIDE: usize>(
+        from: IVec3,
+        reach: f32,
+        crossing: impl Fn(IVec3) -> Option<Crossing>,
+    ) -> Self {
+        // A flood can start one voxel off centre on each axis.
+        let flood_index = |at| index(at, SIDE + 2);
         // The light it's for may be a voxel nearer along each axis.
         let reach = reach + SLACK + 3f32.sqrt();
-        let origin = from - FLOOD_CENTRE;
-        let mut reached = vec![UNREACHED; FLOOD_SIZE.pow(3)];
+        let origin = from - (SIDE as i32 / 2 + 1);
+        let mut reached = vec![UNREACHED; (SIDE + 2).pow(3)];
         // What each voxel cost to reach. Costs only go up from there, so a
         // stack per cost takes the cheapest first, as Dijkstra's does.
-        let mut costs = vec![UNREACHED; FLOOD_SIZE.pow(3)];
+        let mut costs = vec![UNREACHED; (SIDE + 2).pow(3)];
         let mut queue = Queue::default();
         if let (Some(i), Some(_)) = (flood_index(from - origin), crossing(from)) {
             costs[i] = 0;
@@ -407,7 +445,7 @@ mod tests {
 
     /// `levels` as a detour's kept.
     fn levels(levels: u8) -> u8 {
-        pack_detour(f32::from(levels))
+        levels * PARTS as u8
     }
 
     #[test]
@@ -444,7 +482,7 @@ mod tests {
         // At the edge of its reach, kept for the shader's nearer measure
         // (`SLACK`), and cut at the box's.
         assert_eq!(reach.at(IVec3::new(15, 0, 0)), 0);
-        assert_eq!(reach.at(IVec3::new(0, 0, 17)), UNREACHED);
+        assert_eq!(reach.at(IVec3::new(0, 0, 16)), UNREACHED);
         assert_eq!(reach.at(IVec3::new(12, 12, 0)), UNREACHED);
     }
 
@@ -582,7 +620,7 @@ mod tests {
             let away = (at - (pos * PARTS + PARTS / 2)).as_vec3().length();
             // Dark is dark, however far past it.
             let detour = f32::from(reach.at(pos));
-            (away / PARTS as f32 + (detour * 0.5).max(detour - 64.) / 8.).min(14.0)
+            ((away + detour) / PARTS as f32).min(14.0)
         };
         let mut worst = (0.0, String::new());
         let mut last: Option<(IVec3, Reach)> = None;
@@ -803,8 +841,8 @@ mod tests {
         assert_eq!(reach.at(over), levels(2) + 2 * 7);
     }
 
-    /// The longest way round is still a way round: even sixteen extra
-    /// steps fit in one byte.
+    /// The longest way round is still a way round: a detour of more than a
+    /// byte holds isn't kept as none.
     #[test]
     fn a_long_detour_is_a_long_one() {
         // The light's voxel is closed underneath, and only a ring of voxels
@@ -823,7 +861,7 @@ mod tests {
             };
             ring(pos).then(|| Lit::from(block))
         });
-        assert_eq!(reach.at(-IVec3::Y), 192);
+        assert_eq!(reach.at(-IVec3::Y), UNREACHED - 1);
     }
 
     /// The light is spread a little past where it ends, for the shader to

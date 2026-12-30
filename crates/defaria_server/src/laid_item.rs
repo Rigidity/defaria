@@ -383,10 +383,12 @@ fn show_laid(
             entity.try_remove::<(Replicated, HandLight, Look)>();
             continue;
         };
-        let light = (content.item_of(stack.item)).and_then(|item| item.light);
+        let light = content
+            .item_of(stack.item)
+            .and_then(|item| Some(HandLight::single(item.light?, item.extended_light)));
         entity.try_insert((
             Replicated(Kind::Laid(stack.item)),
-            HandLight::Single(light.unwrap_or_default()),
+            light.unwrap_or_default(),
             Look {
                 yaw: f32::from(laid.turn) * FRAC_PI_2,
                 pitch: 0.0,

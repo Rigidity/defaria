@@ -126,7 +126,7 @@ impl From<&VoxelMaterial> for VoxelMaterialKey {
 
 /// The light that isn't baked into chunk meshes. Kept up to date by
 /// `dynamic_light`.
-#[derive(ShaderType, Debug, Clone, Copy, PartialEq)]
+#[derive(ShaderType, Debug, Clone, PartialEq)]
 pub struct Lighting {
     /// Sky light's linear colour at full strength; `w` is how far out the
     /// loaded land reaches, in blocks, past which distant land's water
@@ -135,8 +135,9 @@ pub struct Lighting {
     /// How many of `dynamic` are in use.
     pub dynamic_count: u32,
     pub dynamic: [GpuDynamicLight; MAX_DYNAMIC_LIGHTS],
-    /// Linear tints and their authored peaks, grouped by light position.
-    pub sources: [[Vec4; defaria_core::light::MAX_LIGHT as usize]; MAX_DYNAMIC_LIGHTS],
+    /// Linear tints and signed peaks (negative for extended lights), grouped by light position.
+    #[shader(size(runtime))]
+    pub sources: Vec<Vec4>,
 }
 
 impl Default for Lighting {
@@ -145,7 +146,7 @@ impl Default for Lighting {
             sky: Vec4::ONE,
             dynamic_count: 0,
             dynamic: [GpuDynamicLight::default(); MAX_DYNAMIC_LIGHTS],
-            sources: [[Vec4::ZERO; defaria_core::light::MAX_LIGHT as usize]; MAX_DYNAMIC_LIGHTS],
+            sources: Vec::new(),
         }
     }
 }
@@ -741,25 +742,22 @@ mod tests {
         use crate::dynamic_light::reach::{PARTS, REACH_SIZE, UNREACHED};
         for line in [
             format!("const REACH_SIZE: i32 = {REACH_SIZE};"),
-            format!("const UNREACHED: f32 = {UNREACHED}.0;"),
-            format!("const REACH_PARTS: f32 = {}.0;", PARTS / 2),
-            "return select(max(packed * 0.5, packed - 64.0), UNREACHED, packed == UNREACHED);"
-                .into(),
-            format!(
-                "sources: array<array<vec4<f32>, {}>, MAX_DYNAMIC_LIGHTS>,",
-                defaria_core::light::MAX_LIGHT
-            ),
+            format!("if packed == {UNREACHED}.0 {{ return UNREACHED; }}"),
+            format!("const REACH_PARTS: f32 = {PARTS}.0;"),
+            "sources: array<vec4<f32>>,".into(),
             "let cost = away + around / REACH_PARTS;".into(),
-            "let source = lighting.sources[i][j];".into(),
+            "let source = lighting.sources[first + j];".into(),
             format!(
-                "let tail = (remaining + {}.0) * ({}.0 / {}.0);",
-                crate::lighting::EXTRA,
-                crate::lighting::KNEE,
-                crate::lighting::KNEE + crate::lighting::EXTRA
+                "let budget = peak + min(peak, {}.0) - cost;",
+                crate::lighting::EXTRA
             ),
             format!(
-                "let level = max(remaining, select(0.0, max(tail, 0.0), source.w >= {}.0)) * facing;",
-                crate::lighting::BRIGHT
+                "level = max(budget - {}.0, budget * 0.5);",
+                crate::lighting::EXTRA
+            ),
+            format!(
+                "const LONG_SIZE: i32 = {};",
+                crate::dynamic_light::reach::LONG_SIZE
             ),
             "result = max(result, source.rgb * brightness(vec3<f32>(level)));".into(),
             "origin: vec4<i32>,".into(),

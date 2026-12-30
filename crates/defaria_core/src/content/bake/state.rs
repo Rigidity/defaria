@@ -72,6 +72,7 @@ pub(super) fn bake_state(
         name,
         values: values.to_vec(),
         light,
+        extended_light: look.extended_light,
         light_filter,
         render: look.render.unwrap_or_default(),
         double_sided: def.double_sided,

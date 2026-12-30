@@ -6,16 +6,13 @@ pub(crate) mod placed;
 use bevy::prelude::*;
 use defaria_core::light::{Light, MAX_LIGHT};
 
-// Rendering only. Stretch the tail below level 10 while keeping the
-// first few steps of a bright light and the whole curve of dim glows.
-// Keep in step with voxel.wesl.
-pub(crate) const BRIGHT: u8 = 13;
+/// Double the distance covered by the last seven levels. The inverse
+/// curve is shared with voxel.wesl. Zero emission always stays dark.
 pub(crate) const EXTRA: u8 = 7;
-pub(crate) const KNEE: u8 = 10;
 
-pub(crate) fn reach(peak: f32) -> f32 {
-    if peak >= f32::from(BRIGHT) {
-        peak + f32::from(EXTRA)
+pub(crate) fn reach(peak: u8, extended: bool) -> u8 {
+    if extended {
+        peak + peak.min(EXTRA)
     } else {
         peak
     }
@@ -27,7 +24,6 @@ const LEVEL_FALLOFF: f32 = 0.85;
 const AMBIENT: f32 = 0.025;
 
 /// How bright a light level looks: 0 at level 0, 1 at level 15.
-#[cfg(test)]
 fn brightness(level: u8) -> f32 {
     power(f32::from(level))
 }
@@ -38,8 +34,7 @@ fn power(level: f32) -> f32 {
     (scaled - darkest) / (1.0 - darkest)
 }
 
-/// The source's linear color at unit peak and its authored peak.
-/// Fade the peak alone so the weaker channels keep their proportions.
+/// The source's linear color at unit peak and its peak level. Fade the peak alone, so the weaker channels don't die first.
 pub(crate) fn tint(levels: Vec3) -> Vec4 {
     let reach = levels.max_element();
     let rgb = Vec3::from_array(levels.to_array().map(power));

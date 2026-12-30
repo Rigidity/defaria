@@ -1,4 +1,3 @@
-use super::super::{brightness, power};
 use super::*;
 use defaria_core::{
     content::{BlockState, FULL_FLUID, block, fixture},
@@ -37,40 +36,24 @@ fn read(tints: &Tints, pos: IVec3) -> Sample {
 }
 
 #[test]
-fn hue_follows_peak_across_a_chunk_border_through_the_extended_tail() {
+fn hue_follows_peak_across_a_chunk_border_without_extending_reach() {
     let mut chunk = Chunk::default();
     let mut content = fixture().clone();
     let lamp = block("lamp");
     chunk.put(AT, lamp);
-    for rgb in [
-        [3, 7, 15],
-        [15, 11, 5],
-        [14, 12, 8],
-        [13, 7, 3],
-        [12, 7, 3],
-        [6, 4, 2],
-    ] {
+    for rgb in [[3, 7, 15], [15, 11, 5], [6, 4, 2]] {
         content.states[lamp.0 as usize].light = rgb;
         let mut tints = Tints::default();
         refresh(&mut tints, &content, &chunk, Some(&Chunk::default()), HERE);
         let peak = *rgb.iter().max().unwrap();
-        for d in 0..=22 {
+        for d in 0..=15 {
             let levels = read(&tints, AT + IVec3::X * d).levels(0);
             assert_eq!(levels[0], 255);
-            let original = f32::from(peak) - d as f32;
-            let remaining = if peak >= 13 {
-                original.max((original + 7.) * 10. / 17.)
-            } else {
-                original
-            }
-            .max(0.);
-            assert_eq!(
-                *levels[1..].iter().max().unwrap(),
-                (remaining * 17.).round() as u8
-            );
+            let remaining = peak.saturating_sub(d as u8);
+            assert_eq!(*levels[1..].iter().max().unwrap(), remaining * 17);
             for (channel, value) in rgb.into_iter().enumerate() {
                 let measured = super::super::power(f32::from(levels[channel + 1]) / 17.);
-                let expected = power(remaining) * brightness(value) / brightness(peak);
+                let expected = brightness(remaining) * brightness(value) / brightness(peak);
                 assert!(
                     (measured - expected).abs() < 0.007,
                     "{rgb:?} at {d}, {measured} vs {expected}"
@@ -126,10 +109,10 @@ fn a_covered_tunnel_stops_color_and_partial_water_filters_before_mixing() {
     let light = read(&tints, AT);
     assert_eq!(light.levels(0), [255, 187, light.levels(0)[2], 187]);
     assert_eq!(light.levels(1), [238, 170, light.levels(1)[2], 170]);
-    assert_eq!(read(&tints, AT + IVec3::X).levels(0)[1], 160);
+    assert_eq!(read(&tints, AT + IVec3::X).levels(0)[1], 9 * 17);
     here.fill_fluid_at(AT, block("water"));
     refresh(&mut tints, fixture(), &here, None, HERE);
-    assert_eq!(read(&tints, AT).levels(0)[1], 160);
+    assert_eq!(read(&tints, AT).levels(0)[1], 9 * 17);
     here.set_fluid_at(AT, None, FULL_FLUID);
     here.put(AT, block("stone"));
     refresh(&mut tints, fixture(), &here, None, HERE);
@@ -192,6 +175,7 @@ fn a_thin_fall_filters_borrowed_air_by_its_own_depth() {
 fn primary_reaches_across_two_borders_only_with_the_middle_loaded() {
     let mut content = fixture().clone();
     let lamp = block("lamp");
+    content.states[lamp.0 as usize].extended_light = true;
     content.states[lamp.0 as usize].light = [15, 0, 0];
     let source = IVec3::new(15, 8, 8);
     let mut here = Chunk::default();
@@ -217,12 +201,12 @@ fn primary_reaches_across_two_borders_only_with_the_middle_loaded() {
             &mut dirty,
         );
         let red = |d| read(&tints, source + IVec3::X * d).levels(0)[1];
-        (red(17), red(21), red(22), dirty.contains(&far))
+        (red(18), red(20), red(22), dirty.contains(&far))
     };
     assert_eq!(update(&here, false, HERE), (0, 0, 0, false));
-    assert_eq!(update(&here, true, NEXT), (50, 10, 0, true));
+    assert_eq!(update(&here, true, NEXT), (34, 17, 0, true));
     assert_eq!(update(&here, false, NEXT), (0, 0, 0, true));
-    assert_eq!(update(&here, true, NEXT), (50, 10, 0, true));
+    assert_eq!(update(&here, true, NEXT), (34, 17, 0, true));
     here.put(source, BlockState::AIR);
     assert_eq!(update(&here, true, HERE), (0, 0, 0, true));
 }
@@ -232,6 +216,7 @@ fn a_dim_glow_can_win_nearby_then_lose_to_the_longer_tail() {
     let mut content = fixture().clone();
     let bright = block("red_lamp");
     let dim = block("blue_lamp");
+    content.states[bright.0 as usize].extended_light = true;
     content.states[bright.0 as usize].light = [15, 0, 0];
     content.states[dim.0 as usize].light = [10, 0, 2];
     let mut here = Chunk::default();
@@ -242,5 +227,37 @@ fn a_dim_glow_can_win_nearby_then_lose_to_the_longer_tail() {
     let beside = read(&tints, AT + IVec3::Z).levels(0);
     assert_eq!(beside[1], 9 * 17);
     assert!(beside[3] > 0);
-    assert_eq!(read(&tints, AT + 3 * IVec3::Z).levels(0)[1], 130);
+    assert_eq!(read(&tints, AT + 6 * IVec3::Z).levels(0)[1], 85);
+}
+
+#[test]
+fn extension_depends_on_the_source_even_at_low_peaks() {
+    let mut content = fixture().clone();
+    let lamp = block("lamp");
+    let mut chunk = Chunk::default();
+    chunk.put(AT, lamp);
+    for peak in [1, 4, 7, 8, 12, 15] {
+        for extended in [false, true] {
+            let state = &mut content.states[lamp.0 as usize];
+            state.light = [peak; 3];
+            state.extended_light = extended;
+            let mut tints = Tints::default();
+            refresh(&mut tints, &content, &chunk, Some(&Chunk::default()), HERE);
+            if !extended {
+                assert!(tints.field.is_empty());
+                continue;
+            }
+            let end = i32::from(peak + peak.min(7));
+            for d in 0..=22 {
+                let level = (f32::from(peak) - d as f32)
+                    .max((end - d) as f32 / 2.)
+                    .max(0.);
+                let measured = read(&tints, AT + IVec3::X * d).levels(0);
+                assert!(
+                    (f32::from(measured[1]) - 17. * level).abs() <= 0.51,
+                    "{peak} at {d}"
+                );
+            }
+        }
+    }
 }

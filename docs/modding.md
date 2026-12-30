@@ -688,21 +688,26 @@ none of the block's models has is an error.
 ```
 
 `light` makes the block give off light: a level from 0 to 15 for each of
-red, green and blue. The highest level sets the visible reach. At peaks
-13 to 15 the renderer stretches the last ten levels over 17 steps. A
-level-15 lamp still loses one level per step for the first five steps,
-then fades to zero at step 22. A level-14 torch fades out at step 21.
-At peaks up to 12 the light loses one level per step throughout.
-Filters spend extra steps. These distances apply to both placed and
-carried light.
+red, green and blue. The highest level sets the reach. A level-15 lamp
+lights up to 14 blocks away, losing one level per step before filters.
 For drawing, the three levels give its colour at the source. The whole
 colour fades with the strongest level. Where pools overlap, the brighter
 contribution wins in each channel after fading. In dim light the renderer
 brightens colours with low luminance and mixes in some neutral light.
-Scripts still read the integer levels, which fall one per step per channel before filters.
+Scripts still read the integer levels, which fall separately per channel.
 A block that gives off light is drawn fully lit, unless its `glows`
 says otherwise. Variants can set `light` too; a later one replaces an
 earlier one's.
+
+**`extended_light: true`** doubles the distance covered by the last seven
+levels for drawing only. For example, `light: [15, 14, 12], extended_light: true`
+keeps the first eight steps unchanged and fades out at step 22 instead
+of 15. A level-4 glow fades out at 8. Zero stays dark. Walls still stop
+light, and filters and detours spend the same path budget as steps.
+Scripts and gameplay keep the ordinary levels. Omit the field for normal
+reach. A variant inherits it independently of `light` and can set it to
+`false` again. The longer reach costs extra work near edits and for
+shadows of moving lights.
 
 Its item gives off the same light in the player's hand, while they have
 one (or play in creative): a torch lights the way as it's carried, for
@@ -710,7 +715,7 @@ everyone who can see the player carrying it. The light is the state its
 item places, at the eyes, and moves with them. It
 goes where block light from there would: it stops at walls and at the
 sides blocks cover, is dimmed by water and goes around corners, though
-in the open it reaches a round distance instead of
+in the open it reaches a round distance as far as the levels say, not
 block light's diamond (see `crates/defaria_client/src/dynamic_light.rs`).
 
 **`glows`** says which faces glow instead, by their texture slot, and how
@@ -2679,6 +2684,10 @@ and weight are those of the block state the item places, or 0 for an
 item that places none. An item has the stats of the block state it
 places as well as its own, its own winning where both have one.
 
+Set **`extended_light: true`** alongside an item's own `light` to extend
+its [visual reach](#blocks) in hand or when laid down. With no item
+`light`, the hand inherits both settings from the placed state.
+
 **`light`** is the light it gives off in a player's hand: red, green and
 blue, 0 to 15 each, as a block's [`light`](#blocks). Left out, that of the
 block it places: a lantern that places nothing needs its own, and a lamp
@@ -2950,6 +2959,8 @@ wear: { slots: ["head"], light: [8, 12, 11] },
   every player needs it.
 - **`adds`** is what it adds to the rules its wearer plays by, on top of what
   everything else they wear adds: `max_weight` is how much more they carry.
+- **`extended_light`** inside `wear` extends only the worn glow, independently
+  of the item's light in hand. See [block lighting](#blocks).
 - **`light`** is the light it gives off while it's worn, as an item's
   [`light`](#items) is in the hand. With several, and one in the hand, the
   lights fade over their own ranges before the brightest of each colour

@@ -41,7 +41,7 @@ use bevy::{
     tasks::{ComputeTaskPool, Task, block_on},
 };
 
-use reach::{FLOOD_MARGIN, Flood, MOVED, PARTS, REACH_CENTRE, REACH_SIZE, Reach, in_parts, starts};
+use reach::{FLOOD_MARGIN, Flood, MOVED, PARTS, Reach, in_parts, starts};
 
 use crate::{
     fly_camera::EyeView,
@@ -242,7 +242,7 @@ pub fn held_light(levels: Vec3) -> impl Bundle {
 struct Basis {
     /// Where it is, in parts of a block ([`in_parts`]).
     at: I64Vec3,
-    /// Visible reach, rounded up.
+    /// Its longest visual reach, rounded up.
     levels: u8,
     covered: Covered,
 }
@@ -317,13 +317,11 @@ impl Kept {
         for (entity, light, position) in drawn {
             let at = in_parts(*position, offset);
             let voxel = reach::voxel(at);
-            let levels = crate::lighting::reach(light.levels.max_element())
-                .clamp(0.0, 255.0)
-                .ceil() as u8;
+            let levels = light.levels.max_element().clamp(0.0, 255.0).ceil() as u8;
             let basis = Basis {
                 at,
                 levels,
-                covered: Covered::around(map, voxel),
+                covered: Covered::around(map, voxel, reach::size(levels.into()) as i32),
             };
             let changed = basis
                 .covered
@@ -359,7 +357,13 @@ impl Kept {
                 )),
             };
             let (reach, floods, generation) = kept.map_or_else(
-                || (Reach::dark(voxel), Vec::new(), 0),
+                || {
+                    (
+                        Reach::dark(voxel, reach::size(levels.into())),
+                        Vec::new(),
+                        0,
+                    )
+                },
                 |kept| {
                     let same = !changed
                         && kept.basis.levels == levels
@@ -431,7 +435,7 @@ impl Kept {
 #[derive(Clone)]
 struct Spreading {
     snapshot: Arc<Snapshot>,
-    /// Visible reach in blocks.
+    /// Its longest visual reach.
     levels: f32,
     /// Whether the frame waits for it.
     now: bool,
@@ -501,9 +505,22 @@ fn update_lighting(
     let viewer = camera.iter().next().map_or(Vec3::ZERO, |t| t.translation());
     let drawn = nearest(
         viewer,
-        lights
-            .iter()
-            .map(|(entity, light, transform)| (entity, *light, transform.translation())),
+        lights.iter().map(|(entity, light, transform)| {
+            // Ranking and shadows need only the longest range. Keep
+            // the original per-source colors for lighting_of.
+            let mut drawn = *light;
+            if let Ok(hand) = hands.get(entity) {
+                let range = hand
+                    .visual_sources()
+                    .map(|(rgb, extended)| {
+                        crate::lighting::reach(rgb.into_iter().max().unwrap(), extended)
+                    })
+                    .max()
+                    .unwrap_or_default();
+                drawn.levels = Vec3::splat(f32::from(range));
+            }
+            (entity, drawn, transform.translation())
+        }),
     );
     kept.refresh(&drawn, origin.offset(), &content, &map, &chunks);
     let spreads: Vec<&Spread> = drawn
@@ -533,12 +550,12 @@ fn update_lighting(
     // are never touched: changing one has the renderer prepare every mesh
     // drawn with it again, which takes tens of milliseconds with a lot of
     // land in view, and the sky's light changes all through dawn and dusk.
-    if kept.lighting != Some(lighting) {
-        kept.lighting = Some(lighting);
+    if kept.lighting.as_ref() != Some(&lighting) {
         put(&mut buffers, &block.lighting, lighting.buffer());
+        kept.lighting = Some(lighting);
     }
     // The detours change only with the lights drawn or their reaches:
-    // uploading them is half a megabyte with every light drawn.
+    // 16 ordinary boxes take half a megabyte, 16 long ones 1.69 MiB.
     let in_buffer: Vec<u64> = spreads.iter().map(|spread| spread.generation).collect();
     if in_buffer != kept.in_buffer {
         let reach = ShaderBuffer::new(reach_bytes(&spreads), RenderAssetUsages::RENDER_WORLD);
@@ -580,9 +597,9 @@ struct Covered {
 
 impl Covered {
     /// The chunks the box of a light in `voxel` covers.
-    fn around(map: &ChunkMap, voxel: IVec3) -> Self {
-        let origin = voxel - (REACH_CENTRE + FLOOD_MARGIN);
-        let last = origin + (REACH_SIZE as i32 - 1 + 2 * FLOOD_MARGIN);
+    fn around(map: &ChunkMap, voxel: IVec3, side: i32) -> Self {
+        let origin = voxel - (side / 2 + FLOOD_MARGIN);
+        let last = origin + (side - 1 + 2 * FLOOD_MARGIN);
         let (low, high) = (ChunkCoord::split(origin).0.0, ChunkCoord::split(last).0.0);
         let mut chunks = Vec::new();
         for z in low.z..=high.z {
@@ -692,8 +709,7 @@ fn nearest<K>(
     let mut lit: Vec<(f32, (K, DynamicLight, Vec3))> = lights
         .filter(|(_, light, _)| light.on && light.levels.max_element() > 0.0)
         .map(|(key, light, position)| {
-            let gap =
-                position.distance(viewer) - crate::lighting::reach(light.levels.max_element());
+            let gap = position.distance(viewer) - light.levels.max_element();
             (gap, (key, light, position))
         })
         .collect();
@@ -713,20 +729,23 @@ fn lighting_of<'a>(
         ..default()
     };
     for (index, (light, position, origin, hand)) in lights.take(MAX_DYNAMIC_LIGHTS).enumerate() {
-        let sources = &mut lighting.sources[index];
-        let n = if let Some(hand) = hand {
-            let mut n = 0;
-            for rgb in hand.sources() {
-                sources[n] = crate::lighting::tint(Vec3::from_array(rgb.map(f32::from)));
-                n += 1;
+        let start = lighting.sources.len();
+        if let Some(hand) = hand {
+            for (rgb, extended) in hand.visual_sources() {
+                let mut source = crate::lighting::tint(Vec3::from_array(rgb.map(f32::from)));
+                // Negative w selects the extended curve. Magnitude is
+                // still the peak, even when sharing a shadow box.
+                if extended {
+                    source.w = -source.w;
+                }
+                lighting.sources.push(source);
             }
-            n
         } else {
-            sources[0] = crate::lighting::tint(light.levels);
-            1
-        };
+            lighting.sources.push(crate::lighting::tint(light.levels));
+        }
+        let n = lighting.sources.len() - start;
         lighting.dynamic[index] = GpuDynamicLight {
-            position: position.extend(crate::lighting::reach(light.levels.max_element())),
+            position: position.extend(light.levels.max_element()),
             origin: origin.extend(n as i32),
         };
         lighting.dynamic_count += 1;
@@ -740,7 +759,7 @@ mod tests {
     use crate::voxel_material::VoxelMaterial;
     use bevy::render::{render_resource::encase::StorageBuffer, storage::ShaderBufferData};
     use defaria_core::world::{ChunkCoord, ChunkMap};
-    use reach::{REACH_BYTES, UNREACHED};
+    use reach::{REACH_BYTES, REACH_CENTRE, UNREACHED};
 
     fn light(levels: f32) -> DynamicLight {
         DynamicLight {
@@ -788,9 +807,9 @@ mod tests {
         );
         assert_eq!(lit.dynamic_count, 1);
         assert_eq!(lit.dynamic[0].origin.w, 2);
-        assert_eq!(lit.dynamic[0].position.w, 22.);
-        assert_eq!(lit.sources[0][0], Vec4::new(0., 0., 1., 8.));
-        assert_eq!(lit.sources[0][1], Vec4::new(1., 0., 0., 15.));
+        assert_eq!(lit.dynamic[0].position.w, 15.);
+        assert_eq!(lit.sources[0], Vec4::new(0., 0., 1., 8.));
+        assert_eq!(lit.sources[1], Vec4::new(1., 0., 0., 15.));
     }
 
     #[test]
@@ -814,7 +833,7 @@ mod tests {
         assert_eq!(lighting.sky, Vec4::new(1.0, 1.0, 1.0, 0.0));
         assert_eq!(lighting.dynamic_count, 1);
         assert_eq!(lighting.dynamic[0].position, Vec4::new(1.0, 0.0, 0.0, 10.0));
-        assert_eq!(lighting.sources[0][0], Vec4::new(1.0, 1.0, 1.0, 10.0));
+        assert_eq!(lighting.sources[0], Vec4::new(1.0, 1.0, 1.0, 10.0));
         assert_eq!(lighting.dynamic[0].origin, IVec4::new(-16, -16, -16, 1));
     }
 
@@ -825,7 +844,7 @@ mod tests {
         let far = (0..MAX_DYNAMIC_LIGHTS).map(|i| ((), light(5.0), Vec3::X * (100.0 + i as f32)));
         // Farther away, but bright enough to reach the camera.
         let bright = ((), light(15.0), Vec3::X * 20.0);
-        let near = ((), light(5.0), Vec3::X * 4.0);
+        let near = ((), light(5.0), Vec3::X * 2.0);
         let drawn = nearest(Vec3::ZERO, far.chain([bright, near]));
         let lighting = lighting_of(
             Color::WHITE,
@@ -834,9 +853,10 @@ mod tests {
                 .map(|(_, light, at)| (light, at, IVec3::ZERO, None)),
         );
         assert_eq!(lighting.dynamic_count, MAX_DYNAMIC_LIGHTS as u32);
-        // The bright light covers the camera by two blocks, the near one by one.
-        assert_eq!(lighting.dynamic[0].position.x, 20.0);
-        assert_eq!(lighting.dynamic[1].position.x, 4.0);
+        // The near light's reach covers the camera by 3, the bright one's
+        // misses by 5.
+        assert_eq!(lighting.dynamic[0].position.x, 2.0);
+        assert_eq!(lighting.dynamic[1].position.x, 20.0);
         assert!(lighting.dynamic.iter().all(|l| l.position.x < 100.0 + 14.0));
     }
 
@@ -960,8 +980,8 @@ mod tests {
         let lit = lighting(&app);
         assert_eq!(lit.dynamic_count, 1);
         let position = lit.dynamic[0].position;
-        assert!(position.distance(at.extend(22.0)) < 1e-4, "{position}");
-        assert_eq!(lit.sources[0][0], crate::lighting::tint(levels));
+        assert!(position.distance(at.extend(15.0)) < 1e-4, "{position}");
+        assert_eq!(lit.sources[0], crate::lighting::tint(levels));
         app.world_mut().despawn(light);
         app.update();
         assert_eq!(lighting(&app).dynamic_count, 0);
@@ -973,15 +993,21 @@ mod tests {
         let data = data(app, |block| &block.reach);
         let lighting = lighting(app);
         let lights = &lighting.dynamic[..lighting.dynamic_count as usize];
-        assert_eq!(data.len(), (lights.len() * REACH_BYTES).max(4));
-        lights
+        let mut bytes = data.as_slice();
+        let boxes = lights
             .iter()
-            .zip(data.chunks(REACH_BYTES))
-            .map(|(light, detours)| Reach {
-                origin: light.origin.truncate(),
-                detours: detours.to_vec(),
+            .map(|light| {
+                let count = reach::size(light.position.w).pow(3);
+                let (detours, rest) = bytes.split_at(count);
+                bytes = rest;
+                Reach {
+                    origin: light.origin.truncate(),
+                    detours: detours.to_vec(),
+                }
             })
-            .collect()
+            .collect();
+        assert_eq!(bytes.len(), if lights.is_empty() { 4 } else { 0 });
+        boxes
     }
 
     fn first_reach(app: &App) -> Reach {
@@ -1077,15 +1103,45 @@ mod tests {
         assert_eq!(first_reach(&app).at(far), 0);
     }
 
+    #[test]
+    fn mixed_sources_share_only_the_longest_shadow_and_shrink_on_removal() {
+        let (mut app, lamp) = lit_app(
+            &[IVec3::ZERO, IVec3::X, IVec3::X * 2],
+            15.,
+            Vec3::new(14.5, 8.5, 8.5),
+        );
+        let mut rows = [[0; 3]; 30];
+        rows[14] = [15, 0, 0];
+        rows[15 + 11] = [0, 0, 12];
+        app.world_mut()
+            .entity_mut(lamp)
+            .insert(HandLight::Mixed(rows));
+        app.world_mut()
+            .spawn((light(2.), Transform::from_xyz(1., 1., 1.)));
+        app.update();
+        let boxes = reaches(&app);
+        let lit = lighting(&app);
+        let long = usize::from(lit.dynamic[0].position.w != 19.);
+        assert_eq!(lit.dynamic[long].position.w, 19.);
+        assert_eq!(lit.sources[long], Vec4::new(1., 0., 0., 15.));
+        assert_eq!(lit.sources[long + 1], Vec4::new(0., 0., 1., -12.));
+        assert_eq!(boxes[long].detours.len(), 48usize.pow(3));
+        assert_eq!(boxes[long].at(IVec3::new(32, 8, 8)), 0);
+        assert_eq!(boxes[1 - long].detours.len(), REACH_BYTES);
+        assert_eq!(boxes[1 - long].at(IVec3::ONE), 0);
+        app.world_mut()
+            .entity_mut(lamp)
+            .insert(HandLight::Single([15, 0, 0]));
+        app.update();
+        assert!(reaches(&app).iter().all(|r| r.detours.len() == REACH_BYTES));
+    }
+
     /// A chunk that loads in a light's box is spread into, and one that
     /// goes is dark again.
     #[test]
     fn a_light_is_spread_into_chunks_as_they_load() {
         let (mut app, _) = lit_app(&[IVec3::ZERO], 14.0, Vec3::new(14.5, 8.5, 8.5));
-        // Eighteen steps from a level-14 source, past two borders.
-        defaria_core::testing::insert_chunk(&mut app, 2 * IVec3::X, air());
-        app.update();
-        let across = IVec3::new(32, 8, 8);
+        let across = IVec3::new(18, 8, 8);
         assert_eq!(first_reach(&app).at(across), UNREACHED, "not loaded");
         defaria_core::testing::insert_chunk(&mut app, IVec3::X, air());
         app.update();
