@@ -149,9 +149,9 @@ TK.T        ####        #SL#        #..#        ####
    Clear touching terrain from the ship, close the cabin and check Alderra
    before loading more cargo.
 
-## Under the first fin
+## The landing wash
 
-Head north from the suggested landing toward the steps near x 64, z 82.
+Follow the seam north under the red bank to x 64, z 69.
 Stand in Bellows to refill oxygen. Use a canister if the way back is long.
 Cover slows the drain, especially at midday. Look above pools for Glass
 Threads to upgrade a canister.
@@ -194,7 +194,7 @@ name below. Screenshots go under `target/scenarios/`.
 | `quarry.txt` | Two layers disappear and the crate gets the rock and ore |
 | `field-notes.txt` | Open tasks, an analysed ingot and a running line |
 | `expedition.txt` | Both thruster routes, fuel transfer, launch and arrival |
-| `eshara.txt` | The fin, its pool and the abandoned extraction site on the default seed |
+| `eshara.txt` | The landing wash, its pool and the abandoned extraction site on the default seed |
 | `eshara-walk.txt` | Walk in, refill oxygen, walk back to the landing |
 | `eshara-shade.txt` | Night, a solar roof and two portable air supplies |
 | `seep-refinery.txt` | Solar refining, spent metal recovery, fuel and hull panels |

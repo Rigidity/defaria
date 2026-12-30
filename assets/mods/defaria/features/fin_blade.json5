@@ -1,8 +1,1 @@
-{
-  type: "rock",
-  block: { block: "finstone" },
-  form: "spire",
-  size: [2, 3],
-  height: [10, 20],
-  rough: 0.28,
-}
+{ type: "rock", block: { block: "finstone" }, form: "outcrop", size: [2, 5], height: [8, 19], rough: 0.32 }

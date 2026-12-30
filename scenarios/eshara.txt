@@ -1,46 +1,51 @@
 planet defaria:near
-camera 64.5 23 91 0 4
+camera 64.5 22.56 91.5 0 3
 settle
-wait 220
-screenshot target/scenarios/eshara/approach.png
+wait 185
+screenshot target/scenarios/eshara/north.png
 wait 1
-camera 64.5 22.56 79.5 0 -35
-wait 8
-screenshot target/scenarios/eshara/stair.png
+camera 64.5 22.56 91.5 -90 4
+wait 5
+screenshot target/scenarios/eshara/east.png
 wait 1
-camera 64.5 17.4 71 0 -12
-wait 8
-fluids 58 13 63 70 18 69
-screenshot target/scenarios/eshara/grove.png
-wait 1
-camera 68.5 17.4 69 65 -12
-wait 8
-screenshot target/scenarios/eshara/threads.png
-wait 1
-camera 75 29 104 22 -6
+camera 72 54 129 12 -28
 settle
-wait 8
-screenshot target/scenarios/eshara/land.png
+wait 15
+screenshot target/scenarios/eshara/descent.png
 wait 1
-camera 38 28 79 -75 4
+camera 112.5 -1.44 92.5 117 9
 settle
-wait 30
-screenshot target/scenarios/eshara/star.png
+wait 15
+screenshot target/scenarios/eshara/basin.png
 wait 1
-camera 75 29 104 22 -6
+camera 64.5 22.56 79.5 0 -9
 settle
-time set midnight
+wait 15
+screenshot target/scenarios/eshara/seam.png
+wait 1
+camera 64.5 22.56 71 67 -12
+wait 10
+fluids 54 18 63 66 24 72
+screenshot target/scenarios/eshara/hollow.png
+wait 1
+camera 64.5 22.56 -99.5 170 3
+settle
 wait 40
-screenshot target/scenarios/eshara/dark.png
+screenshot target/scenarios/eshara/flats.png
+wait 1
+camera 64.5 34.56 188.5 180 -4
+settle
+wait 60
+screenshot target/scenarios/eshara/fins.png
 wait 1
 # A regional ruin on the default seed. Look through the missing roof.
 time set noon
-camera 34 34 137 31 -37
+camera 91 10 12 121 -37
 settle
 wait 70
 screenshot target/scenarios/eshara/extraction.png
 wait 1
-camera 17.5 22.6 128 0 -2
+camera 78.5 -5.4 31.5 90 -2
 settle
 wait 12
 hold MouseLeft 1
@@ -52,7 +57,8 @@ screenshot target/scenarios/eshara/record.png
 wait 2
 hold Escape 1
 wait 8
-camera 35.5 22.6 118.5 90 -2
+camera 69.5 -5.4 14.5 -180 -2
+settle
 wait 8
 hold MouseRight 1
 wait 25

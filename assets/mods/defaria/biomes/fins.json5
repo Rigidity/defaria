@@ -1,9 +1,12 @@
 {
   name: "The Fins",
-  ground: { top: { block: "finstone" }, soil: { block: "finstone" } },
+  climate: { inland: [0.23, 1], smooth: [-1, 0.25] },
+  ground: { top: { block: "finstone" }, soil: { block: "finstone" }, depth: 5 },
+  land: { hills: 1.3, rugged: 1.5, rivers: 1.25 },
   features: [
-    { feature: "fin_blade", placement: { type: "rocks", cell: 36, count: 1.3, clearing: 32 } },
-    { feature: "breathing_fin", placement: { type: "structures", cell: 64, chance: 0.6 } },
+    { feature: "fin_blade", placement: { type: "rocks", cell: 65, count: 0.75 } },
+    { feature: "rust_fall", placement: { type: "rocks", cell: 29, count: 1.35 } },
+    { feature: "loose_stone", placement: { type: "surface", chance: 0.032 } },
     { feature: "porous_seam", placement: { type: "depth", depth: [0, 8], cell: 16, count: 7 } },
   ],
 }

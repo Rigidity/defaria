@@ -4238,6 +4238,12 @@ alone; the rest fades in over the next `edge` blocks. A ring like this
 (`calm`, and `clearing` below) has a `radius` of 0 or more and an
 `edge` of more than 0.
 
+Optional `shape.shelves` sets local heights after terracing. For example,
+`[{ at: [64, 92], height: 21, area: { radius: 12, edge: 24 } }]`
+levels a circle about x 64, z 92, then blends back into the surrounding
+height and ruggedness over 24 blocks. Later entries apply to the result
+of earlier ones. Caves and features can still interrupt the surface.
+
 Where the land is rugged (its `erosion.ruggedness` times its
 `continents.mountains`, and none in the calm land), two more things
 can shape it, each optional and each as much as it's rugged:
@@ -4306,6 +4312,22 @@ nothing flows when they load. Underground, where no sky light reaches,
 the fog closes in to the chunks loaded around the player and darkens,
 so a cave that runs on past them fades into the dark. The base game's planet has them
 (`scenarios/caves.txt`).
+
+On a planet with land caves, optional `cave_cover` at the planet root
+places patches of growth in dry carved cells away from open shafts.
+Give a `floor` or `ceiling` block state or both. The floor takes priority
+where only one block fits. For example, Eshara uses
+
+```json5
+cave_cover: {
+  floor: { block: "bellows" }, ceiling: { block: "glass_threads" },
+  below: 6, scale: 15, threshold: 0.16, chance: 0.28,
+},
+```
+
+`below` is the minimum depth in blocks. Above the 3D noise `threshold`
+(−1 to 1, with `scale` in blocks), each eligible space has probability
+`chance` (0 to 1, rounded to thousandths) of growing a block.
 
 A 3D noise's `squash` is how much smaller its features are upwards than
 sideways, 1/64 to 64. `overhangs.depth` is 0 to 256, `cliffs.step` 1 to
@@ -4982,7 +5004,9 @@ least the widest structure, and at most 1024), picked evenly among
 `feature`'s and placed from the world's seed: the same seed puts the
 same structures in the same places. It stands on the ground at its
 middle column, `sink` layers into it, but only where the ground is the
-top: not on bare rock, the shore or under the sea. Its blocks replace
+top: not on bare rock, the shore or under the sea. With optional
+`corner_tolerance: 3`, the four corners must also be eligible and
+within three blocks of the centre in height. Its blocks replace
 whatever was there, the sea's water too. Turning it turns its blocks
 with it: an `axis` of `x` or `z` swaps, and any property whose value is
 a side (`north`, `east`, `south`, `west`: a `facing`, a vertical slab's

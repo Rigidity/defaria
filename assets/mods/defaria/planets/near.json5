@@ -37,38 +37,73 @@
     rock: { block: "stone", properties: { rock: "duskrock" } },
     shore: { block: "white_crust" },
   },
-  // Far below the deepest cave, even in the basins.
+  // A dried sea. The shelf along the old high-water mark is salt,
+  // the collapsed centre basalt, the exposed scarps oxidised beds.
+  strata: {
+    property: "rock", blocks: ["loose_stone"],
+    region_scale: 260, depth: 96, scale: 58, octaves: 2, squash: 7,
+    deposit_weight: 0.58, intrusion_weight: 0.42,
+    materials: [
+      { material: "duskrock", bias: 0.05, inland: -0.65, deep: 0.45 },
+      { material: "roskar", inland: 0.6, rugged: 0.45 },
+      { material: "ivrel", bias: -0.18, river: 0.55 },
+    ],
+  },
   sea: { fluid: { block: "amber_seep" }, level: -192, area: 16777216 },
   shape: {
     type: "land",
     height: 21,
-    hills: { scale: 164, octaves: 2, height: 5 },
-    continents: { scale: 900, octaves: 2, height: [[-1, 0, 0], [1, 0, 0]], mountains: [[-1, 0, 0], [1, 0, 0]] },
-    erosion: { scale: 500, octaves: 2, ruggedness: [[-1, 0, 0], [1, 0, 0]] },
-    peaks: { scale: 300, octaves: 2, height: [[0, 0, 0], [1, 0, 0]] },
-    rock_line: 200,
-    cliff: 4,
-    calm: { radius: 128, edge: 64 },
+    hills: { scale: 58, octaves: 3, height: 9 },
+    continents: {
+      scale: 305, octaves: 3,
+      height: [[-1,-25,0], [-0.6,-15,18], [-0.32,-4,16], [-0.1,0,0], [0.18,0,0], [0.34,9,35], [0.7,19,12], [1,34,0]],
+      mountains: [[-1,0.18,0], [-0.48,0.7,0], [-0.15,0.15,0], [0.22,0.8,1], [0.5,1,0]],
+    },
+    erosion: {
+      scale: 144, octaves: 2,
+      ruggedness: [[-1,1,0], [-0.28,0.9,0], [0.22,0.46,-1], [0.78,0.12,0]],
+    },
+    peaks: {
+      scale: 102, octaves: 2,
+      height: [[0,-6,0], [0.52,1,8], [0.78,7,34], [0.92,23,95], [1,32,45]],
+    },
+    rock_line: 65,
+    cliff: 2.2,
+    cliffs: { step: 6, ledge: 0.77, scale: 74 },
+    overhangs: { scale: 32, squash: 3, octaves: 2, depth: 6 },
+    // Dry washes cut both the shelf and the older mesas.
+    rivers: { scale: 198, octaves: 3, width: 0.019, banks: 0.13, bed: 12, reach: 17 },
+    plateaus: { scale: 216, octaves: 2, threshold: 0.4, edge: 0.23, height: 21 },
+    shelves: [
+      // High bank above the seep and a level patch just large enough for the hull.
+      { at: [54, 57], height: 38, area: { radius: 3, edge: 25 } },
+      { at: [76, 64], height: 26, area: { radius: 2, edge: 21 } },
+      { at: [64, 92], height: 21, area: { radius: 11.5, edge: 24 } },
+    ],
     caves: {
-      depth: 104,
-      tunnels: { scale: 64, squash: 1.5, octaves: 2, width: 0.12 },
-      caverns: { scale: 72, squash: 2, octaves: 2, threshold: 0.53, below: 24 },
+      depth: 108,
+      tunnels: { scale: 56, squash: 1.5, octaves: 2, width: 0.135 },
+      caverns: { scale: 67, squash: 2, octaves: 2, threshold: 0.47, below: 12 },
     },
   },
+  cave_cover: {
+    floor: { block: "bellows" }, ceiling: { block: "glass_threads" },
+    below: 6, scale: 15, threshold: 0.16, chance: 0.28,
+  },
   sites: [
-    { structure: "landing_shelf", at: [54, 18, 82] },
-    { structure: "breathing_fin", at: [54, 13, 61] },
+    { structure: "landing_shelf", at: [52, 18, 82] },
+    { structure: "seep_hollow", at: [46, 17, 59] },
   ],
   features: [
     { feature: "brindle_ore", placement: { type: "depth", depth: [5, 68], cell: 16, count: 6, contained: true } },
     { feature: "luma_ore", placement: { type: "depth", depth: [4, 52], cell: 16, count: 5, contained: true } },
     { feature: "porous_seam", placement: { type: "depth", depth: [3, 34], cell: 16, count: 5 } },
     { feature: "amber_pocket", placement: { type: "pools", depth: [12, 65], cell: 80, count: 1.5 } },
-    { feature: "breathing_fin", placement: { type: "structures", cell: 108, chance: 0.72 } },
+    { feature: "loose_stone", placement: { type: "surface", chance: 0.018 } },
   ],
   biomes: {
-    regions: { scale: 380, warp: 42, climate_weight: 1, elevation_scale: 16, transition: 0.1 },
-    blend: 0.28,
+    // Use the same inland and erosion fields for relief and exposed material.
+    blend: 0.32,
     list: ["white_flats", "fins", "black_basins"],
   },
   ambience: [

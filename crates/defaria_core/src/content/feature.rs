@@ -140,6 +140,7 @@ pub struct StructureFeature {
     pub id: String,
     pub structure: std::sync::Arc<super::Structure>,
     pub sink: i32,
+    pub corner_tolerance: Option<u32>,
     pub turn: bool,
 }
 
@@ -386,6 +387,7 @@ pub fn bake_feature(
                 id: id.into(),
                 structure: std::sync::Arc::new(structure.clone()),
                 sink,
+                corner_tolerance: def.corner_tolerance,
                 turn: def.turn,
             }))
         }

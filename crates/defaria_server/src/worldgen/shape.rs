@@ -238,6 +238,14 @@ impl TerrainShape {
             let offset = self.steps.fbm(x / cliffs.scale, z / cliffs.scale, 2) * STRETCH;
             height += (terraced(height, offset, cliffs) - height) * rugged;
         }
+        for &(center, target, area) in &s.shelves {
+            let distance = (x - center.x).hypot(z - center.y);
+            if distance < area.radius + area.edge {
+                let outside = smoothstep(area.radius, area.radius + area.edge, distance);
+                height = target + (height - target) * outside;
+                rugged *= outside;
+            }
+        }
         // A planet's numbers are bounded, but a curve carries on past its
         // knots, so keep the ground where adding a tree or a chunk to its
         // height can't overflow.

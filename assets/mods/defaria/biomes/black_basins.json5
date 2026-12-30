@@ -1,10 +1,13 @@
 {
   name: "Black Basins",
-  land: { height: -9, hills: 0.7 },
-  ground: { top: { block: "basin_rock" }, soil: { block: "basin_rock" }, depth: 4 },
+  climate: { inland: [-1, -0.34] },
+  land: { height: -5, hills: 0.8, rugged: 1.15, plateaus: 0.18 },
+  ground: { top: { block: "basin_rock" }, soil: { block: "stone", properties: { rock: "duskrock" } }, depth: 2 },
   features: [
-    { feature: "broken_rim", placement: { type: "rocks", cell: 48, count: 0.8, clearing: 32 } },
+    { feature: "broken_rim", placement: { type: "rocks", cell: 42, count: 1.25 } },
+    { feature: "basalt_shard", placement: { type: "rocks", cell: 32, count: 1.2 } },
     { feature: "amber_pocket", placement: { type: "pools", depth: [9, 40], cell: 48, count: 2 } },
-    { feature: "extraction_site", placement: { type: "structures", cell: 112, chance: 0.85 } },
+    { feature: "salt_remnant", placement: { type: "depth", depth: [0, 1], cell: 16, count: 1.6 } },
+    { feature: "extraction_site", placement: { type: "structures", cell: 144, chance: 0.82 } },
   ],
 }

@@ -428,7 +428,7 @@ fn seep_refinery_recovers_metal_and_fuels_a_tank_from_ore_and_a_pool() {
 /// The suggested flight must work even on a seed with a cave under the shelf.
 /// Check generated chunks, including the fluid layer, before the ship arrives.
 #[test]
-fn suggested_landing_has_a_clear_walk_into_a_breathing_fin() {
+fn suggested_landing_has_a_clear_walk_into_the_seep() {
     use defaria_core::{content::MODS_DIR, world::ChunkCoord};
     use defaria_server::worldgen::{Terrain, TerrainSettings};
 
@@ -450,41 +450,77 @@ fn suggested_landing_has_a_clear_walk_into_a_breathing_fin() {
         for x in -8..8 {
             for z in -8..8 {
                 let at = landing + IVec3::new(x, 0, z);
-                assert_eq!(read(at - IVec3::Y), ("defaria:white_crust", None));
+                assert_ne!(read(at - IVec3::Y).0, "air");
                 for y in 0..16 {
                     assert_eq!(read(at + IVec3::Y * y), ("air", None));
                 }
             }
         }
         for north in 0..=23 {
-            let down = (north - 16_i32).clamp(0, 6);
-            let at = landing - IVec3::new(0, down, north);
+            let at = landing - IVec3::Z * north;
             assert_ne!(read(at - IVec3::Y).0, "air");
             assert_eq!(read(at + IVec3::Y), ("air", None));
-            let feet = if north == 23 {
+            let feet = if north >= 22 {
                 "defaria:bellows"
             } else {
                 "air"
             };
             assert_eq!(read(at), (feet, None), "{at}");
         }
-        assert_eq!(read(IVec3::new(62, 20, 81)).0, "defaria:porous_metal");
+        assert_eq!(read(IVec3::new(61, 20, 81)).0, "defaria:porous_metal");
         assert_eq!(read(IVec3::new(62, 20, 77)).0, "defaria:damp_porous_metal");
-        let liquid = read(IVec3::new(61, 14, 65)).1.unwrap();
+        let liquid = read(IVec3::new(59, 20, 68)).1.unwrap();
         assert_eq!(content.block_of(liquid.kind).id, "defaria:amber_seep");
-        let ruins: Vec<_> = terrain
-            .structures(IVec2::splat(-640), IVec2::splat(640))
-            .into_iter()
-            .filter(|site| site.structure.id == "defaria:extraction_site")
+        let sites = terrain.structures(IVec2::splat(-950), IVec2::splat(950));
+        assert_eq!(
+            sites
+                .iter()
+                .filter(|s| s.structure.id == "defaria:seep_hollow")
+                .count(),
+            1
+        );
+        let ruins: Vec<_> = sites
+            .iter()
+            .filter(|s| s.structure.id == "defaria:extraction_site")
             .collect();
-        assert!(!ruins.is_empty());
+        assert!(!ruins.is_empty(), "no ruins on seed {seed}");
+        for site in &ruins {
+            for x in [site.min.x, site.min.x + site.size.x - 1] {
+                for z in [site.min.z, site.min.z + site.size.z - 1] {
+                    assert!(terrain.top(x, z).abs_diff(site.min.y + 3) <= 3);
+                }
+            }
+        }
         let closest = ruins
             .iter()
             .min_by_key(|site| site.min.distance_squared(landing))
             .unwrap();
         println!(
-            "Nearest extraction site on {seed} at {} turned {}",
-            closest.min, closest.turns
+            "Nearest extraction site on {seed} at {} turned {} of {}",
+            closest.min,
+            closest.turns,
+            ruins.len()
         );
+
+        // Sample across both axes to catch a return to the flat start and
+        // to make sure all three landscapes still occur beyond it.
+        let mut regions = [0; 3];
+        let mut low = i32::MAX;
+        let mut high = i32::MIN;
+        for i in -32_i32..=32 {
+            for dir in [IVec2::X, IVec2::Y] {
+                let at = landing.xz() + dir * (i * 12);
+                let height = terrain.top(at.x, at.y);
+                let region = terrain.region(at) as usize;
+                regions[region] += 1;
+                if i.abs() <= 8 {
+                    low = low.min(height);
+                    high = high.max(height);
+                }
+            }
+        }
+        println!("Relief on {seed} from {low} to {high}, regions {regions:?}");
+        assert!(high - low >= 12);
+        assert!(regions.iter().all(|n| *n > 0));
     }
 }
