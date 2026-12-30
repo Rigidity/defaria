@@ -10,6 +10,6 @@
   weight: 2,
   // As a tool's head: how much hardness each hit takes off, its level,
   // and how much use it has in it.
-  stats: { tool_damage: 0.65, tool_level: 1, tool_durability: 200 },
+  stats: { tool_damage: 0.65, mining_damage: 0.65, tool_interval: 0.25, tool_level: 1, tool_durability: 200 },
   sounds: { all: "stone", step: "stone_step" },
 }

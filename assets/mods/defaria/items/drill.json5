@@ -17,17 +17,16 @@
     bit: { item: "drill_bit", wears: true },
     body: { item: "drill_body" },
   },
-  // The bit does the work: how much, at what level, and for how long. A
-  // tenth of a second a hit, each 0.3 of what the metal's pickaxe does: cold,
-  // three quarters of its damage a second.
+  // A cold bit takes 40% of its metal's pickaxe interval and does 30%
+  // of its damage per hit, for 75% of its sustained damage per second.
   tool: {
     kind: ["pickaxe", "shovel"],
-    interval: 0.1,
+    interval: { base: 0.4, materials: { bit: 1 }, default: 0.25 },
     steady: true,
-    damage: { base: 0.3, materials: { bit: 1 } },
+    damage: { base: 0.3, stat: "mining_damage", materials: { bit: 1 } },
     level: { materials: { bit: 1 }, default: 0 },
     durability: { materials: { bit: 1 }, default: 300 },
-    // As much for the damage it does as a pickaxe hitting for 1.
+    // A full hit costs 30% of a pickaxe swing.
     wear: 0.3,
     // The body says how quickly it heats and cools (its metal's
     // `tool_heating` and `tool_cooling`). Hot, it does nearly half as much

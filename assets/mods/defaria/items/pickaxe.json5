@@ -17,11 +17,12 @@
     handle: { item: "stick" },
   },
   // Pickaxes work rock and metal (materials' `tool`). Each hit takes its
-  // head's `tool_damage` off the block's hardness, at its head's
+  // head's `mining_damage` off the block's hardness, at its head's
   // `tool_level`.
   tool: {
     kind: "pickaxe",
-    damage: { materials: { head: 1 }, default: 0.35 },
+    damage: { stat: "mining_damage", materials: { head: 1 }, default: 0.35 },
+    interval: { materials: { head: 1 }, default: 0.25 },
     level: { materials: { head: 1 }, default: 0 },
     // Its head's `tool_durability`.
     durability: { materials: { head: 1 } },
