@@ -2,6 +2,6 @@
 {
   tags: ["hand"],
   inputs: [{ item: "duskbell" }],
-  outputs: [{ item: "dye", properties: { color: "colors/purple" } }],
+  outputs: [{ item: "dye", properties: { color: "purple" } }],
   time: 0.5,
 }

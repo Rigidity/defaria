@@ -23,7 +23,7 @@ use defaria_client::{
     hotbar_ui::HotbarSlot,
     inventory_screen::{
         gesture::CATALOG_HALF,
-        list::{ListEntry, sorted_entries},
+        list::{CatalogGroup, ListEntry, sorted_entries},
     },
     net::ToServer,
 };
@@ -81,7 +81,29 @@ fn entry_at(app: &mut App, source: ListSource, item: ItemState) -> Vec2 {
 }
 
 pub(super) fn catalog_at(app: &mut App, item: ItemState) -> Vec2 {
+    if !entries_of(app, ListSource::Catalog).contains(&item) {
+        let at = group_at(app, item);
+        run_more(app, &click("MouseLeft", at));
+    }
     entry_at(app, ListSource::Catalog, item)
+}
+
+fn group_at(app: &mut App, item: ItemState) -> Vec2 {
+    let key = app
+        .world()
+        .resource::<Content>()
+        .item_of(item)
+        .unwrap()
+        .first_state;
+    let mut groups = app
+        .world_mut()
+        .query::<(&CatalogGroup, &UiGlobalTransform)>();
+    groups
+        .iter(app.world())
+        .find(|(group, _)| group.0 == key)
+        .unwrap()
+        .1
+        .translation
 }
 
 pub(super) fn mine_at(app: &mut App, item: ItemState) -> Vec2 {
@@ -185,8 +207,16 @@ fn e_opens_and_closes_the_inventory() {
     {
         let mut content = app.world_mut().resource_mut::<Content>();
         let planks = content.default_item("fixture:planks").unwrap();
-        let copy = content.item_state(planks).unwrap().clone();
-        content.item_states.extend(std::iter::repeat_n(copy, 100));
+        for i in 0..100 {
+            let mut copy = content.item_state(planks).unwrap().clone();
+            let mut kind = content.items[copy.item].clone();
+            kind.id = format!("test:planks_{i}");
+            kind.first_state = content.item_states.len() as u32;
+            kind.state_count = 1;
+            copy.item = content.items.len();
+            content.items.push(kind);
+            content.item_states.push(copy);
+        }
     }
     settle(&mut app);
     run_more(&mut app, "hold MouseLeft 1\nwait 1");
@@ -210,7 +240,7 @@ fn e_opens_and_closes_the_inventory() {
     // The wheel over the catalog scrolls it, and leaves the hotbar's
     // active slot alone.
     let stone = item(&app, "fixture:stone");
-    let at = catalog_at(&mut app, stone);
+    let at = group_at(&mut app, stone);
     run_more(
         &mut app,
         &format!("cursor {} {}\nscroll -2\nwait 2", at.x, at.y),
@@ -223,6 +253,37 @@ fn e_opens_and_closes_the_inventory() {
     run_more(&mut app, "hold KeyE 1\nwait 3");
     assert!(!is_open(&mut app));
     assert_eq!(cursor(&mut app), CursorGrabMode::Locked);
+}
+
+#[test]
+fn creative_groups_expand_and_collapse_without_taking_an_item() {
+    let mut app = open_inventory();
+    let catalog = ListSource::Catalog;
+    let leaves = item(&app, "fixture:leaves");
+    let kind = app.world().resource::<Content>().item_of(leaves).unwrap();
+    let variants: Vec<_> = (kind.first_state..kind.first_state + kind.state_count)
+        .map(ItemState)
+        .collect();
+    assert!(variants.len() > 1);
+    let before = inventory(&mut app);
+    let at = group_at(&mut app, leaves);
+    assert!(!entries_of(&mut app, catalog).contains(&leaves));
+    for open in [true, false] {
+        run_more(&mut app, &click("MouseLeft", at));
+        let visible = entries_of(&mut app, catalog);
+        assert!(variants.iter().all(|v| visible.contains(v) == open));
+        assert_eq!(inventory(&mut app).entries(), before.entries());
+        assert_eq!(group_at(&mut app, leaves), at);
+    }
+    let search = search_boxes(&mut app)[1];
+    run_more(&mut app, &click("MouseLeft", search));
+    run_more(
+        &mut app,
+        "type birch\nhold Space 1\nwait 1\ntype leaves\nwait 3",
+    );
+    let matches = entries_of(&mut app, catalog);
+    assert_eq!(matches.len(), 1);
+    assert!(variants.contains(&matches[0]));
 }
 
 /// Clicks move items between the catalog and the inventory: one, a
@@ -686,6 +747,9 @@ fn searching_narrows_the_lists() {
     let mine = ListSource::Inventory(Owner::LocalPlayer);
     let all = entries_of(&mut app, catalog).len();
     let all_mine = entries_of(&mut app, mine).len();
+    let stone = item(&app, "fixture:stone");
+    let at = group_at(&mut app, stone);
+    run_more(&mut app, &click("MouseLeft", at));
     let [left, right] = search_boxes(&mut app);
     run_more(&mut app, &click("MouseLeft", right));
     run_more(&mut app, "type stone\nwait 2");

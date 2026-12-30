@@ -5,7 +5,8 @@
 //! There's no arranging: a list is always sorted, with an entry per kind
 //! of item showing how many. The catalog is under a heading per category
 //! in the categories' order (items in none last, under Other), in item
-//! order within one; what the player carries is too, or by weight or how
+//! order within one. Click a + tile to reveal matching variants inline,
+//! or its - to collapse them. What the player carries is sorted by kind, weight or how
 //! new it is, as they choose ([`SortItems`]). While the pointer is over a
 //! list sorted by those, its entries keep their places. Only what matches its filter ([`ListFilter`], set by its
 //! screen's search box) shows. When it changes, its entries and headings
@@ -15,6 +16,8 @@
 //! So items arriving can put another kind in the entry under the pointer.
 //! What a press is on is noted as it's made ([`PressedEntries`]), and clicks
 //! and drags go by that.
+
+use std::collections::BTreeSet;
 
 use bevy::{
     ecs::system::SystemParam,
@@ -29,8 +32,11 @@ use bevy::{
 use super::{carried::PickedItem, search::ItemQuery};
 use crate::{
     settings::PlayerSettings,
-    ui::slot::{slot_fluid, slot_number},
-    ui::{ItemSlot, PointerTravel, UiTheme, item_slot, screen::CloseScreens, scroll_panel},
+    ui::slot::{slot_badge, slot_fluid, slot_number},
+    ui::{
+        ItemSlot, OwnTooltip, PointerTravel, Tooltip, UiTheme, item_slot, screen::CloseScreens,
+        scroll_panel,
+    },
 };
 use defaria_core::inventory::{Inventory, ItemStack, model::ItemData};
 use defaria_core::{
@@ -47,8 +53,11 @@ impl Plugin for ListPlugin {
             .register_type::<ListEntry>()
             .register_type::<ListHeading>()
             .register_type::<ListFilter>()
+            .register_type::<ExpandedGroups>()
+            .register_type::<CatalogGroup>()
             .init_resource::<PressedEntries>()
             .add_observer(note_press)
+            .add_observer(toggle_group)
             // Not filling a list on a screen that's closed this frame.
             .configure_sets(Update, ListSystems.after(CloseScreens))
             // In Update, not just before the UI's own systems: an entry
@@ -89,16 +98,85 @@ pub enum ListSource {
     Inventory(Owner),
 }
 
-/// A scrolling grid of items; its children are its [`ListEntry`]s.
+/// A scrolling grid of entries, category headings and catalog groups.
 #[derive(Component, Reflect, Debug, Clone, Copy, PartialEq, Eq)]
 #[reflect(Component)]
-#[require(Hovered, HeldOrder)]
+#[require(Hovered, HeldOrder, ExpandedGroups)]
 pub struct ItemList {
     pub source: ListSource,
     /// Where its items go when clicked (the screen's other list), if
     /// anywhere. Dragged, they go to whichever other list they're dropped
     /// on.
     pub sends_to: Option<ListSource>,
+}
+
+/// Expansion belongs to this screen and survives changes to its search.
+#[derive(Component, Default, Reflect)]
+#[reflect(Component)]
+struct ExpandedGroups(BTreeSet<u32>);
+
+/// A disclosure tile is deliberately separate from ListEntry: it can't be
+/// transferred, dragged or put on the hotbar like an individual variant.
+#[derive(Component, Reflect)]
+#[reflect(Component)]
+pub struct CatalogGroup(pub u32);
+
+fn toggle_group(
+    click: On<PointerClick>,
+    travel: Res<PointerTravel>,
+    groups: Query<(&CatalogGroup, &ChildOf)>,
+    mut lists: Query<&mut ExpandedGroups>,
+) {
+    if click.button != PointerButton::Primary || !travel.is_click(click.button) {
+        return;
+    }
+    if let Ok((group, parent)) = groups.get(click.entity)
+        && let Ok(mut expanded) = lists.get_mut(parent.parent())
+        && !expanded.0.remove(&group.0)
+    {
+        expanded.0.insert(group.0);
+    }
+}
+
+fn catalog_group(
+    commands: &mut Commands,
+    theme: &UiTheme,
+    content: &Content,
+    expanded: &ExpandedGroups,
+    first: &ItemStack,
+    count: usize,
+) -> (Entity, bool) {
+    let key = content.item_of(first.item).unwrap().first_state;
+    let open = expanded.0.contains(&key);
+    let (sign, action) = if open {
+        ("-", "Collapse")
+    } else {
+        ("+", "Expand")
+    };
+
+    let name = content.item_name(first.item).unwrap();
+    let mut slot = ItemSlot::item(first.item);
+    slot.selected = open;
+    let tile = commands
+        .spawn((
+            CatalogGroup(key),
+            item_slot(theme, slot),
+            OwnTooltip,
+            Tooltip(format!("{name}\n{action} {count} variants")),
+        ))
+        .with_child(slot_badge(
+            theme,
+            UiRect {
+                left: px(-theme.slot_border),
+                top: px(-theme.slot_border),
+                ..UiRect::all(auto())
+            },
+            (),
+            format!("{sign}{count}"),
+            theme.slot_selected,
+        ))
+        .id();
+    (tile, open)
 }
 
 /// Whether a list's entries aren't in the order they'd be sorted in now:
@@ -286,22 +364,31 @@ fn refresh_lists(
         Entity,
         Ref<ItemList>,
         Ref<ListFilter>,
+        Ref<ExpandedGroups>,
         &Hovered,
         &mut HeldOrder,
         Option<&Children>,
     )>,
     mut entries: Query<(&mut ListEntry, &mut ItemSlot)>,
+    groups: Query<(), With<CatalogGroup>>,
     mut headings: Query<&mut Text, With<ListHeading>>,
 ) {
     let player = player.map(|player| *player);
     let sort = (settings.as_ref()).map_or_else(SortItems::default, |s| s.0.sort_items);
     let sort_changed = settings.is_some_and(|settings| settings.is_changed());
-    for (list, item_list, filter, hovered, mut held, children) in &mut lists {
+    for (list, item_list, filter, expanded, hovered, mut held, children) in &mut lists {
         let fresh = item_list.is_added() || filter.is_changed();
         let children: Vec<Entity> = children.map(|c| c.iter().collect()).unwrap_or_default();
         let mut headings_wanted = true;
         let mut wanted = match item_list.source {
-            ListSource::Catalog if fresh => catalog_entries(&content),
+            ListSource::Catalog if fresh || expanded.is_changed() => {
+                for &child in &children {
+                    if groups.contains(child) {
+                        commands.entity(child).despawn();
+                    }
+                }
+                catalog_entries(&content)
+            }
             ListSource::Catalog => continue,
             ListSource::Inventory(owner) => {
                 let Some(inventory) = owner
@@ -383,25 +470,49 @@ fn refresh_lists(
                     .map_or("Other", |category| category.name.as_str());
                 order.push(heading(name, &mut commands));
             }
-            for stack in section.entries {
-                let mine = source != ListSource::Catalog;
-                let new_slot = ItemSlot {
-                    selected: mine && picked.is(&stack),
-                    ..entry_slot(&content, source, &stack)
-                };
-                let entry = match spare_entries.next() {
-                    Some(entity) => {
-                        if let Ok((mut entry, mut slot)) = entries.get_mut(entity) {
-                            slot.set_if_neq(new_slot);
-                            entry.set_if_neq(ListEntry { source, stack });
+            // Filtering preserves the order of each item's contiguous states.
+            // Inventories always expose each stack, including unique copies.
+            let catalog = source == ListSource::Catalog;
+            let mut stacks = section.entries.into_iter();
+            while let Some(first) = stacks.as_slice().first() {
+                let mut count = 1;
+                if catalog {
+                    let kind = |stack: &ItemStack| content.item_states[stack.item.0 as usize].item;
+                    let item = kind(first);
+                    count = stacks
+                        .as_slice()
+                        .iter()
+                        .take_while(|s| kind(s) == item)
+                        .count();
+                    if count > 1 {
+                        let (tile, open) =
+                            catalog_group(&mut commands, &theme, &content, &expanded, first, count);
+                        order.push(tile);
+                        if !open {
+                            stacks.nth(count - 1);
+                            continue;
                         }
-                        entity
                     }
-                    None => commands
-                        .spawn((ListEntry { source, stack }, item_slot(&theme, new_slot)))
-                        .id(),
-                };
-                order.push(entry);
+                }
+                for stack in stacks.by_ref().take(count) {
+                    let new_slot = ItemSlot {
+                        selected: !catalog && picked.is(&stack),
+                        ..entry_slot(&content, source, &stack)
+                    };
+                    let entry = match spare_entries.next() {
+                        Some(entity) => {
+                            if let Ok((mut entry, mut slot)) = entries.get_mut(entity) {
+                                slot.set_if_neq(new_slot);
+                                entry.set_if_neq(ListEntry { source, stack });
+                            }
+                            entity
+                        }
+                        None => commands
+                            .spawn((ListEntry { source, stack }, item_slot(&theme, new_slot)))
+                            .id(),
+                    };
+                    order.push(entry);
+                }
             }
         }
         drop(heading);

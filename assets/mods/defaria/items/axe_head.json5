@@ -1,9 +1,9 @@
 // The working part of an axe, which wears out: its wear is the axe's.
 {
   name: "{material} Axe Head",
-  properties: { material: { materials: ["#metal", "#rock"], default: "stone" } },
+  properties: { material: { materials: ["#metal", "#rock"], default: "greystone" } },
   texture: { texture: "axe_head", materials: { material: "{material}" } },
-  description: "For an axe. It does the work, and wears out.",
+  description: "{material.description}",
   // Each wears on its own.
   unique: true,
   hardness: { materials: { material: 1 } },

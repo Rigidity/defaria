@@ -1,7 +1,7 @@
 // Metal freed from its rock, to smelt.
 {
   name: "{metal} Chunk",
-  description: "Smelt directly or crush four into five dust",
+  description: "Smelt directly or crush four into five dust\n{metal.description}",
   properties: { metal: { materials: "#metal", default: "brindle" } },
   texture: { texture: "metal_chunk", materials: { metal: "{metal}" } },
   upright_in_hand: true,

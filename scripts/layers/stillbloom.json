@@ -1,0 +1,41 @@
+{
+  "source": "stillwater-v2/drafts/plants/meadow-star_2.png",
+  "layers": {
+    "stillbloom_stem": {
+      "key": "a",
+      "levels": [
+        1,
+        6
+      ],
+      "colors": [
+        "#545631",
+        "#696e45",
+        "#808851"
+      ]
+    },
+    "stillbloom_petals": {
+      "key": "b",
+      "levels": [
+        1,
+        6
+      ],
+      "colors": [
+        "#a19586",
+        "#cbbdaa",
+        "#efeed6"
+      ]
+    },
+    "stillbloom_heart": {
+      "key": "c",
+      "levels": [
+        1,
+        6
+      ],
+      "colors": [
+        "#eebc3b",
+        "#e3ab33"
+      ]
+    }
+  },
+  "down": 1
+}

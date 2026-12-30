@@ -1,7 +1,7 @@
 // A polished face of any rock, bevelled at its edges.
 {
   name: "Smooth {rock}",
-  properties: { rock: { materials: "#rock", default: "stone" } },
+  properties: { rock: { materials: "#rock", default: "greystone" } },
   model: "cube",
   textures: { all: { texture: "smooth_stone", materials: { rock: "{rock}" } } },
   hardness: { materials: { rock: 1 } },

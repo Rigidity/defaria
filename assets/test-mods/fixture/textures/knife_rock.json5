@@ -2,7 +2,7 @@
 // metal one, which looks wrong recoloured as rock.
 {
   layers: [
-    { image: "items/knife_handle", material: "$handle" },
-    { image: "items/knife_blade_rock", material: "$head" },
+    { image: "knife_handle", material: "$handle" },
+    { image: "knife_blade_rock", material: "$head" },
   ],
 }

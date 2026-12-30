@@ -2,7 +2,7 @@
 // has an image of its own (a material's `images`).
 {
   layers: [
-    { image: "stone", material: "#rock" },
+    { image: "stone", material: "#rock", role: "natural" },
     { image: "ore", material: "#ore" },
   ],
 }

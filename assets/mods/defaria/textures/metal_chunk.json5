@@ -1,4 +1,4 @@
 // A cluster of chunks, tinted by metal.
 {
-  layers: [{ image: "items/metal_chunk", material: "$metal" }],
+  layers: [{ image: "metal_chunk", material: "$metal" }],
 }

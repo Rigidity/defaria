@@ -32,6 +32,14 @@ impl FileRef {
         (!module.is_empty() && !path.is_empty()).then(|| Self::new(module, path))
     }
 
+    /// The editable location within a kind, including any subfolders.
+    pub fn location(&self) -> &str {
+        self.path
+            .split_once('/')
+            .and_then(|(_, rest)| rest.rsplit_once('.'))
+            .map_or(&self.path, |(path, _)| path)
+    }
+
     pub fn kind(&self) -> FileKind {
         FileKind::of(&self.path)
     }

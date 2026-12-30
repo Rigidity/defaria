@@ -7,7 +7,7 @@ wait 5
 settle
 screenshot target/scenarios/loose-sticks/0-land.png
 wait 1
-fill 60 100 60 70 100 70 soil[turf=grass]   # a lawn in the air
+fill 60 100 60 70 100 70 soil[turf=fern_grass]   # a lawn in the air
 fill 63 101 64 63 101 64 loose_stick[wood=sailwood]
 fill 64 101 64 64 101 64 loose_stick[wood=hushwood]
 fill 65 101 64 65 101 64 loose_stick[wood=paperthorn]

@@ -16,14 +16,14 @@ give torch 1
 give soil[soil=sand] 7
 give planks 40
 give pickaxe[head=brindle] 1
-give pickaxe[head=stone] 1
-hotbar 1 pickaxe[head=stone]
+give pickaxe[head=greystone] 1
+hotbar 1 pickaxe[head=greystone]
 hotbar 2 pickaxe[head=brindle]
 hotbar 3 torch
 hotbar 4 soil[soil=sand]
 hotbar 5 planks
 hotbar 6 soil[soil=dirt]
-hotbar 7 axe[head=stone]         # none of either: Brindle still isn't stone
+hotbar 7 axe[head=greystone]         # none of either: Brindle still isn't stone
 hotbar 8 axe[head=brindle]
 wait 5
 hold MouseLeft 1                 # lock the cursor

@@ -1,0 +1,14 @@
+{
+  name: "Roskar",
+  description: "Cuts fastest among rocks but wears out quickly.",
+  tags: ["rock"],
+  palette: ["#613f43", "#88595a", "#af7870", "#d69e85"],
+  // Keep flecks subtle across a cliff without flattening the mortar in bricks.
+  palettes: { natural: ["#865958", "#956362", "#a56f68", "#b17c71"] },
+  images: { stone: "roskar", ore: "roskar", mossy_stone: "roskar" },
+  hardness: 1.65,
+  tool: { kind: "pickaxe" },
+  weight: 2.2,
+  stats: { tool_damage: 0.9, tool_level: 1, tool_durability: 140 },
+  sounds: { all: "stone", step: "stone_step" },
+}

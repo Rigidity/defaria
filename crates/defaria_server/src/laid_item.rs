@@ -251,7 +251,8 @@ fn lay_items(
             continue;
         }
         let boxes = bodies.iter().map(Body::aabb);
-        let Some(placing) = placing_block_for(&content, &voxels, &using, block, mode, boxes) else {
+        let Some(placing) = placing_block_for(&content, &voxels, &using, block, false, mode, boxes)
+        else {
             // Another click where something's just been laid, aimed at it or
             // at the wall behind it, is no wish to pour the next bucket
             // over it.

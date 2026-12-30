@@ -1,7 +1,7 @@
 // Brown dye, mixed.
 {
   tags: ["hand"],
-  inputs: [{ item: "dye", when: { color: "colors/orange" } }, { item: "dye", when: { color: "colors/black" } }],
-  outputs: [{ item: "dye", properties: { color: "colors/brown" }, count: 2 }],
+  inputs: [{ item: "dye", when: { color: "orange" } }, { item: "dye", when: { color: "black" } }],
+  outputs: [{ item: "dye", properties: { color: "brown" }, count: 2 }],
   time: 0.5,
 }

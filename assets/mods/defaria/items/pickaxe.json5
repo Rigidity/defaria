@@ -1,13 +1,12 @@
-// A wooden, rock or metal head on a wooden handle; each pair is its own
-// item.
+// A rock or metal head on a wooden handle. Each pair is its own item.
 {
   name: "{head} Pickaxe",
   properties: {
-    head: { materials: ["#wood", "#rock", "#metal"], default: "stone" },
+    head: { materials: ["#rock", "#metal"], default: "greystone" },
     handle: { materials: "#wood", default: "sailwood" },
   },
   texture: { texture: "pickaxe", materials: { head: "{head}", handle: "{handle}" } },
-  description: "For breaking rock.",
+  description: "{head.description}\nVeyrite ore needs a Brindle, Luma or Veyrite head.",
   unique: true,
   // Mostly as hard as its head.
   hardness: { materials: { head: 3, handle: 1 } },
@@ -19,13 +18,13 @@
   },
   // Pickaxes work rock and metal (materials' `tool`). Each hit takes its
   // head's `tool_damage` off the block's hardness, at its head's
-  // `tool_level`; a wooden head's 0.35, at level 0.
+  // `tool_level`.
   tool: {
     kind: "pickaxe",
     damage: { materials: { head: 1 }, default: 0.35 },
     level: { materials: { head: 1 }, default: 0 },
-    // Its head's `tool_durability`; a wooden head 300.
-    durability: { materials: { head: 1 }, default: 300 },
+    // Its head's `tool_durability`.
+    durability: { materials: { head: 1 } },
   },
   category: "tools",
 }

@@ -13,7 +13,7 @@ give drill_bit[metal=veyrite] 1
 give drill_body[metal=luma] 1
 give saw_chain 1
 give chainsaw_body 1
-give pickaxe_head[material=stone] 1
+give pickaxe_head[material=greystone] 1
 give stick 3
 wait 2
 wear 100000

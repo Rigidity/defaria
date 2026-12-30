@@ -13,7 +13,7 @@ local function watered(bed)
 end
 
 -- About once a minute. Leave the parent in place so the next harvest
--- needs no replanting. Copy the colour too (a Honeybell stays yellow).
+-- needs no replanting. Copy the colour too (a pink Cinderbloom stays pink).
 function on_random_tick(bed)
 	local above = bed:neighbour("up")
 	if not above or above.id ~= "air" or above.fluid or not watered(bed) then

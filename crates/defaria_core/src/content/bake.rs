@@ -121,7 +121,7 @@ mod test_util;
 fn add_sounds(
     defs: &[Def<SoundDef>],
     dirs: &HashMap<String, String>,
-    files: &BTreeSet<String>,
+    files: &HashMap<String, String>,
     content: &mut Content,
     report: &mut impl FnMut(&str, Result<(), String>),
 ) {
@@ -146,7 +146,7 @@ fn add_sounds(
 #[cfg(test)]
 mod tests;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use bevy::{platform::collections::HashMap, prelude::*};
 
@@ -236,35 +236,51 @@ struct Defs {
 
 pub fn bake(mods: Vec<LoadedMod>, errors: &mut Vec<String>) -> Content {
     let mut defs = Defs::default();
-    // Every image, by asset path, and each mod's folder by namespace.
-    let mut images = BTreeSet::new();
-    let mut sound_files = BTreeSet::new();
+    // Index assets by the flat path their id implies, retaining the real
+    // path for loading, previews, multiplayer and hot reload.
+    let mut images = HashMap::new();
+    let mut sound_files = HashMap::new();
     let mut dirs = HashMap::new();
     for loaded in &mods {
         let dir = &loaded.files.dir;
         dirs.insert(loaded.manifest.id.clone(), dir.clone());
-        sound_files.extend(
-            loaded
-                .files
-                .sounds
-                .iter()
-                .map(|path| format!("{dir}/{path}")),
-        );
-        images.extend(
-            loaded
-                .files
-                .images
-                .iter()
-                .map(|path| format!("{dir}/{path}")),
-        );
+        for (folder, paths, index) in [
+            ("images", &loaded.files.images, &mut images),
+            ("sounds", &loaded.files.sounds, &mut sound_files),
+        ] {
+            for path in paths {
+                if !path.starts_with(&format!("{folder}/")) {
+                    continue;
+                }
+                let key = format!("{dir}/{folder}/{}", super::file_name(path));
+                if let Some(other) = index.get(&key) {
+                    errors.push(format!(
+                        "{dir}/{path}: duplicate filename, also defined by {other}"
+                    ));
+                } else {
+                    index.insert(key, format!("{dir}/{path}"));
+                }
+            }
+        }
     }
     // Every mod's patches first, so each definition takes those to it,
     // in load order, as it's read.
     let mut patches = Patches::default();
     for loaded in &mods {
         let dir = &loaded.files.dir;
+        let mut seen = BTreeMap::new();
         for (path, text) in &loaded.files.files {
             if !is_patch(path) {
+                continue;
+            }
+            if let Some((target, rest)) = path["patches/".len()..].split_once('/')
+                && let Some(key) = super::DefKind::of_path(rest)
+                && let Some(other) = seen.insert((target, key), path)
+            {
+                errors.push(format!(
+                    "{dir}/{path}: duplicate patch for {target}:{}, also defined by {dir}/{other}",
+                    key.1
+                ));
                 continue;
             }
             let manifest = &loaded.manifest;
@@ -283,8 +299,19 @@ pub fn bake(mods: Vec<LoadedMod>, errors: &mut Vec<String>) -> Content {
     }
     for loaded in &mods {
         let dir = &loaded.files.dir;
+        let mut seen = BTreeMap::new();
         for (path, text) in &loaded.files.files {
             if is_patch(path) {
+                continue;
+            }
+            if let Some((kind, name)) = super::DefKind::of_path(path)
+                && let Some(other) = seen.insert((kind, name), path)
+            {
+                errors.push(format!(
+                    "{dir}/{path}: duplicate {} `{}:{name}`, also defined by {dir}/{other}",
+                    kind.singular(),
+                    loaded.manifest.id
+                ));
                 continue;
             }
             let parsed = parse_file(
@@ -811,7 +838,7 @@ pub fn bake(mods: Vec<LoadedMod>, errors: &mut Vec<String>) -> Content {
 fn bake_cracks(
     def: &CracksDef,
     namespace: &str,
-    images: &BTreeSet<String>,
+    images: &HashMap<String, String>,
     dirs: &HashMap<String, String>,
 ) -> Result<Vec<String>, String> {
     if def.images.is_empty() {
@@ -821,8 +848,8 @@ fn bake_cracks(
         .iter()
         .map(|name| {
             let path = image_path(&super::qualify(name, namespace)?, dirs)?;
-            if images.contains(&path) {
-                Ok(path)
+            if let Some(actual) = images.get(&path) {
+                Ok(actual.clone())
             } else {
                 Err(format!("no image `{name}`"))
             }

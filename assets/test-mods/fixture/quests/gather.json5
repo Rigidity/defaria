@@ -6,7 +6,7 @@
   line: "First Steps",
   after: ["waystone"],
   goals: [
-    { have: "ingot", count: 2, text: "Have 2 ingots of any metal" },
+    { have: "ingot", same_item: false, count: 2, text: "Have 2 ingots of any metal" },
     { place: { block: "planks", when: { wood: "oak" } }, count: 4 },
   ],
   rewards: [{ item: "stick", count: 4 }],

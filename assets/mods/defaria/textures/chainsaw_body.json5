@@ -1,6 +1,6 @@
 {
   layers: [
-    { image: "items/loose_chainsaw_body", material: "$metal" },
-    { image: "items/loose_chainsaw_grip", palette: ["#622700", "#af5308", "#e58f15"] },
+    { image: "loose_chainsaw_body", material: "$metal" },
+    { image: "loose_chainsaw_grip", palette: ["#622700", "#af5308", "#e58f15"] },
   ],
 }

@@ -26,8 +26,8 @@ hold MouseRight 1
 wait 2
 release ShiftLeft
 wait 2
-give axe[head=stone] 1
-hotbar 1 axe[head=stone]
+give axe[head=greystone] 1
+hotbar 1 axe[head=greystone]
 hold Digit1 1
 wait 1
 camera 62.5 102.6 63.7 0 -52

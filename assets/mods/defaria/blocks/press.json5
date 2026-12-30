@@ -30,7 +30,6 @@
   made_of: "brindle",
   weight: 4,
   category: "machines",
-  script: "production_line",
   machine: {
     facing: "facing",
     ports: [
@@ -55,6 +54,6 @@
     tanks: { water: { capacity: 4, accepts: "water" } },
     recipes: { tags: "pressing", inputs: ["input", "feed", "water"], outputs: ["output"] },
     active_state: { lit: "true" },
-    sound: "loops/machine",
+    sound: "machine",
   },
 }

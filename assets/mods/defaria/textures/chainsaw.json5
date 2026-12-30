@@ -2,8 +2,8 @@
 // orange (the colors of its draft, `scripts/layers/chainsaw.json`).
 {
   layers: [
-    { image: "items/chainsaw_body", material: "$body" },
-    { image: "items/chainsaw_chain", material: "$chain" },
-    { image: "items/chainsaw_grip", palette: ["#622700", "#af5308", "#e58f15"] },
+    { image: "chainsaw_body", material: "$body" },
+    { image: "chainsaw_chain", material: "$chain" },
+    { image: "chainsaw_grip", palette: ["#622700", "#af5308", "#e58f15"] },
   ],
 }

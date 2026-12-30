@@ -2,7 +2,7 @@
 // metal one, which looks wrong recoloured as rock.
 {
   layers: [
-    { image: "items/shovel_handle", material: "$handle" },
-    { image: "items/shovel_head_rock", material: "$head" },
+    { image: "shovel_handle", material: "$handle" },
+    { image: "shovel_head_rock", material: "$head" },
   ],
 }

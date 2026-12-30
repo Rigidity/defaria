@@ -1,0 +1,32 @@
+# Right click toward the water, turn east to place on land, then land on the first pad.
+time set noon
+weather clear 900
+camera 150.5 46 -244.5 0 -45
+settle
+fill 146 40 -251 154 42 -244 soil[soil=dirt,turf=marsh_grass]
+fill 149 41 -249 151 42 -247 water
+fill 150 43 -250 150 43 -250 silverreed
+fill 149 43 -250 149 43 -250 stillbloom
+fill 151 43 -250 151 43 -250 marshcap
+hotbar 1 raftleaf
+wait 15
+hold MouseLeft 1
+wait 5
+hold MouseRight 1
+wait 20
+network 150 43 -248
+camera 149.5 46 -247.5 -90 -45
+wait 8
+hold MouseRight 1
+wait 20
+network 152 43 -248
+camera 150.5 45 -244 0 -26
+wait 5
+screenshot target/scenarios/raftleaf/placed.png
+wait 2
+camera 150.5 46 -247.5 0 -65
+wait 2
+hold ShiftLeft 42
+wait 12
+inspect Player
+inspect Body

@@ -10,11 +10,15 @@
 //! biome within the planet's `blend` of the nearest, weighted by how much
 //! nearer than that each is. The weights change smoothly with the noise,
 //! so the land does too: there's no step where one biome meets another.
+//! With region fields each biome gets its own broad noise, offset so the
+//! lattice points don't coincide. Climate distance then penalizes unsuitable
+//! land. A finer noise interleaves ground and plants where scores nearly tie,
+//! without changing the region used for names, music or geology.
 //! (The nearest-point picking is the multi-noise scheme of Minecraft
 //! 1.18's generator; the boxes, blending and numbers are this game's.)
 
 use defaria_core::{
-    content::{BiomeLand, Biomes, LAND_CLIMATE, MAX_CLIMATE, Noise},
+    content::{BiomeLand, Biomes, LAND_CLIMATE, MAX_CLIMATE, Noise, Regions},
     perlin::{Perlin, splitmix64},
 };
 
@@ -25,6 +29,8 @@ use super::shape::{smoothstep, stretched};
 pub struct Blend {
     /// The biome it is: an index into the planet's biomes.
     pub biome: u8,
+    /// Ground and vegetation at this column.
+    pub surface: u8,
     /// Its land: the nearby biomes' blended.
     pub land: BiomeLand,
 }
@@ -33,12 +39,14 @@ impl Blend {
     /// A column of a planet without biomes: its one, the planet's land.
     pub const PLANET: Self = Self {
         biome: 0,
+        surface: 0,
         land: BiomeLand::PLANET,
     };
 }
 
 /// A planet's climate, and its biomes in it.
 pub struct Climate {
+    regions: Option<Box<RegionFields>>,
     /// The planet's own climate noises, after the land's.
     noises: Vec<(Perlin, Noise)>,
     blend: f32,
@@ -47,9 +55,49 @@ pub struct Climate {
     lands: Vec<BiomeLand>,
 }
 
+struct RegionFields {
+    settings: Regions,
+    fields: Vec<(Perlin, f32, f32)>,
+    bend_x: Perlin,
+    bend_z: Perlin,
+    patches: Perlin,
+}
+
+impl RegionFields {
+    fn new(seed: u64, settings: &Regions, biomes: &Biomes) -> Self {
+        let fields = biomes
+            .list
+            .iter()
+            .map(|b| {
+                let key = seed ^ name_hash(&b.id);
+                let phase = splitmix64(&mut (key ^ 44));
+                let offset = |bits: u64| (bits & 0xffff) as f32 * settings.scale / 65536.0;
+                (Perlin::new(key), offset(phase), offset(phase >> 16))
+            })
+            .collect();
+        Self {
+            fields,
+            settings: settings.clone(),
+            bend_x: Perlin::new(seed ^ name_hash("bendX")),
+            bend_z: Perlin::new(seed ^ name_hash("bendZ")),
+            patches: Perlin::new(seed ^ name_hash("patches")),
+        }
+    }
+
+    fn bend(&self, x: f32, z: f32) -> (f32, f32) {
+        let r = &self.settings;
+        let offset = |p: &Perlin| r.warp * p.fbm(2.0 * x / r.scale, 2.0 * z / r.scale, 2);
+        (x + offset(&self.bend_x), z + offset(&self.bend_z))
+    }
+}
+
 impl Climate {
     pub fn new(seed: u64, biomes: &Biomes) -> Self {
         Self {
+            regions: biomes
+                .regions
+                .as_ref()
+                .map(|r| Box::new(RegionFields::new(seed, r, biomes))),
             // Each noise seeded by its name, so adding one moves no other.
             noises: (biomes.climate.iter())
                 .map(|(name, noise)| (Perlin::new(seed ^ name_hash(name)), *noise))
@@ -60,15 +108,31 @@ impl Climate {
         }
     }
 
+    pub fn terrain_first(&self) -> bool {
+        self.regions.is_some()
+    }
+
     /// The column at `(x, z)` (at its middle), whose land's own climate
     /// (`inland` and `smooth`, -1 to 1) is given.
-    pub fn at(&self, x: f32, z: f32, inland: f32, smooth: f32) -> Blend {
+    pub fn at(
+        &self,
+        x: f32,
+        z: f32,
+        inland: f32,
+        smooth: f32,
+        elevation: f32,
+        rugged: f32,
+    ) -> Blend {
         let mut point = [0.0; LAND_CLIMATE.len() + MAX_CLIMATE];
-        point[..2].copy_from_slice(&[inland, smooth]);
-        for (value, (perlin, noise)) in point[2..].iter_mut().zip(&self.noises) {
+        let scale = self
+            .regions
+            .as_ref()
+            .map_or(1.0, |r| r.settings.elevation_scale);
+        point[..LAND_CLIMATE.len()].copy_from_slice(&[inland, smooth, elevation / scale, rugged]);
+        for (value, (perlin, noise)) in point[LAND_CLIMATE.len()..].iter_mut().zip(&self.noises) {
             *value = stretched(perlin, *noise, x, z);
         }
-        self.blend(&point)
+        self.blend(&point, x, z)
     }
 
     /// How far climate `point` is from biome `i`'s place in it.
@@ -84,22 +148,57 @@ impl Climate {
     }
 
     /// What the climate `point` makes of a column.
-    fn blend(&self, point: &[f32]) -> Blend {
+    fn blend(&self, point: &[f32], x: f32, z: f32) -> Blend {
+        let (u, v) = self.regions.as_ref().map_or((x, z), |r| r.bend(x, z));
+        // Evaluate each noise only once. Lower cost wins.
+        let mut costs = [0.0; u8::MAX as usize];
+        let costs = &mut costs[..self.ranges.len()];
+        let mut runner_up = None;
         let (mut nearest, mut least) = (0, f32::INFINITY);
-        for i in 0..self.ranges.len() {
-            let d = self.distance(i, point);
-            if d < least {
-                (nearest, least) = (i, d);
+        for (i, cost) in costs.iter_mut().enumerate() {
+            let distance = self.distance(i, point);
+            *cost = match &self.regions {
+                None => distance,
+                Some(r) => {
+                    let (noise, dx, dz) = &r.fields[i];
+                    let scale = r.settings.scale;
+                    distance * r.settings.climate_weight
+                        - r.settings.bias[i]
+                        - 2.0 * noise.get((u + dx) / scale, (v + dz) / scale)
+                }
+            };
+            if *cost < least {
+                if i > 0 {
+                    runner_up = Some((nearest, least));
+                }
+                (nearest, least) = (i, *cost);
+            } else if runner_up.is_none_or(|(_, d)| *cost < d) {
+                runner_up = Some((i, *cost));
             }
+        }
+        let mut surface = nearest;
+        if let (Some(r), Some((other, cost))) = (&self.regions, runner_up)
+            && cost - least < r.settings.transition
+        {
+            // Keep the same patch noise on both sides of a boundary.
+            let size = r.settings.scale.sqrt();
+            let patch = r.patches.fbm(x / size, z / size, 3);
+            let signed = if nearest < other { patch } else { -patch };
+            if signed * r.settings.transition > cost - least {
+                surface = other;
+            }
+        }
+        if self.terrain_first() {
+            return Blend {
+                biome: nearest as u8,
+                surface: surface as u8,
+                land: BiomeLand::PLANET,
+            };
         }
         let mut total = 0.0;
         let mut sum = [0.0; 5];
         for (i, land) in self.lands.iter().enumerate() {
-            let d = if i == nearest {
-                least
-            } else {
-                self.distance(i, point)
-            };
+            let d = costs[i];
             let weight = smoothstep(0.0, 1.0, 1.0 - (d - least) / self.blend);
             if weight > 0.0 {
                 total += weight;
@@ -111,6 +210,7 @@ impl Climate {
         let [height, hills, rugged, rivers, plateaus] = sum.map(|sum| sum / total);
         Blend {
             biome: nearest as u8,
+            surface: surface as u8,
             land: BiomeLand {
                 height,
                 hills,
@@ -134,7 +234,7 @@ fn factors(land: &BiomeLand) -> [f32; 5] {
 }
 
 /// A well-mixed number from a climate noise's name.
-fn name_hash(name: &str) -> u64 {
+pub(super) fn name_hash(name: &str) -> u64 {
     let mut h = 0xB10E_5EED_u64;
     for byte in name.bytes() {
         h = splitmix64(&mut (h ^ byte as u64));
@@ -156,6 +256,7 @@ mod tests {
     /// Two biomes along `inland`: low below -0.1, high above 0.1.
     fn two() -> Climate {
         Climate {
+            regions: None,
             noises: Vec::new(),
             blend: 0.2,
             ranges: vec![vec![(0, -1.0, -0.1)], vec![(0, 0.1, 1.0)]],
@@ -166,12 +267,12 @@ mod tests {
     #[test]
     fn a_column_is_the_nearest_biome() {
         let climate = two();
-        assert_eq!(climate.blend(&[-0.5, 0.0]).biome, 0);
-        assert_eq!(climate.blend(&[0.5, 0.0]).biome, 1);
-        assert_eq!(climate.blend(&[-0.01, 0.0]).biome, 0);
-        assert_eq!(climate.blend(&[0.01, 0.0]).biome, 1);
+        assert_eq!(climate.blend(&[-0.5, 0.0], 0.0, 0.0).biome, 0);
+        assert_eq!(climate.blend(&[0.5, 0.0], 0.0, 0.0).biome, 1);
+        assert_eq!(climate.blend(&[-0.01, 0.0], 0.0, 0.0).biome, 0);
+        assert_eq!(climate.blend(&[0.01, 0.0], 0.0, 0.0).biome, 1);
         // As near both: the first.
-        assert_eq!(climate.blend(&[0.0, 0.0]).biome, 0);
+        assert_eq!(climate.blend(&[0.0, 0.0], 0.0, 0.0).biome, 0);
     }
 
     /// Deep in a biome its land is its own; between two, a blend that
@@ -179,7 +280,7 @@ mod tests {
     #[test]
     fn land_blends_smoothly_across_borders() {
         let climate = two();
-        let at = |v: f32| climate.blend(&[v, 0.0]).land.height;
+        let at = |v: f32| climate.blend(&[v, 0.0], 0.0, 0.0).land.height;
         assert_eq!(at(-0.6), 0.0);
         assert_eq!(at(0.6), 30.0);
         assert!((at(0.0) - 15.0).abs() < 1e-4, "{}", at(0.0));
@@ -196,12 +297,13 @@ mod tests {
     #[test]
     fn a_biome_naming_no_climate_is_everywhere() {
         let climate = Climate {
+            regions: None,
             noises: Vec::new(),
             blend: 0.1,
             ranges: vec![Vec::new()],
             lands: vec![land(5.0)],
         };
-        let blend = climate.blend(&[0.9, -0.9]);
+        let blend = climate.blend(&[0.9, -0.9], 0.0, 0.0);
         assert_eq!(blend.biome, 0);
         assert_eq!(blend.land.height, 5.0);
     }

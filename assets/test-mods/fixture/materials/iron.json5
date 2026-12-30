@@ -1,6 +1,7 @@
 // Cool, bright grays for iron tool heads and blades; rusty tan as ore.
 {
   name: "Iron",
+  description: "Durable tool metal.",
   tags: ["metal", "ore"],
   palette: ["#2c3038", "#565d68", "#8e96a2", "#d4dae2"],
   palettes: {
@@ -11,5 +12,5 @@
   tool: { kind: "pickaxe", level: 1 },
   weight: 3,
   // Conducts poorly, but takes the heat of lava.
-  stats: { conductivity: 0.17, throughput: 1, max_temperature: 1811, tool_damage: 1, tool_level: 2, tool_durability: 540 },
+  stats: { conductivity: 0.17, throughput: 1, max_temperature: 1811, tool_damage: 1, tool_interval: 0.25, tool_level: 2, tool_durability: 540 },
 }

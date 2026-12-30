@@ -4,8 +4,8 @@
   name: "{petals} Tulip",
   properties: {
     petals: {
-      materials: ["petals/red", "petals/yellow", "petals/pink", "petals/white"],
-      default: "petals/red",
+      materials: ["red", "yellow", "pink", "white"],
+      default: "red",
     },
   },
   model: "cross",

@@ -17,8 +17,8 @@ use super::{
 };
 use crate::content::{
     Block, BlockState, Content, FULL_FLUID, Food, Item, ItemBar, ItemStateInfo, Property, State,
-    TOOL_COOLING, TOOL_DAMAGE, TOOL_DURABILITY, TOOL_HEATING, TOOL_LEVEL, Tool, ToolHeating,
-    check_name,
+    TOOL_COOLING, TOOL_DAMAGE, TOOL_DURABILITY, TOOL_HEATING, TOOL_INTERVAL, TOOL_LEVEL, Tool,
+    ToolHeating, check_name,
     heat::bake_look,
     qualify,
     schema::{
@@ -204,6 +204,7 @@ fn block_item(
         category,
         script,
         file.is_some_and(|file| file.def.uses_shift),
+        file.is_some_and(|file| file.def.place_on_fluid),
         fluid_capacity,
         file.and_then(|file| file.def.light)
             .map(check_light)
@@ -253,11 +254,11 @@ fn standalone_item(
         None,
         content,
     )
-    // A tool's damage, level and durability are worked out as stats, but written in
-    // `tool`.
+    // Tool attributes are worked out as stats, but written in `tool`.
     .map_err(|error| {
         error
             .replace(&format!("stats.{TOOL_DAMAGE}"), "tool.damage")
+            .replace(&format!("stats.{TOOL_INTERVAL}"), "tool.interval")
             .replace(&format!("stats.{TOOL_LEVEL}"), "tool.level")
             .replace(&format!("stats.{TOOL_DURABILITY}"), "tool.durability")
             .replace(&format!("stats.{TOOL_HEATING}"), "tool.heat.heating")
@@ -288,7 +289,20 @@ fn standalone_item(
             let fallback = block.map_or_else(Numbers::default, |state| {
                 placed_numbers(content.state(state))
             });
-            let numbers = attributes.values(&fallback, &properties, &index, content);
+            let mut numbers = attributes.values(&fallback, &properties, &index, content);
+            if let Some(tool) = &item_def.tool {
+                let damage = numbers.stats[TOOL_DAMAGE];
+                if !(damage.is_finite() && damage > 0.0) {
+                    return Err(format!("`tool.damage` must be more than 0, not {damage}"));
+                }
+                if tool.interval.is_some() {
+                    check_interval("tool.interval", numbers.stats[TOOL_INTERVAL])?;
+                } else {
+                    // Omission means the current planet's hand, even for a
+                    // tool placing a block with a stat of the same name.
+                    numbers.stats.remove(TOOL_INTERVAL);
+                }
+            }
             let description = (item_def.description.as_ref())
                 .map(|text| fill_description(text, &properties, &index, content))
                 .transpose()?;
@@ -309,20 +323,6 @@ fn standalone_item(
         })()
         .map_err(|error| in_state(&values, error))?;
         states.push(info);
-    }
-    if item_def.tool.is_some()
-        && let Some(state) = (states.iter()).find(|state| {
-            let damage = state.stats.get(TOOL_DAMAGE).copied().unwrap_or(0.0);
-            !(damage.is_finite() && damage > 0.0)
-        })
-    {
-        return Err(in_state(
-            &state.values,
-            format!(
-                "`tool.damage` must be more than 0, not {}",
-                state.stats[TOOL_DAMAGE]
-            ),
-        ));
     }
     let unique = item_def.unique.unwrap_or(false);
     let data = item_data(unique, item_def.data.clone())?;
@@ -359,6 +359,7 @@ fn standalone_item(
         category,
         script,
         item_def.uses_shift,
+        item_def.place_on_fluid,
         fluid_capacity(item_def.fluid_container)?,
         item_def.light.map(check_light).transpose()?,
         item_def.flip_in_hand,
@@ -460,9 +461,7 @@ fn item_tags<'a>(tags: impl IntoIterator<Item = &'a String>) -> Result<Vec<Strin
     Ok(out)
 }
 
-/// An item's stats, with a tool's damage and level among them
-/// ([`TOOL_DAMAGE`], [`TOOL_LEVEL`]), so they're worked out per state as
-/// stats are.
+/// Include the tool's attributes so they're worked out per item state.
 fn tool_stats(def: &ItemDef) -> Result<BTreeMap<String, Attribute>, String> {
     let mut stats = def.stats.clone();
     let Some(tool) = &def.tool else {
@@ -470,6 +469,7 @@ fn tool_stats(def: &ItemDef) -> Result<BTreeMap<String, Attribute>, String> {
     };
     for name in [
         TOOL_DAMAGE,
+        TOOL_INTERVAL,
         TOOL_LEVEL,
         TOOL_DURABILITY,
         TOOL_HEATING,
@@ -480,6 +480,9 @@ fn tool_stats(def: &ItemDef) -> Result<BTreeMap<String, Attribute>, String> {
         }
     }
     stats.insert(TOOL_DAMAGE.into(), tool.damage.clone());
+    if let Some(interval) = &tool.interval {
+        stats.insert(TOOL_INTERVAL.into(), interval.clone());
+    }
     stats.insert(
         TOOL_LEVEL.into(),
         tool.level.clone().unwrap_or(Attribute::Fixed(0.0)),
@@ -508,7 +511,7 @@ pub(in crate::content) fn check_interval(field: &str, interval: f32) -> Result<(
     }
 }
 
-/// A tool's kinds, interval and wear, checked.
+/// A tool's kinds and wear, checked.
 fn bake_tool(def: &ItemToolDef, namespace: &str, content: &Content) -> Result<Tool, String> {
     let kinds = def.kind.values().to_vec();
     if kinds.is_empty() {
@@ -517,16 +520,12 @@ fn bake_tool(def: &ItemToolDef, namespace: &str, content: &Content) -> Result<To
     for kind in &kinds {
         check_tool_kind("tool.kind", kind)?;
     }
-    if let Some(interval) = def.interval {
-        check_interval("tool.interval", interval)?;
-    }
     check_amount("tool.wear", def.wear)?;
     let heat = (def.heat.as_ref())
         .map(|heat| bake_heat(heat, namespace, content))
         .transpose()?;
     Ok(Tool {
         kinds,
-        interval: def.interval,
         wear: def.wear,
         steady: def.steady,
         heat,
@@ -604,6 +603,7 @@ fn push_item(
     category: Option<usize>,
     script: Option<String>,
     uses_shift: bool,
+    place_on_fluid: bool,
     fluid_capacity: Option<u64>,
     light: Option<[u8; 3]>,
     flip_in_hand: bool,
@@ -628,6 +628,7 @@ fn push_item(
         action,
         script,
         uses_shift,
+        place_on_fluid,
         fluid_capacity,
         light,
         flip_in_hand,

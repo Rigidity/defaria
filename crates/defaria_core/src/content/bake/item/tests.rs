@@ -284,8 +284,12 @@ fn tools() {
                  durability: 100, wear: 0.5 } }"#,
         ),
         (
+            "blocks/placed.json5",
+            r#"{ model: "quad", textures: { all: "a" }, stats: { tool_interval: 0.3 } }"#,
+        ),
+        (
             "items/multi.json5",
-            r#"{ texture: "a", tool: { kind: ["pickaxe", "shovel"], damage: 1.5 } }"#,
+            r#"{ texture: "a", block: "placed", tool: { kind: ["pickaxe", "shovel"], damage: 1.5 } }"#,
         ),
     ]);
     assert!(content.errors.is_empty(), "{}", errors(&content));
@@ -297,7 +301,7 @@ fn tools() {
     assert_eq!((pick.durability, pick.wear), (Some(100 * each), each / 2));
     let multi = tool("test:multi");
     assert!(multi.is("pickaxe") && multi.is("shovel") && !multi.is("axe"));
-    // The defaults: it hits as often as a bare hand.
+    // Even a stat on the placed block can't override the hand default.
     let hand = content.player_rules().hand.interval;
     assert_eq!((multi.level, multi.interval), (0.0, hand));
     assert_eq!((multi.durability, multi.wear), (None, each));
@@ -310,6 +314,10 @@ fn tools() {
         (
             r#"kind: "hand", damage: 1"#,
             "`tool.kind` can't be `hand` here: leave out `tool`",
+        ),
+        (
+            r#"kind: "pickaxe", damage: 1, interval: { materials: { head: 1 } }"#,
+            "`tool.interval` averages stat `tool_interval`, which no material has",
         ),
         (r#"kind: [], damage: 1"#, "`tool.kind` lists no kinds"),
         (
@@ -335,12 +343,14 @@ fn tools() {
             errors(&bad)
         );
     }
-    let bad = crate::content::test_mod(&[(
-        "items/bad.json5",
-        r#"{ texture: "a", stats: { tool_damage: 2 }, tool: { kind: "pickaxe", damage: 1 } }"#,
-    )]);
-    let error = "`stats.tool_damage` is the tool's: set it in `tool`";
-    assert!(errors(&bad).contains(error), "{}", errors(&bad));
+    for name in ["tool_damage", "tool_interval"] {
+        let text = format!(
+            r#"{{ texture: "a", stats: {{ {name}: 2 }}, tool: {{ kind: "pickaxe", damage: 1 }} }}"#
+        );
+        let bad = crate::content::test_mod(&[("items/bad.json5", &text)]);
+        let error = format!("`stats.{name}` is the tool's: set it in `tool`");
+        assert!(errors(&bad).contains(&error), "{}", errors(&bad));
+    }
 }
 
 /// Properties have display names (their `name`, or their own in title
@@ -353,13 +363,13 @@ fn tooltips_have_properties_and_descriptions() {
     let content = content(&[
         (
             "materials/oak.json5",
-            r##"{ name: "Oak", palette: ["#000000", "#ffffff"], hardness: 1, weight: 1 }"##,
+            r##"{ name: "Oak", description: "Sturdy.", palette: ["#000000", "#ffffff"], hardness: 1, weight: 1 }"##,
         ),
         (
             "items/tool.json5",
             r#"{
                 name: "{head_part} Tool",
-                description: "Has a head of {head_part}.",
+                description: "Has a head of {head_part}. {head_part.description}",
                 texture: "a",
                 properties: {
                     head_part: { materials: ["grey", "oak"] },
@@ -395,7 +405,7 @@ fn tooltips_have_properties_and_descriptions() {
         .unwrap();
     assert_eq!(
         content.item_tooltip(oak).unwrap(),
-        "Oak Tool\nFinish: Glossy coat\nEdging: Oak\nHas a head of Oak.",
+        "Oak Tool\nFinish: Glossy coat\nEdging: Oak\nHas a head of Oak. Sturdy.",
         "the name gives the head"
     );
     let plain = tool.default_state();
@@ -572,4 +582,64 @@ fn items_say_whether_they_stand_upright_in_hand() {
         item.upright_in_hand
     });
     assert_eq!(upright, [false, true, true, false, true]);
+}
+
+#[test]
+fn tool_intervals_follow_heads_and_bits_independently_of_damage() {
+    let made = content(&[
+        (
+            "materials/fast.json5",
+            r##"{ palette: ["#000000", "#ffffff"], hardness: 1, weight: 1, stats: { tool_interval: 0.05 } }"##,
+        ),
+        (
+            "materials/slow.json5",
+            r##"{ palette: ["#000000", "#ffffff"], hardness: 1, weight: 1, stats: { tool_interval: 5 } }"##,
+        ),
+        (
+            "items/pick.json5",
+            r#"{ texture: "a", properties: { head: { materials: ["fast", "slow", "grey"] } },
+            tool: { kind: "pickaxe", damage: 2, interval: { materials: { head: 1 }, default: 0.4 } } }"#,
+        ),
+        (
+            "items/drill.json5",
+            r#"{ texture: "a", properties: { bit: { materials: ["fast", "slow", "grey"] } },
+            tool: { kind: "pickaxe", steady: true, damage: 2, interval: { materials: { bit: 1 }, default: 0.4 } } }"#,
+        ),
+    ]);
+    assert!(made.errors.is_empty(), "{}", errors(&made));
+    for (id, part) in [("test:pick", "head"), ("test:drill", "bit")] {
+        let item = made.item(id).unwrap();
+        for (material, seconds) in [("test:fast", 0.05), ("test:slow", 5.0), ("test:grey", 0.4)] {
+            let state = item.state(&[(part, material)]).unwrap();
+            let tool = made.tool(state).unwrap();
+            assert_eq!((tool.damage, tool.interval), (2.0, seconds));
+            let pace = crate::tool_heat::pace(&made, Some(state), None, false).unwrap();
+            assert_eq!(pace.seconds, seconds);
+        }
+    }
+}
+
+#[test]
+fn a_bad_interval_in_one_state_rejects_the_tool() {
+    for stat in ["0.02", "3", "3e38"] {
+        let bad = content(&[
+            (
+                "materials/fast.json5",
+                &format!(
+                    r##"{{ palette: ["#000000", "#ffffff"], hardness: 1, weight: 1, stats: {{ tool_interval: {stat} }} }}"##
+                ),
+            ),
+            (
+                "items/drill.json5",
+                r#"{ texture: "a", properties: { bit: { materials: ["grey", "fast"] } },
+            tool: { kind: "pickaxe", damage: 1, interval: { materials: { bit: 1 }, base: 2, default: 1 } } }"#,
+            ),
+        ]);
+        assert!(bad.item("test:drill").is_none());
+        assert!(
+            errors(&bad).contains("state bit=test:fast: `tool.interval` must be 0.05 to 5 seconds"),
+            "{}",
+            errors(&bad)
+        );
+    }
 }

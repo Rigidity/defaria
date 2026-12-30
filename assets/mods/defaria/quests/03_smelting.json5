@@ -1,9 +1,0 @@
-{
-  line: "From the surface",
-  title: "Hot enough",
-  text: "Look for Brindle under forests. Mine the whole rock, then craft a chunk from it. Crack Volcanite for hot fuel, or cook two logs into three charcoal using wood. Put a chunk in the furnace input and hot fuel in the fuel slot. Collect the ingot and use it in hand for workshop notes.",
-  goals: [
-    { have: "metal_chunk", text: "Free a metal chunk" },
-    { have: "ingot", text: "Collect an ingot" },
-  ],
-}

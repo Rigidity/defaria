@@ -3,7 +3,7 @@
   name: "{metal} Drill Bit",
   properties: { metal: { materials: "#metal", default: "brindle" } },
   texture: { texture: "drill_bit", materials: { metal: "{metal}" } },
-  description: "For a drill. It does the work, and wears out.",
+  description: "{metal.description}\nVeyrite ore needs a Brindle, Luma or Veyrite bit.",
   // Each wears on its own.
   unique: true,
   hardness: { materials: { metal: 1 } },

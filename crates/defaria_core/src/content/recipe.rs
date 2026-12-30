@@ -37,7 +37,7 @@ pub struct Recipe {
     /// Its file's id, and for a templated one its materials:
     /// `defaria:smelt_ore[ore=defaria:brindle]`. One a shape makes has the id
     /// of the block it gives, and one a file's `shapes` makes its shape's
-    /// after the file's (`defaria:dyed/wool(defaria:slab)[..]`). What a
+    /// after the file's (`defaria:dye_wool(defaria:slab)[..]`). What a
     /// machine's progress is saved under.
     pub id: String,
     /// The id of the file it's from, which items teach it by: the start of

@@ -55,6 +55,7 @@ pub(super) fn material(def: &Def<MaterialDef>) -> Result<Material, String> {
     Ok(Material {
         id: def.id.clone(),
         name: material.name.clone().unwrap_or_else(|| title_case(&def.id)),
+        description: material.description.clone(),
         tags: material.tags.clone(),
         palette: palette(&material.palette)?,
         palettes,

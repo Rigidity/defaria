@@ -945,7 +945,7 @@ fn base_with_basalt() -> Content {
 #[test]
 fn base_rocky_ore_is_split_by_hand_or_machine() {
     let content = base_with_basalt();
-    let rocks = ["defaria:stone", "test:basalt"];
+    let rocks = ["defaria:greystone", "test:basalt"];
     let stone = |rock, ore| item(&content, "defaria:stone", &[("rock", rock), ("ore", ore)]);
     let weight = |item| content.item_state(item).unwrap().weight;
     for ore in [

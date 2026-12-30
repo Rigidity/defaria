@@ -2395,3 +2395,65 @@ fn clicking_another_cell_takes_whats_typed() {
     frame(&ctx, editor, &mut state, &[]);
     assert!(state.balance.active.is_none());
 }
+
+#[test]
+fn interval_alone_distinguishes_tools_and_its_factor_round_trips() {
+    let mut bench = Bench::fixture("interval");
+    let file = "fixture/items/shovel.json5";
+    let iron = state(file, "head=fixture:iron");
+    let stone = state(file, "head=fixture:stone");
+    bench.outside(
+        &iron,
+        "damage: { materials: { head: 1 }, default: 0.35 }",
+        "damage: 1",
+    );
+    bench.outside(
+        &iron,
+        "level: { materials: { head: 1 }, default: 0 }",
+        "level: 1",
+    );
+    bench.outside(&iron, "default: 0.25", "default: 0.5");
+    bench.check();
+    bench.show(Group::Tools);
+    assert_eq!(bench.text(&stone, "tool.interval"), "0.5");
+    let interval = bench.value(&iron, "tool.interval");
+    assert_eq!(interval.shown, Shown::Worked(0.25, 0.25));
+    assert!(interval.field.is_none());
+    assert_eq!(
+        interval.from.as_ref().unwrap().column,
+        "stats.tool_interval"
+    );
+    assert!(bench.set(&iron, "tool.interval.base", "2"));
+    bench.check();
+    bench.refresh();
+    assert_eq!(bench.text(&iron, "=rate"), "2");
+    assert_eq!(bench.text(&stone, "=rate"), "1");
+    bench.editor.save_all().unwrap();
+    let content = check::load(&Project::scan(&bench.editor.project.root), &[]);
+    assert!(content.errors.is_empty(), "{:?}", content.errors);
+    let shovel = content.default_item("fixture:shovel").unwrap();
+    assert_eq!(content.tool(shovel).unwrap().interval, 0.5);
+}
+
+#[test]
+fn an_optional_tip_can_change_only_a_nondefault_heads_interval() {
+    let mut bench = Bench::fixture("tip");
+    let file = "fixture/items/shovel.json5";
+    let shovel = row(file);
+    bench.outside(
+        &shovel,
+        "properties: {",
+        r#"properties: { tip: { materials: ["iron"], optional: true },"#,
+    );
+    bench.outside(
+        &shovel,
+        "interval: { materials: { head: 1 }, default: 0.25 }",
+        "interval: { materials: { head: 1, tip: 1 }, default: 0.75 }",
+    );
+    bench.check();
+    bench.show(Group::Tools);
+    let bare = state(file, "head=fixture:stone,tip=none");
+    let tipped = state(file, "head=fixture:stone,tip=fixture:iron");
+    assert_eq!(bench.text(&bare, "tool.interval"), "0.75");
+    assert_eq!(bench.text(&tipped, "tool.interval"), "0.5");
+}

@@ -1,9 +1,0 @@
-{
-  line: "Workshop",
-  title: "Wind a motor",
-  text: "Power the press. For a motor, load three Luma wires and one alloy plate. No water needed. Replace the plate with glass and add water for a circuit. Use Glow Paste instead of glass for two. Use a circuit in hand to record the tube layout.",
-  goals: [
-    { have: "motor", text: "Collect a motor" },
-    { have: "circuit", text: "Collect a circuit" },
-  ],
-}

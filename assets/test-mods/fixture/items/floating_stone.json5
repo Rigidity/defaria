@@ -1,0 +1,2 @@
+// A placement probe for the fluid surface, with an ordinary solid block.
+{ name: "Floating Stone", category: "natural", block: "stone", place_on_fluid: true }

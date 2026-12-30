@@ -2,6 +2,6 @@
 {
   tags: ["hand"],
   inputs: [{ item: "pinlight" }],
-  outputs: [{ item: "dye", properties: { color: "colors/yellow" } }],
+  outputs: [{ item: "dye", properties: { color: "yellow" } }],
   time: 0.5,
 }

@@ -5,7 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use defaria_core::content::{DefKind, qualify, shaped_parts};
+use defaria_core::content::{DefKind, file_name, qualify, shaped_parts};
 
 use crate::{
     editor::{Document, Editor},
@@ -53,10 +53,10 @@ impl RefKind {
             .strip_prefix("images/")
             .and_then(|p| p.strip_suffix(".png"))
         {
-            return Some((RefKind::Image, name));
+            return Some((RefKind::Image, file_name(name)));
         }
         let name = path.strip_prefix("scripts/")?.strip_suffix(".luau")?;
-        Some((RefKind::Script, name))
+        Some((RefKind::Script, file_name(name)))
     }
 
     /// The folder of a mod its files are in.
@@ -433,7 +433,7 @@ pub fn patch_of(path: &str) -> Option<(&str, DefKind, &str)> {
     Some((
         target,
         DefKind::from_folder(folder)?,
-        name.strip_suffix(".json5")?,
+        file_name(name.strip_suffix(".json5")?),
     ))
 }
 

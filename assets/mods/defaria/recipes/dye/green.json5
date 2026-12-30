@@ -2,6 +2,6 @@
 {
   tags: ["hand"],
   inputs: [{ item: "foldleaf" }],
-  outputs: [{ item: "dye", properties: { color: "colors/green" } }],
+  outputs: [{ item: "dye", properties: { color: "green" } }],
   time: 0.5,
 }

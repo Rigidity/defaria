@@ -1,0 +1,9 @@
+{
+  name: "Marsh Grass",
+  tags: ["turf"],
+  palette: ["#1a4945", "#29645a", "#3d8068", "#68a379"],
+  images: { turf: "marsh_grass", soil_turf: "marsh_fringe" },
+  hardness: 0.6,
+  tool: { kind: "shovel" },
+  weight: 1.5,
+}

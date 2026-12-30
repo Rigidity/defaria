@@ -4,8 +4,8 @@
 use defaria_core::{
     content::{
         BlockState, FULL_FLUID, Item, ItemState, ItemStateInfo, Machine, RecipeInput, RecipeOutput,
-        Solver, State, TOOL_COOLING, TOOL_DAMAGE, TOOL_DURABILITY, TOOL_HEATING, TOOL_LEVEL,
-        qualify,
+        Solver, State, TOOL_COOLING, TOOL_DAMAGE, TOOL_DURABILITY, TOOL_HEATING, TOOL_INTERVAL,
+        TOOL_LEVEL, qualify,
     },
     durability::WEAR_PER_USE,
     network::TICKS_PER_SECOND,
@@ -69,8 +69,9 @@ pub fn materials(facts: &Facts) -> Table {
 }
 
 /// A tool's numbers that average a stat of their own unless they name one.
-const TOOL_STATS: [(&str, &str); 5] = [
+const TOOL_STATS: [(&str, &str); 6] = [
     ("tool.damage", TOOL_DAMAGE),
+    ("tool.interval", TOOL_INTERVAL),
     ("tool.level", TOOL_LEVEL),
     ("tool.durability", TOOL_DURABILITY),
     ("tool.heat.heating", TOOL_HEATING),
@@ -136,6 +137,15 @@ pub fn tools(facts: &Facts) -> Table {
     table.help(OWN_FACTOR);
     table.always();
     table.field(ITEM, "tool.interval", "Time per hit", "s");
+    if table
+        .subjects(ITEM)
+        .iter()
+        .any(|item| Mixed::read(item.at("tool.interval"), TOOL_INTERVAL).is_some())
+    {
+        table.field(ITEM, "tool.interval.base", "Interval factor", "×");
+        table.help(OWN_FACTOR);
+        table.always();
+    }
     table.worked(
         "=rate",
         "Damage per second",
@@ -184,12 +194,20 @@ pub fn tools(facts: &Facts) -> Table {
         let states = item.map_or_else(Vec::new, |(content, item)| {
             telling_states(
                 &item.properties,
-                &content.item_states[item.first_state as usize].values,
+                states_of_item(content, item)
+                    .iter()
+                    .map(|info| info.values.as_slice()),
                 |values| item.state(values),
                 |state| {
                     content.tool(state).map(|tool| {
                         let heat = tool.heat.map(|heat| (heat.heating, heat.cooling));
-                        (tool.damage, tool.level, tool.durability, heat)
+                        (
+                            tool.damage,
+                            tool.interval,
+                            tool.level,
+                            tool.durability,
+                            heat,
+                        )
                     })
                 },
             )
@@ -263,6 +281,7 @@ pub fn tools(facts: &Facts) -> Table {
                 let mut known = explained(facts, &subject, &steps, own, &values, known);
                 known = match path {
                     "tool.damage" => or_its_factor(known, "Damage factor", every),
+                    "tool.interval" => or_its_factor(known, "Interval factor", every),
                     "tool.durability" => or_its_factor(known, "Durability factor", every),
                     _ => known,
                 };
@@ -288,7 +307,7 @@ pub fn tools(facts: &Facts) -> Table {
                 }
                 cells.insert(path.into(), cell);
             }
-            for path in ["tool.damage", "tool.durability"] {
+            for path in ["tool.damage", "tool.interval", "tool.durability"] {
                 cells.insert(format!("{path}.base"), factor(&subject, path));
             }
             if let Some(tool) = tool {
@@ -649,7 +668,9 @@ pub fn conduits(facts: &Facts) -> Table {
         let states = block.map_or_else(Vec::new, |(content, block)| {
             telling_states(
                 &block.properties,
-                &content.state(block.default_state()).values,
+                block
+                    .states()
+                    .map(|state| content.state(state).values.as_slice()),
                 |values| block.state(values),
                 |state| {
                     content

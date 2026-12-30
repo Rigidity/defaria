@@ -1,0 +1,9 @@
+{
+  type: "pool",
+  fluid: { block: "water" },
+  size: [2, 5],
+  depth: [1, 2],
+  lobes: [2, 4],
+  fill: 0.875,
+  rim: { block: "soil", properties: { soil: "dirt" } },
+}

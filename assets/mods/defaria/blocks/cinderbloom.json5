@@ -4,13 +4,12 @@
   name: "{color} Cinderbloom",
   tags: ["bed_crop"],
   properties: {
-    color: { materials: "#color", default: "colors/red" },
+    color: { materials: "#color", default: "red" },
     // Which way it's turned: the way you look as you plant it, and any way
     // in the wild (`features/`).
     facing: { values: ["north", "south", "east", "west"], place: "look" },
   },
   variants: [
-    { when: { color: "colors/yellow" }, name: "Honeybell", textures: { all: "honeybell" } },
     { when: { facing: "south" }, rotate: [0, 180, 0] },
     { when: { facing: "west" }, rotate: [0, 90, 0] },
     { when: { facing: "east" }, rotate: [0, 270, 0] },
@@ -29,7 +28,7 @@
   support: [
     { block: "growing_bed" },
     { block: "soil", when: { soil: "dirt" } },
-    { block: "soil", when: { turf: "grass" } },
+    { block: "soil", when: { turf: "fern_grass" } },
   ],
   sounds: { all: "leaves", step: "soil_step" },
 }

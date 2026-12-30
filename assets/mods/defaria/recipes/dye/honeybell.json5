@@ -1,0 +1,6 @@
+{
+  tags: ["hand"],
+  inputs: [{ item: "honeybell" }],
+  outputs: [{ item: "dye", properties: { color: "yellow" } }],
+  time: 0.5,
+}

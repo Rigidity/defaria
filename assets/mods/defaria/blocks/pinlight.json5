@@ -25,7 +25,7 @@
   support: [
     { block: "soil", when: { soil: "sand" } },
     { block: "soil", when: { soil: "dirt" } },
-    { block: "soil", when: { turf: "grass" } },
+    { block: "soil", when: { turf: "fern_grass" } },
   ],
   sounds: { all: "leaves", step: "soil_step" },
 }

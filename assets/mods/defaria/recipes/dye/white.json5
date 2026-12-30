@@ -2,6 +2,6 @@
 {
   tags: ["hand"],
   inputs: [{ item: "milkcap" }],
-  outputs: [{ item: "dye", properties: { color: "colors/white" } }],
+  outputs: [{ item: "dye", properties: { color: "white" } }],
   time: 0.5,
 }

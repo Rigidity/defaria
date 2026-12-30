@@ -1,6 +1,6 @@
 // Charcoal: a snapped piece of burnt wood, and crumbs of it.
 {
   layers: [
-    { image: "items/charcoal", palette: ["#0f0e0f", "#1f1d1e", "#353233", "#4e4a4a", "#6f6968", "#9a9391"] },
+    { image: "charcoal", palette: ["#0f0e0f", "#1f1d1e", "#353233", "#4e4a4a", "#6f6968", "#9a9391"] },
   ],
 }

@@ -1,7 +1,7 @@
 // The bedroll as an item: rolled up and strapped.
 {
   layers: [
-    { image: "items/bedroll_roll", palette: ["#4a1a1c", "#6b2427", "#8c3033", "#a8403f", "#bd5650", "#cf6d64"] },
-    { image: "items/bedroll_strap", palette: ["#2c1303", "#5a2c0c", "#8a4a18", "#b4712c", "#d8964a", "#f0bb72"] },
+    { image: "bedroll_roll", palette: ["#4a1a1c", "#6b2427", "#8c3033", "#a8403f", "#bd5650", "#cf6d64"] },
+    { image: "bedroll_strap", palette: ["#2c1303", "#5a2c0c", "#8a4a18", "#b4712c", "#d8964a", "#f0bb72"] },
   ],
 }

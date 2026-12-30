@@ -1,6 +1,6 @@
 // Any rock: `$rock` is the material.
 {
   layers: [
-    { image: "stone", material: "$rock" },
+    { image: "stone", material: "$rock", role: "natural" },
   ],
 }

@@ -50,6 +50,10 @@ const ENGINE_WORDS: &[(&str, &str)] = &[
         "a tool's states' numbers, baked from its `tool`",
     ),
     (
+        "tool_interval",
+        "a tool's seconds between hits, baked from its `tool`",
+    ),
+    (
         "tool_level",
         "a tool's states' numbers, baked from its `tool`",
     ),

@@ -172,14 +172,18 @@ subfolders.
 
 ## Ids and references
 
-A definition's id is its mod's id, a colon, and its path in its kind's
-folder without the extension. In mod `defaria`, `blocks/stone.json5` is block
-`defaria:stone`, and `blocks/ores/iron.json5` is block `defaria:ores/iron`.
+A definition's id is its mod's id, a colon, and the filename without its
+extension. In mod `defaria`, `blocks/stone.json5` is block
+`defaria:stone`, and `blocks/ores/iron.json5` is block `defaria:iron`.
 Each kind has its own ids, so block `defaria:stone`, texture
 `defaria:stone` and material `defaria:stone` are three different things.
 
-Names are lowercase letters, digits, `_`, `-` and `.`, with `/` between
-folders. Mod ids are lowercase letters, digits and `_`.
+Subfolders organize files without changing ids. Within one mod and kind,
+filenames must be unique across all subfolders. The same rule applies to
+scripts, images and sound clips. Patches use the target mod, kind and
+filename, regardless of the definition's subfolder.
+
+Names are lowercase letters, digits, `_`, `-` and `.`. Mod ids are lowercase letters, digits and `_`.
 
 Inside a file, a reference without a colon means the same mod: in mod
 `defaria`, `"stone"` means `"defaria:stone"`. To use another mod's
@@ -352,6 +356,7 @@ same stats another mod's do, so its metals work in that mod's wires. A mod addin
 | `max_temperature` | The hottest it holds, in kelvin | iron 1811, copper 1358, gold 1337, woods 570 |
 | `tool_damage` | As a tool's head, how much hardness each hit takes off a block (see [mining and tools](#tools)) | iron 1, stone 0.7 |
 | `tool_level` | As a tool's head, its level | iron 2, stone 1 |
+| `tool_interval` | Seconds between tool hits when the tool reads this material stat | 0.25 |
 | `tool_durability` | As a tool's head, how much use it has in it before it breaks | iron 540, stone 390 |
 | `tool_heating`, `tool_cooling` | As the body of a tool that [heats up](#tools-that-heat-up), how much it heats each second it works and cools each it doesn't | (the base game's metals) |
 
@@ -656,7 +661,10 @@ their faces:
 tooltip, with `{property}` filled in as in `name`, but from the item's
 properties only (not a block property the item doesn't carry, like a
 log's `axis`), and its lines kept. The item's own `description`, if it
-has one, replaces it.
+has one, replaces it. In descriptions, `{head.description}` inserts the
+optional `description` from the material selected by the `head` property.
+Use the item's own material property name in place of `head`. A missing
+description or an empty optional material contributes no text.
 
 `textures` fills the model's slots; each slot it leaves empty falls back as
 the model says. **`tags`** puts the block in groups, which [shapes](#shapes)
@@ -872,7 +880,7 @@ blocks (1 is a full block):
     move_speed: 0.5,   // how fast you move in it, as a fraction of walking
     view: { color: "#1d3f73", distance: 14 }, // the fog with your eyes in it
     evaporation: 0.00025, // how fast a film of it dries up under open sky
-    sound: "loops/water", // optional: what it sounds like where it flows
+    sound: "water", // optional: what it sounds like where it flows
   },
   textures: { all: "water" },
 }
@@ -1187,7 +1195,7 @@ A property can be a material instead of a list of words:
 {
   name: "{rock}",
   properties: {
-    rock: { materials: "#rock", default: "stone" },
+    rock: { materials: "#rock", default: "greystone" },
     ore: { materials: "#ore", optional: true },
   },
   model: "cube",
@@ -1599,7 +1607,7 @@ all its states or, with a `when`, only those that match.
 // any soil under grass, but not on bare sand.
 support: [
   { block: "soil", when: { soil: ["dirt", "loam"] } },
-  { block: "soil", when: { turf: "grass" } },
+  { block: "soil", when: { turf: "fern_grass" } },
 ],
 
 // blocks/mushroom.json5 (in part): on dirt or loam, any stone or
@@ -2266,7 +2274,7 @@ machine does with what it holds.
     // Its state while it works; the defaults when it stops.
     active_state: { lit: "true" },
     // What it sounds like while it works, looped.
-    sound: "loops/machine",
+    sound: "machine",
     // The recipes it runs, by tag (see Recipes).
     recipes: "baking",
   },
@@ -2619,6 +2627,7 @@ The base game and the test mods have the same three: `slab` and
   upright_in_hand: false, // optional: its icon as it's drawn in hand (see below)
   script: "pickaxe",      // optional: its `on_use` runs when it's used
   uses_shift: false,     // optional: Shift is its script's too (see below)
+  place_on_fluid: true,            // optional: aim at the surface when placing
   fluid_container: { capacity: 1 },  // optional: it holds fluid (a bucket)
   // optional: it's a tool (see below)
   tool: { kind: "pickaxe", damage: { materials: { head: 1 } }, level: 1 },
@@ -2728,8 +2737,15 @@ kind:
   out per state like `stats`, whose stat is `tool_damage`:
   `{ materials: { head: 1 }, default: 0.35 }` is the head material's, or
   0.35 for one without it.
-- **`interval`**: seconds between hits, 0.05 to 5 (default: a bare
-  [hand's](#players), 0.25).
+- **`interval`** gives seconds between hits, independent of damage. Omit it
+  for the current planet's [bare hand interval](#players), or write a
+  number such as `interval: 0.1`. As an attribute it reads `tool_interval`
+  from material `stats`. With `stats: { tool_interval: 0.2 }` on a material,
+  `interval: { materials: { head: 1 }, default: 0.25 }` gives a pickaxe
+  with that head 0.2 seconds per hit and one without the stat 0.25.
+  A drill can use `interval: { materials: { bit: 1 }, base: 0.5 }` to take
+  half its bit's time. Every resolved interval must be 0.05 to 5 seconds
+  inclusive, before any speedup from heat.
 - **`level`**: what it counts as against the level a block needs
   (default 0). An attribute, whose stat is `tool_level`.
 - **`durability`**: how much use it has in it (see below). An attribute,
@@ -2954,6 +2970,10 @@ something off, or swapping it, is refused if the player couldn't carry
 everything after, with what came off, and they're told by how much. A player who dies leaves it in their
 gravestone with the rest, and puts it on again as they take it back. What an
 item is keeps to the item, such as a unique one's `data`, worn or not.
+
+`place_on_fluid` lets a block item target the surface of a fluid. A click
+on top places the block in the cell above. Normal placement on land still
+works. This does not make the block rise or fall with the water level.
 
 `fluid_container` makes it hold some of one fluid, up to `capacity`
 blocks of it (a bucket holds 1). Right click with it in hand:
@@ -3338,7 +3358,7 @@ combinations work is an error.
 [shape](#shapes) they're cut into as well, any mod's:
 
 ```json5
-// recipes/dyed/wool.json5
+// recipes/dyed/dye_wool.json5
 {
   tags: ["hand"],
   materials: { color: "#color" },
@@ -3363,7 +3383,7 @@ combinations work is an error.
   100, which is all a slot holds, it takes and gives fewer. A shape with
   no `recipe` is left out, as is one that too few blocks are given for.
 - Each shape's is a recipe of its own, with the shape in its id:
-  `defaria:dyed/wool(defaria:slab)[color=defaria:colors/red]`. An item that
+  `defaria:dye_wool(defaria:slab)[color=defaria:red]`. An item that
   `teaches` the file teaches them all.
 - It's an error if no shape is made of both a block it takes and one it
   gives.
@@ -3513,13 +3533,13 @@ parts](#tools-made-of-parts), name the part that wears: it's mended on its
 own and on every tool that has it.
 
 ```json5
-// recipes/repair_rock_pickaxe_head.json5: half back for a loose stone of
+// recipes/repair_rock_pickaxe_head.json5: 30% back for a loose stone of
 // its rock.
 {
   tags: ["hand"],
   materials: { rock: "#rock" },
   inputs: [{ item: "loose_stone", when: { rock: "{rock}" } }],
-  repair: { item: "pickaxe_head", when: { material: "{rock}" }, share: 0.5 },
+  repair: { item: "pickaxe_head", when: { material: "{rock}" }, share: 0.3 },
   time: 1,
 }
 ```
@@ -3730,7 +3750,7 @@ is under [Hazards](#hazards), and its **`music`** under
   sky: { ... },                     // its days and colours, below
   weather: { ... },                 // optional: how it rains, below
   ground: {
-    top: { block: "soil", properties: { soil: "dirt", turf: "grass" } },
+    top: { block: "soil", properties: { soil: "dirt", turf: "fern_grass" } },
     soil: { block: "soil", properties: { soil: "dirt", turf: "none" } },
     depth: 3,                       // blocks of soil under the top, 0 to 1024
     rock: { block: "stone" },       // everything deeper, and peaks and cliffs
@@ -3744,6 +3764,43 @@ is under [Hazards](#hazards), and its **`music`** under
   ],
 }
 ```
+
+An optional **`strata`** section beside `ground` places irregular bodies
+of rock across biome boundaries. Every material can occur at any height.
+
+```json5
+strata: {
+  property: "rock", blocks: ["loose_stone"],
+  region_scale: 1050, depth: 96,
+  scale: 200, octaves: 2, squash: 2.5,
+  deposit_weight: 0.28, intrusion_weight: 1,
+  materials: [
+    { material: "greystone", bias: 0.15 },
+    { material: "ivrel", bias: -0.1, inland: -0.52, river: 0.3, rugged: -0.35 },
+    { material: "roskar", bias: 0.03, inland: 0.28, erosion: 0.35, river: -0.2 },
+    { material: "duskrock", bias: -0.23, rugged: 0.95, deep: 0.22 },
+  ],
+},
+```
+
+List 1 to 32 distinct materials. Each has a broad horizontal field at
+`region_scale` seeded by world seed and material ID. Add its `bias` and
+the weighted land signals before biome effects. Continentalness (`inland`)
+and `erosion` range from -1 to 1. Mountain potential (`rugged`) and
+proximity to river channels (`river`) range from 0 to 1. Masses have no
+land signals. The `deep` weight ramps from zero at sea level to full
+strength at `depth` blocks below. Omitted weights on a rock are zero.
+
+Each rock also has a 3D field. Multiply its value by `deposit_weight`
+and its cube by `intrusion_weight`, then add both to the regional score.
+The cubic term emphasizes local extremes. The greatest score wins, with ties going
+to the first listed. Scores interpolate between chunk corners. Larger
+`scale` makes broader deposits, and `squash` above one makes them flatter.
+The ground rock and every additional block in `blocks` must accept all
+those materials on `property`. Veins, pool rims and rock formations use
+the material at their voxel. Surface cover takes it from the level under
+its feet. Other properties such as ore and facing stay the same.
+Structures and player-built blocks keep their chosen materials.
 
 A planet can also have biomes, each with its own ground and land
 (see [Biomes](#biomes)).
@@ -3993,7 +4050,7 @@ weather: {
   wet: [180, 600],                  // a rain's length, likewise
   strength: [0.4, 1],               // how hard a rain falls: from, to (each more than 0, at most 1)
   gloom: 0.55,                      // optional: how much the heaviest rain greys and darkens the sky, 0 (default) to 1
-  sound: "loops/rain",              // optional: the rain's sound, looped while it rains
+  sound: "rain",              // optional: the rain's sound, looped while it rains
   // Optional: the puddles it leaves on level ground.
   puddles: {
     cover: 0.12,                    // the share of the level ground under them at the most, more than 0 to 1
@@ -4085,16 +4142,16 @@ command). Left out, the planet has no music.
     silence: [120, 360],
     tracks: [
       // The meadow's day and night tracks. The other regions have their own pairs.
-      { sound: "music/glowing_meadow_day", biomes: ["meadow"], when: { time: [0.25, 0.75] } },
-      { sound: "music/glowing_meadow_night", biomes: ["meadow"], when: { time: [0.75, 0.25] } },
+      { sound: "glowing_meadow_day", biomes: ["meadow"], when: { time: [0.25, 0.75] } },
+      { sound: "glowing_meadow_night", biomes: ["meadow"], when: { time: [0.75, 0.25] } },
     ],
   },
 }
 ```
 
-Sound files can be in folders under `sounds/` (`"music/glowing_meadow_day"` is
+Sound files can be in folders under `sounds/` (`"glowing_meadow_day"` is
 `sounds/music/glowing_meadow_day.ogg`), and so can sound definitions
-(`sounds/music/glowing_meadow_day.json5` is the sound `music/glowing_meadow_day`). A
+(`sounds/music/glowing_meadow_day.json5` is the sound `glowing_meadow_day`). A
 file is at most 4 MiB, a few minutes of music at a modest quality.
 
 ### Ambience
@@ -4107,8 +4164,8 @@ cave's hush deep down. Each plays its sound's first file at its
 
 ```json5
 ambience: [
-  { sound: "loops/wind", when: { above: 60, sky_light: [13, 15] } },
-  { sound: "loops/cave", when: { below: 0, sky_light: [0, 2] } },
+  { sound: "wind", when: { above: 60, sky_light: [13, 15] } },
+  { sound: "cave", when: { below: 0, sky_light: [0, 2] } },
 ],
 ```
 
@@ -4314,6 +4371,44 @@ far; inside all of them, 0), the first listed of those as near. A
 biome naming a climate its planet doesn't have is an error, as is a
 planet listing a biome that isn't there.
 
+For larger regions, add **`regions`** inside the planet's `biomes`.
+Each listed biome gets its own noise field seeded by the world seed and
+its qualified ID. The highest score wins, with ties going to the first
+listed. The score is twice the region noise plus the biome's optional
+`bias`, minus its distance outside its climate ranges times
+`climate_weight`. The planet shapes the terrain first and ignores biome
+`land` modifiers in this mode. A biome can prefer a range of `elevation`
+in blocks and `rugged` from 0 to 1. These describe the broad terrain
+including plateaus, before river cuts and cliff steps, with local hill
+height subtracted. Both are zero on a `masses` planet. For example,
+`climate: { elevation: [-1024, 25], rugged: [0, 0.04] }` favors low,
+gentle terrain. Outside those ranges the score falls gradually.
+
+```json5
+regions: {
+  scale: 815, warp: 75,
+  climate_weight: 2.4, elevation_scale: 16.8,
+  transition: 0.16,
+  bias: { glowing_meadow: 0.25, ancient_valleys: -0.45, stillwater_marsh: 0.44 },
+},
+```
+
+- `scale` sets the spacing of the broad noise in blocks. Actual regions
+  vary in size. `warp` bends the boundaries by up to that many blocks
+  per axis (0 to `scale`).
+- `elevation_scale` gives the number of blocks per unit of climate distance
+  (1 to 1048576). Larger values weaken the effect of elevation.
+- `climate_weight` (0 to 16) controls how strongly geography influences
+  placement. A positive `bias` makes that biome more frequent. Values
+  run from -4 to 4 and default to zero. Each key must name a listed biome.
+- `transition` (0 to `blend`) mixes patches of the two leading biomes'
+  ground, plants and trees where their scores are close. It leaves the
+  region name, music, deposits and large features with the winner.
+  A value of zero keeps the ground boundary sharp.
+
+The test planet `regions` uses two fields. Without `regions`, climate
+distance alone picks the biome as described above.
+
 A biome's **`features`** use the same placements as a planet's. Each
 can have one `cells` placement, one `structures` placement and any number
 of `surface`, `depth`, `pools` and `rocks` placements. Biome surface
@@ -4341,9 +4436,9 @@ A biome's **`ground`** gives any of `top`, `soil`, `depth` and `shore`
 (as the planet's); those it leaves out are the planet's. The `rock`
 under every biome is the planet's. Grass of another colour is a turf
 of another material on the top (the base game's Glowing Meadow has
-`bluish_grass`).
+`mint_grass`).
 
-A biome's **`land`** changes a `land` shape: `height` adds blocks to the
+Without `regions`, a biome's **`land`** changes a `land` shape: `height` adds blocks to the
 land's height (default 0), `hills` multiplies how high the hills are
 (default 1, 0 to 16) and `rugged` how rugged the land is (default 1, 0
 to 16; the result is kept within 0 to 1), which is how much of the peaks, overhangs and
@@ -4520,7 +4615,7 @@ a `vein` (see [Veins](#veins)), a `pool` (see [Pools](#pools)) or a
 ```json5
 // features/cinderbloom.json5: `random` properties take any of their values,
 // each as likely, wherever it's placed. Here, each flower faces its own way.
-{ type: "block", block: "cinderbloom", properties: { color: "colors/red" }, random: ["facing"] }
+{ type: "block", block: "cinderbloom", properties: { color: "red" }, random: ["facing"] }
 ```
 
 A tree:
@@ -4920,7 +5015,7 @@ names it in its `kit`.
 {
   hotbar: [
     { item: "stone", count: 64 },
-    { item: "soil", properties: { soil: "dirt", turf: "grass" }, count: 64 },
+    { item: "soil", properties: { soil: "dirt", turf: "fern_grass" }, count: 64 },
   ],
 }
 ```
@@ -5037,7 +5132,7 @@ planet that names them in its `cracks`.
 
 ```json5
 // cracks/mining.json5
-{ images: ["cracks/stage_0", "cracks/stage_1", "cracks/stage_2"] }
+{ images: ["stage_0", "stage_1", "stage_2"] }
 ```
 
 `images` are 16×16 images in the mod's `images/` (or another mod's, as
@@ -5269,7 +5364,9 @@ suggest what to do next, and may reward it.
   reported and left out.
 - `goals`: what finishes it, at least one. Each is exactly one of:
   - `have`: carry `count` of the items a
-    [matcher](#matching-blocks-and-items) matches, at once;
+    [matcher](#matching-blocks-and-items) matches, at once. With
+    `same_item: true`, count only the most numerous matching variant, so
+    two stones of each of two kinds count as two toward four of one kind;
   - `make`: make `count` of them by hand ([Crafting](#crafting)): the
     item asked for, not those made on the way to it;
   - `place`: place `count` of the blocks a matcher matches (a half

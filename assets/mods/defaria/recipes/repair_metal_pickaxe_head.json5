@@ -1,9 +1,8 @@
-// A worn metal pickaxe head, loose or on a tool, mended by hand with an ingot of its metal:
-// half its durability back, for less than a new one takes.
+// A worn metal pickaxe head, loose or on a tool, mended by hand with an ingot of its metal.
 {
   tags: ["hand"],
   materials: { metal: "#metal" },
   inputs: [{ item: "ingot", when: { metal: "{metal}" } }],
-  repair: { item: "pickaxe_head", when: { material: "{metal}" }, share: 0.5 },
+  repair: { item: "pickaxe_head", when: { material: "{metal}" }, share: 0.35 },
   time: 1,
 }

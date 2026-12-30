@@ -1,9 +1,0 @@
-{
-  line: "First expedition",
-  title: "Fuel and lift",
-  text: "Press two motors with six Luma wires for a thruster. With a crusher, try one motor with four Brindle dust instead. Each thruster lifts 150 at home. Power a fuel mixer and pipe its bottom into the top of a tank. Sixteen charcoal fill it. Use charcoal in hand for the cabin plan.",
-  goals: [
-    { have: "thruster", text: "Collect a thruster" },
-    { place: "fuel_mixer", text: "Set up a fuel mixer" },
-  ],
-}

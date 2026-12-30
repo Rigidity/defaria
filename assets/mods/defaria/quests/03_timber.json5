@@ -1,0 +1,9 @@
+{
+  line: "First steps",
+  title: "Timber",
+  text: "Split a plain rock block into four loose stones in your inventory. Combine them with a stick to make an axe. Chop the lowest log of a tree, then walk around the stump to collect the fallen timber.",
+  goals: [
+    { make: "axe", text: "Craft an axe" },
+    { mine: "log", text: "Chop a trunk" },
+  ],
+}

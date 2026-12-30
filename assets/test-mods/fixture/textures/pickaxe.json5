@@ -1,6 +1,6 @@
 {
   layers: [
-    { image: "items/pickaxe_handle", material: "$handle" },
-    { image: "items/pickaxe_head", material: "$head" },
+    { image: "pickaxe_handle", material: "$handle" },
+    { image: "pickaxe_head", material: "$head" },
   ],
 }

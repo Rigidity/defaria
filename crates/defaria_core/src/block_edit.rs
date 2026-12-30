@@ -4,8 +4,8 @@
 //! - While the cursor is locked, holding left click breaks the block under
 //!   the crosshair (see `mining`) and right click places the active block
 //!   against the face you're looking at, into air or a fluid. The crosshair
-//!   passes through fluids, except with a fluid container in hand, when it
-//!   stops at them ([`fluid_target`]). A property the block sets on
+//!   passes through fluids, except with a fluid container or an item that
+//!   places on fluid ([`fluid_target`]). A property the block sets on
 //!   placement (a log's axis) comes from that face or your view. The click
 //!   that locks the cursor doesn't edit anything. The active block is the
 //!   active hotbar slot's (see `hotbar`); an item that places no block
@@ -268,10 +268,10 @@ pub fn fluid_target(transform: &EyePose, content: &Content, voxels: &Voxels) -> 
 }
 
 /// Whether `item`, in hand, aims at fluid rather than through it: a fluid
-/// container does (see `fluid_container`).
+/// container or an item that places on the surface.
 pub fn aims_at_fluid(content: &Content, item: Option<ItemState>) -> bool {
     item.and_then(|item| content.item_of(item))
-        .is_some_and(|item| item.fluid_capacity.is_some())
+        .is_some_and(|item| item.place_on_fluid || item.fluid_capacity.is_some())
 }
 
 /// What's under the crosshair of a camera at `transform` with `held` in
@@ -355,7 +355,15 @@ pub fn placing_for(
     bodies: impl Iterator<Item = Aabb>,
 ) -> Option<Placing> {
     let item_block = content.item_state(item)?.block?;
-    placing_block_for(content, voxels, using, item_block, mode, bodies)
+    placing_block_for(
+        content,
+        voxels,
+        using,
+        item_block,
+        aims_at_fluid(content, Some(item)),
+        mode,
+        bodies,
+    )
 }
 
 /// [`placing_for`], of the block `item_block`, whatever's in hand: what an
@@ -366,11 +374,12 @@ pub fn placing_block_for(
     voxels: &Voxels,
     using: &Use,
     item_block: BlockState,
+    targets_fluid: bool,
     mode: GameMode,
     mut bodies: impl Iterator<Item = Aabb>,
 ) -> Option<Placing> {
     let hit = using.target?;
-    let mut placing = placing(content, voxels, hit, item_block, &using.eyes)?;
+    let mut placing = placing(content, voxels, hit, item_block, targets_fluid, &using.eyes)?;
     let rests = |pos: IVec3, block: BlockState| {
         content.support_side(block).is_none_or(|side| {
             voxels
@@ -455,10 +464,11 @@ fn placement(
     voxels: &Voxels,
     hit: Hit,
     block: BlockState,
+    targets_fluid: bool,
 ) -> Option<(IVec3, Direction)> {
-    let into = voxels
-        .get(hit.block)
-        .is_some_and(|replaced| replaces(content, replaced, block));
+    // A fluid hit picks the surface even when a plant shares the voxel.
+    let (replaced, fluid) = voxels.get_with_fluid(hit.block)?;
+    let into = (!targets_fluid || fluid.is_none()) && replaces(content, replaced, block);
     if !into {
         return hit.place_at();
     }
@@ -497,9 +507,10 @@ fn placing(
     voxels: &Voxels,
     hit: Hit,
     item_block: BlockState,
+    targets_fluid: bool,
     camera: &EyePose,
 ) -> Option<Placing> {
-    let (pos, face) = placement(content, voxels, hit, item_block)?;
+    let (pos, face) = placement(content, voxels, hit, item_block, targets_fluid)?;
     // Where the click is, in the placed block's voxel. Into a plant, it's
     // as though on the middle of the face hit, since the click is on the
     // plant, not the side of the voxel.

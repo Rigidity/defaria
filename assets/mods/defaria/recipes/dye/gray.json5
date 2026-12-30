@@ -1,7 +1,7 @@
 // Gray dye, mixed.
 {
   tags: ["hand"],
-  inputs: [{ item: "dye", when: { color: "colors/black" } }, { item: "dye", when: { color: "colors/white" } }],
-  outputs: [{ item: "dye", properties: { color: "colors/gray" }, count: 2 }],
+  inputs: [{ item: "dye", when: { color: "black" } }, { item: "dye", when: { color: "white" } }],
+  outputs: [{ item: "dye", properties: { color: "gray" }, count: 2 }],
   time: 0.5,
 }

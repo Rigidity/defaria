@@ -7,8 +7,8 @@ settle
 time set 12:00
 fill 8 100 10 40 100 44 smooth_stone
 fill 8 101 30 40 110 30 smooth_stone
-fill 8 101 14 40 101 18 soil[turf=grass]
-fill 10 102 16 10 102 16 cinderbloom[color=colors/yellow]
+fill 8 101 14 40 101 18 soil[turf=fern_grass]
+fill 10 102 16 10 102 16 honeybell
 fill 12 102 16 12 102 16 wick_tip
 fill 14 102 16 14 102 16 sapling
 fill 16 102 16 16 102 16 sapling[wood=hushwood]
@@ -19,9 +19,9 @@ fill 13 101 24 13 101 24 chunk_loader
 fill 15 101 24 15 101 24 wick_lantern
 fill 17 101 24 17 101 24 gravestone
 fill 19 101 24 19 101 24 bedroll
-fill 21 101 24 21 101 24 bedroll[color=colors/blue,facing=south]
-fill 23 101 24 23 101 24 bedroll[color=colors/yellow,facing=east]
-fill 25 101 24 25 101 24 bedroll[color=colors/green,facing=west]
+fill 21 101 24 21 101 24 bedroll[color=blue,facing=south]
+fill 23 101 24 23 101 24 bedroll[color=yellow,facing=east]
+fill 25 101 24 25 101 24 bedroll[color=green,facing=west]
 fill 27 101 24 27 101 24 electric_furnace[facing=north]
 fill 28 101 24 28 101 24 electric_furnace[facing=north,lit=true]
 fill 30 101 24 30 101 24 combustion_generator[facing=north]
@@ -36,18 +36,18 @@ fill 16 104 29 18 106 29 planks[wood=paperthorn]
 fill 19 104 29 21 106 29 planks[wood=wickwood]
 fill 24 101 29 24 101 29 powered_lamp
 fill 25 101 29 25 101 29 powered_lamp[lit=true]
-fill 26 101 29 26 101 29 powered_lamp[color=colors/red]
-fill 27 101 29 27 101 29 powered_lamp[color=colors/red,lit=true]
-fill 28 101 29 28 101 29 powered_lamp[color=colors/blue,lit=true]
+fill 26 101 29 26 101 29 powered_lamp[color=red]
+fill 27 101 29 27 101 29 powered_lamp[color=red,lit=true]
+fill 28 101 29 28 101 29 powered_lamp[color=blue,lit=true]
 fill 24 103 29 25 104 29 light_tile
-fill 26 103 29 27 104 29 light_tile[color=colors/red]
-fill 28 103 29 29 104 29 light_tile[color=colors/green]
+fill 26 103 29 27 104 29 light_tile[color=red]
+fill 28 103 29 29 104 29 light_tile[color=green]
 hotbar 1 axe_head
 hotbar 2 pickaxe_head
 hotbar 3 shovel_head
 hotbar 4 drill_body
 hotbar 5 bedroll
-hotbar 6 bedroll[color=colors/blue]
+hotbar 6 bedroll[color=blue]
 hotbar 7 glow_paste
 hotbar 8 sapling[wood=paperthorn]
 hotbar 9 wick_lantern

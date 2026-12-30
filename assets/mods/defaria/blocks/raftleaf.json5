@@ -1,0 +1,21 @@
+{
+  name: "Raftleaf",
+  script: "raftleaf",
+  properties: {
+    // Which way it's turned: the way you look as you plant it, or a random direction in the wild.
+    facing: { values: ["north", "south", "east", "west"], place: "look" },
+  },
+  variants: [
+    { when: { facing: "south" }, rotate: [0, 180, 0] },
+    { when: { facing: "west" }, rotate: [0, 90, 0] },
+    { when: { facing: "east" }, rotate: [0, 270, 0] },
+  ],
+  model: "floating_leaf",
+  render: "cutout",
+  textures: { all: "raftleaf" },
+  hardness: 0.05,
+  weight: 0.05,
+  fluid_room: 1,
+  category: "natural",
+  sounds: { all: "leaves", step: "soil_step" },
+}

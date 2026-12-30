@@ -1,6 +1,6 @@
 # The base game’s veins in two excavated rooms. The first exposes the
 # seed’s natural deposits. The second has a staged strip of Volcanite,
-# Luma, Brindle, Veyrite and Sunstone from left to right.
+# Luma, Brindle and Veyrite from left to right.
 # Run: cargo headless scenarios/base-ores.txt
 camera 0.5 0 -8.5 0 -10             # the upper room, looking north at its wall
 settle
@@ -24,6 +24,5 @@ fill -7 -62 -24 -5 -57 -24 stone[ore=volcanite]
 fill -3 -62 -24 -1 -57 -24 stone[ore=luma]
 fill 1 -62 -24 3 -57 -24 stone[ore=brindle]
 fill 5 -62 -24 7 -57 -24 stone[ore=veyrite]
-fill 9 -62 -24 11 -57 -24 sunstone
 wait 3
 screenshot target/scenarios/base-ores/lower.png

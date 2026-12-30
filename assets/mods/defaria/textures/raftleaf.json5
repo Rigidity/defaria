@@ -1,0 +1,5 @@
+{
+  layers: [
+    { image: "raftleaf", palette: ["#133e39", "#217253", "#68a856", "#cfe775"] },
+  ],
+}

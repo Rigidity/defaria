@@ -1,7 +1,7 @@
 // The bucket item's icon: Brindle, with darker bands round it.
 {
   layers: [
-    { image: "items/bucket", material: "brindle" },
-    { image: "items/bucket_bands", material: "brindle" },
+    { image: "bucket", material: "brindle" },
+    { image: "bucket_bands", material: "brindle" },
   ],
 }

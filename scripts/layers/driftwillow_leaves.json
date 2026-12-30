@@ -1,0 +1,12 @@
+{
+  "source": "stillwater/transparent/trailing-leaves-tile_1.png",
+  "layers": {
+    "driftwillow_leaves": {
+      "key": "a",
+      "levels": [
+        1,
+        6
+      ]
+    }
+  }
+}

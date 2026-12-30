@@ -19,7 +19,7 @@
     // A film under open sky dries up in about four minutes.
     evaporation: 0.00025,
     // Heard where it runs or falls.
-    sound: "loops/water",
+    sound: "water",
     // Room temperature, in kelvin: any pipe carries it.
     temperature: 293,
   },

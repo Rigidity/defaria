@@ -17,7 +17,7 @@ pub const EXTENSION: &str = "luau";
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Source {
     /// `mod:name`: `scripts/machines/furnace.luau` in mod `m` is
-    /// `m:machines/furnace`.
+    /// `m:furnace`.
     pub id: String,
     /// The mod it's in.
     pub mod_id: String,
@@ -71,13 +71,22 @@ impl ScriptSources {
                     ));
                     continue;
                 };
-                let id = match content::qualify(name, mod_id) {
+                let id = match content::check_name(name)
+                    .map(|()| format!("{mod_id}:{}", content::file_name(name)))
+                {
                     Ok(id) => id,
                     Err(error) => {
                         sources.errors.push(format!("{file}: the name {error}"));
                         continue;
                     }
                 };
+                if let Some(other) = sources.sources.get(&id) {
+                    sources.errors.push(format!(
+                        "{file}: duplicate script `{id}`, also defined by {}",
+                        other.file
+                    ));
+                    continue;
+                }
                 scripts.push(id.clone());
                 sources.sources.insert(
                     id.clone(),
@@ -153,7 +162,7 @@ mod tests {
     }
 
     #[test]
-    fn scripts_are_named_by_mod_and_path() {
+    fn scripts_are_named_by_mod_and_filename() {
         let sources = sources(vec![ModFiles::new(
             "mods/folder",
             "{ id: \"m\", name: \"M\" }",
@@ -164,11 +173,22 @@ mod tests {
             ],
         )]);
         assert!(sources.errors.is_empty(), "{:?}", sources.errors);
-        assert_eq!(sources.mods[0].scripts, ["m:furnace", "m:machines/pump"]);
-        let pump = sources.get("m:machines/pump").unwrap();
+        assert_eq!(sources.mods[0].scripts, ["m:furnace", "m:pump"]);
+        let pump = sources.get("m:pump").unwrap();
         assert_eq!(pump.file, "mods/folder/scripts/machines/pump.luau");
         assert_eq!(pump.mod_id, "m");
         assert_eq!(pump.text, "-- b");
+    }
+
+    #[test]
+    fn duplicate_script_ids_are_reported() {
+        let sources = sources(vec![ModFiles::new(
+            "mods/folder",
+            "{id:'m',name:'M'}",
+            &[("scripts/one/a.luau", ""), ("scripts/two/a.luau", "")],
+        )]);
+        assert_eq!(sources.mods[0].scripts, ["m:a"]);
+        assert!(sources.errors[0].contains("duplicate script"));
     }
 
     #[test]

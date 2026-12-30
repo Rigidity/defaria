@@ -2,7 +2,7 @@
 // space above it. Only beds spread plants, so the rows stop at the edge.
 {
   name: "Growing Bed",
-  description: "Put water at least a quarter block deep against a side. Edible flowers and Ribbon Grass spread onto empty beds.",
+  description: "Put water at least a quarter block deep against a side. Edible flowers, Silverreed and Ribbon Grass spread onto empty beds.",
   model: "cube",
   textures: {
     all: { texture: "soil", materials: { soil: "dirt" } },

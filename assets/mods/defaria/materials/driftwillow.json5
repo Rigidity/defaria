@@ -1,0 +1,22 @@
+{
+  name: "Driftwillow",
+  tags: ["wood"],
+  palette: ["#75685b", "#ae947c", "#d8bf9a", "#f7e7c6"],
+  palettes: {
+    leaves: ["#123939", "#276355", "#5a9975", "#b2cd85"],
+    bark: ["#4a4847", "#837970", "#b9afa2", "#ece2d2"],
+    heartwood: ["#926744", "#c59566", "#e9bd88", "#fce8bf"],
+  },
+  images: {
+    leaves: "driftwillow_leaves",
+    planks: "driftwillow_planks",
+    log_side: "driftwillow_log_side",
+    log_top: { heartwood: "driftwillow_log_top", bark: "driftwillow_log_top_bark" },
+    sapling: { leaves: "driftwillow_sapling_leaves", bark: "driftwillow_sapling_bark" },
+  },
+  hardness: 1,
+  tool: { kind: "axe" },
+  weight: 1,
+  stats: { throughput: 0.5, max_temperature: 570 },
+  sounds: { break: "wood_break", place: "wood_place", hit: "wood_hit", step: "wood_step" },
+}
