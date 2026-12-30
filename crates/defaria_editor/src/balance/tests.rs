@@ -2434,3 +2434,26 @@ fn interval_alone_distinguishes_tools_and_its_factor_round_trips() {
     let shovel = content.default_item("fixture:shovel").unwrap();
     assert_eq!(content.tool(shovel).unwrap().interval, 0.5);
 }
+
+#[test]
+fn an_optional_tip_can_change_only_a_nondefault_heads_interval() {
+    let mut bench = Bench::fixture("tip");
+    let file = "fixture/items/shovel.json5";
+    let shovel = row(file);
+    bench.outside(
+        &shovel,
+        "properties: {",
+        r#"properties: { tip: { materials: ["iron"], optional: true },"#,
+    );
+    bench.outside(
+        &shovel,
+        "interval: { materials: { head: 1 }, default: 0.25 }",
+        "interval: { materials: { head: 1, tip: 1 }, default: 0.75 }",
+    );
+    bench.check();
+    bench.show(Group::Tools);
+    let bare = state(file, "head=fixture:stone,tip=none");
+    let tipped = state(file, "head=fixture:stone,tip=fixture:iron");
+    assert_eq!(bench.text(&bare, "tool.interval"), "0.75");
+    assert_eq!(bench.text(&tipped, "tool.interval"), "0.5");
+}

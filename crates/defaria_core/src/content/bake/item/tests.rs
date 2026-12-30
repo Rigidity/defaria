@@ -343,12 +343,14 @@ fn tools() {
             errors(&bad)
         );
     }
-    let bad = crate::content::test_mod(&[(
-        "items/bad.json5",
-        r#"{ texture: "a", stats: { tool_damage: 2 }, tool: { kind: "pickaxe", damage: 1 } }"#,
-    )]);
-    let error = "`stats.tool_damage` is the tool's: set it in `tool`";
-    assert!(errors(&bad).contains(error), "{}", errors(&bad));
+    for name in ["tool_damage", "tool_interval"] {
+        let text = format!(
+            r#"{{ texture: "a", stats: {{ {name}: 2 }}, tool: {{ kind: "pickaxe", damage: 1 }} }}"#
+        );
+        let bad = crate::content::test_mod(&[("items/bad.json5", &text)]);
+        let error = format!("`stats.{name}` is the tool's: set it in `tool`");
+        assert!(errors(&bad).contains(&error), "{}", errors(&bad));
+    }
 }
 
 /// Properties have display names (their `name`, or their own in title
@@ -620,10 +622,6 @@ fn tool_intervals_follow_heads_and_bits_independently_of_damage() {
 #[test]
 fn a_bad_interval_in_one_state_rejects_the_tool() {
     for stat in ["0.02", "3", "3e38"] {
-        let file = format!(
-            r#"{{ texture: "a", properties: {{ bit: {{ materials: ["grey", "fast"] }} }},
-            tool: {{ kind: "pickaxe", damage: 1, interval: {{ materials: {{ bit: 1 }}, base: 2, default: 1 }} }} }}"#
-        );
         let bad = content(&[
             (
                 "materials/fast.json5",
@@ -631,7 +629,11 @@ fn a_bad_interval_in_one_state_rejects_the_tool() {
                     r##"{{ palette: ["#000000", "#ffffff"], hardness: 1, weight: 1, stats: {{ tool_interval: {stat} }} }}"##
                 ),
             ),
-            ("items/drill.json5", &file),
+            (
+                "items/drill.json5",
+                r#"{ texture: "a", properties: { bit: { materials: ["grey", "fast"] } },
+            tool: { kind: "pickaxe", damage: 1, interval: { materials: { bit: 1 }, base: 2, default: 1 } } }"#,
+            ),
         ]);
         assert!(bad.item("test:drill").is_none());
         assert!(

@@ -194,7 +194,9 @@ pub fn tools(facts: &Facts) -> Table {
         let states = item.map_or_else(Vec::new, |(content, item)| {
             telling_states(
                 &item.properties,
-                &content.item_states[item.first_state as usize].values,
+                states_of_item(content, item)
+                    .iter()
+                    .map(|info| info.values.as_slice()),
                 |values| item.state(values),
                 |state| {
                     content.tool(state).map(|tool| {
@@ -666,7 +668,9 @@ pub fn conduits(facts: &Facts) -> Table {
         let states = block.map_or_else(Vec::new, |(content, block)| {
             telling_states(
                 &block.properties,
-                &content.state(block.default_state()).values,
+                block
+                    .states()
+                    .map(|state| content.state(state).values.as_slice()),
                 |values| block.state(values),
                 |state| {
                     content
