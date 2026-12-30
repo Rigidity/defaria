@@ -360,15 +360,21 @@ same stats another mod's do, so its metals work in that mod's wires. A mod addin
 | `tool_durability` | As a tool's head, how much use it has in it before it breaks | iron 540, stone 390 |
 | `tool_heating`, `tool_cooling` | As the body of a tool that [heats up](#tools-that-heat-up), how much it heats each second it works and cools each it doesn't | (the base game's metals) |
 
-The base game's heads:
+The base game's pickaxes use `mining_damage` and `tool_interval` together
+so that changing swing speed needn't also increase damage per second.
+A drill uses 0.3 times its bit material's mining damage and 0.4 times
+its interval before heat speeds it up. Axes, shovels and chainsaws
+still use `tool_damage`.
 
-| Head | `tool_damage` | `tool_level` | `tool_durability` |
-|---|---|---|---|
-| wood (the tools' `default`s) | 0.35 | 0 | 300 |
-| stone | 0.7 | 1 | 390 |
-| Luma | 0.85 | 1 | 420 |
-| Veyrite | 1.3 | 1 | 170 |
-| Brindle | 1 | 2 | 540 |
+| Head | `tool_damage` | `mining_damage` | `tool_interval` | `tool_level` | `tool_durability` |
+|---|---|---|---|---|---|
+| Ivrel | 0.5 | 0.5 | 0.25 | 1 | 120 |
+| Greystone | 0.65 | 0.65 | 0.25 | 1 | 200 |
+| Duskrock | 0.6 | 0.6 | 0.25 | 1 | 350 |
+| Roskar | 0.9 | 0.9 | 0.25 | 1 | 140 |
+| Brindle | 1 | 1.08 | 0.27 | 2 | 1000 |
+| Luma | 1.5 | 1.5 | 0.25 | 2 | 460 |
+| Veyrite | 2.4 | 2.208 | 0.23 | 3 | 1500 |
 
 And its drill and chainsaw bodies:
 
@@ -2791,13 +2797,12 @@ tool: {
 a while if it's worked until it overheats:
 
 ```json5
-// items/drill.json5: works rock and dirt, its bit's `tool_damage`, a tenth
-// of a second at a time. Its body says how it heats.
+// items/drill.json5: its bit sets the pace and damage, its body the heat.
 tool: {
   kind: ["pickaxe", "shovel"],
-  interval: 0.1,
+  interval: { base: 0.4, materials: { bit: 1 }, default: 0.25 },
   steady: true,
-  damage: { base: 0.3, materials: { bit: 1 } },
+  damage: { base: 0.3, stat: "mining_damage", materials: { bit: 1 } },
   durability: { materials: { bit: 1 } },
   wear: 0.3,
   heat: {

@@ -34,17 +34,20 @@ wait 1
 group tools
 filter pickaxe
 wait 3
+expect-cell defaria/items/pickaxe.json5[head=defaria:brindle] tool.interval 0.27
+expect-cell defaria/items/pickaxe.json5[head=defaria:luma] tool.interval 0.25
+expect-cell defaria/items/pickaxe.json5[head=defaria:veyrite] tool.interval 0.23
 cell defaria/items/pickaxe.json5[head=defaria:brindle] tool.damage
 wait 5
 screenshot target/scenarios/editor/balance/source.png
 wait 1
-cell defaria/materials/brindle.json5 stats.tool_damage
+cell defaria/materials/brindle.json5 stats.mining_damage
 type 41.5
 screenshot target/scenarios/editor/balance/typing.png
 wait 1
 key Enter
 wait 2
-expect-cell defaria/materials/brindle.json5 stats.tool_damage 41.5
+expect-cell defaria/materials/brindle.json5 stats.mining_damage 41.5
 key Escape
 unsaved 1
 settle

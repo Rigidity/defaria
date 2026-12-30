@@ -2301,6 +2301,63 @@ mod tests {
     }
 
     #[test]
+    fn pick_heads_and_drill_bits_set_the_pace_on_greystone() {
+        use crate::mining::{FULL_DAMAGE, damage_share, hit_rule, hit_wear, wear_for};
+        use crate::tool_heat::{ToolHeats, pace};
+
+        let content = Content::load(MODS_DIR);
+        let rock = content.default_state("defaria:stone").unwrap();
+        let hardness = content.state(rock).hardness;
+        let mine = |item| {
+            let held = Some(item);
+            let share = damage_share(hit_rule(&content, rock, held).unwrap(), hardness);
+            let wear = hit_wear(&content, rock, held);
+            let hits = FULL_DAMAGE.div_ceil(share);
+            let last = FULL_DAMAGE - (hits - 1) * share;
+            let cost = u32::from(hits - 1) * wear + wear_for(&content, held, wear, last, hardness);
+            (hits, cost)
+        };
+        let pick = content.item("defaria:pickaxe").unwrap();
+        let drill = content.item("defaria:drill").unwrap();
+        let starter = content.default_item("defaria:pickaxe").unwrap();
+        assert_eq!(mine(starter), (3, 3000));
+        assert_eq!(content.tool(starter).unwrap().interval, 0.25);
+
+        let close = |a: f32, b: f32| assert!((a - b).abs() < 1e-5, "{a} != {b}");
+        for (metal, seconds, rate, life, swings, drilling) in [
+            ("defaria:brindle", 0.27, 4., 1000, 2, (5, 1389)),
+            ("defaria:luma", 0.25, 6., 460, 1, (4, 1000)),
+            ("defaria:veyrite", 0.23, 9.6, 1500, 1, (3, 679)),
+        ] {
+            let item = pick.state(&[("head", metal)]).unwrap();
+            let tool = content.tool(item).unwrap();
+            close(tool.interval, seconds);
+            close(tool.damage / seconds, rate);
+            assert_eq!(mine(item), (swings, u32::from(swings) * 1000));
+            assert_eq!(tool.durability, Some(life * 1000));
+
+            for (body, heating) in [
+                ("defaria:brindle", 0.22),
+                ("defaria:luma", 0.16),
+                ("defaria:veyrite", 0.18),
+            ] {
+                let item = drill.state(&[("bit", metal), ("body", body)]).unwrap();
+                let bit = content.tool(item).unwrap();
+                close(bit.interval, seconds * 0.4);
+                close(bit.damage / bit.interval, rate * 0.75);
+                assert_eq!(mine(item), drilling);
+                assert_eq!(bit.durability, tool.durability);
+                let mut heats = ToolHeats::default();
+                let first = heats.work(&content, item, bit.interval).unwrap();
+                close(first.heat, heating * bit.interval);
+                heats.add(&content, item, 0.5);
+                let hot = pace(&content, Some(item), Some(&heats), false).unwrap();
+                close(hot.seconds, bit.interval / 1.9);
+            }
+        }
+    }
+
+    #[test]
     fn veyrite_needs_a_metal_pick_in_every_host_rock() {
         use crate::mining::{Blocked, hit_rule};
         let content = Content::load(MODS_DIR);
