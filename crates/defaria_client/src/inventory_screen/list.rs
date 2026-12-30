@@ -53,6 +53,8 @@ impl Plugin for ListPlugin {
             .register_type::<ListEntry>()
             .register_type::<ListHeading>()
             .register_type::<ListFilter>()
+            .register_type::<ExpandedGroups>()
+            .register_type::<CatalogGroup>()
             .init_resource::<PressedEntries>()
             .add_observer(note_press)
             .add_observer(toggle_group)
@@ -109,12 +111,14 @@ pub struct ItemList {
 }
 
 /// Expansion belongs to this screen and survives changes to its search.
-#[derive(Component, Default)]
+#[derive(Component, Default, Reflect)]
+#[reflect(Component)]
 struct ExpandedGroups(BTreeSet<u32>);
 
 /// A disclosure tile is deliberately separate from ListEntry: it can't be
 /// transferred, dragged or put on the hotbar like an individual variant.
-#[derive(Component)]
+#[derive(Component, Reflect)]
+#[reflect(Component)]
 pub struct CatalogGroup(pub u32);
 
 fn toggle_group(
