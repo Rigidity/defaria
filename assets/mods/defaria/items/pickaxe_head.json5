@@ -1,9 +1,9 @@
 // The working part of a pickaxe, which wears out: its wear is the pickaxe's.
 {
   name: "{material} Pickaxe Head",
-  properties: { material: { materials: ["#wood", "#rock", "#metal"], default: "stone" } },
+  properties: { material: { materials: ["#rock", "#metal"], default: "greystone" } },
   texture: { texture: "pickaxe_head", materials: { material: "{material}" } },
-  description: "For a pickaxe. It does the work, and wears out.",
+  description: "{material.description}\nVeyrite ore needs a Brindle, Luma or Veyrite head.",
   // Each wears on its own.
   unique: true,
   hardness: { materials: { material: 1 } },

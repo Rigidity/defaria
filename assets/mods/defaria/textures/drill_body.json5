@@ -1,7 +1,7 @@
 // The body as it's drawn on the drill.
 {
   layers: [
-    { image: "items/drill_body", material: "$metal" },
-    { image: "items/drill_grip", palette: ["#602810", "#985226", "#f1913a"] },
+    { image: "drill_body", material: "$metal" },
+    { image: "drill_grip", palette: ["#602810", "#985226", "#f1913a"] },
   ],
 }

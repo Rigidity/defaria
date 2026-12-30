@@ -416,3 +416,25 @@ fn portable_save_restores_after_backup_but_never_overwrites_a_new_arrival() {
     transaction::PORTABLE.set(false);
     fs::remove_dir_all(root.parent().unwrap()).unwrap();
 }
+
+#[test]
+fn renaming_into_an_existing_nested_patch_changes_nothing() {
+    let (root, _, cube) = patched_model("nested-patch");
+    let patches = root.join("other/patches/demo/models");
+    fs::create_dir_all(patches.join("nested")).unwrap();
+    let other = patches.join("nested/new.json5");
+    fs::write(&other, "// existing\n{}").unwrap();
+    let mut editor = Editor::new(Project::scan(&root));
+    assert!(editor.rename(&cube, "sub/new").is_err());
+    assert_eq!(fs::read_to_string(&other).unwrap(), "// existing\n{}");
+    assert_eq!(
+        fs::read_to_string(patches.join("cube.json5")).unwrap(),
+        "// patch\n{}"
+    );
+    assert_eq!(
+        fs::read_to_string(editor.project.path_of(&cube)).unwrap(),
+        "// original\n{}"
+    );
+    assert!(!root.join("demo/models/sub/new.json5").exists());
+    fs::remove_dir_all(root).unwrap();
+}

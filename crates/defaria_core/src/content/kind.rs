@@ -109,7 +109,7 @@ impl DefKind {
     pub fn of_path(path: &str) -> Option<(DefKind, &str)> {
         let (folder, rest) = path.split_once('/')?;
         let name = rest.strip_suffix(".json5")?;
-        Some((Self::from_folder(folder)?, name))
+        Some((Self::from_folder(folder)?, super::file_name(name)))
     }
 
     /// One of its kind, in the singular: `block`, `category`.

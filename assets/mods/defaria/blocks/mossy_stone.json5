@@ -2,12 +2,13 @@
 // onto bare stone next to it that's open to the air
 // (scripts/mossy_stone.luau).
 {
-  name: "Mossy Stone",
+  name: "Mossy {rock}",
+  properties: { rock: { materials: "#rock", default: "greystone" } },
   model: "cube",
-  textures: { all: "mossy_stone" },
-  hardness: 1.5,
-  made_of: "stone",
-  weight: 2,
+  textures: { all: { texture: "mossy_stone", materials: { rock: "{rock}" } } },
+  hardness: { materials: { rock: 1 } },
+  made_of: "{rock}",
+  weight: { materials: { rock: 1 } },
   category: "natural",
   script: "mossy_stone",
 }

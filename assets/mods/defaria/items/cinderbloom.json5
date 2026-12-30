@@ -2,6 +2,5 @@
 {
   description: "Eat for 2 hunger, roast a pair or make matching dye. Sneak to plant.",
   food: { feeds: { hunger: 2 }, time: 0.5 },
-  variants: [{ when: { color: "colors/yellow" }, texture: "honeybell" }],
   texture: { texture: "cinderbloom", materials: { color: "{color}" } },
 }

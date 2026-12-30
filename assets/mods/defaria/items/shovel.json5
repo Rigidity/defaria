@@ -1,8 +1,9 @@
 // A metal or rock head on a wooden handle; each pair is its own item.
 {
   name: "{head} Shovel",
+  description: "{head.description}",
   properties: {
-    head: { materials: ["#metal", "#rock"], default: "stone" },
+    head: { materials: ["#metal", "#rock"], default: "greystone" },
     handle: { materials: "#wood", default: "sailwood" },
   },
   texture: { texture: "shovel", materials: { head: "{head}", handle: "{handle}" } },

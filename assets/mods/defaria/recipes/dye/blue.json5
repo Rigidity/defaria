@@ -1,7 +1,7 @@
 // Blue dye, mixed: no flower that grows is blue.
 {
   tags: ["hand"],
-  inputs: [{ item: "dye", when: { color: "colors/cyan" } }, { item: "dye", when: { color: "colors/purple" } }],
-  outputs: [{ item: "dye", properties: { color: "colors/blue" }, count: 2 }],
+  inputs: [{ item: "dye", when: { color: "cyan" } }, { item: "dye", when: { color: "purple" } }],
+  outputs: [{ item: "dye", properties: { color: "blue" }, count: 2 }],
   time: 0.5,
 }

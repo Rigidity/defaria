@@ -5,7 +5,7 @@
 wait 3
 open defaria/images/stone.png
 settle
-material defaria:stone
+material defaria:greystone
 wait 2
 screenshot target/scenarios/editor/pixels/stone.png
 wait 1

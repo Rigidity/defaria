@@ -1,0 +1,47 @@
+time set noon
+weather clear 900
+camera 64 124 104 0 -3
+settle
+fill 56 119 93 59 120 93 stone_bricks[rock=greystone]
+fill 56 121 93 59 122 93 mossy_stone[rock=greystone]
+fill 56 123 93 59 124 93 stone[rock=greystone,ore=brindle]
+fill 56 125 93 59 126 93 stone[rock=greystone]
+fill 56 127 93 59 128 93 smooth_stone[rock=greystone]
+give loose_stone[rock=greystone] 4
+hotbar 1 pickaxe[head=greystone]
+fill 60 119 93 63 120 93 stone_bricks[rock=ivrel]
+fill 60 121 93 63 122 93 mossy_stone[rock=ivrel]
+fill 60 123 93 63 124 93 stone[rock=ivrel,ore=brindle]
+fill 60 125 93 63 126 93 stone[rock=ivrel]
+fill 60 127 93 63 128 93 smooth_stone[rock=ivrel]
+give loose_stone[rock=ivrel] 4
+hotbar 2 pickaxe[head=ivrel]
+fill 64 119 93 67 120 93 stone_bricks[rock=roskar]
+fill 64 121 93 67 122 93 mossy_stone[rock=roskar]
+fill 64 123 93 67 124 93 stone[rock=roskar,ore=brindle]
+fill 64 125 93 67 126 93 stone[rock=roskar]
+fill 64 127 93 67 128 93 smooth_stone[rock=roskar]
+give loose_stone[rock=roskar] 4
+hotbar 3 pickaxe[head=roskar]
+fill 68 119 93 71 120 93 stone_bricks[rock=duskrock]
+fill 68 121 93 71 122 93 mossy_stone[rock=duskrock]
+fill 68 123 93 71 124 93 stone[rock=duskrock,ore=brindle]
+fill 68 125 93 71 126 93 stone[rock=duskrock]
+fill 68 127 93 71 128 93 smooth_stone[rock=duskrock]
+give loose_stone[rock=duskrock] 4
+hotbar 4 pickaxe[head=duskrock]
+wait 30
+screenshot target/scenarios/rock-layers/samples.png
+wait 2
+camera -192 125 48 90 -50
+settle
+wait 15
+screenshot target/scenarios/rock-layers/ridge.png
+wait 2
+# Cut away a section to expose the natural beds.
+camera -192 68 76 0 -4
+settle
+fill -218 18 49 -166 144 79 air
+wait 40
+screenshot target/scenarios/rock-layers/cut.png
+wait 1

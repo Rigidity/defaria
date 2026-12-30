@@ -1,0 +1,22 @@
+time set noon
+weather clear 900
+camera 0 57 140 120 -40
+settle
+wait 12
+screenshot target/scenarios/home-regions/forest.png
+wait 2
+camera 64 52 88 5 -35
+settle
+wait 10
+screenshot target/scenarios/home-regions/meadow.png
+wait 2
+camera -192 124 48 90 -55
+settle
+wait 10
+screenshot target/scenarios/home-regions/valley.png
+wait 2
+camera 76 55 -88 -70 -30
+settle
+wait 10
+screenshot target/scenarios/home-regions/marsh.png
+wait 2

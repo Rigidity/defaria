@@ -33,9 +33,9 @@ just what it declares; when the API changes, change it too.
 ## Where scripts go
 
 Each mod's scripts are `.luau` files in its `scripts/` folder. A script's
-id is its mod's id and its path there, without the extension, like every
+id is its mod's id and its filename without the extension, like every
 other id: `scripts/furnace.luau` in mod `defaria` is `defaria:furnace`,
-and `scripts/machines/pump.luau` is `defaria:machines/pump`. In a mod's
+and `scripts/machines/pump.luau` is `defaria:pump`. In a mod's
 files, `"furnace"` means `<this mod>:furnace`.
 
 A `.luau` file anywhere else in a mod is reported and ignored.
@@ -353,7 +353,7 @@ A hook's `block` is a handle on a block by position:
 | `block.tool` | The tool it needs to be mined, `{ kind, level }`, or nil if it breaks by hand (and for a voxel of two halves, which may need one each: see `hit.block`). |
 | `block:set_damage(share)` | Damages it that much, from 0 (as good as new) up to nearly 1: it never breaks it, which `block:destroy()` does. Both halves of two. It [mends](modding.md#mending) from there as after a hit. Returns whether it changed. |
 | `block:stat(name)` | A stat of its state (`hardness`, `weight` or one of the block's `stats`), or nil. |
-| `block:is(matcher)` | Whether its state is one a matcher matches, written as in mod files (see `world.item_is`): `block:is("#rock")`, `block:is({ block = "defaria:soil", when = { turf = "defaria:grass" } })`. |
+| `block:is(matcher)` | Whether its state is one a matcher matches, written as in mod files (see `world.item_is`): `block:is("#rock")`, `block:is({ block = "defaria:soil", when = { turf = "defaria:fern_grass" } })`. |
 | `block:neighbour(face)` | The block next to it on that face, or nil if that isn't loaded. |
 | `block:schedule(ticks)` | Runs its `on_scheduled` `ticks` world ticks from now (20 a second; a whole number from 1 to 2^31). Returns whether it's scheduled: false if the block isn't loaded. See [Scheduled ticks](#scheduled-ticks). |
 | `block:scheduled()` | How many ticks until its `on_scheduled` runs (0 for one that's due), or nil if it hasn't asked for one. On a client, an error. |

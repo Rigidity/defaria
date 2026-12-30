@@ -65,7 +65,7 @@ pub const MAX_BLEND: f32 = 4.0;
 /// The climate every `land` planet has, from its own noise, before the
 /// planet's own: how far inland and high the land is (its continents),
 /// and how worn smooth it is (its erosion).
-pub const LAND_CLIMATE: [&str; 2] = ["inland", "smooth"];
+pub const LAND_CLIMATE: [&str; 4] = ["inland", "smooth", "elevation", "rugged"];
 /// The deepest caves may reach under the surface, in blocks.
 pub const MAX_CAVE_DEPTH: u32 = 1024;
 /// The most a 3D noise may be squashed, or stretched (its inverse).
@@ -104,6 +104,7 @@ pub struct Planet {
     /// How it rains; none if it never does.
     pub weather: Option<Climate>,
     pub ground: Ground,
+    pub strata: Option<Strata>,
     pub sea: Sea,
     /// Its `surface` placements, in the order it lists them.
     pub covers: Vec<Cover>,
@@ -187,12 +188,24 @@ pub struct Biomes {
     /// The planet's own climate noises, by name, in order: climate `i`
     /// in a biome's ranges is [`LAND_CLIMATE`]'s first, then these.
     pub climate: Vec<(String, Noise)>,
+    /// Optional independent region fields, with bias in list order.
+    pub regions: Option<Regions>,
     /// How much further off than the nearest another biome may be and
     /// still shape the land: more than 0, at most [`MAX_BLEND`].
     pub blend: f32,
     /// At least one, at most [`MAX_BIOMES`], in the order the planet
     /// lists them.
     pub list: Vec<PlanetBiome>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Regions {
+    pub scale: f32,
+    pub warp: f32,
+    pub climate_weight: f32,
+    pub elevation_scale: f32,
+    pub transition: f32,
+    pub bias: Vec<f32>,
 }
 
 /// One of a planet's biomes, all filled in.
@@ -686,6 +699,113 @@ fn bake_space(def: SpaceDef) -> Result<Space, String> {
     })
 }
 
+/// Tables indexed by the original block state. Ore, facing and other
+/// properties survive a change of the host material.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Strata {
+    pub noise: Noise3,
+    pub materials: Vec<(super::schema::RockRegionDef, Vec<BlockState>)>,
+    pub region_scale: f32,
+    pub deposit_weight: f32,
+    pub intrusion_weight: f32,
+    pub depth: f32,
+}
+
+fn bake_strata(
+    def: &super::schema::StrataDef,
+    rock: BlockState,
+    namespace: &str,
+    content: &Content,
+) -> Result<Strata, String> {
+    let noise = noise3("strata", def.scale, def.squash, def.octaves)?;
+    if !(1..=32).contains(&def.materials.len()) {
+        return Err("strata needs 1 to 32 materials".into());
+    }
+    let ground = content.block_of(rock);
+    let mut blocks = vec![ground];
+    for id in &def.blocks {
+        let id = qualify(id, namespace)?;
+        blocks.push(
+            content
+                .block(&id)
+                .ok_or_else(|| format!("strata: unknown block {id}"))?,
+        );
+    }
+    for b in &blocks {
+        if !b
+            .properties
+            .iter()
+            .any(|p| p.name == def.property && p.materials)
+        {
+            return Err(format!(
+                "strata: {} needs material property {}",
+                b.id, def.property
+            ));
+        }
+    }
+    let mut materials = Vec::new();
+    if !(1.0..=MAX_HEIGHT).contains(&def.region_scale) || !(1.0..=MAX_HEIGHT).contains(&def.depth) {
+        return Err(format!(
+            "strata region_scale and depth must be 1 to {MAX_HEIGHT}"
+        ));
+    }
+    if [def.deposit_weight, def.intrusion_weight]
+        .iter()
+        .any(|v| !(0.0..=16.0).contains(v))
+    {
+        return Err("strata deposit and intrusion weights must be 0 to 16".into());
+    }
+    for r in &def.materials {
+        let material = qualify(&r.material, namespace)?;
+        if [r.bias, r.inland, r.erosion, r.rugged, r.river, r.deep]
+            .iter()
+            .any(|v| !(-16.0..=16.0).contains(v))
+        {
+            return Err(format!("strata: {material} weights must be -16 to 16"));
+        }
+        if materials
+            .iter()
+            .any(|(prior, _): &(super::schema::RockRegionDef, _)| prior.material == material)
+        {
+            return Err(format!("strata: duplicate material {material}"));
+        }
+        let mut table: Vec<_> = (0..content.states.len())
+            .map(|i| BlockState(i as u16))
+            .collect();
+        for b in &blocks {
+            for state in b.states() {
+                let mut values = super::str_pairs(&content.state(state).values);
+                for (key, value) in &mut values {
+                    if *key == def.property {
+                        *value = &material;
+                    }
+                }
+                table[state.0 as usize] = b.state(&values).ok_or_else(|| {
+                    format!(
+                        "strata: {} cannot use {material} for {}",
+                        b.id, def.property
+                    )
+                })?;
+            }
+        }
+        materials.push((
+            super::schema::RockRegionDef {
+                material,
+                ..r.clone()
+            },
+            table,
+        ));
+    }
+    Ok(Strata {
+        noise,
+        materials,
+        region_scale: def.region_scale,
+        depth: def.depth,
+        deposit_weight: def.deposit_weight,
+        intrusion_weight: def.intrusion_weight,
+    })
+}
+
 /// Bakes planet `id`, from mod `namespace`.
 pub fn bake_planet(
     id: &str,
@@ -728,6 +848,11 @@ pub fn bake_planet(
             content.block_of(fluid).id
         ));
     }
+    let strata = def
+        .strata
+        .as_ref()
+        .map(|d| bake_strata(d, ground.rock, namespace, content))
+        .transpose()?;
     let shape = bake_shape(&def.shape)?;
     let (
         Features {
@@ -743,6 +868,7 @@ pub fn bake_planet(
         &def.features,
         def.biomes.as_ref(),
         ground,
+        strata.as_ref(),
         namespace,
         content,
     )?;
@@ -830,6 +956,7 @@ pub fn bake_planet(
         sky,
         weather,
         ground,
+        strata,
         sea: Sea {
             fluid,
             level: level("sea.level", def.sea.level)?,
@@ -854,6 +981,7 @@ fn bake_regions(
     placements: &[PlacedFeatureDef],
     biomes: Option<&PlanetBiomesDef>,
     ground: Ground,
+    strata: Option<&Strata>,
     namespace: &str,
     content: &Content,
 ) -> Result<(Features, Option<Biomes>), String> {
@@ -876,7 +1004,7 @@ fn bake_regions(
         };
         cover.top_only =
             (cover.blocks.iter()).any(|&block| content.block_of(block).support.is_none());
-        cover.on = stood_on(cover, grounds, content);
+        cover.on = stood_on(cover, grounds, strata, content);
         if cover.on.is_empty() {
             let from = match cover.biome {
                 Some(biome) => format!("`biomes`: `list` {}: its `features`", biome + 1),
@@ -950,9 +1078,11 @@ pub fn bake_biome(def: &BiomeDef, namespace: &str, content: &Content) -> Result<
     };
     let climate = (def.climate.iter())
         .map(|(name, &[low, high])| {
-            if !(-1.0..=1.0).contains(&low) || !(-1.0..=1.0).contains(&high) || low > high {
+            let limit = if name == "elevation" { MAX_HEIGHT } else { 1.0 };
+            let min = if name == "rugged" { 0.0 } else { -limit };
+            if !(min..=limit).contains(&low) || !(min..=limit).contains(&high) || low > high {
                 return Err(format!(
-                    "`climate.{name}` of [{low}, {high}]: two numbers from -1 to 1, the first \
+                    "`climate.{name}` of [{low}, {high}]: two numbers from {min} to {limit}, the first \
                      no more than the second"
                 ));
             }
@@ -1050,6 +1180,13 @@ fn planet_biomes(
     if def.list.is_empty() || def.list.len() > MAX_BIOMES {
         return Err(format!("`list`: 1 to {MAX_BIOMES} biomes"));
     }
+    if let Some(r) = &def.regions
+        && !(1.0..=MAX_HEIGHT).contains(&r.elevation_scale)
+    {
+        return Err(format!(
+            "`regions.elevation_scale` must be 1 to {MAX_HEIGHT}"
+        ));
+    }
     let axis = |name: &str| {
         (LAND_CLIMATE.iter().map(|n| n.to_string()))
             .chain(climate.iter().map(|(n, _)| n.clone()))
@@ -1071,7 +1208,14 @@ fn planet_biomes(
                              climate"
                         ))
                     })?;
-                    Ok((axis, *low, *high))
+                    if matches!(name.as_str(), "elevation" | "rugged") && def.regions.is_none() {
+                        return Err(at(format!("biome {id} needs regions for {name}")));
+                    }
+                    let scale = match &def.regions {
+                        Some(r) if name == "elevation" => r.elevation_scale,
+                        _ => 1.0,
+                    };
+                    Ok((axis, low / scale, high / scale))
                 })
                 .collect::<Result<Vec<_>, String>>()?;
             Ok(PlanetBiome {
@@ -1090,7 +1234,43 @@ fn planet_biomes(
             })
         })
         .collect::<Result<Vec<_>, String>>()?;
+    let regions = if let Some(r) = &def.regions {
+        noise("regions", r.scale, 1)?;
+        for (key, value, max) in [
+            ("warp", r.warp, r.scale),
+            ("climate_weight", r.climate_weight, MAX_FACTOR),
+            ("transition", r.transition, def.blend),
+        ] {
+            if !(0.0..=max).contains(&value) {
+                return Err(format!("`regions.{key}` of {value}: expected 0 to {max}"));
+            }
+        }
+        let mut bias = vec![None; list.len()];
+        for (name, value) in &r.bias {
+            let id = qualify(name, namespace)?;
+            let index = list
+                .iter()
+                .position(|b| b.id == id)
+                .ok_or_else(|| format!("regions.bias: {id} isn't listed on this planet"))?;
+            if !(-MAX_BLEND..=MAX_BLEND).contains(value) || bias[index].replace(*value).is_some() {
+                return Err(format!(
+                    "regions.bias: use one value from -{MAX_BLEND} to {MAX_BLEND} for {id}"
+                ));
+            }
+        }
+        Some(Regions {
+            scale: r.scale,
+            warp: r.warp,
+            climate_weight: r.climate_weight,
+            elevation_scale: r.elevation_scale,
+            transition: r.transition,
+            bias: bias.into_iter().map(Option::unwrap_or_default).collect(),
+        })
+    } else {
+        None
+    };
     Ok(Biomes {
+        regions,
         climate,
         blend: def.blend,
         list,
@@ -1613,11 +1793,29 @@ fn bake_cover(
 }
 
 /// Which blocks of `grounds` `cover` stands on (see [`Cover::on`]).
-fn stood_on(cover: &Cover, grounds: &[Ground], content: &Content) -> Vec<BlockState> {
+fn stood_on(
+    cover: &Cover,
+    grounds: &[Ground],
+    strata: Option<&Strata>,
+    content: &Content,
+) -> Vec<BlockState> {
     let mut on: Vec<BlockState> = (grounds.iter())
         .flat_map(|ground| match cover.top_only {
             true => vec![ground.top],
-            false => vec![ground.top, ground.shore, ground.rock],
+            false => {
+                let mut states = vec![ground.top, ground.shore];
+                if let Some(strata) = strata {
+                    states.extend(
+                        strata
+                            .materials
+                            .iter()
+                            .map(|(_, table)| table[ground.rock.0 as usize]),
+                    );
+                } else {
+                    states.push(ground.rock);
+                }
+                states
+            }
         })
         .filter(|&ground| (cover.blocks.iter()).all(|&block| content.supports(block, ground)))
         .collect();
@@ -2910,6 +3108,30 @@ mod tests {
         }
     }
 
+    #[test]
+    fn strata_change_the_host_and_keep_the_ore() {
+        let content = fixture();
+        let planet = content
+            .planets
+            .iter()
+            .find(|p| p.id == "fixture:regions")
+            .unwrap();
+        let beds = planet.strata.as_ref().unwrap();
+        let ore = |rock: &str| {
+            content
+                .block_state(
+                    "fixture:stone",
+                    &[("rock", rock), ("ore", "fixture:copper")],
+                )
+                .unwrap()
+        };
+        let copper = ore("fixture:stone");
+        for (material, table) in &beds.materials {
+            assert_eq!(table[copper.0 as usize], ore(&material.material));
+            assert_eq!(table[planet.ground.top.0 as usize], planet.ground.top);
+        }
+    }
+
     /// The test mods' `varied` planet lists its biomes, each filled in
     /// from the planet's ground, placed by the climate it names.
     #[test]
@@ -2929,7 +3151,7 @@ mod tests {
                 "fixture:wetlands"
             ]
         );
-        // `damp` sorts before `warmth`, after the land's two.
+        // `damp` sorts before `warmth`, after the land's four.
         let names: Vec<&str> = biomes.climate.iter().map(|(n, _)| n.as_str()).collect();
         assert_eq!(names, ["damp", "warmth"]);
         assert_eq!(biomes.blend, 0.4);
@@ -2943,8 +3165,8 @@ mod tests {
         assert_eq!(desert.ground.rock, planet.ground.rock);
         assert_eq!(desert.ground.shore, planet.ground.shore);
         assert_eq!(desert.land.rugged, 0.0);
-        assert_eq!(desert.ranges, [(2, -1.0, 0.0), (3, 0.3, 1.0)]);
-        assert_eq!(highlands.ranges, [(0, 0.0, 1.0), (3, -1.0, -0.3)]);
+        assert_eq!(desert.ranges, [(4, -1.0, 0.0), (5, 0.3, 1.0)]);
+        assert_eq!(highlands.ranges, [(0, 0.0, 1.0), (5, -1.0, -0.3)]);
         // The home planet has none.
         assert!(content.planet().unwrap().biomes.is_none());
     }

@@ -1,0 +1,30 @@
+{
+  "source": "stillwater/drafts/plants/bent-sapling_2.png",
+  "down": 1,
+  "layers": {
+    "driftwillow_sapling_bark": {
+      "key": "a",
+      "levels": [
+        1,
+        6
+      ],
+      "colors": [
+        "#b2aca7",
+        "#d7d2cb"
+      ]
+    },
+    "driftwillow_sapling_leaves": {
+      "key": "b",
+      "levels": [
+        1,
+        6
+      ],
+      "colors": [
+        "#3d4934",
+        "#697966",
+        "#a7b0a2",
+        "#b5b7b2"
+      ]
+    }
+  }
+}

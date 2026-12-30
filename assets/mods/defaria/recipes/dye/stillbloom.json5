@@ -1,0 +1,6 @@
+{
+  tags: ["hand"],
+  inputs: [{ item: "stillbloom" }],
+  outputs: [{ item: "dye", properties: { color: "white" } }],
+  time: 0.5,
+}

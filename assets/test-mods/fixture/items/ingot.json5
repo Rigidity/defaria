@@ -1,6 +1,7 @@
 // A bar of any metal, as the electric furnace smelts out of ore.
 {
   name: "{metal} Ingot",
+  description: "{metal.description}",
   properties: { metal: { materials: "#metal", default: "iron" } },
   texture: { texture: "ingot", materials: { metal: "{metal}" } },
   upright_in_hand: true,

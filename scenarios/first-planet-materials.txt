@@ -1,5 +1,5 @@
 # Staged material samples in daylight. From the left, fuel, wire metal,
-# casing metal, cell metal and glass stone. Compare with base-ores.txt.
+# casing metal, cell metal and sand. Compare with base-ores.txt.
 wait 5
 time set noon
 weather clear 100000
@@ -11,7 +11,7 @@ fill 43 81 40 45 83 40 stone[ore=volcanite]
 fill 46 81 40 48 83 40 stone[ore=luma]
 fill 49 81 40 51 83 40 stone[ore=brindle]
 fill 52 81 40 54 83 40 stone[ore=veyrite]
-fill 55 81 40 57 83 40 sunstone
+fill 55 81 40 57 83 40 soil[soil=sand]
 fill 43 81 43 45 81 43 furnace[facing=south]
 fill 46 81 43 48 81 43 wire[metal=luma]
 fill 49 81 43 51 81 43 machine_casing
@@ -27,7 +27,7 @@ hotbar 4 metal_chunk[metal=brindle]
 hotbar 5 ingot[metal=brindle]
 hotbar 6 metal_chunk[metal=veyrite]
 hotbar 7 ingot[metal=veyrite]
-hotbar 8 sunstone
+hotbar 8 soil[soil=sand]
 hotbar 9 pickaxe[head=brindle]
 wait 20
 screenshot target/scenarios/first-planet-materials/bench.png

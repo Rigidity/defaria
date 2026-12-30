@@ -13,7 +13,7 @@
     move_speed: 0.25,
     view: { color: "#c2460c", distance: 2 },
     // Heard where it creeps or falls.
-    sound: "loops/lava",
+    sound: "lava",
     // In kelvin: hotter than Luma melts.
     temperature: 1400,
   },

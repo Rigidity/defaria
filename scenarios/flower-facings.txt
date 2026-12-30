@@ -4,7 +4,7 @@
 camera 24 104 27 0 -30
 settle
 time set 12:00
-fill 14 100 14 34 100 28 soil[turf=grass]
+fill 14 100 14 34 100 28 soil[turf=fern_grass]
 fill 20 101 22 20 101 22 cinderbloom[facing=north]
 fill 22 101 22 22 101 22 cinderbloom[facing=east]
 fill 24 101 22 24 101 22 cinderbloom[facing=south]

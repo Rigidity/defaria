@@ -1,0 +1,12 @@
+{
+  "source": "stillwater/drafts/textures/jade-turf_2.png",
+  "layers": {
+    "marsh_grass": {
+      "key": "a",
+      "levels": [
+        1,
+        6
+      ]
+    }
+  }
+}

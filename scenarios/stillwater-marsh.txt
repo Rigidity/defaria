@@ -1,0 +1,23 @@
+time set noon
+weather clear 900
+camera 168 23 -250 -55 -18
+settle
+wait 15
+screenshot target/scenarios/stillwater-marsh/bank.png
+wait 1
+# Isolated garden above the river. The reed should seed a pad over the water.
+camera 150 44 -244 0 -25
+settle
+fill 146 41 -250 154 42 -246 soil[soil=dirt,turf=marsh_grass]
+fill 150 42 -247 150 42 -247 air
+pour 150 42 -247 water 1
+fill 150 43 -248 150 43 -248 silverreed
+fill 149 43 -248 149 43 -248 stillbloom
+fill 151 43 -248 151 43 -248 marshcap
+fill 152 43 -248 152 43 -248 sapling[wood=driftwillow]
+fill 148 43 -248 148 43 -248 log[wood=driftwillow]
+random-ticks 2048
+wait 180
+network 150 43 -247
+screenshot target/scenarios/stillwater-marsh/garden.png
+wait 2

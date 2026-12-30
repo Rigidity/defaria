@@ -1,7 +1,7 @@
 // Glow Paste inlaid in stone.
 {
   layers: [
-    { image: "light_tile_stone", material: "stone" },
+    { image: "light_tile_stone", material: "greystone" },
     { image: "light_tile_inlay", palette: ["#1f8d96", "#29b5bb", "#3cd8d6", "#63f0e8", "#a4fff6", "#e6fffc"] },
   ],
 }

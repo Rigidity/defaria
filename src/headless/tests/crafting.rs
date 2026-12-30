@@ -701,7 +701,7 @@ fn the_first_walk_crafts_and_places_a_wick_lantern() {
     run_more(&mut app, &format!("hotbar 9 none{place}"));
     assert_eq!(inventory(&mut app).count(lamp), 0);
     let world = server_world(&app);
-    let (coord, local) = ChunkCoord::split(IVec3::new(64, 18, -51));
+    let (coord, local) = ChunkCoord::split(IVec3::new(64, 19, 81));
     let entity = world.resource::<ChunkMap>().get(coord).unwrap();
     assert_eq!(world.get::<Chunk>(entity).unwrap().at(local), block);
 }

@@ -1,0 +1,5 @@
+{
+  layers: [
+    { image: "roasted_blooms", palette: ["#421c10", "#984319", "#df7422", "#ffb942", "#fff298"] },
+  ],
+}

@@ -1,7 +1,7 @@
 // A rolled bedroll of any color.
 {
   layers: [
-    { image: "items/bedroll_roll", material: "$color" },
-    { image: "items/bedroll_strap", palette: ["#2c1303", "#5a2c0c", "#8a4a18", "#b4712c", "#d8964a", "#f0bb72"] },
+    { image: "bedroll_roll", material: "$color" },
+    { image: "bedroll_strap", palette: ["#2c1303", "#5a2c0c", "#8a4a18", "#b4712c", "#d8964a", "#f0bb72"] },
   ],
 }

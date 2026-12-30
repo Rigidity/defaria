@@ -1,6 +1,5 @@
-# Separate checks for the HUD, analysing an ingot and observing a
-# powered batch. The first motor finishes without an output tube and
-# should not count. The second finishes after that tube is added.
+# Check the starting quests, analysing an ingot and a powered press.
+# The second batch runs after the output tube connects to the crate.
 camera 48.5 82.6 49 0 -8
 settle
 fill 42 80 40 54 80 52 stone

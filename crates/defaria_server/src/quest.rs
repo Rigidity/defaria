@@ -179,17 +179,25 @@ fn check_have(
         for i in open {
             let quest = &content.quests[i];
             for (goal, def) in quest.goals.iter().enumerate() {
-                let GoalKind::Have(states) = &def.kind else {
+                let GoalKind::Have { states, same_item } = &def.kind else {
                     continue;
                 };
                 if log.is_met(quest, goal) {
                     continue;
                 }
-                let held: u64 = (inventory.entries().iter())
-                    .filter(|stack| states.binary_search(&stack.item).is_ok())
-                    .map(|stack| stack.count as u64)
-                    .sum();
-                let held = held.min(u32::MAX as u64) as u32;
+                let held = if *same_item {
+                    states
+                        .iter()
+                        .map(|&item| inventory.count(item))
+                        .max()
+                        .unwrap_or_default()
+                } else {
+                    inventory
+                        .entries()
+                        .iter()
+                        .filter(|stack| states.binary_search(&stack.item).is_ok())
+                        .fold(0u32, |sum, stack| sum.saturating_add(stack.count))
+                };
                 // Only touched when it changes, or this would run again
                 // every frame.
                 if log.progress(quest, goal) != held.min(def.count) {

@@ -8,7 +8,7 @@
     body: { materials: "#metal", default: "brindle" },
   },
   texture: { texture: "drill", materials: { bit: "{bit}", body: "{body}" } },
-  description: "For rock, metal and dirt. Faster hot, until it overheats.",
+  description: "For rock, metal and dirt. Faster hot, until it overheats.\n{bit.description}\nVeyrite ore needs a Brindle, Luma or Veyrite bit.",
   unique: true,
   hardness: { materials: { bit: 1, body: 2 } },
   // What it comes apart into, and is put together from. It weighs what they

@@ -1,0 +1,6 @@
+{
+  "source": "food/crisp-blooms_2.png",
+  "layers": {
+    "roasted_blooms": { "key": "b", "levels": [0, 7] }
+  }
+}

@@ -2,7 +2,7 @@
 // handle. Missing its head, that's made first.
 {
   tags: ["hand"],
-  materials: { head: ["#wood", "#rock", "#metal"], wood: "#wood" },
+  materials: { head: ["#rock", "#metal"], wood: "#wood" },
   inputs: [
     { item: "pickaxe_head", when: { material: "{head}" } },
     { item: "stick", when: { wood: "{wood}" } },

@@ -1,0 +1,12 @@
+{
+  "source": "geology/rose-cloud_1.png",
+  "layers": {
+    "roskar": {
+      "key": "a",
+      "levels": [
+        1,
+        6
+      ]
+    }
+  }
+}

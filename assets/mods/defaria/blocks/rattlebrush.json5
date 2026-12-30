@@ -22,6 +22,6 @@
   category: "natural",
   description: "Break by hand for sticks",
   drops: [{ item: "stick", count: [1, 2] }],
-  support: [{ block: "soil" }, { block: "shore_slate" }, { block: "colored_sand" }],
+  support: [{ block: "soil" }, { block: "colored_sand" }],
   sounds: { all: "leaves", step: "soil_step" },
 }

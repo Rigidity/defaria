@@ -3,8 +3,8 @@
 //!
 //! Every mod is a folder in `assets/mods/` with a `mod.json5` manifest and
 //! a folder per kind of definition. The base game is the `defaria` mod. A
-//! definition's id is its mod's id and its path in the kind's folder, so
-//! `blocks/ores/iron.json5` in mod `defaria` is block `defaria:ores/iron`.
+//! definition's id is its mod's id and the filename without its extension, so
+//! `blocks/ores/iron.json5` in mod `defaria` is block `defaria:iron`.
 //! References inside a file may leave out the mod (`stone` means
 //! `<this mod>:stone`).
 //!
@@ -101,8 +101,8 @@ pub use place::Placement;
 pub use planet::{
     Biome, BiomeLand, Biomes, Caverns, Caves, Cliffs, Cover, CoverKind, Features, Ground, Grow,
     Knot, LAND_CLIMATE, Land, MAX_CLIMATE, MAX_HEIGHT, Masses, Music, Noise, Noise3, Overhangs,
-    Planet, PlanetBiome, Plateaus, Pools, Ring, Rivers, Rocks, Sea, Shape, Space, Structures,
-    Track, Trees, Veins,
+    Planet, PlanetBiome, Plateaus, Pools, Regions, Ring, Rivers, Rocks, Sea, Shape, Space, Strata,
+    Structures, Track, Trees, Veins,
 };
 pub use player::{
     FallRules, HAND_ROOM, HandBox, HandLook, JumpRules, Launch, PickupRules, PlayerRules, WearSlot,
@@ -452,6 +452,8 @@ pub struct Vertex {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Material {
     pub id: String,
+    /// Available to item descriptions through a material property.
+    pub description: Option<String>,
     /// Shown in names that use it, such as "Birch Log".
     pub name: String,
     pub tags: Vec<String>,
@@ -1134,6 +1136,8 @@ pub struct Item {
     /// How much fluid one of it holds, in [`FULL_FLUID`] units, if it's a
     /// fluid container (a bucket; see `fluid_container`).
     pub fluid_capacity: Option<u64>,
+    /// Placing this item targets the surface of fluids.
+    pub place_on_fluid: bool,
     /// The light it gives off in hand, if not its block's.
     pub light: Option<[u8; 3]>,
     /// Its icon is turned over along its rising diagonal in hand
@@ -1921,8 +1925,12 @@ pub fn check_namespace(id: &str) -> Result<(), String> {
     }
 }
 
-/// Checks the name part of an id: like a mod id, plus `-`, `.` and `/`
-/// between path segments.
+/// The name in an id, given a file path without its extension.
+pub fn file_name(path: &str) -> &str {
+    path.rsplit('/').next().unwrap()
+}
+
+/// Checks a relative name, including optional organizational folders.
 pub fn check_name(name: &str) -> Result<(), String> {
     let ok = !name.is_empty()
         && name.split('/').all(|segment| {
@@ -2009,6 +2017,11 @@ pub fn qualify(reference: &str, namespace: &str) -> Result<String, String> {
     let (namespace, name) = reference.split_once(':').unwrap_or((namespace, reference));
     check_namespace(namespace)?;
     check_name(name)?;
+    if name.contains('/') {
+        return Err(format!(
+            "use just the filename in `{reference}`, without folders"
+        ));
+    }
     Ok(format!("{namespace}:{name}"))
 }
 
@@ -2201,7 +2214,7 @@ mod tests {
     #[test]
     fn references_are_qualified_with_their_mod() {
         assert_eq!(qualify("stone", "fixture").unwrap(), "fixture:stone");
-        assert_eq!(qualify("ores/iron", "x").unwrap(), "x:ores/iron");
+        assert!(qualify("ores/iron", "x").is_err());
         assert_eq!(qualify("other:stone", "fixture").unwrap(), "other:stone");
         for bad in ["Stone", "a b", "", "x:", ":y", "a//b", "../up", "a:b:c"] {
             assert!(qualify(bad, "fixture").is_err(), "{bad}");
@@ -2287,6 +2300,35 @@ mod tests {
         assert_eq!(cap.feeds, [("defaria:hunger".to_string(), 8.0)]);
     }
 
+    #[test]
+    fn veyrite_needs_a_metal_pick_in_every_host_rock() {
+        use crate::mining::{Blocked, hit_rule};
+        let content = Content::load(MODS_DIR);
+        let stone = content.block("defaria:stone").unwrap();
+        let pick = content.item("defaria:pickaxe").unwrap();
+        let rocks = [
+            "defaria:greystone",
+            "defaria:ivrel",
+            "defaria:roskar",
+            "defaria:duskrock",
+        ];
+        let metals = ["defaria:luma", "defaria:brindle", "defaria:veyrite"];
+        for rock in rocks {
+            for ore in metals {
+                let block = stone.state(&[("rock", rock), ("ore", ore)]).unwrap();
+                for head in rocks.into_iter().chain(metals) {
+                    let tool = pick.state(&[("head", head)]).unwrap();
+                    let result = hit_rule(&content, block, Some(tool));
+                    if ore == "defaria:veyrite" && rocks.contains(&head) {
+                        assert_eq!(result, Err(Blocked::Level), "{rock} {ore} {head}");
+                    } else {
+                        assert!(result.is_ok(), "{rock} {ore} {head} {result:?}");
+                    }
+                }
+            }
+        }
+    }
+
     /// With nothing but bare hands, a new player of the base game can get a
     /// rock pickaxe, axe and shovel from what the land has, by hand alone,
     /// and with those, before any furnace, what's made of the leaves an axe
@@ -2312,6 +2354,14 @@ mod tests {
                 .chain(biomes.iter().flat_map(|b| &b.features.veins))
                 .map(|veins| veins.vein.block),
         );
+        if let Some(strata) = &planet.strata {
+            let natural = land.clone();
+            for (_, table) in &strata.materials {
+                land.extend(natural.iter().map(|b| table[b.0 as usize]));
+            }
+            land.sort_unstable_by_key(|b| b.0);
+            land.dedup();
+        }
         let trees = biomes.iter().flat_map(|biome| &biome.features.trees);
         for grow in trees.flat_map(|trees| &trees.grow) {
             land.extend([grow.tree.log, grow.tree.leaves]);
@@ -2359,7 +2409,15 @@ mod tests {
             smelting = have.contains(&furnace);
         }
         for kind in ["pickaxe", "axe", "shovel"] {
-            for head in ["stone", "luma", "brindle", "veyrite"] {
+            for head in [
+                "greystone",
+                "ivrel",
+                "roskar",
+                "duskrock",
+                "luma",
+                "brindle",
+                "veyrite",
+            ] {
                 let id = format!("defaria:{kind}");
                 let head = format!("defaria:{head}");
                 let tool = content
@@ -2501,7 +2559,7 @@ mod tests {
         let soil = content.block("defaria:soil").unwrap();
         for turf in [
             "none",
-            "defaria:grass",
+            "defaria:fern_grass",
             "defaria:mint_grass",
             "defaria:ochre",
         ] {
@@ -2513,7 +2571,7 @@ mod tests {
                 let damage = hit_rule(&content, dirt, Some(item)).unwrap();
                 FULL_DAMAGE.div_ceil(damage_share(damage, content.state(dirt).hardness))
             };
-            assert_eq!(hits("defaria:stone"), 2, "{turf}");
+            assert_eq!(hits("defaria:greystone"), 2, "{turf}");
             assert_eq!(hits("defaria:luma"), 1, "{turf}");
             assert_eq!(hits("defaria:brindle"), 1, "{turf}");
         }
@@ -2529,7 +2587,7 @@ mod tests {
         let axe = ids("log planks crate");
         let hand = ids(
             "leaves ribbon_grass rattlebrush loose_stone loose_stick foldleaf duskbell pinlight \
-             cinderbloom milkcap sapling glass \
+             cinderbloom honeybell marshcap silverreed stillbloom raftleaf milkcap sapling glass \
              stained_glass thatch torch bedroll lamp powered_lamp wool \
              wick_tip velvet_moss wick_lantern light_tile laid_item",
         );

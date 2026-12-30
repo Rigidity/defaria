@@ -3,10 +3,10 @@
 
 local moss = {}
 
--- Bare stone (plain stone, not another rock, with no ore in it) with air
+-- Bare stone without ore with air
 -- on at least one side: open air, not water.
 function moss.can_grow_on(block): boolean
-	if block.id ~= "defaria:stone" or block.state.rock ~= "defaria:stone" or block.state.ore ~= "none" then
+	if block.id ~= "defaria:stone" or block.state.ore ~= "none" then
 		return false
 	end
 	for _, face in world.faces do
@@ -22,7 +22,7 @@ end
 function on_use(item, player)
 	local target = player.target
 	if target and moss.can_grow_on(target) then
-		return target:set("defaria:mossy_stone")
+		return target:set("defaria:mossy_stone", { rock = target.state.rock })
 	end
 	return false
 end

@@ -45,7 +45,10 @@ pub struct Goal {
 #[derive(Debug, Clone, PartialEq)]
 pub enum GoalKind {
     /// Carry this many at once.
-    Have(Vec<ItemState>),
+    Have {
+        states: Vec<ItemState>,
+        same_item: bool,
+    },
     /// Make this many by hand.
     Make(Vec<ItemState>),
     /// Place this many.
@@ -83,7 +86,7 @@ impl Goal {
     /// those it counts.
     pub fn items(&self) -> Option<&[ItemState]> {
         match &self.kind {
-            GoalKind::Have(states) | GoalKind::Make(states) => Some(states),
+            GoalKind::Have { states, .. } | GoalKind::Make(states) => Some(states),
             _ => None,
         }
     }
@@ -243,6 +246,9 @@ fn bake_goal(def: &GoalDef, namespace: &str, content: &Content) -> Result<Goal, 
                 .into(),
         );
     }
+    if def.same_item && def.have.is_none() {
+        return Err("`same_item` requires a `have` goal".into());
+    }
     if def.count == 0 {
         return Err("a `count` of 0".into());
     }
@@ -255,7 +261,14 @@ fn bake_goal(def: &GoalDef, namespace: &str, content: &Content) -> Result<Goal, 
     let (kind, verb, names) = if let Some(matcher) = &def.have {
         let states = items(matcher)?;
         let names = item_names(&states, content);
-        (GoalKind::Have(states), "Have", names)
+        (
+            GoalKind::Have {
+                states,
+                same_item: def.same_item,
+            },
+            "Have",
+            names,
+        )
     } else if let Some(matcher) = &def.make {
         let states = items(matcher)?;
         let names = item_names(&states, content);

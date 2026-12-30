@@ -5,7 +5,7 @@
 camera 24 104 27 0 -30
 settle
 time set 12:00
-fill 10 100 10 38 100 34 soil[turf=grass]
+fill 10 100 10 38 100 34 soil[turf=fern_grass]
 wait 2
 hold MouseLeft 1                 # lock the cursor
 wait 2

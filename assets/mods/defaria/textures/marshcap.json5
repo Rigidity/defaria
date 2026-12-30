@@ -1,0 +1,6 @@
+{
+  layers: [
+    { image: "marshcap_stem", palette: ["#845440", "#e1ad75", "#fff1ce"] },
+    { image: "marshcap_cap", palette: ["#113447", "#0c7578", "#24cbb2", "#b9ffef"] },
+  ],
+}

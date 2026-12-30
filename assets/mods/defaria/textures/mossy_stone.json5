@@ -1,7 +1,7 @@
 // Stone with moss over it, in the colors of the moss on the ground.
 {
   layers: [
-    { image: "stone", material: "stone" },
+    { image: "stone", material: "#rock", role: "natural" },
     { image: "moss", palette: ["#16382e", "#206046", "#459457", "#85bf63"] },
   ],
 }

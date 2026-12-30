@@ -1,0 +1,1 @@
+{ description: "Eat to restore 8 hunger. Sneak to plant.", food: { feeds: { hunger: 8 }, time: 0.75 }, texture: "marshcap" }

@@ -1,7 +1,7 @@
 // A lantern of petals on a leafy stem.
 {
   layers: [
-    { image: "honeybell_stem", material: "grass" },
+    { image: "honeybell_stem", material: "fern_grass" },
     { image: "honeybell_bloom", palette: ["#ab460d", "#d9701a", "#f19b14", "#ffc23a", "#ffe06a", "#fff7bd"] },
   ],
 }

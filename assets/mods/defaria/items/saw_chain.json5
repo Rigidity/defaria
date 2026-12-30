@@ -4,7 +4,7 @@
   name: "{metal} Saw Chain",
   properties: { metal: { materials: "#metal", default: "brindle" } },
   texture: { texture: "saw_chain", materials: { metal: "{metal}" } },
-  description: "For a chainsaw. It does the work, and wears out.",
+  description: "{metal.description}",
   // Each wears on its own.
   unique: true,
   hardness: { materials: { metal: 1 } },

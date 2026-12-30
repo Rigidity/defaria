@@ -24,10 +24,10 @@
     energy: { capacity: 500, max_in: 500 },
     slots: { output: 4 },
     drill: {
-      blocks: ["stone", "soil", "shore_slate", "sunstone", "petrified_wood"],
+      blocks: ["stone", "soil", "shore_slate", "petrified_wood"],
       radius: 1, depth: 24, energy: 500,
     },
     active_state: { lit: "true" },
-    sound: "loops/machine",
+    sound: "machine",
   },
 }

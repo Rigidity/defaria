@@ -1,0 +1,12 @@
+{
+  "source": "stillwater/drafts/textures/ashen-bark-tile_1.png",
+  "layers": {
+    "driftwillow_log_side": {
+      "key": "a",
+      "levels": [
+        1,
+        6
+      ]
+    }
+  }
+}

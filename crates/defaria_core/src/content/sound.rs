@@ -6,8 +6,6 @@
 //! (`defaria_client::sound`); for the engine's events and what scripts
 //! play, the server says which was heard and where (`effect::SoundAt`).
 
-use std::collections::BTreeSet;
-
 use bevy::platform::collections::HashMap;
 
 use super::{
@@ -47,7 +45,7 @@ pub fn bake_sound(
     def: &SoundDef,
     namespace: &str,
     dirs: &HashMap<String, String>,
-    files: &BTreeSet<String>,
+    files: &HashMap<String, String>,
 ) -> Result<(Sound, Vec<String>), String> {
     if !(0.0..=1.0).contains(&def.volume) {
         return Err(format!("`volume` is {}; it must be 0 to 1", def.volume));
@@ -72,8 +70,8 @@ pub fn bake_sound(
             .get(file_mod)
             .ok_or_else(|| format!("sound file `{file}`: no mod `{file_mod}` is loaded"))?;
         let path = format!("{dir}/sounds/{name}.ogg");
-        if files.contains(&path) {
-            present.push(path);
+        if let Some(actual) = files.get(&path) {
+            present.push(actual.clone());
         } else {
             problems.push(format!("there's no {path}; that variant plays nothing"));
         }

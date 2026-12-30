@@ -47,6 +47,6 @@
     burns: { stat: "fuel", power: 1000 },
     active_state: { lit: "true" },
     // Hums while it works.
-    sound: "loops/machine",
+    sound: "machine",
   },
 }

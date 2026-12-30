@@ -5,7 +5,7 @@
 # Run: cargo headless scenarios/leaf-drops.txt
 camera 65.5 102.6 68.5 0 0
 settle
-fill 55 100 50 76 100 70 soil[turf=grass]   # a lawn in the air
+fill 55 100 50 76 100 70 soil[turf=fern_grass]   # a lawn in the air
 fill 55 101 50 76 125 70 air
 fill 61 101 65 70 104 65 leaves             # a hedge
 fill 65 101 55 65 101 55 sapling            # a Sailwood to be, behind it
@@ -31,8 +31,8 @@ wait 1
 hold MouseLeft 60
 wait 5
 inspect Inventory
-give axe[head=stone] 1
-hotbar 2 axe[head=stone]
+give axe[head=greystone] 1
+hotbar 2 axe[head=greystone]
 hold Digit2 1
 camera 62.5 102.6 68.5 0 0
 wait 20

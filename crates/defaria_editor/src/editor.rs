@@ -449,7 +449,7 @@ pub fn script_template(name: &str) -> String {
 /// Refuses a name the engine keeps for itself: `health` is a stat the
 /// engine has, which `feeds` and the like name bare.
 pub fn reserved(kind: DefKind, name: &str) -> Result<(), String> {
-    if kind == DefKind::Stats && name == "health" {
+    if kind == DefKind::Stats && defaria_core::content::file_name(name) == "health" {
         return Err("`health` is the engine's own stat: give a mod's another name".into());
     }
     Ok(())
@@ -1032,6 +1032,22 @@ impl Editor {
             || self.scripts.get(file).is_some_and(ScriptDoc::dirty)
     }
 
+    /// A folder change is allowed, a second file defining the same id isn't.
+    fn check_destination(&self, to: &FileRef, from: Option<&FileRef>) -> Result<(), String> {
+        if self.project.path_of(to).exists() || self.is_dirty(to) {
+            return Err(format!("{to} is already there"));
+        }
+        if let Some(other) = self.project.files().find(|other| {
+            Some(other) != from
+                && other.module == to.module
+                && other.kind() == to.kind()
+                && other.name() == to.name()
+        }) {
+            return Err(format!("{} is already defined by {other}", to.name()));
+        }
+        Ok(())
+    }
+
     /// Makes a new script, `name` in mod `module`'s `scripts/`, from a
     /// template, saves it and opens it.
     pub fn create_script(&mut self, module: &str, name: &str) -> Result<FileRef, String> {
@@ -1040,10 +1056,9 @@ impl Editor {
             return Err(format!("no mod {module}"));
         }
         let file = FileRef::new(module, &format!("scripts/{name}.luau"));
+        self.rescan();
+        self.check_destination(&file, None)?;
         let path = self.project.path_of(&file);
-        if path.exists() || self.is_dirty(&file) {
-            return Err(format!("{file} is already there"));
-        }
         if let Some(folder) = path.parent() {
             fs::create_dir_all(folder).map_err(|error| error.to_string())?;
         }
@@ -1073,10 +1088,9 @@ impl Editor {
             return Err(format!("no mod {module}"));
         }
         let file = FileRef::new(module, &format!("images/{name}.png"));
+        self.rescan();
+        self.check_destination(&file, None)?;
         let path = self.project.path_of(&file);
-        if path.exists() || self.is_dirty(&file) {
-            return Err(format!("{file} is already there"));
-        }
         let mut image = ImageDoc::blank(file.clone(), frames);
         if let Some(folder) = path.parent() {
             fs::create_dir_all(folder).map_err(|error| error.to_string())?;
@@ -1101,10 +1115,9 @@ impl Editor {
             return Err(format!("no mod {module}"));
         }
         let file = FileRef::new(module, &format!("{}/{name}.json5", kind.folder()));
+        self.rescan();
+        self.check_destination(&file, None)?;
         let path = self.project.path_of(&file);
-        if path.exists() || self.is_dirty(&file) {
-            return Err(format!("{file} is already there"));
-        }
         let text = crate::template::starter(&self.project, &file, kind)?;
         if let Some(folder) = path.parent() {
             fs::create_dir_all(folder).map_err(|error| error.to_string())?;
@@ -1175,15 +1188,20 @@ impl Editor {
             reserved(def, new_name)?;
         }
         let renamed = FileRef::new(&file.module, &kind.path_of(new_name));
-        if self.project.path_of(&renamed).exists() || self.is_dirty(&renamed) {
-            return Err(format!("{renamed} is already there"));
-        }
+        self.check_destination(&renamed, Some(file))?;
+        let destination = new_name;
+        let new_name = renamed.name();
+        let moving = new_name == file.name();
         let namespace = index
             .namespaces
             .get(&file.module)
             .cloned()
             .unwrap_or_else(|| file.module.clone());
-        let uses = index.uses.get(file).cloned().unwrap_or_default();
+        let uses = if moving {
+            Vec::new()
+        } else {
+            index.uses.get(file).cloned().unwrap_or_default()
+        };
         // A conflict may refer to this file only in the outside version.
         if !self.conflicts.is_empty() {
             let disk = RefIndex::build(&self.project, &BTreeMap::new());
@@ -1214,12 +1232,18 @@ impl Editor {
             .filter(|u| u.patch)
             .filter_map(|u| {
                 let (target, kind, _) = crate::refs::patch_of(&u.file.path)?;
-                let to = format!("patches/{target}/{}/{new_name}.json5", kind.folder());
+                let to = format!("patches/{target}/{}/{destination}.json5", kind.folder());
                 Some((u.file.clone(), FileRef::new(&u.file.module, &to)))
             })
             .collect();
         for (_, to) in &patch_moves {
-            if self.project.path_of(to).exists() || self.is_dirty(to) {
+            if self.project.path_of(to).exists()
+                || self.is_dirty(to)
+                || self.project.files().any(|other| {
+                    other.module == to.module
+                        && crate::refs::patch_of(&other.path) == crate::refs::patch_of(&to.path)
+                })
+            {
                 return Err(format!("{to} is already there: rename that patch first"));
             }
         }
@@ -1259,7 +1283,7 @@ impl Editor {
         // Every open file's history is renamed too, so undo or redo never
         // brings the old name back, though the file names it no more.
         for (doc_file, doc) in docs.iter_mut() {
-            if doc.undo.is_empty() && doc.redo.is_empty() {
+            if moving || (doc.undo.is_empty() && doc.redo.is_empty()) {
                 continue;
             }
             // Each file read as its own mod's (or a patch as the patched
@@ -2066,7 +2090,7 @@ mod tests {
         editor.open(&texture).unwrap();
         let doc = editor.current().unwrap();
         doc.type_json(
-            "{layers:[{image:'items/axe_head'},{image:'items/axe_handle'}]".into(),
+            "{layers:[{image:'axe_head'},{image:'axe_handle'}]".into(),
             0.0,
         );
         assert!(doc.undo());
@@ -2081,7 +2105,7 @@ mod tests {
         doc.type_json(doc.text() + "}", 1.0);
         assert_eq!(
             doc.text(),
-            r#"{layers:[{image:'items/axe_head'},{image:"items/grip"}]}"#
+            r#"{layers:[{image:'axe_head'},{image:"grip"}]}"#
         );
         fs::remove_dir_all(root).unwrap();
     }
@@ -2294,6 +2318,26 @@ mod tests {
             .unwrap()
             .at(&parse_path(".hotbar[0].item"));
         assert_eq!(item, Some(&Json::String("stone".into())));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn folders_organize_files_without_changing_ids() {
+        let root = test_mods("move-same-id");
+        let mut editor = Editor::new(Project::scan(&root));
+        let cube = FileRef::new("fixture", "models/cube.json5");
+        let path = root.join("fixture/blocks/cobblestone.json5");
+        let before = fs::read(&path).unwrap();
+        let moved = editor.rename(&cube, "nested/cube").unwrap();
+        assert_eq!(moved.name(), "cube");
+        assert_eq!(fs::read(path).unwrap(), before);
+        assert!(
+            editor
+                .create("fixture", DefKind::Models, "other/cube")
+                .is_err()
+        );
+        assert!(editor.rename(&moved, "nested/cross").is_err());
+        assert!(crate::check::check(&editor.project, &[]).is_empty());
         fs::remove_dir_all(root).unwrap();
     }
 

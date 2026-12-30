@@ -5,8 +5,8 @@ settle
 fill 42 80 40 54 80 52 stone
 fill 42 81 40 54 87 52 air
 fill 48 81 44 48 81 44 stone[ore=brindle]
-give pickaxe[head=stone] 1
-hotbar 1 pickaxe[head=stone]
+give pickaxe[head=greystone] 1
+hotbar 1 pickaxe[head=greystone]
 hotbar 2 stone[ore=brindle]
 wait 5
 hold MouseLeft 1

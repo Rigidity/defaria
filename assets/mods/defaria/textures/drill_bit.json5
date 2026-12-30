@@ -1,5 +1,5 @@
 {
   layers: [
-    { image: "items/loose_drill_bit", material: "$metal" },
+    { image: "loose_drill_bit", material: "$metal" },
   ],
 }

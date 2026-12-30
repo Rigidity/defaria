@@ -56,9 +56,9 @@ fn mods_use_each_others_definitions() {
         "mods/base",
         r#"{ id: "base", name: "Base" }"#,
         &[
-            ("images/rock.png", ""),
+            ("images/terrain/rock.png", ""),
             (
-                "materials/rock.json5",
+                "materials/rocks/rock.json5",
                 r##"{ palette: ["#000", "#fff"], hardness: 1, weight: 1 }"##,
             ),
             ("models/quad.json5", QUAD),
@@ -82,7 +82,7 @@ fn mods_use_each_others_definitions() {
     assert!(content.errors.is_empty(), "{}", errors(&content));
     assert_eq!(content.mods[0].id, "base");
     let texture = &content.textures[content.texture("addon:rock").unwrap() as usize];
-    assert_eq!(texture.layers[0].image, "mods/base/images/rock.png");
+    assert_eq!(texture.layers[0].image, "mods/base/images/terrain/rock.png");
     assert!(content.block("addon:rock").is_some());
 }
 
@@ -318,5 +318,29 @@ fn mistakes_name_the_file_and_skip_only_that_definition() {
         assert!(content.texture("test:a").is_some(), "{all}");
         assert!(content.models.contains_key("test:quad"), "{all}");
         assert!(content.block("test:x").is_none());
+    }
+}
+
+#[test]
+fn duplicate_filenames_in_different_folders_report_both_paths() {
+    let result = content(&[
+        ("models/a/rock.json5", QUAD),
+        ("models/b/rock.json5", QUAD),
+        ("images/a/rock.png", ""),
+        ("images/b/rock.png", ""),
+        ("sounds/a/rock.ogg", ""),
+        ("sounds/b/rock.ogg", ""),
+    ]);
+    for (kind, ext) in [("models", "json5"), ("images", "png"), ("sounds", "ogg")] {
+        assert!(
+            result.errors.iter().any(|error| {
+                error.contains("duplicate")
+                    && ["a", "b"]
+                        .iter()
+                        .all(|folder| error.contains(&format!("{kind}/{folder}/rock.{ext}")))
+            }),
+            "{:?}",
+            result.errors
+        );
     }
 }
