@@ -5,16 +5,16 @@ hold MouseLeft 1
 wait 2
 hold KeyC 1
 wait 5
-camera 62.5 23.56 18.5 0 -89
+camera 63.5 20.56 80.5 0 -89
 settle
 wait 6
 hold MouseLeft 6
 wait 16
-camera 65.5 22.56 19.5 0 -89
+camera 66.5 20.56 80.5 0 -89
 wait 6
 hold MouseLeft 6
 wait 16
-camera 60.5 23.56 18.5 0 -89
+camera 66.5 20.56 81.5 0 -89
 wait 6
 hold MouseLeft 6
 wait 16
@@ -40,11 +40,11 @@ screenshot target/scenarios/wick-lantern/crafted.png
 wait 1
 hold KeyE 1
 wait 5
-# The same view at the lip of a cave with an empty hand, the
+# The same view in the meadow with an empty hand, the
 # crafted lantern in hand and the lantern placed. No extra light.
 time set midnight
 hotbar 9 none
-camera 64.5 19.56 -48.5 0 -43
+camera 64.5 20.56 83.5 0 -43
 settle
 wait 10
 screenshot target/scenarios/wick-lantern/dark.png

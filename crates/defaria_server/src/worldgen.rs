@@ -2898,12 +2898,12 @@ mod tests {
                         assert!(!pool.contains(pos + side), "{pos}");
                     }
                 }
-                // Air only over its surface: lower, the fluid would rise
+                // Air or overhanging branches only at the surface. Lower, fluid would rise
                 // into it to level with the rest.
                 let over = at(pos + IVec3::Y);
                 assert!(
                     over == own
-                        || (over.is_air() || terrain.blocks.is_leaves(over))
+                        || (over.is_air() || is_tree(&terrain.blocks, over))
                             && pos.y == pool.surface
                         || solid(over),
                     "{} over the fluid at {pos}, under the surface at {}",
