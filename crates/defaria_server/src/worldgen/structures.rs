@@ -48,7 +48,7 @@ impl Placed {
     }
 
     /// Whether its box reaches the columns from `min` to `max`.
-    fn reaches(&self, min: IVec2, max: IVec2) -> bool {
+    pub(super) fn reaches(&self, min: IVec2, max: IVec2) -> bool {
         let (low, high) = (self.min.xz(), self.min.xz() + self.size.xz() - IVec2::ONE);
         low.cmple(max).all() && high.cmpge(min).all()
     }

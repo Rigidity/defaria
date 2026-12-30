@@ -194,6 +194,7 @@ pub struct Terrain {
     /// The planet's forests, then its biomes', each with the biome it's
     /// in (none for the planet's) and its first tree's kind.
     forests: Vec<(Forests, Option<u8>, usize)>,
+    sites: Vec<Placed>,
     settlements: Vec<Settlements>,
     pub(crate) start: std::sync::OnceLock<crate::spawn::Start>,
     lodes: Lodes,
@@ -244,6 +245,16 @@ impl Terrain {
         Self {
             seed,
             forests: forests(seed, planet.shape.height(), &features),
+            sites: planet
+                .sites
+                .iter()
+                .map(|(min, structure)| Placed {
+                    min: *min,
+                    size: structure.size,
+                    turns: 0,
+                    structure: structure.clone(),
+                })
+                .collect(),
             settlements: features
                 .iter()
                 .filter_map(|f| f.structures.clone())
@@ -307,16 +318,22 @@ impl Terrain {
                     .flatten()
             })
         };
-        let mut placed = Vec::new();
+        let mut placed: Vec<_> = self
+            .sites
+            .iter()
+            .filter(|s| s.reaches(min, max))
+            .cloned()
+            .collect();
         for (index, group) in self.settlements.iter().enumerate() {
             for site in candidates(group, min, max) {
                 // Compare whole boxes, even outside this window. Earlier candidates
                 // reserve their footprint whether or not they themselves survive.
                 let low = site.min.xz();
                 let high = low + site.size.xz() - 1;
-                if !self.settlements[..index]
-                    .iter()
-                    .any(|earlier| !candidates(earlier, low, high).is_empty())
+                if !self.sites.iter().any(|s| s.reaches(low, high))
+                    && !self.settlements[..index]
+                        .iter()
+                        .any(|earlier| !candidates(earlier, low, high).is_empty())
                 {
                     placed.push(site);
                 }
@@ -1103,8 +1120,13 @@ impl Terrain {
             }
             for (pos, state) in structure.blocks() {
                 if let Some(local) = here(pos) {
-                    chunk.set_at(local, state);
-                    chunk.set_fluid_at(local, None, 0);
+                    if structure.structure.fluids.contains(&state) {
+                        chunk.set_at(local, BlockState::AIR);
+                        chunk.start_fluid_at(local, VoxelFluid::of(state, FULL_FLUID), FULL_FLUID);
+                    } else {
+                        chunk.set_at(local, state);
+                        chunk.set_fluid_at(local, None, 0);
+                    }
                 }
             }
             for (pos, data) in structure.block_entities() {
@@ -3834,6 +3856,30 @@ mod tests {
             place: vec![(feature, 1)],
         });
         planet
+    }
+
+    #[test]
+    fn fixed_site_crosses_chunks_and_keeps_its_fluid() {
+        let planet = fixture()
+            .planets
+            .iter()
+            .find(|p| p.id == "fixture:masses")
+            .unwrap();
+        for seed in [0, 71] {
+            let terrain = Terrain::new(seed, planet);
+            let (min, site) = &planet.sites[0];
+            for &(offset, state) in &site.blocks {
+                let (coord, local) = ChunkCoord::split(*min + offset);
+                let chunk = terrain.chunk(coord);
+                if state == block("water") {
+                    assert_eq!(chunk.at(local), BlockState::AIR);
+                    assert_eq!(chunk.fluid_at(local), VoxelFluid::of(state, FULL_FLUID));
+                } else {
+                    assert_eq!(chunk.at(local), state);
+                    assert!(chunk.fluid_at(local).is_none());
+                }
+            }
+        }
     }
 
     /// Huts stand on the ground, a layer sunk into it, wholly inside

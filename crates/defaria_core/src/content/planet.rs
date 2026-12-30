@@ -7,12 +7,12 @@
 //! A world names the planet it's on, the first one loaded until it does
 //! ([`Content::planet`]).
 
-use std::ops::Range;
+use std::{ops::Range, sync::Arc};
 
 use bevy::prelude::*;
 
 use super::{
-    BlockState, Content, FULL_FLUID, block_state,
+    BlockState, Content, FULL_FLUID, Structure, block_state,
     climate::{Climate, bake_climate},
     feature::{Feature, Pool, Rock, StructureFeature, Tree, Vein, bake_fill},
     player::PlayerRules,
@@ -79,6 +79,7 @@ pub const GRAVITY: (f32, f32) = (0.1, 4.0);
 /// A planet, baked.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Planet {
+    pub sites: Vec<(IVec3, Arc<Structure>)>,
     pub respawn_refuge: bool,
     pub id: String,
     /// What players see it called.
@@ -817,6 +818,25 @@ pub fn bake_planet(
         block_state(&def.block, &def.properties, namespace, content)
             .map_err(|error| format!("`{field}`: {error}"))
     };
+    let mut sites: Vec<(IVec3, Arc<Structure>)> = Vec::new();
+    for site in &def.sites {
+        let id = qualify(&site.structure, namespace)?;
+        let structure = content
+            .structure(&id)
+            .ok_or_else(|| format!("unknown site structure `{id}`"))?;
+        for axis in site.at {
+            level("sites.at", axis)?;
+        }
+        let min = IVec3::from_array(site.at);
+        for &(other, ref existing) in &sites {
+            if min.xz().cmplt((other + existing.size).xz()).all()
+                && other.xz().cmplt((min + structure.size).xz()).all()
+            {
+                return Err(format!("site `{id}` overlaps `{}`", existing.id));
+            }
+        }
+        sites.push((min, Arc::new(structure.clone())));
+    }
     let mut sky = bake_sky(&def.sky)?;
     for (i, other) in sky.bodies.planets.iter_mut().enumerate() {
         other.planet = qualify(&other.planet, namespace)
@@ -940,6 +960,7 @@ pub fn bake_planet(
         })
         .collect::<Result<_, String>>()?;
     Ok(Planet {
+        sites,
         respawn_refuge: def.respawn_refuge,
         atmosphere,
         music,
