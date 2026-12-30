@@ -1,0 +1,5 @@
+{
+  description: "Place on water or ground to make a stepping stone. Face the way you want it to point.",
+  texture: "raftleaf",
+  place_on_fluid: true,
+}

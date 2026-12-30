@@ -1,7 +1,7 @@
 {
   layers: [
     { image: "pinlight_stem", material: "mint_grass" },
-    { image: "pinlight_petals", material: "colors/yellow", role: "petals" },
+    { image: "pinlight_petals", material: "yellow", role: "petals" },
     { image: "pinlight_center", palette: ["#de6a17", "#ffa735", "#ffed92", "#fffde6"] },
   ],
 }

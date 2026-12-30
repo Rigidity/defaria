@@ -1,0 +1,12 @@
+{
+  "source": "stillwater/drafts/textures/pale-planks-tile_2.png",
+  "layers": {
+    "driftwillow_planks": {
+      "key": "a",
+      "levels": [
+        1,
+        6
+      ]
+    }
+  }
+}

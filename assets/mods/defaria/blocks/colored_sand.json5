@@ -1,6 +1,6 @@
 {
   name: "{color} Sand",
-  properties: { color: { materials: "#color", default: "colors/white" } },
+  properties: { color: { materials: "#color", default: "white" } },
   model: "cube",
   textures: { all: { texture: "colored_sand", materials: { color: "{color}" } } },
   made_of: "sand",

@@ -1,0 +1,7 @@
+// Four silverreeds bundled into thatch, by hand.
+{
+  tags: ["hand"],
+  inputs: [{ item: "silverreed", count: 4 }],
+  outputs: [{ item: "thatch" }],
+  time: 1,
+}

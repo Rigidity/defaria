@@ -4,7 +4,7 @@
 # Run: cargo headless scenarios/raw-materials.txt
 camera 65 102.6 70.5 0 -12
 settle
-fill 56 100 56 76 100 74 soil[turf=grass]   # a lawn in the air
+fill 56 100 56 76 100 74 soil[turf=fern_grass]   # a lawn in the air
 fill 57 101 60 73 106 60 stone              # and a stone wall
 fill 59 102 60 60 103 60 stone[ore=volcanite]
 fill 62 102 60 63 103 60 stone[ore=brindle]

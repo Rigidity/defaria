@@ -46,6 +46,6 @@
     recipes: { tags: "smelting", speed: 2 },
     active_state: { lit: "true" },
     // Hums while it works.
-    sound: "loops/machine",
+    sound: "machine",
   },
 }

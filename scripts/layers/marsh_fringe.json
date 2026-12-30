@@ -1,0 +1,12 @@
+{
+  "source": "stillwater/transparent/hanging-grass-tile_2.png",
+  "layers": {
+    "marsh_fringe": {
+      "key": "a",
+      "levels": [
+        1,
+        6
+      ]
+    }
+  }
+}

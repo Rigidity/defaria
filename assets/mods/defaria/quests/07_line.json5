@@ -1,6 +1,0 @@
-{
-  line: "Workshop",
-  title: "On the line",
-  text: "Run a tube from the bottom of a crate to the top of a press. Add three Luma wires to the crate and an alloy plate to Back on the press. Leave Top clear for wire. Run another tube down from the press into a second crate. Stay within eight blocks as a batch finishes with both tubes connected.",
-  goals: [{ script: "running", text: "Watch the press finish" }],
-}

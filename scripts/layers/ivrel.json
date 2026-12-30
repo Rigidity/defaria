@@ -1,0 +1,12 @@
+{
+  "source": "geology/ivrel_2.png",
+  "layers": {
+    "ivrel": {
+      "key": "a",
+      "levels": [
+        1,
+        6
+      ]
+    }
+  }
+}

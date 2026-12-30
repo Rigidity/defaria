@@ -6255,8 +6255,8 @@ block needing the tool wears the copy in hand by the tool's `wear`
 mined, see "Mining is hits that leave damage"); at its durability it breaks (and
 stays, since "A worn-out tool stays, broken, until it's mended"). The copy in hand is the one the hotbar slot names (`Hotbar::held`). A
 hand recipe with `repair` mends the most worn copy of the tools it
-matches by a `share` of its durability; the base game's take one block
-of a rock head's rock, or a stick of a wooden head's wood, for half. The
+matches by a `share` of its durability. In the base game a matching
+loose stone or metal ingot restores 30% of a pickaxe head's durability. The
 tooltip says what's left, and a worn tool's slot shows a bar.
 
 **What's wrong with it.** Only

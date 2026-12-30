@@ -23,10 +23,6 @@
   // Building over it replaces it, as it would air.
   replaceable: true,
   category: "natural",
-  support: [
-    { block: "soil", when: { soil: "dirt" } },
-    { block: "stone" },
-    { block: "mossy_stone" },
-  ],
+  support: { block: "soil", when: { soil: "dirt" } },
   sounds: { all: "leaves", step: "soil_step" },
 }

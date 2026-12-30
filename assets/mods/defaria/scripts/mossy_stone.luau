@@ -8,6 +8,6 @@ function on_random_tick(block)
 	local face = world.faces[math.random(#world.faces)]
 	local next = block:neighbour(face)
 	if next and moss.can_grow_on(next) then
-		next:set("defaria:mossy_stone")
+		next:set("defaria:mossy_stone", { rock = next.state.rock })
 	end
 end

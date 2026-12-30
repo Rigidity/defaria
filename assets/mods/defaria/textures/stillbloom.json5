@@ -1,0 +1,7 @@
+{
+  layers: [
+    { image: "stillbloom_stem", palette: ["#124238", "#387950", "#93b957"] },
+    { image: "stillbloom_petals", palette: ["#ada29a", "#fce6bf", "#fffef4"] },
+    { image: "stillbloom_heart", palette: ["#964314", "#f29920", "#ffdf53"] },
+  ],
+}

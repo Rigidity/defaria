@@ -1,0 +1,9 @@
+{
+  line: "First steps",
+  title: "First Tools",
+  text: "Open your inventory and choose a pickaxe that matches your stones. Choose Make 1 to craft the head and fit the handle. Equip the pickaxe and mine a plain rock block without ore.",
+  goals: [
+    { make: "pickaxe", text: "Craft a pickaxe" },
+    { mine: { block: "stone", when: { ore: "none" } }, text: "Mine plain rock" },
+  ],
+}

@@ -1,0 +1,27 @@
+{
+  "source": "stillwater/drafts/textures/pale-rings-tile_1.png",
+  "layers": {
+    "driftwillow_log_top": {
+      "key": "a",
+      "levels": [
+        1,
+        6
+      ],
+      "colors": [
+        "#fee9bd",
+        "#d4aa78"
+      ]
+    },
+    "driftwillow_log_top_bark": {
+      "key": "b",
+      "levels": [
+        1,
+        6
+      ],
+      "colors": [
+        "#67412c",
+        "#946845"
+      ]
+    }
+  }
+}

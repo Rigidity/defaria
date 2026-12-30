@@ -513,7 +513,7 @@ fn file_list(
                                     }
                                 }
                                 for file in of_kind {
-                                    item(ui, file, file.name());
+                                    item(ui, file, file.location());
                                 }
                             });
                     }
@@ -778,7 +778,7 @@ fn open_file(
                 .on_hover_text("Rename it, and every reference to it")
                 .clicked()
         {
-            ui_state.renaming = Some((file.clone(), file.name().to_string(), None));
+            ui_state.renaming = Some((file.clone(), file.location().to_string(), None));
         }
         if file.kind() != FileKind::Manifest && ui.button("Delete…").clicked() {
             ui_state.deleting = Some(file.clone());
@@ -1088,7 +1088,7 @@ fn script_file(
             action = Some("external");
         }
         if ui.button("Rename…").on_hover_text("Rename it, and every reference to it").clicked() {
-            ui_state.renaming = Some((file.clone(), file.name().to_string(), None));
+            ui_state.renaming = Some((file.clone(), file.location().to_string(), None));
         }
         if ui.button("Delete…").clicked() {
             ui_state.deleting = Some(file.clone());
@@ -1157,7 +1157,7 @@ fn image_file(ui: &mut Ui, editor: &mut Editor, ui_state: &mut EditorUi, file: &
             .on_hover_text("Rename it, and every reference to it")
             .clicked()
         {
-            ui_state.renaming = Some((file.clone(), file.name().to_string(), None));
+            ui_state.renaming = Some((file.clone(), file.location().to_string(), None));
         }
         if ui.button("Delete…").clicked() {
             ui_state.deleting = Some(file.clone());

@@ -1,7 +1,7 @@
 // A dollop of glowing paste on a leaf.
 {
   layers: [
-    { image: "items/glow_paste_leaf", palette: ["#00342f", "#005549", "#006c58", "#01785d", "#28b46e", "#35c672"] },
-    { image: "items/glow_paste", palette: ["#004b49", "#037062", "#00a390", "#00c7ab", "#00f7c6", "#fefffe"] },
+    { image: "glow_paste_leaf", palette: ["#00342f", "#005549", "#006c58", "#01785d", "#28b46e", "#35c672"] },
+    { image: "glow_paste", palette: ["#004b49", "#037062", "#00a390", "#00c7ab", "#00f7c6", "#fefffe"] },
   ],
 }

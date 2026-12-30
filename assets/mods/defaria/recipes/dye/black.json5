@@ -2,6 +2,6 @@
 {
   tags: ["hand"],
   inputs: [{ item: "charcoal" }],
-  outputs: [{ item: "dye", properties: { color: "colors/black" } }],
+  outputs: [{ item: "dye", properties: { color: "black" } }],
   time: 0.5,
 }

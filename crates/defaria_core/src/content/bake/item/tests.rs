@@ -363,13 +363,13 @@ fn tooltips_have_properties_and_descriptions() {
     let content = content(&[
         (
             "materials/oak.json5",
-            r##"{ name: "Oak", palette: ["#000000", "#ffffff"], hardness: 1, weight: 1 }"##,
+            r##"{ name: "Oak", description: "Sturdy.", palette: ["#000000", "#ffffff"], hardness: 1, weight: 1 }"##,
         ),
         (
             "items/tool.json5",
             r#"{
                 name: "{head_part} Tool",
-                description: "Has a head of {head_part}.",
+                description: "Has a head of {head_part}. {head_part.description}",
                 texture: "a",
                 properties: {
                     head_part: { materials: ["grey", "oak"] },
@@ -405,7 +405,7 @@ fn tooltips_have_properties_and_descriptions() {
         .unwrap();
     assert_eq!(
         content.item_tooltip(oak).unwrap(),
-        "Oak Tool\nFinish: Glossy coat\nEdging: Oak\nHas a head of Oak.",
+        "Oak Tool\nFinish: Glossy coat\nEdging: Oak\nHas a head of Oak. Sturdy.",
         "the name gives the head"
     );
     let plain = tool.default_state();

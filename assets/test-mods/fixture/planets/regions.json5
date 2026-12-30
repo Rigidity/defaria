@@ -1,0 +1,43 @@
+// Two independent regions on a planet with no land climate.
+{
+  player: "human",
+  sky: {
+    day: 1200, start: 0.5,
+    colors: [
+      { time: 0.2, color: "#0a0f24", light: "#505a78" },
+      { time: 0.5, color: "#87bff2", light: "#ffffff" },
+    ],
+  },
+  ground: {
+    top: { block: "soil", properties: { soil: "dirt", turf: "grass" } },
+    soil: { block: "soil", properties: { soil: "dirt", turf: "none" } },
+    depth: 3,
+    rock: { block: "stone" },
+    shore: { block: "soil", properties: { soil: "sand", turf: "none" } },
+  },
+  strata: {
+    property: "rock", blocks: ["cobblestone"],
+    scale: 240, octaves: 2, squash: 2,
+    region_scale: 480, depth: 96, deposit_weight: 0.4, intrusion_weight: 1,
+    materials: [
+      { material: "stone", bias: 0.03 },
+      { material: "slate", deep: 0.05, river: 0.15 },
+      { material: "granite", inland: 0.1, erosion: 0.1, rugged: 0.2 },
+    ],
+  },
+  sea: { fluid: { block: "water" }, level: 12, area: 16777216 },
+  shape: {
+    type: "masses", height: 30,
+    noise: { scale: 72, squash: 1.6, octaves: 4 },
+    density: [[0, 1.5, 0], [60, 0, -0.008], [170, -1.2, 0]],
+  },
+  biomes: {
+    climate: { warmth: { scale: 700, octaves: 1 }, damp: { scale: 500, octaves: 1 } },
+    regions: {
+      scale: 640, elevation_scale: 16.8, warp: 50, climate_weight: 0.2, transition: 0.15,
+      bias: { wetlands: -0.1 },
+    },
+    blend: 0.25,
+    list: ["grassland", "wetlands"],
+  },
+}

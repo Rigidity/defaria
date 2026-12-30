@@ -1,6 +1,0 @@
-{
-  line: "Workshop",
-  title: "Below your feet",
-  text: "Clear a flat three by three patch. Stand outside it. Place a quarry over the centre and attach wire to its side. Run a tube from its top over to a crate and in through the lid. It stops on full output. Check for water or obstructions in skipped columns. Move it after 24 layers.",
-  goals: [{ place: "quarry", text: "Site a quarry" }],
-}

@@ -175,6 +175,7 @@ fn definition(
                     .and_then(|s| s.strip_suffix(".png"))
                     && check_name(id).is_ok()
                 {
+                    let id = defaria_core::content::file_name(id);
                     return Ok(local(&format!("{}:{id}", source.manifest.id)));
                 }
             }

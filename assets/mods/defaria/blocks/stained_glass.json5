@@ -3,7 +3,7 @@
 // a seam shows between two colors, since their faces' textures differ.
 {
   name: "{color} Stained Glass",
-  properties: { color: { materials: "#color", default: "colors/white" } },
+  properties: { color: { materials: "#color", default: "white" } },
   model: "cube",
   render: "translucent",
   textures: { all: { texture: "stained_glass", materials: { color: "{color}" } } },

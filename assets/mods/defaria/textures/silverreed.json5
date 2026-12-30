@@ -1,0 +1,6 @@
+{
+  layers: [
+    { image: "silverreed_stem", palette: ["#23403e", "#47735a", "#90af79", "#cfda93"] },
+    { image: "silverreed_silk", palette: ["#91b1b5", "#c4e1df", "#fffff6"] },
+  ],
+}

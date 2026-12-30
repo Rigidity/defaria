@@ -189,6 +189,7 @@ fn first_planet_has_one_track_per_region_and_time() {
         ("defaria:lush_forest", "lush_forest"),
         ("defaria:glowing_meadow", "glowing_meadow"),
         ("defaria:ancient_valleys", "ancient_valleys"),
+        ("defaria:stillwater_marsh", "lush_forest"),
     ] {
         for (time, phase) in [
             (0.0, "night"),
@@ -204,7 +205,7 @@ fn first_planet_has_one_track_per_region_and_time() {
             let track = &music.tracks[choices[0]];
             assert_eq!(
                 content.sounds[track.sound as usize].id,
-                format!("defaria:music/{theme}_{phase}")
+                format!("defaria:{theme}_{phase}")
             );
         }
     }

@@ -6,7 +6,7 @@
     body: { materials: "#metal", default: "brindle" },
   },
   texture: { texture: "chainsaw", materials: { chain: "{chain}", body: "{body}" } },
-  description: "For wood. Sneak to cut a single log. Faster hot, until it overheats.",
+  description: "For wood. Sneak to cut a single log. Faster hot, until it overheats.\n{chain.description}",
   unique: true,
   hardness: { materials: { chain: 1, body: 2 } },
   // What it comes apart into, and is put together from. It weighs what they

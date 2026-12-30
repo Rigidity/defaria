@@ -11,8 +11,9 @@ use crate::{
     fly_camera::FlyCameraSystems, hotbar_ui::HotbarInput, input::actions::Actions, ui::playing,
 };
 use defaria_core::{
-    block_edit::crosshair_target,
+    block_edit::{crosshair_target, fluid_target},
     content::Content,
+    hotbar::{ActiveSlot, Hotbar},
     player::{Eyes, LocalPlayer},
     settings::Action,
     use_action::{HoldingUse, Use, UseAction, UseStep, UseSystems},
@@ -58,18 +59,34 @@ fn read_use(
     cursor: Option<Single<&CursorOptions, With<PrimaryWindow>>>,
     content: Res<Content>,
     voxels: Voxels,
-    mut players: Query<(Eyes, &mut UseAction, &mut HoldingUse), With<LocalPlayer>>,
+    mut players: Query<
+        (
+            Eyes,
+            &mut UseAction,
+            &mut HoldingUse,
+            Option<(&Hotbar, &ActiveSlot)>,
+        ),
+        With<LocalPlayer>,
+    >,
 ) {
     let locked = cursor.is_some_and(|cursor| cursor.grab_mode != CursorGrabMode::None);
     let clicked = locked && actions.just_pressed(Action::Use);
     let held = locked && actions.pressed(Action::Use);
-    for (eyes, mut action, mut holding) in &mut players {
+    for (eyes, mut action, mut holding, hand) in &mut players {
         holding.set_if_neq(HoldingUse(held));
         let using = clicked.then(|| {
             let eyes = eyes.transform();
+            let on_fluid = hand
+                .and_then(|(bar, active)| bar.item(*active))
+                .and_then(|item| content.item_of(item))
+                .is_some_and(|item| item.place_on_fluid);
             Use {
                 eyes,
-                target: crosshair_target(&eyes, &content, &voxels),
+                target: if on_fluid {
+                    fluid_target(&eyes, &content, &voxels)
+                } else {
+                    crosshair_target(&eyes, &content, &voxels)
+                },
                 sneak: actions.pressed(Action::Sneak),
                 // Noted by `item_target`, which knows what's drawn.
                 on_item: false,

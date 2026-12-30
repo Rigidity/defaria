@@ -32,6 +32,7 @@ use crate::worldgen::{
     biome::{Blend, Climate},
     spline::{Spline, knot},
 };
+use bevy::prelude::IVec2;
 use defaria_core::{
     content::{Cliffs, Knot, Land, MAX_HEIGHT, Noise, Rivers},
     perlin::Perlin,
@@ -82,6 +83,7 @@ pub struct Sample {
     pub rugged: f32,
     /// Which of the planet's biomes it is (0 without biomes).
     pub biome: u8,
+    pub surface_biome: u8,
 }
 
 /// The spline through a curve's knots.
@@ -141,6 +143,24 @@ impl TerrainShape {
     /// biomes', faded out over the calm land around the start), and its
     /// biome.
     pub fn sample(&self, x: i32, z: i32) -> Sample {
+        self.sample_with_blend(x, z).0
+    }
+
+    // Shared land signals before biome modifiers, including the broad drainage basin.
+    pub(super) fn rock_factors(&self, at: IVec2) -> [f32; 4] {
+        let (x, z) = (at.x as f32 + 0.5, at.y as f32 + 0.5);
+        let s = &self.shape;
+        let inland = stretched(&self.continents, s.continents, x, z);
+        let erosion = stretched(&self.erosion, s.erosion, x, z);
+        let rugged =
+            self.mountainous.at(inland).clamp(0., 1.) * self.ruggedness.at(erosion).clamp(0., 1.);
+        let river = s.rivers.map_or(0., |r| {
+            1.0 - stretched(&self.rivers, r.noise, x, z).abs().sqrt()
+        });
+        [inland, erosion, rugged, river]
+    }
+
+    fn sample_with_blend(&self, x: i32, z: i32) -> (Sample, Blend) {
         let s = &self.shape;
         // Sample at voxel centers so lattice points (where noise is 0) don't
         // line up with voxel edges.
@@ -151,7 +171,11 @@ impl TerrainShape {
         let continents = stretched(&self.continents, s.continents, x, z);
         let erosion = stretched(&self.erosion, s.erosion, x, z);
         let ridges = 1.0 - stretched(&self.peaks, s.peaks, x, z).abs();
-        let blend = self.blend(x, z, continents, erosion);
+        let regional = self.climate.as_ref().is_some_and(Climate::terrain_first);
+        let mut blend = match &self.climate {
+            Some(c) if !regional => c.at(x, z, continents, erosion, 0.0, 0.0),
+            _ => Blend::PLANET,
+        };
         let biome = blend.land;
 
         let rugged = (self.ruggedness.at(erosion).clamp(0.0, 1.0)
@@ -188,6 +212,20 @@ impl TerrainShape {
             let rise = across * from * biome.plateaus.min(1.0) * calm;
             height += below.max(0.0) * rise;
         }
+        // Sample broad relief so a river cut or a small rolling hill
+        // cannot draw thin strips of lowland biome across a mountain.
+        if let Some(c) = &self.climate
+            && regional
+        {
+            blend = c.at(
+                x,
+                z,
+                continents,
+                erosion,
+                height - hills * hill_height,
+                rugged,
+            );
+        }
         if let Some(rivers) = s.rivers {
             let (across, floor) = self.river(rivers, x, z, lying, biome.rivers);
             let cut = across * biome.rivers.min(1.0) * calm;
@@ -204,11 +242,15 @@ impl TerrainShape {
         // knots, so keep the ground where adding a tree or a chunk to its
         // height can't overflow.
         let limit = 4.0 * MAX_HEIGHT;
-        Sample {
-            surface: height.clamp(-limit, limit),
-            rugged,
-            biome: blend.biome,
-        }
+        (
+            Sample {
+                surface: height.clamp(-limit, limit),
+                rugged,
+                biome: blend.biome,
+                surface_biome: blend.surface,
+            },
+            blend,
+        )
     }
 
     /// Where a river is at `(x, z)` (its middle), where the land lies
@@ -232,22 +274,9 @@ impl TerrainShape {
         (across, floor)
     }
 
-    /// What the biomes make of the column at `(x, z)` (its middle), with
-    /// the land's continents and erosion there.
-    fn blend(&self, x: f32, z: f32, continents: f32, erosion: f32) -> Blend {
-        (self.climate.as_ref()).map_or(Blend::PLANET, |climate| {
-            climate.at(x, z, continents, erosion)
-        })
-    }
-
-    /// What the biomes make of the column at `(x, z)`.
     #[cfg(test)]
     pub fn blend_at(&self, x: i32, z: i32) -> Blend {
-        let s = &self.shape;
-        let (x, z) = (x as f32 + 0.5, z as f32 + 0.5);
-        let continents = stretched(&self.continents, s.continents, x, z);
-        let erosion = stretched(&self.erosion, s.erosion, x, z);
-        self.blend(x, z, continents, erosion)
+        self.sample_with_blend(x, z).1
     }
 
     /// Whether a column `height` tall is bare rock: high up, or a cliff.

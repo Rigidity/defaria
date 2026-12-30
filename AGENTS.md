@@ -398,14 +398,28 @@ masters and in-game checks. Choose a musical character for each planet.
 
 ## Art
 
+Source new artwork from the Defaria art repo or generate it with Retro
+Diffusion. Check which drafts are already used in the game. Choose unused
+art unless sharing an existing texture is an especially good fit for what
+you're building. If you reuse one, explain why it fits. Follow any stricter
+instructions for the current task.
+
+Match the game's art style. Before generating art, compare similar sprites
+at native resolution and in play. Match their scale, detail and contrast.
+For wild plants, favor fine stems, irregular clusters and open space between
+leaves. Avoid chunky, synthetic shapes that read like icons in the landscape.
+On crossed planes (`cross` and `low_cross`), keep the base and main bloom
+near the vertical centerline. The stem should grow mostly straight up so
+the two copies meet. Put asymmetry in leaves and small side buds. Check
+the result from the front and diagonally in the game.
+
 Block textures are 16×16 grayscale layer images (or vertical strips of
 16×16 animation frames) in a mod's `images/` folder
 (the base game's are in `assets/mods/defaria/images/`), colored by material
 palettes and stacked at runtime as the mod's texture files say
 (`crates/defaria_client/src/block_texture.rs`). Layers use only the 8 gray levels that `cargo test`
 checks for. Record where each of the base game's images came from in
-`assets/mods/defaria/images/SOURCES.md`. Don't make art yourself; the
-user supplies it.
+`assets/mods/defaria/images/SOURCES.md`.
 
 Color images, such as the drafts in the art repo (`~/Documents/defaria-art`),
 become layers with `scripts/split-layers.py`: it splits an image by color

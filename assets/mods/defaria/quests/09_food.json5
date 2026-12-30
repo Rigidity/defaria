@@ -1,9 +1,0 @@
-{
-  line: "Further afield",
-  title: "A second harvest",
-  text: "Try Milkcaps or flowers on the trail. Turn four Ribbon Grass into Thatch, then combine with Dirt. Set the bed beside water at least a quarter block deep. Sneak to plant a Duskbell or Cinderbloom on adjacent ground. Leave the parent and harvest new blooms. Roast a matching pair with wood.",
-  goals: [
-    { place: "growing_bed", text: "Plant a growing bed" },
-    { have: "roasted_blooms", text: "Collect roasted blooms" },
-  ],
-}

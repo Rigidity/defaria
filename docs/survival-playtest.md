@@ -10,28 +10,29 @@ With the default controls, **J** opens the tasks. Pick any one and choose
 **Track**. **E** opens inventory and hand crafting. **R** shows the recipes
 you've discovered by carrying materials. Use an ingot, a pressed component
 or charcoal in hand away from machines, then open **L** for your notes.
-The return checklist opens after you lay 16 pad blocks and place a controller.
-Other tasks listen from the start. Ticks record past progress. Recheck your
-pack before takeoff. No task unlocks a recipe. An existing
-world can count what you're still carrying, but can't reconstruct past
-actions.
+Gathering, First Tools and Timber all track from the start. Gathering
+counts your largest stack of matching loose stones. Crafting the tools
+and mining the blocks count as they happen. The rest of this guide is
+self-directed. No task unlocks a recipe.
 
 ## Start with empty hands
 
 1. Hold Mine on loose sticks and stones. Four matching stones and one stick
-   make an axe. Ask for the whole tool and the queue will make its head.
-   Chop low, walk around the stump and pick up the fallen logs. Save leaves
-   for torches. Carve a pick head from a log or knap one from four stones.
+   make a pickaxe. Ask for the whole tool and the queue will make its head.
+   Mine a plain rock block and split it into four matching loose stones.
+   Add a second stick to make an axe. Chop low, walk around the stump and
+   pick up the fallen logs. Save leaves for torches.
 2. Save six plain rock and one log for a furnace. Look under Lush Forest
-   for Brindle, under Glowing Meadow for Luma and Sunstone, and under
+   for Brindle, under Glowing Meadow for Luma, and under
    Ancient Valleys for Volcanite. Return with a few of each instead of
    carrying all the rock. An ore block cracks by hand into a chunk and
    plain rock. Crack Volcanite ore the same way for fuel.
 3. Smelt chunks using Volcanite or charcoal. Two logs cooked over wood
    give three charcoal. Each ingot needs 12 seconds of heat. A Volcanite
-   burns for 60 seconds, a charcoal for five. For glass, smelt bare sand
-   or double the yield with Sunstone.
-4. A metal pick head takes three ingots. For mixed rock and soil try a
+   burns for 60 seconds, a charcoal for five. For glass, smelt bare sand.
+4. A metal pick head takes three ingots. Brindle lasts longer, while
+   Luma breaks common rock in fewer hits. Either can mine Veyrite, which
+   makes faster, longer-lasting tools. For mixed rock and soil try a
    drill with a three-ingot bit and a five-ingot body. Stop briefly when
    it runs hot. Later, press one motor and one Brindle ingot for the body.
 
@@ -70,9 +71,7 @@ back to the side of the press. Use one job at a time per press.
 To automate motors, make plates in one press and place a second below it. Route the
 **first press's bottom to the second's back**. Run a crate of Luma wire
 to the second's top and another crate underneath to catch motors. A
-1 kW generator can run both 500 W presses. The task counts seeing a batch
-finish within eight blocks of a press with item tubes connected for input
-and output. Check the receiving crate to confirm delivery.
+1 kW generator can run both 500 W presses. Check the receiving crate to confirm delivery.
 
 For more yield, a separator frees the chunk and returns the rock. Keep
 both outputs clear. A crusher turns four chunks into five dust. Veyrite
@@ -89,12 +88,13 @@ rock. It skips obstructed columns, including water and blocks supporting
 a wire, and waits on full output. Move it after 24 layers.
 
 **Food.** A shovel needs two matching loose stones and a stick. Mix Dirt
-with Thatch from four Ribbon Grass. Set the growing bed beside water at
+with Thatch from four Ribbon Grass or four Silverreed. Set the growing bed beside water at
 least a quarter block deep. Sneak to plant a Duskbell, Cinderbloom,
-Honeybell or Ribbon Grass on neighbouring ground at the same height.
+Honeybell, Stillbloom, Silverreed or Ribbon Grass on neighbouring ground at the same height.
 Leave the parent and keep the bed nearby while working. Growth is random.
 Harvest by hand. Roast two matching blooms for 18 hunger or turn Duskbells
-into Glow Paste for circuits or purple dye. Cinderblooms give matching dye.
+into Glow Paste for circuits or purple dye. Honeybells give yellow dye.
+Stillblooms give white dye. Cinderblooms give matching dye.
 
 ## Build for two launches
 

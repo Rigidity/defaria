@@ -4,7 +4,7 @@ camera 64.5 103 66 0 -40
 settle
 time set noon
 weather clear 100000
-fill 55 100 55 75 100 75 soil[turf=grass]
+fill 55 100 55 75 100 75 soil[turf=fern_grass]
 fill 63 101 64 63 101 64 loose_stick[wood=hushwood]
 fill 64 101 64 65 101 64 velvet_moss
 wait 3

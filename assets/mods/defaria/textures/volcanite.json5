@@ -1,1 +1,1 @@
-{ layers: [{ image: "items/volcanite", material: "volcanite" }] }
+{ layers: [{ image: "volcanite", material: "volcanite" }] }

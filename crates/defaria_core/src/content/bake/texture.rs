@@ -1,6 +1,6 @@
 //! Texture files: their layers and inputs, and the tiles baked from them.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use bevy::platform::collections::HashMap;
 
@@ -94,9 +94,12 @@ pub(super) fn template(
     let mut layer_templates = |defs: &[LayerDef], what: &str| {
         let mut layers = Vec::new();
         for (i, layer) in defs.iter().enumerate() {
-            let layer = layer_template(layer, &def.namespace, content, &textures.dirs, &mut inputs)
-                .map_err(|error| format!("{what} {}: {error}", i + 1))?;
-            if !textures.images.contains(&layer.image) {
+            let mut layer =
+                layer_template(layer, &def.namespace, content, &textures.dirs, &mut inputs)
+                    .map_err(|error| format!("{what} {}: {error}", i + 1))?;
+            if let Some(path) = textures.images.get(&layer.image) {
+                layer.image.clone_from(path);
+            } else {
                 problems.push(format!(
                     "{what} {}: there's no {}; the texture shows a placeholder",
                     i + 1,
@@ -257,7 +260,7 @@ pub const MAX_TILES: usize = 2048;
 pub(super) struct Textures {
     pub(super) templates: HashMap<String, Template>,
     /// Every image, by asset path.
-    pub(super) images: BTreeSet<String>,
+    pub(super) images: HashMap<String, String>,
     /// Each mod's folder, by namespace.
     pub(super) dirs: HashMap<String, String>,
     /// Materials' own images, by material and then texture.
@@ -278,13 +281,15 @@ impl Textures {
         let mut own = BTreeMap::new();
         for (texture, images) in &def.def.images {
             match self.own_images(texture, images, def, content) {
-                Ok((id, images)) => {
-                    let paths: Vec<&String> = match &images {
+                Ok((id, mut images)) => {
+                    let paths: Vec<&mut String> = match &mut images {
                         OwnImages::One(path) => vec![path],
-                        OwnImages::Layers(paths) => paths.values().collect(),
+                        OwnImages::Layers(paths) => paths.values_mut().collect(),
                     };
                     for path in paths {
-                        if !self.images.contains(path) {
+                        if let Some(actual) = self.images.get(path) {
+                            path.clone_from(actual);
+                        } else {
                             problems.push(format!(
                                 "`images`: `{texture}`: there's no {path}; the tiles that use it show a placeholder"
                             ));

@@ -1,6 +1,6 @@
 {
   layers: [
-    { image: "items/knife_handle", material: "$handle" },
-    { image: "items/knife_blade", material: "$head" },
+    { image: "knife_handle", material: "$handle" },
+    { image: "knife_blade", material: "$head" },
   ],
 }

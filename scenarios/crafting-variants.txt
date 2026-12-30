@@ -4,7 +4,7 @@
 camera 30.5 47.62 33.5 -90 -12
 settle
 give ribbon_grass 20
-give cinderbloom[color=colors/red] 3
+give cinderbloom[color=red] 3
 give duskbell 3
 give foldleaf 3
 give soil[soil=sand] 10

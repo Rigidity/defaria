@@ -58,6 +58,7 @@ pub(super) fn read_patch(
         ));
     }
     check_name(name)?;
+    let name = crate::content::file_name(name);
     if target == namespace {
         return Err("a mod changes its own definitions in place, not with a patch".into());
     }
@@ -176,6 +177,7 @@ pub(super) fn parse_file(
     };
     // Not `qualify`: a `:` in a file name mustn't reach another mod's ids.
     check_name(name)?;
+    let name = crate::content::file_name(name);
     let id = format!("{namespace}:{name}");
     let mut these = patches.0.get_mut(&(folder.to_string(), id.clone()));
     // Found, even if it doesn't read: its patches aren't to nothing.

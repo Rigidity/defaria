@@ -1,0 +1,5 @@
+{
+  description: "Eat for 2 hunger, roast a pair or make white dye. Sneak to plant.",
+  food: { feeds: { hunger: 2 }, time: 0.5 },
+  texture: "stillbloom",
+}

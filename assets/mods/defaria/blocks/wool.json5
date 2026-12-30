@@ -1,7 +1,7 @@
 // Wool of any color.
 {
   name: "{color} Wool",
-  properties: { color: { materials: "#color", default: "colors/white" } },
+  properties: { color: { materials: "#color", default: "white" } },
   model: "cube",
   textures: { all: { texture: "wool", materials: { color: "{color}" } } },
   hardness: 0.4,

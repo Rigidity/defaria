@@ -1,4 +1,4 @@
 // The head as it's drawn on the axe.
 {
-  layers: [{ image: "items/axe_head", material: "$material" }],
+  layers: [{ image: "axe_head", material: "$material" }],
 }

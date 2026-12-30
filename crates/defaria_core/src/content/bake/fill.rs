@@ -48,7 +48,7 @@ pub(super) fn fill_description(
     content: &Content,
 ) -> Result<String, String> {
     (text.lines())
-        .map(|line| fill_name(line, properties, index, content))
+        .map(|line| fill_display(line, properties, index, content, true))
         .collect::<Result<Vec<_>, _>>()
         .map(|lines| lines.join("\n"))
         .map_err(|error| {
@@ -77,7 +77,30 @@ pub(super) fn fill_name(
     index: &[usize],
     content: &Content,
 ) -> Result<String, String> {
+    fill_display(text, properties, index, content, false)
+}
+
+fn fill_display(
+    text: &str,
+    properties: &[Property],
+    index: &[usize],
+    content: &Content,
+    descriptions: bool,
+) -> Result<String, String> {
     let name = fill_with(text, |name| {
+        if descriptions && let Some(key) = name.strip_suffix(".description") {
+            let p = properties
+                .iter()
+                .position(|prop| prop.name == key && prop.materials)?;
+            let id = &properties[p].values[index[p]];
+            return Some(
+                content
+                    .materials
+                    .get(id)
+                    .and_then(|m| m.description.clone())
+                    .unwrap_or_default(),
+            );
+        }
         let p = properties.iter().position(|prop| prop.name == name)?;
         let value = &properties[p].values[index[p]];
         Some(if properties[p].fluids {

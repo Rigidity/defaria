@@ -1,5 +1,5 @@
 {
   layers: [
-    { image: "items/loose_saw_chain", material: "$metal" },
+    { image: "loose_saw_chain", material: "$metal" },
   ],
 }

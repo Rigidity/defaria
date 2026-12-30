@@ -1,0 +1,31 @@
+{
+  "source": "stillwater-v2/drafts/plants/bent-sedge_4.png",
+  "layers": {
+    "silverreed_stem": {
+      "key": "a",
+      "levels": [
+        1,
+        6
+      ],
+      "colors": [
+        "#5f6d48",
+        "#84976b",
+        "#9dbd92",
+        "#bfdcbb"
+      ]
+    },
+    "silverreed_silk": {
+      "key": "b",
+      "levels": [
+        1,
+        6
+      ],
+      "colors": [
+        "#717072",
+        "#c2c1c0",
+        "#cdcbcb"
+      ]
+    }
+  },
+  "down": 1
+}

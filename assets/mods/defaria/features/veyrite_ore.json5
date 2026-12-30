@@ -1,4 +1,4 @@
-// Orchid metal for solar cells. Fast, soft tools.
+// Orchid metal for solar cells. Mine with a Brindle or Luma pickaxe or better.
 {
   type: "vein",
   block: { block: "stone", properties: { ore: "veyrite" } },

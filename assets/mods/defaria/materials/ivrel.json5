@@ -1,0 +1,12 @@
+{
+  name: "Ivrel",
+  description: "Soft and quick to wear. Best for a first tool.",
+  tags: ["rock"],
+  palette: ["#887964", "#ac9d82", "#d0c2a1", "#ece1c5"],
+  images: { stone: "ivrel", ore: "ivrel", mossy_stone: "ivrel" },
+  hardness: 1.3,
+  tool: { kind: "pickaxe" },
+  weight: 1.8,
+  stats: { tool_damage: 0.5, tool_level: 1, tool_durability: 120 },
+  sounds: { all: "stone", step: "stone_step" },
+}

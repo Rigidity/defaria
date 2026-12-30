@@ -1,9 +1,8 @@
-// A worn rock pickaxe head, loose or on a tool, mended by hand with a loose stone of its rock:
-// half its durability back, for less than a new one takes.
+// A worn rock pickaxe head, loose or on a tool, mended by hand with a loose stone of its rock.
 {
   tags: ["hand"],
   materials: { rock: "#rock" },
   inputs: [{ item: "loose_stone", when: { rock: "{rock}" } }],
-  repair: { item: "pickaxe_head", when: { material: "{rock}" }, share: 0.5 },
+  repair: { item: "pickaxe_head", when: { material: "{rock}" }, share: 0.3 },
   time: 1,
 }

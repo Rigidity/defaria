@@ -1,9 +1,0 @@
-{
-  line: "Workshop",
-  title: "While you dig",
-  text: "Smelt bare sand or Sunstone for glass. One glass and one ingot make three tubes. Start at the bottom with a crate, a tube, the furnace, a tube and another crate. Sneak to build against a machine. Put chunks in the upper crate and fuel in the furnace. Find the ingots below.",
-  goals: [
-    { place: "crate", text: "Place a crate" },
-    { place: "tube", text: "Place an item tube" },
-  ],
-}

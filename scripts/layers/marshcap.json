@@ -1,0 +1,30 @@
+{
+  "source": "stillwater-v2/drafts/plants/small-bonnets_1.png",
+  "down": 2,
+  "layers": {
+    "marshcap_stem": {
+      "key": "a",
+      "levels": [
+        1,
+        6
+      ],
+      "colors": [
+        "#95826d",
+        "#d7cab5",
+        "#f9f1e1"
+      ]
+    },
+    "marshcap_cap": {
+      "key": "b",
+      "levels": [
+        1,
+        6
+      ],
+      "colors": [
+        "#074e53",
+        "#288485",
+        "#8ce8c6"
+      ]
+    }
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "source": "geology/duskrock_1.png",
+  "layers": {
+    "duskrock": {
+      "key": "a",
+      "levels": [
+        1,
+        6
+      ]
+    }
+  }
+}

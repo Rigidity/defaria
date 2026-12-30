@@ -123,6 +123,9 @@ pub struct MaterialDef {
     /// Shown in names that use the material, such as "{wood} Log".
     #[serde(default)]
     pub name: Option<String>,
+    /// Tooltip text for items that request it with `{property.description}`.
+    #[serde(default)]
+    pub description: Option<String>,
     /// Groups the material belongs to, which properties choose from
     /// (`"#wood"`).
     #[serde(default)]
@@ -677,7 +680,7 @@ pub struct BlockDef {
     #[serde(default)]
     pub name: Option<String>,
     /// What it's for, shown in its item's tooltip under the name, with
-    /// `{property}` filled in as in `name` (the item's properties).
+    /// `{property}` for the item property's name or `{property.description}` for its material's tooltip.
     #[serde(default)]
     pub description: Option<String>,
     /// Each property's values and default.
@@ -1991,6 +1994,9 @@ pub struct PlanetDef {
     #[serde(default)]
     pub weather: Option<WeatherDef>,
     pub ground: GroundDef,
+    /// Optional rock formations shared by every biome.
+    #[serde(default)]
+    pub strata: Option<StrataDef>,
     pub sea: SeaDef,
     pub shape: ShapeDef,
     /// What the generator places in the world, and where: plants on the
@@ -2576,6 +2582,61 @@ impl Default for RainLookDef {
     }
 }
 
+/// Regional rock types with smaller three-dimensional formations.
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct StrataDef {
+    /// Material property shared by the ground rock and the other listed blocks.
+    pub property: String,
+    /// Other natural blocks that take the local material (such as loose stones).
+    #[serde(default)]
+    #[schemars(extend("x-ref" = "blocks"))]
+    pub blocks: Vec<String>,
+    /// Horizontal scale of deposits in blocks.
+    pub scale: f32,
+    /// How much flatter than wide formations are. One gives equal scales.
+    pub squash: f32,
+    /// Number of noise octaves.
+    pub octaves: u32,
+    /// Horizontal scale of the broad geological regions in blocks.
+    pub region_scale: f32,
+    /// Strength of secondary deposits relative to regional rock.
+    pub deposit_weight: f32,
+    /// Extra strength of the strongest local deposits (cubic weight).
+    pub intrusion_weight: f32,
+    /// Blocks below sea level where the deep preference reaches full strength.
+    pub depth: f32,
+    /// Rock types and their terrain preferences.
+    pub materials: Vec<RockRegionDef>,
+}
+
+/// Additive weights for one rock. Negative weights discourage it.
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct RockRegionDef {
+    /// Material of this rock.
+    #[schemars(extend("x-ref" = "materials"))]
+    pub material: String,
+    /// Baseline preference everywhere.
+    #[serde(default)]
+    pub bias: f32,
+    /// Continentalness, from -1 at sea to 1 inland.
+    #[serde(default)]
+    pub inland: f32,
+    /// Erosion, from -1 in rough land to 1 in worn land.
+    #[serde(default)]
+    pub erosion: f32,
+    /// Mountain potential after erosion, from 0 to 1.
+    #[serde(default)]
+    pub rugged: f32,
+    /// Proximity to river channels, from 0 to 1.
+    #[serde(default)]
+    pub river: f32,
+    /// Preference deep below sea level, from zero at sea level.
+    #[serde(default)]
+    pub deep: f32,
+}
+
 /// What a planet's ground is made of, from the top down.
 #[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -2605,6 +2666,10 @@ pub struct PlanetBiomesDef {
     /// `smooth` (how worn smooth it is, the `erosion` noise).
     #[serde(default)]
     pub climate: BTreeMap<String, ClimateNoiseDef>,
+    /// Choose biomes after shaping the terrain, ignoring biome land modifiers.
+    /// Omit to use climate alone and let biomes shape the land.
+    #[serde(default)]
+    pub regions: Option<RegionsDef>,
     /// How much further off in the climate than the nearest biome another
     /// may be and still shape the land: wider for slower changes across
     /// borders. More than 0, at most 4.
@@ -2612,6 +2677,27 @@ pub struct PlanetBiomesDef {
     /// The biomes, by id; where two are as near, the first listed wins.
     #[schemars(extend("x-ref" = "biomes"))]
     pub list: Vec<String>,
+}
+
+/// How biomes compete for space on a planet.
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct RegionsDef {
+    /// Spacing of the region noise in blocks. Larger values give longer crossings.
+    pub scale: f32,
+    /// How far the noise bends borders in blocks, from zero to the scale.
+    pub warp: f32,
+    /// Penalty for being outside a biome's preferred climate. Zero ignores climate.
+    pub climate_weight: f32,
+    /// Blocks of elevation outside a preferred range per unit of climate distance.
+    pub elevation_scale: f32,
+    /// Width of the score band where neighboring ground and plants mix.
+    /// Zero gives a sharp border. At most the planet's blend.
+    pub transition: f32,
+    /// Added to each named biome's score. Positive makes it more common.
+    #[serde(default)]
+    #[schemars(extend("x-ref-keys" = "biomes"))]
+    pub bias: BTreeMap<String, f32>,
 }
 
 /// One of a planet's climate noises.
@@ -3930,6 +4016,9 @@ pub struct GoalDef {
     #[serde(default)]
     #[schemars(extend("x-ref" = "items"))]
     pub have: Option<MatcherDef>,
+    /// For a `have` goal, count only the most numerous matching item variant.
+    #[serde(default)]
+    pub same_item: bool,
     /// Make `count` of the items this matcher matches, by hand.
     #[serde(default)]
     #[schemars(extend("x-ref" = "items"))]
@@ -4095,7 +4184,7 @@ pub struct ItemDef {
     #[serde(default)]
     pub name: Option<String>,
     /// What it's for, shown in its tooltip under the name, with
-    /// `{property}` filled in as in `name`. A block's item takes its
+    /// `{property}` for its name or `{property.description}` for its material's tooltip. A block's item takes its
     /// block's unless it has its own.
     #[serde(default)]
     pub description: Option<String>,
@@ -4154,6 +4243,10 @@ pub struct ItemDef {
     /// does others (a player's `lays`).
     #[serde(default)]
     pub uses_shift: bool,
+    /// Aim at fluid surfaces to place the block on them. Otherwise the
+    /// crosshair passes through fluid when placing.
+    #[serde(default)]
+    pub place_on_fluid: bool,
     /// It holds fluid, as a bucket does (see `fluid_container`).
     #[serde(default)]
     pub fluid_container: Option<FluidContainerDef>,

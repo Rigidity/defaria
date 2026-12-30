@@ -366,16 +366,19 @@ mod tests {
         let flower = content
             .item("defaria:cinderbloom")
             .unwrap()
-            .state(&[("color", "defaria:colors/yellow")])
+            .state(&[("color", "defaria:yellow")])
             .unwrap();
         let duskbell = content.default_item("defaria:duskbell").unwrap();
-        let known = known_recipes(content, &[flower, duskbell].into(), &default());
+        let honeybell = content.default_item("defaria:honeybell").unwrap();
+        let known = known_recipes(content, &[flower, duskbell, honeybell].into(), &default());
         for id in [
-            "defaria:dye/bloom[color=defaria:colors/yellow]",
-            "defaria:dye/duskbell",
+            "defaria:bloom[color=defaria:yellow]",
+            "defaria:duskbell",
             "defaria:glow_paste",
-            "defaria:roasted_blooms[color=defaria:colors/yellow]",
+            "defaria:roasted_blooms[color=defaria:yellow]",
             "defaria:roasted_duskbells",
+            "defaria:honeybell",
+            "defaria:roasted_honeybells",
         ] {
             assert!(known.contains(id), "{id}");
         }
@@ -383,14 +386,12 @@ mod tests {
         // Two different flowers cannot share that slot.
         let red = content.default_item("defaria:cinderbloom").unwrap();
         for (id, expected) in [
-            (
-                "defaria:roasted_blooms[color=defaria:colors/yellow]",
-                flower,
-            ),
+            ("defaria:roasted_blooms[color=defaria:yellow]", flower),
             ("defaria:roasted_duskbells", duskbell),
+            ("defaria:roasted_honeybells", honeybell),
         ] {
             let recipe = content.recipe(id).unwrap();
-            for item in [flower, duskbell, red] {
+            for item in [flower, duskbell, honeybell, red] {
                 assert_eq!(
                     recipe.inputs.iter().any(|input| input.takes(item)),
                     item == expected

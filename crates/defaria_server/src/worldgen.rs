@@ -34,6 +34,7 @@ mod biome;
 mod caves;
 mod density;
 mod far;
+mod geology;
 pub mod pools;
 #[cfg(test)]
 mod regions;
@@ -83,6 +84,7 @@ struct TerrainBlocks {
     /// The planet's covers, then its biomes', in order, each with what's
     /// mixed into the seed for its own roll.
     covers: Vec<(Cover, u64)>,
+    cover_states: std::collections::HashSet<BlockState>,
     /// The tree features the planet's and its biomes'
     /// trees grow, in order: the planet's `grow`, then each biome's.
     trees: Vec<content::Tree>,
@@ -102,6 +104,18 @@ impl TerrainBlocks {
             deepest: grounds.iter().map(|g| g.depth).max().unwrap_or(0),
             grounds,
             sea: planet.sea,
+            cover_states: features
+                .iter()
+                .flat_map(|f| &f.covers)
+                .flat_map(|c| &c.blocks)
+                .flat_map(|&state| {
+                    std::iter::once(state).chain(planet.strata.iter().flat_map(move |s| {
+                        s.materials
+                            .iter()
+                            .map(move |(_, table)| table[state.0 as usize])
+                    }))
+                })
+                .collect(),
             covers: (features.iter())
                 .flat_map(|features| features.covers.iter().enumerate())
                 .map(|(nth, cover)| {
@@ -125,9 +139,7 @@ impl TerrainBlocks {
 
     /// Whether `state` is any of the covers.
     fn is_cover(&self, state: BlockState) -> bool {
-        self.covers
-            .iter()
-            .any(|(cover, _)| cover.blocks.contains(&state))
+        self.cover_states.contains(&state)
     }
 
     /// Whether `state` is any tree's log.
@@ -171,6 +183,7 @@ pub struct Terrain {
     seed: u64,
     blocks: TerrainBlocks,
     density: Density,
+    strata: Option<geology::Geology>,
     /// The caves, if the planet has them.
     carver: Option<Carver>,
     /// Ground whose top is at this height or higher is bare rock.
@@ -259,6 +272,10 @@ impl Terrain {
                     .collect(),
             ),
             density,
+            strata: planet
+                .strata
+                .as_ref()
+                .map(|s| geology::Geology::new(seed, s, planet.sea.level)),
             carver,
             rock_line,
             climate: matches!(planet.shape, Shape::Masses(_))
@@ -272,9 +289,9 @@ impl Terrain {
 
     /// The biome of a `masses` column at `(x, z)`, which has none of the
     /// land's own climate: it's taken to be 0.
-    fn masses_biome(&self, x: i32, z: i32) -> u8 {
-        (self.climate.as_ref()).map_or(0, |climate| {
-            climate.at(x as f32 + 0.5, z as f32 + 0.5, 0.0, 0.0).biome
+    fn masses_biome(&self, x: i32, z: i32) -> biome::Blend {
+        (self.climate.as_ref()).map_or(biome::Blend::PLANET, |climate| {
+            climate.at(x as f32 + 0.5, z as f32 + 0.5, 0.0, 0.0, 0.0, 0.0)
         })
     }
 
@@ -323,7 +340,7 @@ impl Terrain {
             let top = |x: i32, z: i32| {
                 let column = self.column_at(x, z);
                 let sea = self.blocks.sea.level;
-                (biome.is_none_or(|biome| column.biome == biome))
+                (biome.is_none_or(|biome| column.surface_biome == biome))
                     .then(|| column.top_height(sea, self.rock_line))
                     .flatten()
             };
@@ -433,9 +450,15 @@ impl Terrain {
         let (low, high) = (pos.y - 1, pos.y + 1 + self.blocks.deepest);
         let fields = self.fields(&[column], pos.xz(), pos.xz(), low, high);
         let mut found = BlockState::AIR;
-        self.column_voxels(&column, pos.xz(), pos.y, pos.y + 1, &fields, |_, state| {
-            found = state
-        });
+        self.column_voxels(
+            &column,
+            pos.xz(),
+            pos.y,
+            pos.y + 1,
+            &fields,
+            &self.section(pos),
+            |_, state| found = state,
+        );
         found
     }
 
@@ -462,7 +485,7 @@ impl Terrain {
                 && veins.vein.replaces(voxel)
                 && within_placement(veins, self.column_at(pos.x, pos.z), pos.y)
             {
-                voxel = veins.vein.block;
+                voxel = self.section(pos).at(veins.vein.block, pos);
             }
         }
         let reach = IVec2::splat(defaria_core::content::MAX_TREE_REACH);
@@ -470,7 +493,9 @@ impl Terrain {
         if voxel != self.blocks.sea.fluid
             && let Some(rock) = rocks.iter().rfind(|rock| rock.blocks.contains(&pos))
         {
-            return self.outcrops.rocks()[rock.kind].rock.block;
+            return self
+                .section(pos)
+                .at(self.outcrops.rocks()[rock.kind].rock.block, pos);
         }
         // Trees never go into the ground or the sea.
         if self.blocks.rank(voxel) == 3 {
@@ -601,6 +626,7 @@ impl Terrain {
                                 NEIGHBOURS.map(|(dx, dz)| sample(x + dx, z + dz).surface),
                             ),
                             biome: here.biome,
+                            surface_biome: here.surface_biome,
                             cover: Covers::default(),
                             top: height,
                         }
@@ -620,7 +646,8 @@ impl Terrain {
                         cover: Covers::default(),
                         top: *ceiling,
                         caves: None,
-                        biome,
+                        biome: biome.biome,
+                        surface_biome: biome.surface,
                     }
                 })
                 .collect(),
@@ -643,7 +670,7 @@ impl Terrain {
         }
         for (i, column) in columns.iter_mut().enumerate() {
             let (x, z) = (origin.x + i as i32 % size, origin.y + i as i32 / size);
-            column.cover = cover(x, z, column.biome, column.top);
+            column.cover = cover(x, z, column.surface_biome, column.top);
         }
         // Where a cave opens at the top, nothing grows.
         let tops = columns.iter().map(|c| c.top - 1);
@@ -752,10 +779,11 @@ impl Terrain {
         y0: i32,
         y1: i32,
         fields: &Fields,
+        section: &geology::Section<'_>,
         mut out: impl FnMut(i32, BlockState),
     ) {
         let (sea, blocks) = (self.blocks.sea.level, &self.blocks);
-        let ground = blocks.ground_of(column.biome);
+        let ground = blocks.ground_of(column.surface_biome);
         let depth = ground.depth;
         let high = y1 + depth;
         let pos = |y: i32| IVec3::new(at.x, y, at.y);
@@ -783,7 +811,7 @@ impl Terrain {
                     // The top of the solid run this voxel is in.
                     let top = y + run;
                     if run > depth || column.bare(top + 1, self.rock_line) {
-                        ground.rock
+                        section.at(ground.rock, pos(y))
                     } else if top < sea {
                         ground.shore
                     } else if run == 0 {
@@ -804,7 +832,11 @@ impl Terrain {
                         column.cover.shore
                     }
                 {
-                    cover
+                    if y.rem_euclid(CHUNK_SIZE as i32) == 0 {
+                        self.section(pos(y - 1)).at(cover, pos(y - 1))
+                    } else {
+                        section.at(cover, pos(y - 1))
+                    }
                 } else {
                     BlockState::AIR
                 };
@@ -951,10 +983,11 @@ impl Terrain {
     /// [`Self::span`] of a chunk column's plan.
     fn span_of(&self, plan: &Plan) -> Span {
         let surface_below = plan.surface_below(&self.blocks);
+        let full_below = self.carver.as_ref().map_or(surface_below, |carver| {
+            surface_below.min(plan.caves_below(carver))
+        });
         Span {
-            full_below: (self.carver.as_ref()).map_or(surface_below, |carver| {
-                surface_below.min(plan.caves_below(carver))
-            }),
+            full_below,
             surface_below,
             empty_above: plan.empty_above(&self.blocks),
             rock: self.blocks.ground.rock,
@@ -970,15 +1003,16 @@ impl Terrain {
         // Most chunks are all sky or all rock (but for veins); skip the
         // voxel loop. Trees only fill air, so an all-rock chunk has none,
         // unless a structure sinks into it.
-        if origin.y + size <= self.span_of(&plan).full_below {
-            let mut chunk = Chunk::filled(self.blocks.ground.rock);
-            self.put_veins(&mut chunk, &plan.ground, origin);
-            self.put_pools(&mut chunk, &plan, origin);
-            self.put_rocks(&mut chunk, &plan, origin);
-            return chunk;
-        }
         if origin.y > plan.empty_above(&self.blocks) {
             return Chunk::default();
+        }
+        let section = self.section(origin);
+        if section.uniform() && origin.y + size <= self.span_of(&plan).full_below {
+            let mut chunk = Chunk::filled(section.at(self.blocks.ground.rock, origin));
+            self.put_veins(&mut chunk, &plan.ground, origin, &section);
+            self.put_pools(&mut chunk, &plan, origin, &section);
+            self.put_rocks(&mut chunk, &plan, origin, &section);
+            return chunk;
         }
         let columns = &plan.ground.columns;
         let (y0, y1) = (origin.y, origin.y + size);
@@ -988,7 +1022,7 @@ impl Terrain {
         for (i, column) in columns.iter().enumerate() {
             let (x, z) = (i % CHUNK_SIZE, i / CHUNK_SIZE);
             let at = min + IVec2::new(x as i32, z as i32);
-            self.column_voxels(column, at, y0, y1, &fields, |y, voxel| {
+            self.column_voxels(column, at, y0, y1, &fields, &section, |y, voxel| {
                 let y = (y - y0) as usize;
                 // The sea goes in the voxel's fluid, with air for its block.
                 if voxel == self.blocks.sea.fluid && !voxel.is_air() {
@@ -1005,13 +1039,13 @@ impl Terrain {
         }
         // Veins in what they replace, before the trees, which never go
         // into the ground anyway.
-        self.put_veins(&mut chunk, &plan.ground, origin);
+        self.put_veins(&mut chunk, &plan.ground, origin, &section);
         // Pools in the ground and its veins, before the trees, which
         // stand clear of them.
-        self.put_pools(&mut chunk, &plan, origin);
+        self.put_pools(&mut chunk, &plan, origin, &section);
         // Rock formations on the ground, before the trees, which stand
         // clear of them.
-        self.put_rocks(&mut chunk, &plan, origin);
+        self.put_rocks(&mut chunk, &plan, origin, &section);
         for tree in &plan.trees {
             let stem = tree.stem(&self.blocks.trees[tree.kind].id);
             for &(pos, part) in &tree.parts {
@@ -1067,7 +1101,13 @@ impl Terrain {
 impl Terrain {
     /// Puts the veins reaching into the chunk at `origin` of the chunk
     /// column `ground` in the blocks they replace there.
-    fn put_veins(&self, chunk: &mut Chunk, ground: &Ground, origin: IVec3) {
+    fn put_veins(
+        &self,
+        chunk: &mut Chunk,
+        ground: &Ground,
+        origin: IVec3,
+        section: &geology::Section<'_>,
+    ) {
         let size = CHUNK_SIZE as i32;
         for vein in self.veins_in(ground) {
             if (vein.start.y - origin.y).abs() > size + VEIN_REACH {
@@ -1087,7 +1127,7 @@ impl Terrain {
                         pos.y,
                     )
                 {
-                    chunk.set_at(local, kind.block);
+                    chunk.set_at(local, section.at(kind.block, pos));
                 }
             }
         }
@@ -1099,7 +1139,13 @@ impl Terrain {
     /// and closes them: a voxel beside one that would let its fluid out
     /// (one with a fluid, or one beside or under its fluid, or over it
     /// below its surface, that isn't the ground) becomes its rim.
-    fn put_pools(&self, chunk: &mut Chunk, plan: &Plan, origin: IVec3) {
+    fn put_pools(
+        &self,
+        chunk: &mut Chunk,
+        plan: &Plan,
+        origin: IVec3,
+        section: &geology::Section<'_>,
+    ) {
         let size = CHUNK_SIZE as i32;
         let local = |pos: IVec3| {
             let local = pos - origin;
@@ -1146,7 +1192,7 @@ impl Terrain {
                     let open = chunk.fluid_at(at).is_some()
                         || (is_fluid && holds && self.blocks.rank(chunk.at(at)) < 3);
                     if open {
-                        chunk.set_at(at, kind.rim);
+                        chunk.set_at(at, section.at(kind.rim, next));
                         chunk.set_fluid_at(at, None, 0);
                     }
                 }
@@ -1158,7 +1204,13 @@ impl Terrain {
 impl Terrain {
     /// Puts the rock formations of `plan` reaching into the chunk at
     /// `origin` in it, over anything but a fluid.
-    fn put_rocks(&self, chunk: &mut Chunk, plan: &Plan, origin: IVec3) {
+    fn put_rocks(
+        &self,
+        chunk: &mut Chunk,
+        plan: &Plan,
+        origin: IVec3,
+        section: &geology::Section<'_>,
+    ) {
         let size = CHUNK_SIZE as i32;
         for rock in &plan.rocks {
             let block = self.outcrops.rocks()[rock.kind].rock.block;
@@ -1168,7 +1220,7 @@ impl Terrain {
                     && (0..size).contains(&local.y)
                     && chunk.fluid_at(local).is_none()
                 {
-                    chunk.set_at(local, block);
+                    chunk.set_at(local, section.at(block, pos));
                 }
             }
         }
@@ -1342,6 +1394,8 @@ struct Column {
     caves: Option<ColumnCaves>,
     /// Which of the planet's biomes it is (0 without biomes).
     biome: u8,
+    /// Local ground and vegetation can cross a regional boundary.
+    surface_biome: u8,
 }
 
 /// What stands on a column, if anything, by which of its ground's blocks
@@ -2330,8 +2384,7 @@ mod tests {
         assert!(ore >= 500, "only {ore} ore");
     }
 
-    /// Compare tree density per patch of suitable ground. The forest
-    /// also admits the occasional Wickwood among its two native timbers.
+    /// Count by the blended surface biome that actually picks each tree.
     #[test]
     fn the_base_game_has_a_dense_forest_and_sparse_valley_scrub() {
         let base = content::Content::load(content::MODS_DIR);
@@ -2352,12 +2405,12 @@ mod tests {
                     .top_height(planet.sea.level, terrain.rock_line)
                     .is_some()
                 {
-                    ground[column.biome as usize] += 1;
+                    ground[column.surface_biome as usize] += 1;
                 }
             }
         }
         for tree in terrain.trees(IVec2::splat(-320), IVec2::splat(319)) {
-            let region = terrain.column_at(tree.root.x, tree.root.z).biome as usize;
+            let region = terrain.column_at(tree.root.x, tree.root.z).surface_biome as usize;
             stems[region] += 1;
             if region == forest {
                 *woods
@@ -2365,9 +2418,9 @@ mod tests {
                     .or_insert(0) += 1;
             }
         }
-        let strays = woods["defaria:wickwood"];
+        assert!(!woods.contains_key("defaria:wickwood"), "{woods:?}");
         for id in ["defaria:sailwood", "defaria:hushwood"] {
-            assert!(0 < strays && strays < woods[id], "{woods:?}");
+            assert!(woods[id] > 0, "{woods:?}");
         }
         assert!(stems[valley] > 0 && ground.iter().all(|&n| n > 0));
         for (more, less) in [(forest, meadow), (meadow, valley)] {

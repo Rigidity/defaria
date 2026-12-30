@@ -75,7 +75,7 @@ impl Terrain {
                         amount: self.density.amount(here.rugged),
                     },
                     steep: shape.is_steep(around),
-                    biome: here.biome,
+                    biome: here.surface_biome,
                 }
             }
             Density::Masses { floor, ceiling, .. } => FarColumn {
@@ -85,7 +85,7 @@ impl Terrain {
                     ceiling: *ceiling,
                 },
                 steep: false,
-                biome: self.masses_biome(at.x, at.y),
+                biome: self.masses_biome(at.x, at.y).surface,
             },
         }
     }
@@ -177,6 +177,7 @@ impl Terrain {
         for (i, column) in columns.iter().enumerate() {
             let ground = self.blocks.ground_of(column.biome);
             let depth = ground.depth;
+            let region = std::cell::OnceCell::new();
             let (x, z) = (i as i32 % SIZE, i as i32 / SIZE);
             let solid = |y: i32| {
                 let pos = IVec3::new(column.at.x, middle(y), column.at.y);
@@ -199,7 +200,13 @@ impl Terrain {
                     } else if here {
                         let top = middle(y) + run;
                         let state = if run > depth || column.steep || top + 1 >= self.rock_line {
-                            ground.rock
+                            self.strata.as_ref().map_or(ground.rock, |g| {
+                                g.distant(
+                                    ground.rock,
+                                    at,
+                                    region.get_or_init(|| g.region(&self.density, column.at)),
+                                )
+                            })
                         } else if top < sea {
                             ground.shore
                         } else if run == 0 {

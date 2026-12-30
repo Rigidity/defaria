@@ -2,6 +2,6 @@
 {
   tags: ["hand"],
   inputs: [{ item: "ribbon_grass", count: 4 }],
-  outputs: [{ item: "wool", properties: { color: "colors/white" } }],
+  outputs: [{ item: "wool", properties: { color: "white" } }],
   time: 1,
 }

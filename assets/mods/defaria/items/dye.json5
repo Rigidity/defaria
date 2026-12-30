@@ -3,7 +3,7 @@
 {
   name: "{color} Dye",
   description: "Colors glass, wool, sand, lamps, torches, light tiles and bedrolls",
-  properties: { color: { materials: "#color", default: "colors/white" } },
+  properties: { color: { materials: "#color", default: "white" } },
   texture: { texture: "dye", materials: { color: "{color}" } },
   upright_in_hand: true,
   weight: 0.05,

@@ -1,0 +1,10 @@
+{
+  type: "tree",
+  log: { block: "log", properties: { wood: "driftwillow", axis: "y" } },
+  leaves: { block: "leaves", properties: { wood: "driftwillow" } },
+  felling: { tool: "axe", cost: 0.3 },
+  leaf_decay: 60,
+  forms: [
+    { structure: "driftwillow", root: [3, 3] },
+  ],
+}

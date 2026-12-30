@@ -10,6 +10,10 @@ settings for each are in `scripts/layers/`.
 
 | File | Source | Date |
 |---|---|---|
+| `roasted_blooms.png` | Retro Diffusion `rd_craft__item`, request `f3a7c125-ccde-47c5-8887-7de5fd60b979`, `food/crisp-blooms_2.png`, converted with `scripts/split-layers.py roasted_blooms` | 2026-12-30 |
+| `roskar.png` | Retro Diffusion `rd_craft__texture`, request `8401e18e-9c0f-42d7-9c61-a7ee8f504c1e`, `drafts/textures/rose-cloud_1.png` saved as `geology/rose-cloud_1.png`, then `scripts/split-layers.py roskar` | 2026-12-30 |
+| `ivrel.png` | Retro Diffusion `rd_craft__texture`, request `5d8c31b7-5114-4a49-8b6f-a50bb00886fc`, `drafts/textures/pale-silt_2.png` reduced to grayscale as `geology/ivrel_2.png`, then `scripts/split-layers.py ivrel` | 2026-12-30 |
+| `duskrock.png` | Retro Diffusion `rd_craft__texture`, request `40adc5a3-1051-40dd-a2a9-319115dec089`, `drafts/textures/charcoal-fault_1.png` reduced to grayscale as `geology/duskrock_1.png`, then `scripts/split-layers.py duskrock` | 2026-12-30 |
 | `machine_side.png` | Draft `machines/ceramic-battery-charge-bars_2_top` in the art repo (Retro Diffusion `rd_craft__block`, request `7fb415ec-7cd7-4157-b309-3f7b597642f9`), converted to gray levels by `scripts/split-layers.py machine_side` | 2026-12-28 |
 | `port.png` | Draft `ruins/relay-socket_1_front` in the art repo (Retro Diffusion `rd_craft__block`, request `12fb6ea1-1625-4808-bb79-8942648717e9`), converted to gray levels by `scripts/split-layers.py port`. The socket cut from the middle, for a port of any metal | 2026-12-28 |
 | `pump_grate.png`, `pump_front.png` | Draft `machines/ceramic-pump-grate_3_front` in the art repo (Retro Diffusion `rd_craft__block`, request `379cc2d5-b5b4-4563-8f5a-d69c2af83e77`), converted to gray levels by `scripts/split-layers.py pump_front` | 2026-12-28 |
@@ -39,7 +43,6 @@ settings for each are in `scripts/layers/`.
 | `glass_frame.png`, `glass.png` | Draft `building/copper-edged-glass_2_top` in the art repo (Retro Diffusion `rd_craft__block`, request `f69d4770-1b62-41fc-adb9-726f015074f3`), converted to gray levels by `scripts/split-layers.py glass`. `glass_frame.png` is stained glass's too | 2026-12-28 |
 | `stained_glass.png` | Draft `building/copper-edged-glass_2_top` in the art repo (Retro Diffusion `rd_craft__block`, request `f69d4770-1b62-41fc-adb9-726f015074f3`), converted to gray levels by `scripts/split-layers.py stained_glass` | 2026-12-28 |
 | `shore_slate.png` | Draft `terrain/shore-slate-layered-side_2` in the art repo (Retro Diffusion `rd_craft__texture`, request `1fab8e5a-f639-42fa-8c13-62cb27721b1f`), converted to gray levels by `scripts/split-layers.py shore_slate` | 2026-12-28 |
-| `sunstone.png` | Draft `ores/sunstone-facets_2` in the art repo (Retro Diffusion `rd_craft__texture`, request `83a4783f-725d-4c52-98b5-0105c6b057e2`), converted to gray levels by `scripts/split-layers.py sunstone` | 2026-12-28 |
 | `velvet_moss_low.png`, `velvet_moss_mid.png`, `velvet_moss_top.png` | Draft `plants/velvet-moss-scattered-mounds_2` in the art repo (Retro Diffusion `rd_craft__item`, request `25996d19-c82c-4824-8a23-9caf09ca6b71`), converted to gray levels by `scripts/split-layers.py` with each one's name. The whole image, its pixels of level 3 and up, and those of level 5 and up, for the slices the moss on the ground is stacked from | 2026-12-28 |
 | `items/velvet_moss.png` | Draft `plants/velvet-moss-cushions_3` in the art repo (Retro Diffusion `rd_craft__item`, request `02cf062e-154c-494a-ac50-3735d2ca4d05`), converted to gray levels by `scripts/split-layers.py velvet_moss`. The moss item's icon | 2026-12-28 |
 | `stone.png` | Draft `terrain/home-flecked-stone_2` in the art repo (Retro Diffusion `rd_craft__texture`, request `7b608c22-2883-4096-94c4-6f3e72266284`), converted to gray levels by `scripts/split-layers.py stone`. Also the loose stones, and what ore and moss are drawn over | 2026-12-27 |
@@ -115,3 +118,23 @@ settings for each are in `scripts/layers/`.
 | `veyrite_ore.png` | Draft `ores/ore-orchid-nuggets_3` in the art repo (Retro Diffusion `rd_craft__texture`, request `d41512e4-7390-41a1-b918-1d6203abd16f`), its rock left out and the ore converted to gray levels by `scripts/split-layers.py veyrite_ore`. An agent's pick, for the designer to look at | 2026-12-28 |
 | `volcanite_ore.png` | Draft `ores/ore-black-red-ember-seeds_4` in the art repo (Retro Diffusion `rd_craft__texture`, request `ef120c40-8078-4e57-894f-2fe240fe0099`), its rock left out and the ore converted to gray levels by `scripts/split-layers.py volcanite_ore`. An agent's pick, for the designer to look at | 2026-12-28 |
 | `ore.png` | `ore_overlay.png` from new-defaria (its `textures/ore.json5` laid it over the rock in the ore's palette): its three shades (113, 131 and 157) mapped to levels 4–6, transparent around the flecks. An ore that has no image of its own | 2026-12-01 |
+
+## Stillwater Marsh
+
+New 16×16 Retro Diffusion Craft drafts under `stillwater/` (revised plants under `stillwater-v2/`). The two
+transparent tiles have their background keyed out. The matching settings
+in `scripts/layers/` convert each draft into its grayscale layers.
+
+| Layer settings | Source | Request |
+| --- | --- | --- |
+| `silverreed` | `drafts/plants/bent-sedge_4.png` | `1ba4c32b-3c38-4e3a-9a39-c75ba16444b1` |
+| `stillbloom` | `drafts/plants/meadow-star_2.png` | `ddc9366a-08e9-4aa4-8a37-0e55625e4286` |
+| `marshcap` | `drafts/plants/small-bonnets_1.png` | `ece31344-8303-4474-a1f4-69e454004974` |
+| `raftleaf` | `drafts/plants/round-pad_2.png` | `9bb67429-05a3-4068-a9e1-43663a0d7091` |
+| `driftwillow_sapling` | `drafts/plants/bent-sapling_2.png` | `0d30916d-c395-4040-b2e7-7c31c31be01d` |
+| `driftwillow_log_side` | `drafts/textures/ashen-bark-tile_1.png` | `5336f3a8-2f6d-4b25-8094-f9144be2c5c4` |
+| `driftwillow_log_top` | `drafts/textures/pale-rings-tile_1.png` | `a9024d92-b28d-4a54-ba0e-98da010710a8` |
+| `driftwillow_leaves` | `transparent/trailing-leaves-tile_1.png` | `635df18b-2eb3-4f0d-8713-b0b880008ea6` |
+| `driftwillow_planks` | `drafts/textures/pale-planks-tile_2.png` | `299081ed-d494-40ee-a7eb-51be77e8c120` |
+| `marsh_grass` | `drafts/textures/jade-turf_2.png` | `054c0449-de2f-4566-9e9c-d683af83fda8` |
+| `marsh_fringe` | `transparent/hanging-grass-tile_2.png` | `4c567cf0-9f10-425c-ac07-63b435871e5d` |

@@ -1,7 +1,7 @@
 {
   layers: [
     { image: "daisy_stem", material: "grass" },
-    { image: "daisy_petals", material: "petals/white" },
-    { image: "daisy_center", material: "petals/yellow" },
+    { image: "daisy_petals", material: "white" },
+    { image: "daisy_center", material: "yellow" },
   ],
 }

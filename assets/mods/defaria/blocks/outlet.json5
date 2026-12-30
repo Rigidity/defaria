@@ -31,7 +31,7 @@
     facing: "facing",
     outlet: { rate: 1 },
     active_state: { running: "true" },
-    sound: "loops/machine",
+    sound: "machine",
     ports: [
       { faces: ["back", "left", "right", "up", "down"], network: "fluid", role: "input" },
     ],

@@ -1,9 +1,8 @@
-// A worn saw chain, loose or on a tool, mended by hand with an ingot of its metal:
-// half its durability back, for less than a new one takes.
+// A worn saw chain, loose or on a tool, mended by hand with an ingot of its metal.
 {
   tags: ["hand"],
   materials: { metal: "#metal" },
   inputs: [{ item: "ingot", when: { metal: "{metal}" } }],
-  repair: { item: "saw_chain", when: { metal: "{metal}" }, share: 0.5 },
+  repair: { item: "saw_chain", when: { metal: "{metal}" }, share: 0.3 },
   time: 1,
 }

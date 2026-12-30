@@ -12,8 +12,9 @@ use defaria_core::{
     world::Voxels,
 };
 use defaria_server::{
-    block_edit::Placed,
     block_entity::{BlockEntities, BlockEntity},
+    crafting::Crafted,
+    mining::BlockMined,
     ship::Ships,
 };
 
@@ -132,51 +133,48 @@ fn check_return_kit(world: &mut World) {
 }
 
 #[test]
-fn the_first_launch_site_does_not_count_as_spares() {
-    let mut app = test_game(
-        Script::parse(
-            "mods mods\ngive defaria:launch_pad 16\ngive defaria:launch_controller 1\nwait 5",
-        )
-        .unwrap(),
+fn first_steps_require_matching_stones_and_track_both_tools() {
+    let mut app = workshop(
+        "give stick 2\ngive loose_stone[rock=ivrel] 2\ngive loose_stone[rock=roskar] 2\nwait 5",
     );
-    run_more(&mut app, "");
     let world = server(&mut app);
     let player = world
         .query_filtered::<Entity, With<Player>>()
         .single(world)
         .unwrap();
-    let content = world.resource::<Content>();
-    let pad = content.default_state("defaria:launch_pad").unwrap();
-    let controls = content.default_state("defaria:launch_controller").unwrap();
-    // Spend the entire first set and report its placements to the quest system.
-    *world.get_mut::<Inventory>(player).unwrap() = Inventory::new();
-    for i in 0..16 {
-        world.write_message(Placed {
+    let gather = world
+        .resource::<Content>()
+        .quest("defaria:01_gathering")
+        .unwrap();
+    let log = world.get::<QuestLog>(player).unwrap();
+    assert_eq!(log.progress(gather, 1), 2);
+    assert!(!log.done.contains(&gather.id));
+    run_more(&mut app, "give loose_stone[rock=ivrel] 2\nwait 5");
+    for (tool, block) in [("pickaxe", "stone"), ("axe", "log")] {
+        let world = server(&mut app);
+        let content = world.resource::<Content>();
+        let item = content.default_item(&format!("defaria:{tool}")).unwrap();
+        let old = content.default_state(&format!("defaria:{block}")).unwrap();
+        world.write_message(Crafted {
             player,
-            pos: IVec3::new(62 + i % 4, 70, 88 + i / 4),
-            block: pad,
+            item,
+            count: 1,
         });
+        world.write_message(BlockMined {
+            player,
+            old,
+            pos: IVec3::ZERO,
+        });
+        run_more(&mut app, "wait 5");
     }
-    world.write_message(Placed {
-        player,
-        pos: IVec3::new(65, 70, 92),
-        block: controls,
-    });
-    run_more(&mut app, "give roasted_blooms 1\nwait 5");
     let log = server(&mut app).get::<QuestLog>(player).unwrap();
-    assert!(log.done.contains("defaria:11_pad"), "{log:?}");
-    assert!(!log.done.contains("defaria:14_return"), "{log:?}");
-    run_more(
-        &mut app,
-        "give defaria:launch_pad 16\ngive defaria:launch_controller 1\nwait 5",
-    );
-    assert!(
-        server(&mut app)
-            .get::<QuestLog>(player)
-            .unwrap()
-            .done
-            .contains("defaria:14_return")
-    );
+    for id in [
+        "defaria:01_gathering",
+        "defaria:02_first_tools",
+        "defaria:03_timber",
+    ] {
+        assert!(log.done.contains(id), "{log:?}");
+    }
 }
 
 // Keep checks of the base game's supply chain here with its other examples.
@@ -223,7 +221,7 @@ fn two_presses_deliver_the_motors_for_two_thrusters() {
 }
 
 #[test]
-fn observing_a_batch_needs_both_connections() {
+fn a_press_can_connect_its_output_after_the_first_batch() {
     let scene = include_str!("../../../scenarios/field-notes.txt");
     let (start, _) = scene.split_once("put 48 85 44").unwrap();
     let mut app = workshop(start);
@@ -234,15 +232,6 @@ fn observing_a_batch_needs_both_connections() {
         );
     };
     batch(&mut app);
-    let watching = |app: &mut App| {
-        let world = server(app);
-        world
-            .query_filtered::<&QuestLog, With<Player>>()
-            .single(world)
-            .unwrap()
-            .done
-            .contains("defaria:07_line")
-    };
     check_delivery(
         server(&mut app),
         IVec3::new(48, 83, 44),
@@ -250,8 +239,7 @@ fn observing_a_batch_needs_both_connections() {
         "defaria:motor",
         1,
     );
-    assert!(!watching(&mut app));
-    // With only the output connected, the second motor still doesn't count.
+    // Connecting the output delivers the stored motor and the next one.
     run_more(
         &mut app,
         "fill 48 84 44 48 84 44 air\nfill 48 82 44 48 82 44 tube\nwait 5",
@@ -264,9 +252,8 @@ fn observing_a_batch_needs_both_connections() {
         "defaria:motor",
         2,
     );
-    assert!(!watching(&mut app));
 
-    // A fully connected line outside the observer's range.
+    // Now connect the input too.
     run_more(
         &mut app,
         "camera 48.5 82.6 55 0 -8\nfill 48 84 44 48 84 44 tube\nwait 5\n\
@@ -280,12 +267,10 @@ fn observing_a_batch_needs_both_connections() {
         "defaria:motor",
         3,
     );
-    assert!(!watching(&mut app));
     run_more(
         &mut app,
         "camera 48.5 82.6 49 0 -8\nput 48 83 44 feed 1 alloy_plate\nwait 320",
     );
-    assert!(watching(&mut app));
     check_delivery(
         server(&mut app),
         IVec3::new(48, 81, 44),

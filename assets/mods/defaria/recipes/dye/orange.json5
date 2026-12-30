@@ -1,7 +1,7 @@
 // Orange dye, mixed.
 {
   tags: ["hand"],
-  inputs: [{ item: "dye", when: { color: "colors/red" } }, { item: "dye", when: { color: "colors/yellow" } }],
-  outputs: [{ item: "dye", properties: { color: "colors/orange" }, count: 2 }],
+  inputs: [{ item: "dye", when: { color: "red" } }, { item: "dye", when: { color: "yellow" } }],
+  outputs: [{ item: "dye", properties: { color: "orange" }, count: 2 }],
   time: 0.5,
 }

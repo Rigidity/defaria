@@ -1,0 +1,32 @@
+// Broad banks near sea level, with shallow pools between the channels.
+{
+  name: "Stillwater Marsh",
+  climate: { rugged: [0, 0.05], elevation: [-1024, 22] },
+  ground: {
+    top: { block: "soil", properties: { soil: "dirt", turf: "marsh_grass" } },
+    shore: { block: "soil", properties: { soil: "dirt" } },
+    depth: 4,
+  },
+  features: [
+    { feature: "stillwater_pool", placement: { type: "pools", cell: 36, count: 2, clearing: 24 } },
+    { feature: "silverreed", placement: { type: "surface", chance: 0.05 } },
+    { feature: "stillbloom", placement: { type: "surface", chance: 0.008 } },
+    { feature: "marshcap", placement: { type: "surface", chance: 0.005 } },
+    { feature: "loose_driftwillow_stick", placement: { type: "surface", chance: 0.01 } },
+    {
+      feature: [{ feature: "driftwillow" }],
+      placement: {
+        type: "cells", cell: 10,
+        forests: {
+          scale: 70, octaves: 2,
+          chance: [[-0.6, 0.01, 0], [0, 0.18, 0], [0.6, 0.68, 0]],
+        },
+        clearing: { radius: 5, edge: 6 },
+        kinds: { scale: 100, octaves: 1, altitude: 100 },
+      },
+    },
+    { feature: "brindle_ore", placement: { type: "depth", depth: [6, 65], cell: 16, count: 6, contained: true } },
+    { feature: "luma_ore", placement: { type: "depth", depth: [5, 46], cell: 16, count: 4, contained: true } },
+    { feature: "volcanite_ore", placement: { type: "depth", depth: [3, 36], cell: 16, count: 2, contained: true } },
+  ],
+}

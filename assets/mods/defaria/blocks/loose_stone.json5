@@ -2,9 +2,9 @@
 // head is knapped from. The planet scatters them (`features/`).
 {
   name: "Loose {rock}",
-  description: "Enough of these make a tool's head",
+  description: "{rock.description}\nFour matching stones make a pickaxe or axe head.",
   properties: {
-    rock: { materials: "#rock", default: "stone" },
+    rock: { materials: "#rock", default: "greystone" },
     // Which way they lie: the way you look as you put them down, and any way
     // in the wild (`features/`).
     facing: { values: ["north", "south", "east", "west"], place: "look" },

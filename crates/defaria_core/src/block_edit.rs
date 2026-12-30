@@ -4,8 +4,8 @@
 //! - While the cursor is locked, holding left click breaks the block under
 //!   the crosshair (see `mining`) and right click places the active block
 //!   against the face you're looking at, into air or a fluid. The crosshair
-//!   passes through fluids, except with a fluid container in hand, when it
-//!   stops at them ([`fluid_target`]). A property the block sets on
+//!   passes through fluids, except with a fluid container or an item that
+//!   places on fluid ([`fluid_target`]). A property the block sets on
 //!   placement (a log's axis) comes from that face or your view. The click
 //!   that locks the cursor doesn't edit anything. The active block is the
 //!   active hotbar slot's (see `hotbar`); an item that places no block
@@ -268,10 +268,10 @@ pub fn fluid_target(transform: &EyePose, content: &Content, voxels: &Voxels) -> 
 }
 
 /// Whether `item`, in hand, aims at fluid rather than through it: a fluid
-/// container does (see `fluid_container`).
+/// container or an item that places on the surface.
 pub fn aims_at_fluid(content: &Content, item: Option<ItemState>) -> bool {
     item.and_then(|item| content.item_of(item))
-        .is_some_and(|item| item.fluid_capacity.is_some())
+        .is_some_and(|item| item.place_on_fluid || item.fluid_capacity.is_some())
 }
 
 /// What's under the crosshair of a camera at `transform` with `held` in
@@ -456,9 +456,11 @@ fn placement(
     hit: Hit,
     block: BlockState,
 ) -> Option<(IVec3, Direction)> {
-    let into = voxels
-        .get(hit.block)
-        .is_some_and(|replaced| replaces(content, replaced, block));
+    // A ray that hit fluid picked its surface. Its voxel often holds
+    // air, but the placement goes against the face, not into that air.
+    let (replaced, fluid) = voxels.get_with_fluid(hit.block)?;
+    let into =
+        (fluid.is_none() || replaced != BlockState::AIR) && replaces(content, replaced, block);
     if !into {
         return hit.place_at();
     }

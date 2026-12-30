@@ -2,6 +2,6 @@
 {
   tags: ["hand"],
   inputs: [{ item: "wick_tip" }],
-  outputs: [{ item: "dye", properties: { color: "colors/cyan" } }],
+  outputs: [{ item: "dye", properties: { color: "cyan" } }],
   time: 0.5,
 }

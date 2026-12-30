@@ -22,7 +22,7 @@
     stars: { count: 900, color: "#e6ebff", size: 0.35 },
   },
   ground: {
-    top: { block: "defaria:soil", properties: { soil: "defaria:dirt", turf: "defaria:grass" } },
+    top: { block: "defaria:soil", properties: { soil: "defaria:dirt", turf: "defaria:fern_grass" } },
     soil: { block: "defaria:soil", properties: { soil: "defaria:dirt", turf: "none" } },
     depth: 3,
     rock: { block: "defaria:stone" },

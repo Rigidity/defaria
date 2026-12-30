@@ -1,4 +1,4 @@
-// The first planet. All three regions share the sea and caves.
+// The first planet. All four regions share the sea and caves.
 {
   name: "Home",
   space: { orbit: 10, climb: 2, landing: [64, 33, 92], radius: 16, flight_seconds: 4 },
@@ -73,16 +73,30 @@
     // Dips swell, but only halfway.
     hollows: { depth: 0.5, floor: 64 },
     // Heard while it rains, quieter under cover.
-    sound: "loops/rain",
+    sound: "rain",
     // Thin pale streaks, falling fast.
     look: { color: "#b8c7e6", opacity: 0.55, speed: 22, size: [0.03, 0.7], count: 700 },
   },
   ground: {
-    top: { block: "soil", properties: { soil: "dirt", turf: "grass" } },
+    top: { block: "soil", properties: { soil: "dirt", turf: "fern_grass" } },
     soil: { block: "soil", properties: { soil: "dirt", turf: "none" } },
     depth: 3,
-    rock: { block: "stone" },
+    rock: { block: "stone", properties: { rock: "duskrock" } },
     shore: { block: "soil", properties: { soil: "sand", turf: "none" } },
+  },
+  // Rock bodies are broader than tall. Every material can occur at any depth.
+  strata: {
+    property: "rock",
+    blocks: ["loose_stone"],
+    region_scale: 1050, depth: 96,
+    scale: 200, octaves: 2, squash: 2.5,
+    deposit_weight: 0.28, intrusion_weight: 1,
+    materials: [
+      { material: "greystone", bias: 0.15 },
+      { material: "ivrel", bias: -0.1, inland: -0.52, river: 0.3, rugged: -0.35 },
+      { material: "roskar", bias: 0.03, inland: 0.28, erosion: 0.35, river: -0.2 },
+      { material: "duskrock", bias: -0.23, rugged: 0.95, deep: 0.22 },
+    ],
   },
   sea: {
     fluid: { block: "water" },
@@ -100,25 +114,25 @@
   shape: {
     type: "land",
     height: 22,
-    hills: { scale: 88, octaves: 3, height: 27 },
+    hills: { scale: 128, octaves: 2, height: 12 },
     continents: {
-      scale: 900,
-      octaves: 4,
+      scale: 1200,
+      octaves: 2,
       // Lowland basins, plains flat across the middle, and plateaus.
-      height: [[-1, -45, 0], [-0.75, -24, 95], [-0.56, -2, 28], [-0.32, 0, 0], [0.1, 0, 0], [0.4, 40, 120], [0.7, 85, 100], [1, 110, 0]],
+      height: [[-1, -16, 0], [-0.75, -4, 18], [-0.56, -3, 5], [-0.32, -2, 5], [0.1, 0, 0], [0.4, 40, 120], [0.7, 85, 100], [1, 110, 0]],
       mountains: [[-0.6, 0.25, 0], [0, 0.6, 0.8], [0.6, 1, 0]],
     },
     erosion: {
-      scale: 500,
-      octaves: 3,
+      scale: 900,
+      octaves: 1,
       // Worn smooth from 0.3 up.
       ruggedness: [[-0.7, 1, 0], [-0.35, 0.75, -1.5], [0, 0, -0.5], [0.3, 0, 0]],
     },
     peaks: {
-      scale: 300,
-      octaves: 4,
+      scale: 650,
+      octaves: 2,
       // The crest is steep on both sides, so it comes to a point.
-      height: [[0, -35, 0], [0.4, -10, 50], [0.7, 30, 150], [1, 150, 350]],
+      height: [[0, -12, 0], [0.4, -4, 35], [0.7, 30, 150], [1, 150, 350]],
     },
     // Bare rock from 130 blocks over `height`: below it, the ledges
     // between the cliffs are grassy.
@@ -140,9 +154,9 @@
     },
     // Rivers of the sea's water, 4 blocks deep, winding through the
     // lowlands and plains, and climbing out into valleys in the hills.
-    rivers: { scale: 700, octaves: 3, width: 0.035, banks: 0.1, bed: 8, reach: 40 },
+    rivers: { scale: 700, octaves: 3, width: 0.016, banks: 0.044, bed: 8, reach: 40 },
     // Now and then a flat-topped plateau, 34 blocks over the plains.
-    plateaus: { scale: 450, octaves: 2, threshold: 0.5, edge: 0.1, height: 34 },
+    plateaus: { scale: 850, octaves: 1, threshold: 0.77, edge: 0.19, height: 34 },
   },
   // What's placed on the land: ore in the rock, pools of lava and oil,
   // rock formations, tufts of grass and loose stones on its top, and trees.
@@ -156,44 +170,45 @@
     { feature: "lava_pool", placement: { type: "pools", cell: 384, count: 1, clearing: 96 } },
     { feature: "oil_pocket", placement: { type: "pools", depth: [16, 80], cell: 96, count: 1.5, clearing: 96 } },
     { feature: "oil_seep", placement: { type: "pools", cell: 256, count: 1, clearing: 96 } },
-    // Shared rock formations, none within 48
-    // blocks of the start: a boulder or two in each 64-block square,
-    // outcrops about one in each 128-block square, spires one in each
-    // 256 and arches one in each 512.
-    { feature: "rock_boulder", placement: { type: "rocks", cell: 64, count: 1.5, clearing: 48 } },
-    { feature: "rock_outcrop", placement: { type: "rocks", cell: 128, count: 1, clearing: 48 } },
-    { feature: "rock_spire", placement: { type: "rocks", cell: 256, count: 1, clearing: 48 } },
-    { feature: "rock_arch", placement: { type: "rocks", cell: 512, count: 1, clearing: 48 } },
+    // Shared formations skip the first 48 blocks. Larger landmarks
+    // use progressively wider spacing.
+    { feature: "rock_boulder", placement: { type: "rocks", cell: 64, count: 0.75, clearing: 48 } },
+    { feature: "rock_outcrop", placement: { type: "rocks", cell: 128, count: 0.5, clearing: 48 } },
+    { feature: "rock_spire", placement: { type: "rocks", cell: 256, count: 0.5, clearing: 48 } },
+    { feature: "rock_arch", placement: { type: "rocks", cell: 512, count: 0.5, clearing: 48 } },
     // Each biome scatters as many loose sticks of its own wood.
     { feature: "loose_stone", placement: { type: "surface", chance: 0.01 } },
-    { feature: "rattlebrush", placement: { type: "surface", chance: 0.009 } },
+    { feature: "rattlebrush", placement: { type: "surface", chance: 0.004 } },
   ],
-  // Three climate points in a triangle. Every pair can meet directly.
-  // Separate scales keep the two noise grids from lining up.
+  // Broad regions with a preference for low marshes and rugged valleys.
   biomes: {
-    climate: {
-      humidity: { scale: 395, octaves: 1 },
-      slope: { scale: 570, octaves: 1 },
+    regions: {
+      scale: 815,
+      warp: 75,
+      climate_weight: 2.4,
+      elevation_scale: 16.8,
+      transition: 0.16,
+      bias: { glowing_meadow: 0.25, ancient_valleys: -0.45, stillwater_marsh: 0.44 },
     },
     blend: 0.2,
-    list: ["lush_forest", "glowing_meadow", "ancient_valleys"],
+    list: ["lush_forest", "glowing_meadow", "ancient_valleys", "stillwater_marsh"],
   },
   // Pick once at the end of a quiet spell. Dawn opens the day, sunset the night.
   music: {
     silence: [120, 360],
     tracks: [
-      { sound: "music/lush_forest_day", biomes: ["lush_forest"], when: { time: [0.25, 0.75] } },
-      { sound: "music/lush_forest_night", biomes: ["lush_forest"], when: { time: [0.75, 0.25] } },
-      { sound: "music/glowing_meadow_day", biomes: ["glowing_meadow"], when: { time: [0.25, 0.75] } },
-      { sound: "music/glowing_meadow_night", biomes: ["glowing_meadow"], when: { time: [0.75, 0.25] } },
-      { sound: "music/ancient_valleys_day", biomes: ["ancient_valleys"], when: { time: [0.25, 0.75] } },
-      { sound: "music/ancient_valleys_night", biomes: ["ancient_valleys"], when: { time: [0.75, 0.25] } },
+      { sound: "lush_forest_day", biomes: ["lush_forest", "stillwater_marsh"], when: { time: [0.25, 0.75] } },
+      { sound: "lush_forest_night", biomes: ["lush_forest", "stillwater_marsh"], when: { time: [0.75, 0.25] } },
+      { sound: "glowing_meadow_day", biomes: ["glowing_meadow"], when: { time: [0.25, 0.75] } },
+      { sound: "glowing_meadow_night", biomes: ["glowing_meadow"], when: { time: [0.75, 0.25] } },
+      { sound: "ancient_valleys_day", biomes: ["ancient_valleys"], when: { time: [0.25, 0.75] } },
+      { sound: "ancient_valleys_night", biomes: ["ancient_valleys"], when: { time: [0.75, 0.25] } },
     ],
   },
   // Wind in the open up high, well above the sea, and a hush deep under
   // cover, each fading in and out as the player goes.
   ambience: [
-    { sound: "loops/wind", when: { above: 60, sky_light: [13, 15] } },
-    { sound: "loops/cave", when: { below: 0, sky_light: [0, 2] } },
+    { sound: "wind", when: { above: 60, sky_light: [13, 15] } },
+    { sound: "cave", when: { below: 0, sky_light: [0, 2] } },
   ],
 }

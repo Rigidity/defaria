@@ -1,0 +1,6 @@
+{
+  tags: ["smelting"],
+  inputs: [{ item: "honeybell", count: 2 }, { energy: 2000 }],
+  outputs: [{ item: "roasted_blooms" }],
+  time: 4,
+}
