@@ -5,6 +5,7 @@
   light: [4, 9, 6],
   extended_light: false,
   wear: { slots: ["head"], light: [4, 9, 6], extended_light: true },
+  hardness: 0.3,
   weight: 0.5,
   category: "tools",
 }
