@@ -149,6 +149,9 @@ changes colour when running.
 
 | Layer settings | Source | Request |
 | --- | --- | --- |
+| `volcanic_grit` | `drafts/terrain/volcanic-cinder-soil_1.png` | `dd04e755-c238-49f6-8462-f98656051129` |
+| `rust_sand` | `drafts/terrain/barren-red-dust_2.png` | `33a87cba-28a8-4e26-85c0-37003cffe43c` |
+| `salt_dust` | `drafts/terrain/barren-pebbled-dust_1.png` | `fccba391-1df8-4b1d-a951-5ac654d09af7` |
 | `white_crust` | `drafts/terrain/white-salt-plates_4.png` | `a26a2dbe-dd26-4ac6-be1d-9b09f9cf0111` |
 | `finstone` | `drafts/terrain/rust-fin-bands_4.png` | `08be6073-53c3-46b2-a471-c7bb1040f7dc` |
 | `basin_rock` | `drafts/terrain/basin-cinder_2.png` | `e45056f2-2592-414c-9a53-bde29f86ca25` |

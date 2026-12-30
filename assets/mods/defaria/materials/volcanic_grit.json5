@@ -2,7 +2,7 @@
   name: "Volcanic Grit",
   tags: ["soil"],
   palette: ["#35313c", "#3e3a44", "#48444e", "#56505a"],
-  images: { soil: "basin_rock", soil_turf: "basin_rock" },
+  images: { soil: "volcanic_grit", soil_turf: "volcanic_grit" },
   hardness: 0.6,
   tool: { kind: "shovel" },
   weight: 1.7,

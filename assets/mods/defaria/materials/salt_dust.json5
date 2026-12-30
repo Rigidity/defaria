@@ -2,7 +2,7 @@
   name: "Salt Dust",
   tags: ["soil"],
   palette: ["#cbbda5", "#ddd0b9", "#e9ddc6", "#f7efd9"],
-  images: { soil: "ivrel", soil_turf: "ivrel" },
+  images: { soil: "salt_dust", soil_turf: "salt_dust" },
   hardness: 0.28,
   tool: { kind: "shovel" },
   weight: 0.65,

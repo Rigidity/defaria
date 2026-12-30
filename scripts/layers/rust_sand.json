@@ -1,0 +1,12 @@
+{
+  "source": "drafts/terrain/barren-red-dust_2.png",
+  "layers": {
+    "rust_sand": {
+      "key": "s",
+      "levels": [
+        0,
+        7
+      ]
+    }
+  }
+}

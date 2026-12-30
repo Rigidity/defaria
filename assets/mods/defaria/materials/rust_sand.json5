@@ -2,7 +2,7 @@
   name: "Rust Sand",
   tags: ["soil"],
   palette: ["#9a4631", "#ae5739", "#be6843", "#d37d50"],
-  images: { soil: "sand", soil_turf: "sand" },
+  images: { soil: "rust_sand", soil_turf: "rust_sand" },
   hardness: 0.42,
   tool: { kind: "shovel" },
   weight: 1.3,
