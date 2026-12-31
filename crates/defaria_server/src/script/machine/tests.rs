@@ -1284,9 +1284,15 @@ fn drilling_sweeps_each_layer_north_to_south_and_west_to_east() {
 
 #[test]
 fn drilling_through_a_surface_detail_takes_only_the_ground() {
-    let mut app = app_with(crate::support::SupportPlugin);
     let at = v(6, 8, 6);
-    let trace = at - IVec3::Y;
+    // Inside the shaft, and above its first layer beside the borer.
+    for trace in [at - IVec3::Y, at + IVec3::X] {
+        drill_through_trace(at, trace);
+    }
+}
+
+fn drill_through_trace(at: IVec3, trace: IVec3) {
+    let mut app = app_with(crate::support::SupportPlugin);
     let ground = trace - IVec3::Y;
     set(
         &mut app,

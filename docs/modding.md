@@ -1396,7 +1396,8 @@ replaceable: true,
   must have no collision, target boxes, occlusion or `next` parts. A detail
   occupies a voxel but ships can land over it and drills can cut its support.
   It can't have drops, a block entity, a script, contact effects, a fluid
-  definition, a ship function or a respawn point.
+  definition, a ship function or a respawn point. Other blocks can't rest
+  on a detail, and no item may place one.
 - In survival, its item goes into the inventory of the player who builds
   over it, if it fits; otherwise it's lost.
 - A block isn't placed over another state of the same block: a tuft

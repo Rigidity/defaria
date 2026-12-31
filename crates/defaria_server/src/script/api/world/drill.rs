@@ -79,6 +79,14 @@ fn target(
     origin: IVec3,
     drill: &Drill,
 ) -> Result<(IVec3, BlockState, ItemState), &'static str> {
+    // The shaft and a detail just above it need the same checks.
+    let cell = |at| {
+        let (coord, local) = ChunkCoord::split(at);
+        let chunk = voxels
+            .chunk(coord)
+            .filter(|_| !frozen.is_some_and(|chunks| chunks.contains(coord.0)))?;
+        Some((chunk, local))
+    };
     let mut found = None;
     let mut nearest = drill.depth + 1;
     let mut blocked = false;
@@ -87,11 +95,7 @@ fn target(
         for x in -drill.radius..=drill.radius {
             'column: for depth in 1..nearest {
                 let at = origin + IVec3::new(x, -depth, z);
-                let (coord, local) = ChunkCoord::split(at);
-                let Some(chunk) = voxels
-                    .chunk(coord)
-                    .filter(|_| !frozen.is_some_and(|chunks| chunks.contains(coord.0)))
-                else {
+                let Some((chunk, local)) = cell(at) else {
                     unloaded = true;
                     break;
                 };
@@ -117,10 +121,16 @@ fn target(
                         unloaded = true;
                         break 'column;
                     };
-                    // Only ignore a mark we already passed in this column,
-                    // after the fluid, kept voxel and frozen chunk checks.
+                    // Above the first layer this mark can be level with
+                    // the drill itself, outside the shaft we just checked.
                     if neighbour == at + IVec3::Y && content.state(next).surface_detail {
-                        continue;
+                        let Some((above, here)) = cell(neighbour) else {
+                            unloaded = true;
+                            break 'column;
+                        };
+                        if above.fluid_at(here).is_none() && above.kept_at(here).is_none() {
+                            continue;
+                        }
                     }
                     if content
                         .support_side(next)

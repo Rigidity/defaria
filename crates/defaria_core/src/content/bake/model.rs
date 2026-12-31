@@ -534,6 +534,39 @@ mod tests {
     }
 
     #[test]
+    fn surface_details_have_no_placement_item_and_cannot_hold_up_other_blocks() {
+        let [model, block] = [
+            ("models/mark.json5", "{ collision: [], faces: [] }"),
+            (
+                "blocks/mark.json5",
+                r#"{ model: "mark", surface_detail: true, replaceable: true, item: false, fluid_room: 1, support: { solid: true } }"#,
+            ),
+        ];
+        let with_item = content(&[
+            model,
+            block,
+            ("items/token.json5", r#"{ texture: "a", block: "mark" }"#),
+        ]);
+        assert!(
+            errors(&with_item).contains("can't place a surface detail"),
+            "{}",
+            errors(&with_item)
+        );
+        let base = content(&[
+            model,
+            block,
+            (
+                "blocks/other.json5",
+                r#"{ model: "quad", textures: { all: "a" }, support: "mark" }"#,
+            ),
+        ]);
+        assert!(base.errors.is_empty(), "{}", errors(&base));
+        let other = base.default_state("test:other").unwrap();
+        let mark = base.default_state("test:mark").unwrap();
+        assert!(!base.supports(other, mark));
+    }
+
+    #[test]
     fn only_replaceable_details_without_boxes_can_skip_targeting() {
         let base = crate::content::fixture();
         let trace = base.default_state("fixture:trace").unwrap();
@@ -545,8 +578,26 @@ mod tests {
                 && state.target.is_empty()
         );
         assert!(base.roll_drops(trace, &mut 0).is_empty());
+        for settings in ["fluid_room: 1", "fluid_room: 0.5, support: { solid: true }"] {
+            let block = format!(
+                r#"{{ model: "detail", surface_detail: true, item: false, replaceable: true, {settings} }}"#
+            );
+            let bad = content(&[
+                ("models/detail.json5", "{ collision: [], faces: [] }"),
+                ("blocks/detail.json5", &block),
+            ]);
+            assert!(
+                errors(&bad).contains("`surface_detail: true`"),
+                "{}",
+                errors(&bad)
+            );
+        }
         for (model, block) in [
             ("collision: []", r#"model: "detail""#),
+            (
+                r#"collision: [], occludes: ["up"]"#,
+                r#"model: "detail", replaceable: true"#,
+            ),
             (
                 "collision: []",
                 r#"model: "detail", replaceable: true, block_entity: {}"#,

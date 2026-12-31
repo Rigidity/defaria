@@ -237,12 +237,15 @@ fn standalone_item(
     let block = match &item_def.block {
         Some(block) => {
             let id = qualify(block, &def.namespace)?;
-            Some(
-                content
-                    .block(&id)
-                    .ok_or_else(|| format!("no block `{id}`"))?
-                    .clone(),
-            )
+            let block = content
+                .block(&id)
+                .ok_or_else(|| format!("no block `{id}`"))?;
+            // Even a separately defined placement item would become the
+            // mark's default drop when its support is mined.
+            if content.state(block.default_state()).surface_detail {
+                return Err(format!("an item can't place a surface detail (`{id}`)"));
+            }
+            Some(block.clone())
         }
         None => None,
     };
