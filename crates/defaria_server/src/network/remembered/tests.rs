@@ -602,18 +602,11 @@ fn repeated_saves_keep_the_latest_conduits() {
     let mut app = app(Some(&folder), HOME);
     let names = StateNames::new(fixture());
     let pos = HOME.as_ivec3();
+    set(&mut app, &[(pos, block("pipe"))]);
     for present in [true, true, false] {
-        set(
-            &mut app,
-            &[(
-                pos,
-                if present {
-                    block("pipe")
-                } else {
-                    BlockState::AIR
-                },
-            )],
-        );
+        if !present {
+            set(&mut app, &[(pos, BlockState::AIR)]);
+        }
         app.world_mut().resource_mut::<SaveNow>().ask(SaveNow::Now);
         until(&mut app, "saved", |app| !is_saving(app.world()));
         let saved = read(&planet, fixture(), &names).unwrap();
@@ -625,5 +618,7 @@ fn repeated_saves_keep_the_latest_conduits() {
                 .into_iter()
                 .eq(expected.map(|state| (pos, state)))
         );
+        // The next save must write the file even without an edit.
+        std::fs::remove_file(planet.join(CONDUITS_FILE)).unwrap();
     }
 }
