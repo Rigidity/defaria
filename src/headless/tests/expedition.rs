@@ -197,6 +197,33 @@ fn check_delivery(world: &World, at: IVec3, group: &str, id: &str, count: u32) {
 }
 
 #[test]
+fn wooden_tubes_run_two_jobs_without_emptying_the_furnace() {
+    let mut app = workshop(include_str!("../../../scenarios/first-batches.txt"));
+    let world = server(&mut app);
+    let at = |y| {
+        let entity = world
+            .resource::<BlockEntities>()
+            .get(IVec3::new(30, y, 30))
+            .unwrap();
+        world.get::<Slots>(entity).unwrap()
+    };
+    assert_eq!(at(44).total(), 0);
+    assert_eq!(at(42).total(), 0);
+    let bin = at(40).group("items").unwrap();
+    assert_eq!((bin.slots.len(), bin.size), (2, 12));
+    for (id, count) in [("defaria:smooth_stone", 2), ("defaria:charcoal", 3)] {
+        let item = world.resource::<Content>().default_item(id).unwrap();
+        assert!(
+            bin.slots
+                .iter()
+                .flatten()
+                .any(|s| s.item == item && s.count == count),
+            "{bin:?}"
+        );
+    }
+}
+
+#[test]
 fn tubes_deliver_the_ingots_for_the_workshop() {
     let mut app = workshop(include_str!("../../../scenarios/first-line.txt"));
     check_delivery(

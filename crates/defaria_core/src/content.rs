@@ -2534,6 +2534,62 @@ mod tests {
             .map(|material| material.id.as_str())
     }
 
+    #[test]
+    fn a_log_and_plain_rock_reveal_only_the_starter_line() {
+        use crate::{
+            crafting::plan_known,
+            recipe_knowledge::{Known, known_recipes},
+        };
+        let content = Content::load(MODS_DIR);
+        let stone = content.default_item("defaria:stone").unwrap();
+        let smooth = content.default_item("defaria:smooth_stone").unwrap();
+        for wood in base_woods(&content) {
+            let item = |id| content.item(id).unwrap().state(&[("wood", wood)]).unwrap();
+            let log = item("defaria:log");
+            let planks = item("defaria:planks");
+            let known = known_recipes(&content, &[log, stone].into(), &Default::default());
+            for id in &known {
+                let recipe = content.recipe(id).unwrap();
+                assert!(
+                    !matches!(
+                        recipe.template(),
+                        "defaria:crate"
+                            | "defaria:tube"
+                            | "defaria:machine_casing"
+                            | "defaria:press"
+                            | "defaria:combustion_generator"
+                            | "defaria:thruster"
+                    ),
+                    "{id}"
+                );
+            }
+            let craft = |name, have| {
+                let id = format!("defaria:{name}[wood={wood}]");
+                let recipe = content.recipe(&id).unwrap();
+                plan_known(&content, &have, recipe, 1, Known::Only(&known))
+            };
+            // One log's three planks cover both. The tube needs a real firing.
+            let bin = craft("batch_bin", [(planks, 2), (stone, 1)].into());
+            assert_eq!(bin.units, 1);
+            assert_eq!(bin.steps[0].outputs, [(item("defaria:batch_bin"), 1)]);
+            assert_eq!(
+                craft("wooden_tube", [(planks, 1), (stone, 1)].into()).units,
+                0
+            );
+            let tube = craft("wooden_tube", [(planks, 1), (smooth, 1)].into());
+            assert_eq!(tube.units, 1);
+            let frame = content
+                .item("defaria:tube")
+                .unwrap()
+                .state(&[("frame", wood)])
+                .unwrap();
+            assert_eq!(tube.steps[0].outputs, [(frame, 1)]);
+            let block = content.item_state(frame).unwrap().block.unwrap();
+            let conduit = content.conduit(block).unwrap();
+            assert_eq!(conduit.throughput, 2.);
+        }
+    }
+
     /// Leaves are kept only when cut with an axe in hand, a chainsaw being
     /// one: neither by hand or with another tool, nor when a felled tree's
     /// crown falls (nothing in hand).
@@ -2680,7 +2736,7 @@ mod tests {
     fn the_base_games_blocks_need_their_tools() {
         let content = Content::load(MODS_DIR);
         let ids = |ids: &'static str| ids.split_whitespace().collect::<Vec<_>>();
-        let axe = ids("log planks crate");
+        let axe = ids("log planks crate batch_bin");
         let hand = ids(
             "crop_honeybell crop_duskbell crop_cinderbloom crop_stillbloom crop_silverreed crop_ribbon_grass \
              leaves ribbon_grass rattlebrush loose_stone loose_stick foldleaf duskbell pinlight \
@@ -2710,6 +2766,14 @@ mod tests {
             for state in block.first_state..block.first_state + block.state_count {
                 let state = content.state(BlockState(state));
                 let kind = state.tool.as_ref().map(|tool| tool.kind.as_str());
+                let needs = if whole == "tube"
+                    && state.values.iter().any(|(key, value)| {
+                        key == "frame" && content.materials[value].has_tag("wood")
+                    }) {
+                    Some("axe")
+                } else {
+                    needs
+                };
                 assert_eq!(kind, needs, "{id} {:?}", state.values);
                 seen += 1;
             }

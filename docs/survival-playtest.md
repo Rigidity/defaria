@@ -13,7 +13,8 @@ or charcoal in hand away from machines, then open **L** for your notes.
 Gathering, First Tools and Timber all track from the start. Gathering
 counts your largest stack of matching loose stones. Crafting the tools
 and mining the blocks count as they happen. The remaining tasks cover
-Volcanite, torches, a bedroll and smelting your first Brindle ingot.
+Volcanite, torches, a bedroll, running a furnace and smelting your first
+Brindle ingot.
 No task unlocks a recipe.
 
 ## Start with empty hands
@@ -23,7 +24,8 @@ No task unlocks a recipe.
    Mine a plain rock block and split it into four matching loose stones.
    Add a second stick to make an axe. Chop low, walk around the stump and
    pick up the fallen logs. Save leaves for torches.
-2. Save six plain rock and one log for a furnace. Look under Lush Forest
+2. Save six plain rock and one log for a furnace. You can [automate it](#two-jobs-one-fire)
+   before looking for metal. Look under Lush Forest
    for Brindle, under Glowing Meadow for Luma, and under
    Ancient Valleys for Volcanite. Return with a few of each instead of
    carrying all the rock. An ore block cracks by hand into a chunk and
@@ -38,9 +40,38 @@ No task unlocks a recipe.
    Battery Pack to run it. Stop briefly when
    it runs hot. Later, press one motor and one Brindle ingot for the body.
 
+## Two jobs, one fire
+
+Open **J** and pick **Furnace Fittings**. After the furnace, one log
+and two more blocks of plain rock make a short feed line. Any local
+wood works. Save fuel for three seconds of firing.
+
+1. Search **Cobbled** in **E** and turn one rock into cobbles.
+   Load them into the furnace input with wood in Fuel. Take the smooth
+   stone. Saw the log into three planks. Make one tube with a plank
+   and the smooth stone, then one Batch Bin with the other two planks
+   and the plain rock.
+2. Sneak to put the tube on the furnace. Stand on a step to put the bin
+   on the tube. Put two logs in Fuel and two matching cobbles in the bin.
+   Watch the cobbles travel down and the furnace light up.
+3. To leave it running through a change of product, add a second tube
+   and bin below the furnace. If building from scratch, start with the
+   lower bin, then stack tube, furnace, tube and bin. Use a ledge to
+   reach the top. Put two matching cobbles and two matching logs
+   in the top bin.
+   With two logs for fuel, the lower bin should collect two smooth stone
+   and three charcoal. Keep pairs of logs together. An odd log left in
+   the furnace input blocks the next job.
+
+Each bin has two slots holding up to 12 weight or 12 items apiece.
+Wooden tubes move two items a second. A Brindle tube moves four and
+a crate holds 900 weight. Use an ingot in hand to find the next workshop
+note. Run `cargo headless scenarios/first-batches.txt --radius 4` to see
+the two jobs finish.
+
 ## Leave something running
 
-**Before electricity** try this vertical stack. Build from the floor up.
+**With crates** try this vertical stack. Build from the floor up.
 Sneak to place against a machine. Face the furnace toward you. Three
 Brindle ingots, two sets of five matching planks and one glass cover
 two crates and three tubes. Add a third crate for automatic fuel. For the cheapest

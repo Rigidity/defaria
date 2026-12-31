@@ -1,0 +1,7 @@
+// Keep the boards of the local wood inside a narrow stone frame.
+{
+  layers: [
+    { image: "planks", material: "$wood" },
+    { image: "solar_frame", material: "greystone" },
+  ],
+}

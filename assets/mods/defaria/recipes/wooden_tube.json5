@@ -1,0 +1,11 @@
+// One short run at half Brindle speed. Metal and glass make three at once.
+{
+  tags: ["hand"],
+  materials: { wood: "#wood" },
+  inputs: [
+    { item: "planks", when: { wood: "{wood}" } },
+    { item: "smooth_stone" },
+  ],
+  outputs: [{ item: "tube", properties: { frame: "{wood}" } }],
+  time: 1,
+}

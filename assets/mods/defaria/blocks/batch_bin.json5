@@ -1,0 +1,22 @@
+// A small wooden bin with a stone rim. Leave bulk storage to crates.
+{
+  name: "{wood} Batch Bin",
+  description: "Two small stacks. Tube in at the top, out at the bottom.",
+  properties: { wood: { materials: "#wood", default: "sailwood" } },
+  model: "cube",
+  textures: {
+    side: { texture: "batch_bin", materials: { wood: "{wood}" } },
+    end: "furnace_top",
+  },
+  hardness: 1,
+  made_of: "{wood}",
+  weight: 3,
+  category: "machines",
+  machine: {
+    ports: [
+      { faces: ["up"], network: "item", role: "input" },
+      { faces: ["down"], network: "item", role: "output" },
+    ],
+    slots: { items: { count: 2, size: 12 } },
+  },
+}

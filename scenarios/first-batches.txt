@@ -1,0 +1,29 @@
+# The same furnace as first-line, before glass or metal. Two jobs go
+# through its single input and output slots without a visit in between.
+camera 34 44 35 38 -14
+settle
+fill 24 40 24 38 50 38 air
+fill 24 39 24 38 39 38 stone
+fill 30 40 30 30 40 30 batch_bin
+fill 30 41 30 30 41 30 tube[frame=sailwood]
+fill 30 42 30 30 42 30 furnace[facing=south]
+fill 30 43 30 30 43 30 tube[frame=sailwood]
+fill 30 44 30 30 44 30 batch_bin
+wait 5
+put 30 42 30 fuel 2 log
+put 30 44 30 items 2 cobblestone
+put 30 44 30 items 2 log
+wait 80
+network 30 43 30
+network 30 41 30
+screenshot target/scenarios/first-batches/feeding.png
+wait 1560
+inspect Slots
+camera 30.5 41.5 33 0 -21
+wait 5
+hold MouseLeft 1
+wait 2
+hold MouseRight 1
+wait 15
+screenshot target/scenarios/first-batches/collected.png
+wait 1

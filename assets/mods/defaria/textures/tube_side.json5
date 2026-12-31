@@ -1,5 +1,5 @@
 // The side of a tube's arm: a glass band across the middle of the tile,
-// with a collar of the frame's metal at each end, where it meets the next
+// with a collar of the frame material at each end, where it meets the next
 // block.
 {
   layers: [

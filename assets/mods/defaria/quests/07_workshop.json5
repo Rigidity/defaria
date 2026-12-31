@@ -1,0 +1,10 @@
+{
+  line: "First steps",
+  title: "Furnace Fittings",
+  text: "Let a bin feed your furnace. Search for Cobbled to shape a plain rock. Fire it with wood for smooth stone. Add one plain rock and three planks to make a tube and bin.",
+  goals: [
+    { have: "smooth_stone", text: "Fire cobbles into smooth stone" },
+    { make: "tube", text: "Craft a tube" },
+    { make: "batch_bin", text: "Craft a Batch Bin" },
+  ],
+}
