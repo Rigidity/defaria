@@ -1,0 +1,51 @@
+# Fly down a skylight, sprint through a solid plug into the dark tunnel,
+# reverse and rise back out. At radius 16 the far lamps should stay visible.
+mods test-mods
+camera 8 8 -100 0 0
+settle
+fill 1 1 -140 15 15 -60 stone
+fill 3 4 -137 13 12 -60 air
+fill 8 12 -135 8 12 -131 lamp
+fill 8 12 -103 8 12 -99 lamp
+fill 8 12 -71 8 12 -67 lamp
+camera 8 8 -20 0 0
+settle
+fill 1 1 -59 15 15 15 stone
+fill 3 4 -59 13 12 -7 air
+fill 3 4 0 13 60 13 air
+fill 8 12 -39 8 12 -35 lamp
+camera 8.5 40 8.5 0 0
+settle
+time set noon
+hold MouseLeft 1
+hold KeyN 1
+player-light 15 13 10
+wait 15
+memory
+timing
+hold ShiftLeft 192
+wait 15
+inspect Player
+press KeyF
+press KeyW
+wait 37
+inspect Body
+screenshot target/scenarios/cave-flight/plug.png
+wait 70
+inspect Body
+inspect ChunkFog
+memory
+screenshot target/scenarios/cave-flight/tunnel.png
+wait 30
+release KeyW
+release KeyF
+hold KeyS 274
+wait 15
+hold Space 192
+wait 15
+inspect Body
+inspect ChunkFog
+timing
+memory
+settle
+memory

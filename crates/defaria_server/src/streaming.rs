@@ -4,7 +4,7 @@
 //! The world has no edges in any direction, so what's loaded around each
 //! [`ChunkLoader`] (the local player has one, at its eyes) is two things
 //! (see [`StreamingSettings`]): a cylinder of chunks around it, every chunk
-//! within [`StreamingSettings::radius`] chunks sideways and from
+//! within [`StreamingSettings::view_radius`] chunks sideways and from
 //! [`StreamingSettings::below`] chunks below to
 //! [`StreamingSettings::above`] above, and, for a player, the land in each
 //! column within [`StreamingSettings::surface`] chunks, from just under its
@@ -46,8 +46,6 @@
 //! they keep for them elsewhere, such as the fluid a network's pipes hold.
 
 mod bands;
-pub mod caves;
-pub mod underground;
 
 use std::sync::Arc;
 
@@ -112,11 +110,7 @@ impl Plugin for StreamingPlugin {
                 // After edits and meshing, so this frame's edits are marked
                 // before their chunks can unload.
                 (
-                    (
-                        caves::see_the_sky_in_chunks,
-                        plan_chunks.in_set(PlanChunks),
-                        plan_saves,
-                    )
+                    (plan_chunks.in_set(PlanChunks), plan_saves)
                         .chain()
                         .before(BeforeChunkSave),
                     (
@@ -332,9 +326,6 @@ pub struct ChunkLoader {
     /// Whether what it loads is drawn, so streaming isn't settled until
     /// it's all loaded.
     pub drawn: bool,
-    /// Whether a player's loader is underground, where its box widens to
-    /// [`StreamingSettings::underground`] (see `underground`).
-    pub underground: bool,
 }
 
 impl Default for ChunkLoader {
@@ -343,7 +334,6 @@ impl Default for ChunkLoader {
         Self {
             reach: None,
             drawn: true,
-            underground: false,
             player_chunk: None,
         }
     }
@@ -355,18 +345,13 @@ impl ChunkLoader {
         Self {
             reach: Some(reach),
             drawn: false,
-            underground: false,
             player_chunk: None,
         }
     }
 
     /// What it loads with `settings`: its own reach, or a player's.
     pub fn reach_with(&self, settings: &StreamingSettings) -> Reach {
-        match (self.reach, self.underground) {
-            (Some(reach), _) => reach,
-            (None, false) => settings.reach(),
-            (None, true) => settings.reach_underground(),
-        }
+        self.reach.unwrap_or_else(|| settings.reach())
     }
 }
 
@@ -407,20 +392,15 @@ impl Center {
 /// in chunks sideways.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Complete {
-    /// Everything: its land and the box around it.
-    pub all: f32,
-    /// Its land alone.
-    pub land: f32,
-    /// The entire window, including extra chunks behind lit cave mouths.
+    /// The surface and the cylinder inside its vertical prefetch layers.
+    pub radius: f32,
+    /// The entire window including its outer layers.
     pub full: bool,
 }
 
 /// Whether `chunk` is within `reach` of a loader in chunk `center`,
 /// `extra` chunks further out than what's loaded: in its box, or in the
 /// land of a column within its surface's radius, as far as `bands` know.
-/// The land's margin is sideways and up, not down: the rock under the
-/// land is the box's, and a box that narrows (`underground`) lets its
-/// ring there go rather than keep it while the player stays near.
 fn reaches(reach: Reach, center: IVec3, chunk: IVec3, extra: i32, bands: &Bands) -> bool {
     if reach.reaches(chunk - center, extra) {
         return true;
@@ -429,7 +409,7 @@ fn reaches(reach: Reach, center: IVec3, chunk: IVec3, extra: i32, bands: &Bands)
         return false;
     }
     match bands.levels(chunk.xz()) {
-        Some(Some((low, high))) => (low..=high + extra).contains(&chunk.y) || bands.cave(chunk),
+        Some(Some((low, high))) => (low..=high + extra).contains(&chunk.y),
         _ => false,
     }
 }
@@ -463,19 +443,16 @@ fn window(reach: Reach, center: IVec3, bands: &Bands) -> Vec<IVec3> {
     let mut chunks: Vec<IVec3> = reach.window(center).collect();
     for column in surface_columns(reach, center, 0) {
         if let Some(Some((low, high))) = bands.levels(column) {
-            chunks.extend((low..=high).map(|y| IVec3::new(column.x, y, column.y)));
+            // Most columns overlap the cylinder. Avoid sorting and
+            // testing those chunks twice, especially on the network.
+            chunks.extend(
+                (low..=high)
+                    .map(|y| IVec3::new(column.x, y, column.y))
+                    .filter(|&chunk| !reach.reaches(chunk - center, 0)),
+            );
         }
     }
-    chunks.extend(cave_chunks(reach, center, bands));
     chunks
-}
-
-fn cave_chunks(reach: Reach, center: IVec3, bands: &Bands) -> impl Iterator<Item = IVec3> + '_ {
-    (reach.surface > 0)
-        .then_some(&bands.caves)
-        .into_iter()
-        .flat_map(|caves| caves.iter())
-        .filter(move |cave| within(cave.xz() - center.xz(), reach.surface))
 }
 
 /// Each player loads the world around its eyes (not its feet, so the
@@ -617,16 +594,9 @@ impl Chunks {
         window(reach, center, &self.bands)
     }
 
-    /// How far out from a player's loader in chunk `center` (with the
-    /// settings' `reach`) `has` every chunk it loads, in chunks sideways:
-    /// every chunk column nearer than this to `center`'s has all of them,
-    /// its land's included (a column whose land isn't known yet hasn't).
-    /// One more than the furthest column's distance when every one has.
-    ///
-    /// Beside it, how far out it has the land alone, not the box around
-    /// the loader: what's seen from above the land (see
-    /// [`Self::under_the_land`]). Without land loaded wherever it is, the
-    /// box is the land, and the two are the same.
+    /// Distance to the first incomplete column, or one past the radius.
+    /// The outer vertical neighbour layers affect settlement only: crossing
+    /// a level queues a whole disk and shouldn't obscure the horizon.
     pub fn player_complete(
         &self,
         reach: Reach,
@@ -634,63 +604,80 @@ impl Chunks {
         has: impl Fn(IVec3) -> bool,
     ) -> Complete {
         let radius = reach.radius.max(reach.surface);
-        let mut columns: Vec<IVec2> = (-radius..=radius)
-            .flat_map(|x| (-radius..=radius).map(move |z| IVec2::new(x, z)))
-            .filter(|&offset| within(offset, radius))
-            .collect();
-        columns.sort_by_key(|offset| offset.length_squared());
-        let mut all = None;
-        for offset in columns {
-            let column = center.xz() + offset;
-            let at = |y: i32| IVec3::new(column.x, y, column.y);
-            let distance = offset.as_vec2().length();
-            let land_missing = reach.surface > 0
-                && within(offset, reach.surface)
-                && match self.bands.levels(column) {
-                    None => true,
-                    Some(Some((low, high))) => !(low..=high).all(|y| has(at(y))),
-                    Some(None) => false,
+        let mut full = true;
+        // Visit the centre first. Once a gap is found, skip every
+        // column at least as far away without sorting the whole disk.
+        let mut nearest = (radius + 1).pow(2);
+        let axis = || (0..=radius).chain(-radius..0);
+        for x in axis() {
+            for z in axis() {
+                let d = x * x + z * z;
+                if d >= nearest || d > radius * radius {
+                    continue;
+                }
+                let column = center.xz() + IVec2::new(x, z);
+                let at = |y| IVec3::new(column.x, y, column.y);
+                let land = if reach.surface > 0 && d <= reach.surface.pow(2) {
+                    match self.bands.levels(column) {
+                        None => {
+                            nearest = d;
+                            continue;
+                        }
+                        Some(band) => band,
+                    }
+                } else {
+                    None
                 };
-            let box_missing = all.is_none()
-                && reach.reaches(IVec3::new(offset.x, 0, offset.y), 0)
-                && !(-reach.below..=reach.above).all(|y| has(at(center.y + y)));
-            if land_missing || (box_missing && reach.surface == 0) {
-                return Complete {
-                    all: all.unwrap_or(distance),
-                    land: distance,
-                    full: false,
-                };
-            }
-            if box_missing {
-                all = Some(distance);
-            }
-        }
-        let past = radius as f32 + 1.0;
-        Complete {
-            all: all.unwrap_or(past),
-            land: past,
-            full: all.is_none() && cave_chunks(reach, center, &self.bands).all(has),
-        }
-    }
-
-    /// Whether `chunk` is under the land: it isn't drawn without the box
-    /// around a player, as a chunk around it is below the land of its
-    /// column (a chunk is drawn once all those around it are loaded). So
-    /// it's below the chunk holding the lowest surface of its column and
-    /// those around it, out of sight from above the land, or it's the
-    /// land's lowest chunk, or at the foot of a cliff where the land around
-    /// it starts higher; beyond the box, such chunks are never drawn.
-    /// `None` while the land there isn't known yet.
-    pub fn under_the_land(&self, chunk: IVec3) -> Option<bool> {
-        let mut highest_low = None;
-        for dx in -1..=1 {
-            for dz in -1..=1 {
-                if let Some((low, _)) = self.bands.levels(chunk.xz() + IVec2::new(dx, dz))? {
-                    highest_low = highest_low.max(Some(low));
+                if let Some((low, high)) = land
+                    && !(low..=high).all(|y| has(at(y)))
+                {
+                    nearest = d;
+                    continue;
+                }
+                if d > reach.radius.pow(2) {
+                    continue;
+                }
+                for dy in -reach.below..=reach.above {
+                    let y = center.y + dy;
+                    if land.is_some_and(|(low, high)| (low..=high).contains(&y)) || has(at(y)) {
+                        continue;
+                    }
+                    full = false;
+                    let outer = reach.surface > 0
+                        && ((dy == -reach.below && reach.below > 2)
+                            || (dy == reach.above && reach.above > 2));
+                    if !outer {
+                        nearest = d;
+                        break;
+                    }
                 }
             }
         }
-        Some(highest_low.is_some_and(|low| chunk.y <= low))
+        Complete {
+            radius: (nearest as f32).sqrt(),
+            full: full && nearest > radius * radius,
+        }
+    }
+
+    /// Whether a chunk is below the surface that can be drawn with just
+    /// its immediate neighbours. Keep this classification independent
+    /// of the extra cave layers so the map still tracks the surface.
+    /// `None` while the land there isn't known yet.
+    pub fn under_the_land(&self, chunk: IVec3) -> Option<bool> {
+        Some(chunk.y <= self.bands.underground_limit(chunk.xz())?)
+    }
+
+    /// Reclassify already sent chunks only when edits moved the surface.
+    pub fn land_changes(&self, sent: &HashSet<IVec3>) -> Vec<(IVec3, bool)> {
+        if self.bands.changes.is_empty() {
+            return Vec::new();
+        }
+        sent.iter()
+            .filter_map(|&coord| {
+                let &(old, new) = self.bands.changes.get(&coord.xz())?;
+                ((coord.y <= old) != (coord.y <= new)).then_some((coord, coord.y <= new))
+            })
+            .collect()
     }
 
     /// Whether `chunk` is loaded, loading, or loaded and waiting to spawn.
@@ -958,7 +945,7 @@ fn plan_chunks(
         // What's far beyond every loader is asked again when it's wanted:
         // it may have changed.
         let centers = &chunks.centers;
-        let margin = settings.unload_margin + 2;
+        let margin = settings.unload_margin + 3;
         chunks.bands.forget(|column| {
             centers.iter().any(|center| {
                 center.reach.surface > 0
@@ -966,9 +953,6 @@ fn plan_chunks(
             })
         });
     }
-    // The caves the sky lights under the land go with it, as it's known
-    // and forgotten.
-    let banded = chunks.bands.find_caves() || banded;
     chunks.banded = banded;
     // The columns of land around each loader, and the ones next to them
     // (diagonally too, so two more out on the circle), nearest first:
@@ -1535,46 +1519,22 @@ mod tests {
         let all: HashSet<IVec3> = reach.window(center).collect();
         let complete = |reach: Reach, has: &dyn Fn(IVec3) -> bool| {
             let complete = chunks.player_complete(reach, center, has);
-            (complete.all, complete.land)
+            (complete.radius, complete.full)
         };
-        assert_eq!(complete(reach, &|c| all.contains(&c)), (4.0, 4.0));
+        assert_eq!(complete(reach, &|c| all.contains(&c)), (4.0, true));
         // Without land loaded wherever it is, the box is the land.
         let gap = center + IVec3::new(-2, 1, 0);
         assert_eq!(
             complete(reach, &|c| c != gap && all.contains(&c)),
-            (2.0, 2.0)
+            (2.0, false)
         );
-        assert_eq!(complete(reach, &|_| false), (0.0, 0.0));
+        assert_eq!(complete(reach, &|_| false), (0.0, false));
         // The land's columns: none known yet, so nothing is there for sure.
         let land = Reach {
             surface: 5,
             ..reach
         };
-        assert_eq!(complete(land, &|_| true), (0.0, 0.0));
-    }
-
-    #[test]
-    fn a_complete_window_includes_the_caves_beyond_the_box() {
-        let mut chunks = Chunks::default();
-        let reach = Reach {
-            radius: 1,
-            above: 1,
-            below: 1,
-            surface: 3,
-        };
-        for x in -4..=4 {
-            for z in -4..=4 {
-                chunks.bands.know(IVec2::new(x, z), Some((0, 0)));
-            }
-        }
-        let center = IVec3::ZERO;
-        let cave = IVec3::new(2, -2, 0);
-        let full = |chunks: &Chunks| chunks.player_complete(reach, center, |c| c != cave).full;
-        assert!(full(&chunks));
-        chunks.bands.light([(cave + IVec3::Y, true)]);
-        assert!(chunks.player_window(reach, center).contains(&cave));
-        assert!(!full(&chunks));
-        assert!(chunks.player_complete(reach, center, |_| true).full);
+        assert_eq!(complete(land, &|_| true), (0.0, false));
     }
 
     /// Sideways a circle, and up and down the set number of chunks, around
@@ -2269,7 +2229,12 @@ mod tests {
             let between = IVec3::new(0, (ground_chunk(IVec2::ZERO).y + height as i32) / 2, 0);
             assert!(!loaded.contains(&between), "{between} from {height}");
             let center = IVec3::new(0, height.floor() as i32, 0);
-            assert!(Reach::round(1).window(center).all(|c| loaded.contains(&c)));
+            assert!(
+                surface_settings()
+                    .reach()
+                    .window(center)
+                    .all(|c| loaded.contains(&c))
+            );
             // Columns beyond the land's radius aren't loaded at all.
             let far = ground_chunk(IVec2::new(5, 0));
             assert!(!loaded.contains(&far));
@@ -2280,104 +2245,19 @@ mod tests {
         }
     }
 
-    /// A player's box widened underground and narrowed again lets its
-    /// ring under the land go, though the land's margin is near: nothing
-    /// is left loaded there but what the narrow box keeps.
     #[test]
-    fn a_narrowed_box_lets_its_ring_under_the_land_go() {
-        let settings = StreamingSettings {
-            underground: 5,
-            surface: 6,
-            ..surface_settings()
-        };
-        let ground = ground_chunk(IVec2::ZERO);
-        let mut app = world_app(fixture().clone())
-            .resource(settings.clone())
-            .home((ground * 16 + 8).as_vec3())
-            .build();
-        // Just under the land of the column five east, where the land's
-        // margin would keep it.
-        let column = IVec2::new(5, 0);
-        let Some(Some((low, _))) = app.world().resource::<Chunks>().bands.levels(column) else {
-            panic!("the land at {column} is known");
-        };
-        let center = IVec3::new(0, low - 1, 0);
-        let ring = column_chunk(column, low - 1);
-        move_loader(&mut app, (center * 16 + 8).as_vec3());
-        settle(&mut app);
-        for _ in 0..120 {
-            app.update();
-        }
-        let set_underground = |app: &mut App, underground: bool| {
-            let mut loaders = app.world_mut().query::<&mut ChunkLoader>();
-            for mut loader in loaders.iter_mut(app.world_mut()) {
-                loader.underground = underground;
-            }
-        };
-        assert!(!loaded(&app).contains(&ring));
-        set_underground(&mut app, true);
-        settle(&mut app);
-        assert!(loaded(&app).contains(&ring));
-        set_underground(&mut app, false);
-        settle(&mut app);
-        for _ in 0..120 {
-            app.update();
-        }
+    fn surface_and_player_windows_overlap_only_once() {
+        let app = surface_app(Vec3::new(8., 8., 8.));
         let chunks = app.world().resource::<Chunks>();
-        let reach = settings.reach();
-        let kept: Vec<IVec3> = loaded(&app)
-            .into_iter()
-            .filter(|&c| !reaches(reach, center, c, settings.unload_margin, &chunks.bands))
-            .collect();
-        assert!(kept.is_empty(), "left loaded: {kept:?}");
-        assert!(!loaded(&app).contains(&ring));
+        let window = chunks.player_window(surface_settings().reach(), IVec3::ZERO);
+        assert_eq!(window.len(), window.iter().collect::<HashSet<_>>().len());
     }
 
     fn column_chunk(column: IVec2, y: i32) -> IVec3 {
         IVec3::new(column.x, y, column.y)
     }
 
-    /// Deep under the land, the box around a loader is under the land and
-    /// the ground isn't; a chunk of the box missing limits how far out the
-    /// box is all there, but not the land.
-    /// The caves the sky lights under the land load with a player's land,
-    /// as far out as it goes and no further, and not with a loader that
-    /// loads no land.
-    #[test]
-    fn caves_load_with_the_land_and_only_as_far() {
-        let mut bands = Bands::default();
-        // The land at y 0 to 16 west of x 160, and 64 to 80 east of it.
-        for x in -2..=16 {
-            for z in -4..=4 {
-                let band = if x < 10 { (0, 16) } else { (64, 80) };
-                bands.know(IVec2::new(x, z), Some(band));
-            }
-        }
-        // Lit, at the hill's foot: its band reaches in under the hill.
-        let edge = IVec3::new(10, 1, 0);
-        bands.light([(edge, true)]);
-        assert!(bands.find_caves());
-        let cave = IVec3::new(12, 1, 0);
-        assert!(bands.cave(cave));
-        let reach = |surface| Reach {
-            surface,
-            ..StreamingSettings::default().reach()
-        };
-        let center = IVec3::ZERO;
-        assert!(reaches(reach(12), center, cave, 0, &bands));
-        assert!(window(reach(12), center, &bands).contains(&cave));
-        assert!(!reaches(reach(11), center, cave, 0, &bands));
-        assert!(reaches(reach(11), center, cave, 1, &bands), "with a margin");
-        assert!(!window(reach(11), center, &bands).contains(&cave));
-        assert!(window(reach(11), center, &bands).contains(&(cave - IVec3::X)));
-        assert!(!reaches(reach(0), center, cave, 0, &bands));
-        assert!(!window(reach(0), center, &bands).contains(&cave));
-        // Unloaded, it goes.
-        bands.light([(edge, false)]);
-        assert!(bands.find_caves());
-        assert!(!reaches(reach(12), center, cave, 0, &bands));
-    }
-
+    /// Gaps in the player cylinder limit the view even below the surface.
     #[test]
     fn the_box_under_the_land_isnt_the_land() {
         let app = surface_app(Vec3::new(8.0, -30.5 * 16.0, 8.0));
@@ -2397,7 +2277,7 @@ mod tests {
             let low = (-1..=1)
                 .flat_map(|dx| (-1..=1).map(move |dz| column + IVec2::new(dx, dz)))
                 .map(|around| match chunks.bands.levels(around) {
-                    Some(Some((low, _))) => low,
+                    Some(Some((low, _))) => low + bands::CAVE_DEPTH,
                     other => panic!("the land at {around} is {other:?}"),
                 })
                 .max()
@@ -2414,11 +2294,14 @@ mod tests {
         let gap = center + IVec3::X;
         let has = |c: IVec3| c != gap && loaded.contains(&c);
         let complete = chunks.player_complete(reach, center, has);
-        assert_eq!(complete.all, 1.0);
+        assert_eq!(complete.radius, 1.0);
         let whole = chunks.player_complete(reach, center, |c| loaded.contains(&c));
-        assert_eq!(complete.land, whole.land);
-        assert_eq!(whole.all, whole.land);
-        assert!(complete.land > 3.0, "{complete:?}");
+        assert!(!complete.full);
+        assert!(whole.full && whole.radius > 3.0);
+        let tall = Reach { below: 4, ..reach };
+        let outer = chunks.player_complete(tall, center, |c| c != center - IVec3::Y * 4);
+        assert_eq!(outer.radius, whole.radius);
+        assert!(!outer.full);
     }
 
     /// A tower built up from the land stays loaded once the player walks

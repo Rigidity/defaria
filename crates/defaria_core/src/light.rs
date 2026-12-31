@@ -163,7 +163,7 @@ pub fn sky_light(
 }
 
 /// Whether eyes are underground ([`underground`]), by the chunks loaded
-/// on this side: what the fog and the server's box go by.
+/// on this side. Used for the fog colour.
 #[derive(bevy::ecs::system::SystemParam)]
 pub struct Underground<'w, 's> {
     map: Res<'w, crate::world::ChunkMap>,
@@ -187,9 +187,7 @@ const MAX_FLUID_DEPTH: usize = 256;
 /// lit: `sky_at` is `None` where the light isn't known), nor, in a fluid
 /// (`in_fluid`), anywhere up through it or just over it. The sea dims the
 /// sky light it's under, but it's still under the sky (and a block
-/// floating over it is lit around), where a flooded cave isn't. The fog
-/// closes in to the box of chunks around the player there, and the server
-/// widens that box.
+/// floating over it is lit around), where a flooded cave isn't.
 pub fn underground(
     eyes: IVec3,
     sky_at: impl Fn(IVec3) -> Option<u8>,

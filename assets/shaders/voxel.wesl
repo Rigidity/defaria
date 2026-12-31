@@ -44,7 +44,8 @@
 // Distance fog comes from the camera's `DistanceFog` (see crates/defaria_client/src/fog.rs), in the
 // view's bindings, when it has one. It's a cylinder around the camera, like
 // the loaded world: `be` holds how far it reaches sideways, up and down, and
-// `bi.x` where it starts thickening, as a fraction of that.
+// `bi.x` where it starts thickening, as a fraction of that. For cave
+// meshes `bi.yz` hold the full-resolution radius and vertical extent.
 
 import bevy_pbr::render::mesh_functions::{get_tag, get_world_from_local, mesh_position_local_to_world, mesh_normal_local_to_world};
 import bevy_pbr::render::view_transformations::position_world_to_clip;
@@ -338,6 +339,7 @@ fn vertex(vertex: Vertex) -> VertexOutput {
 // the fading materials (FADING) do: a `discard` anywhere in a shader costs
 // every pixel drawn with it, on some GPUs.
 const FADING_OUT: u32 = 256u;
+const CAVE: u32 = 512u;
 @if(FADING)
 fn fade_out_pixel(fade: u32, position: vec2<f32>) {
     if fade == 0u {
@@ -591,25 +593,31 @@ fn cut_out(alpha: f32) -> f32 {
 
 // Fades `color` into the fog with distance from the camera.
 @if(DISTANCE_FOG)
-fn fogged(color: vec3<f32>, position: vec3<f32>) -> vec3<f32> {
+fn fogged(color: vec3<f32>, position: vec3<f32>, tag: u32) -> vec3<f32> {
     let fog = bevy_pbr::render::mesh_view_bindings::fog;
     let offset = position - bevy_pbr::render::mesh_view_bindings::view.world_position;
     // How far through the cylinder: 1 on its surface.
-    let depth = max(
+    var depth = max(
         length(offset.xz) / fog.be.x,
         max(offset.y / fog.be.y, -offset.y / fog.be.z),
     );
+    // Below the land only full-resolution chunks exist. Fade their
+    // finite edges even when distant tiles extend the surface horizon.
+    // The fluid override leaves bi.yz zero.
+    if (tag & CAVE) != 0u && fog.bi.y > 0.0 {
+        depth = max(depth, max(length(offset.xz) / fog.bi.y, abs(offset.y) / fog.bi.z));
+    }
     let amount = smoothstep(fog.bi.x, 1.0, depth);
     return mix(color, fog.base_color.rgb, amount);
 }
 @else
-fn fogged(color: vec3<f32>, position: vec3<f32>) -> vec3<f32> {
+fn fogged(color: vec3<f32>, position: vec3<f32>, tag: u32) -> vec3<f32> {
     return color;
 }
 
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
-    fade_out_pixel(in.fade, in.position.xy);
+    fade_out_pixel(in.fade & (CAVE - 1u), in.position.xy);
     let size = vec2<f32>(textureDimensions(blocks));
     let time = bevy_pbr::render::mesh_view_bindings::globals.time;
     let texture = in.face.x;
@@ -670,5 +678,5 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         color = color * mix(1.0, alpha, opaque);
         alpha = mix(alpha, 1.0, opaque);
     }
-    return vec4<f32>(fogged(color, in.world_position), alpha);
+    return vec4<f32>(fogged(color, in.world_position, in.fade), alpha);
 }

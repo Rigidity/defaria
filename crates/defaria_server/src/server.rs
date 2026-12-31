@@ -159,7 +159,6 @@ pub struct Joining {
 struct LoadedWord {
     around: IVec3,
     complete: crate::streaming::Complete,
-    box_radius: i32,
     surface: i32,
     far: bool,
 }
@@ -211,8 +210,7 @@ pub struct Connection {
     loaded_stale: bool,
     /// The chunk the player's range was last worked out around.
     center: Option<IVec3>,
-    /// What its loader reached then: wider underground (see
-    /// `streaming::underground`).
+    /// Its loader's reach when last planned.
     reach: Option<Reach>,
     /// Chunks in range held back while the network is behind with the
     /// client's chunks (its link's `Backlog`), nearest first.
@@ -802,7 +800,7 @@ fn send_chunks(
             let visit = connection.visit;
             connection.send(ServerMessage::ChunksOf { visit });
         }
-        // Moved, or its reach changed (wider underground): the whole range
+        // Moved, or the view distance changed: the whole range
         // is worked out again.
         let moved = connection.center != Some(center) || connection.reach != Some(reach);
         connection.center = Some(center);
@@ -900,6 +898,14 @@ fn send_chunks(
         // Where the land is came in: chunks sent before it did may be
         // under it.
         if streamed.banded() {
+            for (coord, under) in streamed.land_changes(&connection.sent) {
+                if !fresh.contains(&coord) {
+                    send(
+                        connection,
+                        ServerMessage::UnderTheLand(ChunkCoord(coord), under),
+                    );
+                }
+            }
             let mut under = Vec::new();
             connection
                 .land_unknown
@@ -912,7 +918,10 @@ fn send_chunks(
                     Some(false) => false,
                 });
             for coord in under {
-                send(connection, ServerMessage::UnderTheLand(ChunkCoord(coord)));
+                send(
+                    connection,
+                    ServerMessage::UnderTheLand(ChunkCoord(coord), true),
+                );
             }
         }
         // Changed since they were sent.
@@ -1207,7 +1216,6 @@ pub(crate) fn send_status(
             let loaded = LoadedWord {
                 around: center,
                 complete,
-                box_radius: reach.radius,
                 surface: settings.surface,
                 far: far_done,
             };
@@ -1218,9 +1226,7 @@ pub(crate) fn send_status(
                 connection.loaded = Some(loaded);
                 connection.send(ServerMessage::Loaded {
                     around: center,
-                    radius: complete.all,
-                    land: complete.land,
-                    box_radius: reach.radius,
+                    radius: complete.radius,
                     surface: settings.surface,
                     far: far_done,
                 });
@@ -1602,7 +1608,7 @@ mod tests {
                         told.insert(coord.0);
                     }
                 }
-                ServerMessage::UnderTheLand(coord) => {
+                ServerMessage::UnderTheLand(coord, true) => {
                     assert!(chunks.contains(&coord.0), "told before it came: {coord:?}");
                     told.insert(coord.0);
                     later += 1;
@@ -1619,7 +1625,7 @@ mod tests {
         assert_eq!(told, under);
     }
 
-    /// A player's box widening in place (going underground) sends the ring
+    /// Increasing the view distance in place sends the ring
     /// it takes in, though those chunks were loaded already for another
     /// loader; narrowing drops them from the client again.
     #[test]
@@ -1630,7 +1636,6 @@ mod tests {
             radius: 1,
             above: 1,
             below: 1,
-            underground: 4,
             surface: 0,
             ..default()
         };
@@ -1670,17 +1675,9 @@ mod tests {
         });
         let ring_sent = |message: &ServerMessage| matches!(message, ServerMessage::Chunk { coord, .. } if coord.0 == ring);
         assert!(!sent.iter().any(ring_sent), "out of the narrow box");
-        let set_underground = |app: &mut App, underground: bool| {
-            let mut loaders = app.world_mut().query::<&mut ChunkLoader>();
-            for mut loader in loaders.iter_mut(app.world_mut()) {
-                if loader.reach.is_none() {
-                    loader.underground = underground;
-                }
-            }
-        };
-        set_underground(&mut app, true);
+        app.world_mut().resource_mut::<StreamingSettings>().radius = 4;
         until(&mut app, &mut client, ring_sent);
-        set_underground(&mut app, false);
+        app.world_mut().resource_mut::<StreamingSettings>().radius = 1;
         until(
             &mut app,
             &mut client,

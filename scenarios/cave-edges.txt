@@ -1,0 +1,40 @@
+# Lit edges of the full-resolution cylinder. Try --radius 6.
+mods test-mods
+camera 8 -141 8 0 -85
+settle
+fill 0 -196 0 15 -90 15 stone
+fill 4 -195 4 12 -90 12 air
+fill 6 -195 3 9 -90 3 lamp
+camera 8 -104 8 0 -89
+settle
+hold MouseLeft 1
+hold KeyN 1
+wait 5
+screenshot target/scenarios/cave-edges/shaft.png
+hold ShiftLeft 83
+screenshot target/scenarios/cave-edges/shaft-down.png
+wait 1
+camera 8 -160 -50 0 0
+settle
+fill 1 -165 -107 15 -152 3 stone
+fill 3 -164 -106 13 -153 3 air
+fill 8 -153 -106 8 -153 3 lamp
+camera 8 -160 2 0 0
+distant-land 2
+settle
+wait 5
+screenshot target/scenarios/cave-edges/long.png
+wait 1
+# Dig to daylight with the walls already in memory. Look up the open shaft.
+distant-land 0
+camera 8 -16 8 0 85
+settle
+fill 0 -72 0 15 40 15 stone
+fill 4 -71 4 12 45 12 air
+fill 6 -71 3 9 38 3 lamp
+camera 8 -61 8 0 89
+settle
+wait 5
+screenshot target/scenarios/cave-edges/up.png
+hold Space 102
+screenshot target/scenarios/cave-edges/up2.png

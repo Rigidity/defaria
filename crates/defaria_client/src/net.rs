@@ -29,8 +29,7 @@ use defaria_core::{
     world::{AwaitingNeighbours, Chunk, ChunkCoord, ChunkMap, spawn_chunk},
 };
 
-/// On a chunk the server says is under the land, loaded only in the box
-/// around the player: out of sight from above the land (see `fog`).
+/// The server places this chunk below the surface band.
 #[derive(Component, Reflect, Debug, Clone, Copy, Default)]
 #[reflect(Component)]
 pub struct UnderTheLand;
@@ -255,9 +254,13 @@ fn receive(
                     commands.entity(entity).insert(light);
                 }
             }
-            ServerMessage::UnderTheLand(coord) => {
+            ServerMessage::UnderTheLand(coord, under) => {
                 if let Some(entity) = map.get(coord) {
-                    commands.entity(entity).insert(UnderTheLand);
+                    if under {
+                        commands.entity(entity).insert(UnderTheLand);
+                    } else {
+                        commands.entity(entity).remove::<UnderTheLand>();
+                    }
                 }
             }
             ServerMessage::Unload(coord) => {
@@ -621,9 +624,9 @@ pub(crate) mod tests {
         app.update();
         assert!(under(&app, IVec3::NEG_Y));
         assert!(!under(&app, IVec3::ZERO));
-        server.send(ServerMessage::UnderTheLand(ChunkCoord(IVec3::ZERO)));
+        server.send(ServerMessage::UnderTheLand(ChunkCoord(IVec3::ZERO), true));
         // Not loaded: nothing to mark.
-        server.send(ServerMessage::UnderTheLand(ChunkCoord(IVec3::X)));
+        server.send(ServerMessage::UnderTheLand(ChunkCoord(IVec3::X), true));
         app.update();
         assert!(under(&app, IVec3::ZERO));
     }

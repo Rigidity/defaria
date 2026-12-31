@@ -8,31 +8,17 @@ use bevy::prelude::*;
 
 /// How much of the world is loaded, and how fast.
 ///
-/// Around each player two things load: a box of chunks around the player
-/// in every direction ([`Self::radius`], [`Self::above`],
-/// [`Self::below`]), so caves and builds nearby are there, and further
-/// out, in each column within [`Self::surface`] chunks, the land itself:
-/// from just under its surface up to the top of what's on it, wherever
-/// that is, from the server's surface tracker. So from a summit the
-/// valleys are there and from a valley the peaks, while the rock under
-/// the land and the sky over it aren't loaded at all.
+/// Every player loads a cylinder at the full view radius, plus the land
+/// at that same distance even when it falls outside the cylinder vertically.
 #[derive(Resource, Reflect, Debug, Clone)]
 #[reflect(Resource)]
 pub struct StreamingSettings {
-    /// Chunks within this many chunks of a loader sideways (a circle) and
-    /// [`Self::above`] and [`Self::below`] are loaded, and drawn to one
-    /// chunk less.
+    /// Minimum cylinder radius. Players load at least the surface radius.
     pub radius: i32,
     /// How many chunks above a loader's are loaded.
     pub above: i32,
     /// How many chunks below a loader's are loaded.
     pub below: i32,
-    /// How far sideways (chunks, a circle) the box around a player
-    /// reaches while its eyes are underground (`light::underground`), where
-    /// only the box is loaded below the land and the fog closes in to it:
-    /// a roomier view in caves, loaded only while the player is in one.
-    /// Never less than [`Self::radius`].
-    pub underground: i32,
     /// How far sideways (chunks, a circle) a player loads the land's
     /// surface, from just under it to the top of what's on it, whatever
     /// its height; 0 for none, only the box around the player.
@@ -73,7 +59,6 @@ impl Default for StreamingSettings {
             radius: 4,
             above: 4,
             below: 4,
-            underground: 8,
             surface: 24,
             simulation: 8,
             far: 3,
@@ -94,7 +79,6 @@ impl StreamingSettings {
         let default = Self::default();
         Self {
             radius: default.radius.min(radius),
-            underground: default.underground.min(radius),
             surface: radius,
             simulation: default.simulation.min(radius),
             ..default
@@ -133,20 +117,11 @@ impl StreamingSettings {
             .max(waiting.div_ceil(self.unload_frames.max(1)))
     }
 
-    /// What a player's loader reaches with its eyes underground: the box
-    /// [`Self::underground`] wide, and the surface as ever.
-    pub fn reach_underground(&self) -> Reach {
-        Reach {
-            radius: self.underground.max(self.radius),
-            ..self.reach()
-        }
-    }
-
-    /// What a player's loader reaches: the settings' box, and the
-    /// surface out to [`Self::surface`].
+    /// The player cylinder spans the entire view at every height.
+    /// A loader without surface tracking uses its explicit radius.
     pub fn reach(&self) -> Reach {
         Reach {
-            radius: self.radius,
+            radius: self.view_radius(),
             above: self.above,
             below: self.below,
             surface: self.surface,
@@ -271,6 +246,7 @@ mod tests {
         let wide = StreamingSettings::out_to(16);
         assert_eq!((wide.radius, wide.surface, wide.simulation), (4, 16, 8));
         assert_eq!(wide.view_radius(), 16);
+        assert_eq!(wide.reach().radius, 16);
         let narrow = StreamingSettings::out_to(2);
         assert_eq!(
             (narrow.radius, narrow.surface, narrow.simulation),

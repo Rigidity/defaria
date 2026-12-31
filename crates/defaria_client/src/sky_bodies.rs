@@ -91,7 +91,7 @@ impl Plugin for SkyBodiesPlugin {
     }
 }
 
-/// Underground, where the fog closes in and darkens (`fog`), the sky's
+/// Underground, where the fog darkens (`fog`), the sky's
 /// bodies don't show through a cave running past what's loaded.
 fn hide_underground(
     fog: Option<Res<crate::fog::ChunkFog>>,
