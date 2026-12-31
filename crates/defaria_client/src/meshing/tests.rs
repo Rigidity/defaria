@@ -764,3 +764,25 @@ fn tint_alone_remeshes_a_wall_across_a_border() {
     assert!(r > g && g > b);
     assert_eq!([r, g, b], [r2, b2, g2]);
 }
+
+#[test]
+fn unloading_a_lamp_clears_the_tint_across_the_border_in_the_same_frame() {
+    use defaria_core::testing::{chunk_app, insert_chunk};
+
+    let mut app = chunk_app(fixture().clone(), std::time::Duration::from_millis(16));
+    app.add_plugins(AssetPlugin::default());
+    with_meshing(&mut app);
+    let mut lamp = Chunk::default();
+    lamp.put(IVec3::new(0, 8, 8), block("red_lamp"));
+    insert_chunk(&mut app, IVec3::ZERO, Chunk::default());
+    insert_chunk(&mut app, IVec3::X, lamp);
+    app.update();
+    let lit = ChunkCoord(IVec3::ZERO);
+    let source = ChunkCoord(IVec3::X);
+    assert!(app.world().resource::<Tints>().get(lit).is_some());
+
+    defaria_core::testing::unload_chunk(&mut app, source.0);
+    let tints = app.world().resource::<Tints>();
+    assert!(tints.get(source).is_none());
+    assert!(tints.get(lit).is_none());
+}

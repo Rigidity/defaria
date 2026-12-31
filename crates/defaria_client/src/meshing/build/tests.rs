@@ -265,6 +265,7 @@ fn gathered_rows_match_individual_voxel_lookups() {
         fixture(),
         true,
         [center].into_iter().collect(),
+        |coord| chunks.contains_key(&coord),
         |coord| chunks.get(&coord).map(|(chunk, _)| chunk),
         &mut default(),
     );

@@ -240,11 +240,14 @@ impl Tints {
     /// An edit (including closing a path, losing a chunk or removing a
     /// source) can affect a second ring only near an extended source. A
     /// weaker channel changing needn't change any of the server's levels.
+    /// `is_loaded` must match `read(coord).is_some()` without fetching
+    /// every tinted chunk just to check for unloads.
     pub fn refresh<'a>(
         &mut self,
         content: &Content,
         reset: bool,
         mut changed: HashSet<ChunkCoord>,
+        is_loaded: impl Fn(ChunkCoord) -> bool,
         read: impl Fn(ChunkCoord) -> Option<&'a Chunk> + Sync,
         dirty: &mut HashSet<ChunkCoord>,
     ) {
@@ -252,7 +255,7 @@ impl Tints {
             *self = default();
         }
         self.field.retain(|&coord, _| {
-            let loaded = read(coord).is_some();
+            let loaded = is_loaded(coord);
             if !loaded {
                 changed.insert(coord);
             }
