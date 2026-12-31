@@ -77,7 +77,12 @@ impl Carver {
     pub fn carved(&self, noise: &CaveNoise, pos: IVec3, depth: i32) -> bool {
         self.carved_by(
             depth,
-            || noise.tunnels.as_ref().map(|(a, b)| (a.at(pos), b.at(pos))),
+            || {
+                noise
+                    .tunnels
+                    .as_ref()
+                    .map(|(a, b)| (a.at(pos), move || b.at(pos)))
+            },
             || noise.caverns.as_ref().map(|lattice| lattice.at(pos)),
         )
     }
@@ -92,7 +97,7 @@ impl Carver {
             || {
                 self.tunnels
                     .as_ref()
-                    .map(|(a, b, _)| (a.at(pos), b.at(pos)))
+                    .map(|(a, b, _)| (a.at(pos), move || b.at(pos)))
             },
             || self.caverns.as_ref().map(|(field, _)| field.at(pos)),
         )
@@ -100,10 +105,10 @@ impl Carver {
 
     /// Whether a voxel `depth` blocks under the surface is carved out,
     /// with the tunnels' two noises and the caverns' there.
-    fn carved_by(
+    fn carved_by<B: FnOnce() -> f32>(
         &self,
         depth: i32,
-        tunnels: impl FnOnce() -> Option<(f32, f32)>,
+        tunnels: impl FnOnce() -> Option<(f32, B)>,
         caverns: impl FnOnce() -> Option<f32>,
     ) -> bool {
         if depth < 1 || depth > self.caves.depth {
@@ -121,7 +126,15 @@ impl Carver {
                     self.caves.depth as f32 - FADE,
                     depth,
                 );
-            a * a + b * b < width * width
+            // The second square can only increase the distance. Skip its
+            // noise sample if the first alone rules out a tunnel.
+            let limit = width * width;
+            let aa = a * a;
+            if aa >= limit {
+                return false;
+            }
+            let b = b();
+            aa + b * b < limit
         };
         let cavern = || {
             let Some((_, caverns_def)) = &self.caverns else {
@@ -165,6 +178,24 @@ mod tests {
                 threshold: 0.5,
                 below: 40,
             }),
+        }
+    }
+
+    #[test]
+    fn tunnel_boundary_is_strict_and_does_not_skip_caverns() {
+        let caves = caves();
+        let width = caves.tunnels.unwrap().1;
+        let carver = Carver::new(3, caves);
+        let excluded = || Some((-width, || -> f32 { panic!("already outside the tunnel") }));
+        assert!(!carver.carved_by(1, excluded, || None));
+        assert!(carver.carved_by(60, excluded, || Some(1.0)));
+        for a in [0.0, width.next_down(), width, width.next_up()] {
+            for b in [0.0, width.next_down(), width, width.next_up()] {
+                assert_eq!(
+                    carver.carved_by(1, || Some((a, || b)), || None),
+                    a * a + b * b < width * width
+                );
+            }
         }
     }
 
