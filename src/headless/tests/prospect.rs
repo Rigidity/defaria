@@ -46,6 +46,23 @@ wait 8",
         readings(&app).last().copied(),
         Some("Fork  |  0-10 down: no signal  |  11-21 down: no signal")
     );
+    // More than world.find returns. Don't rank a truncated sample.
+    run_more(
+        &mut app,
+        "fill -2 155 -2 2 157 2 stone[ore=luma]\nwait 5\nhold MouseRight 1\nwait 8",
+    );
+    assert!(readings(&app).last().unwrap().contains("dense ore"));
+    run_more(
+        &mut app,
+        "camera 0.5 162.56 0.5 0 80\nwait 5\nhold MouseRight 1\nwait 8",
+    );
+    assert!(
+        app.world()
+            .resource::<ChatLog>()
+            .lines
+            .iter()
+            .any(|(line, _)| line.text == "Aim the fork at the ground.")
+    );
 }
 
 #[test]
