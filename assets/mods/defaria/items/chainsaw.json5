@@ -19,7 +19,7 @@
   // 3.2 times an axe's damage per second cold, before heat speeds it up.
   tool: {
     kind: "axe",
-    interval: 0.08,
+    interval: 0.072,
     steady: true,
     damage: { base: 0.8, materials: { chain: 1 } },
     level: { materials: { chain: 1 }, default: 0 },

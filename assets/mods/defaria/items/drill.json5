@@ -22,7 +22,7 @@
   // of its damage per hit, for 200% of its sustained damage per second.
   tool: {
     kind: ["pickaxe", "shovel"],
-    interval: { base: 0.4, materials: { bit: 1 }, default: 0.25 },
+    interval: { base: 0.36, materials: { bit: 1 }, default: 0.25 },
     steady: true,
     damage: { base: 0.8, stat: "mining_damage", materials: { bit: 1 } },
     level: { materials: { bit: 1 }, default: 0 },

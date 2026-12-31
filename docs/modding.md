@@ -362,7 +362,8 @@ same stats another mod's do, so its metals work in that mod's wires. A mod addin
 
 The base game's pickaxes use `mining_damage` and `tool_interval` together
 so that changing swing speed needn't also increase damage per second.
-A drill uses 0.8 times its bit material's mining damage and 0.4 times
+A pickaxe takes 90% of its head's interval between hits. A drill uses
+0.8 times its bit material's mining damage and 0.36 times
 its interval before heat speeds it up. Axes, shovels and chainsaws
 still use `tool_damage`.
 
@@ -5097,7 +5098,7 @@ same.
   reach: 8,
   jump: { height: 2.25, rise: 0.34 },
   pickup: { reach: 1.5, delay: 1 },
-  hand: { damage: 0.125, interval: 0.25 },
+  hand: { damage: 0.125, interval: 0.225 },
   fall: { safe: 6, damage: 3, fluid: 0.25, death: "{player} hit the ground too hard" },
   wears: { head: {}, backpack: { name: "Backpack", order: 1 } },
   lays: "laid_item",

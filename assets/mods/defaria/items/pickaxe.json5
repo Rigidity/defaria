@@ -22,7 +22,7 @@
   tool: {
     kind: "pickaxe",
     damage: { stat: "mining_damage", materials: { head: 1 }, default: 0.35 },
-    interval: { materials: { head: 1 }, default: 0.25 },
+    interval: { base: 0.9, materials: { head: 1 }, default: 0.25 },
     level: { materials: { head: 1 }, default: 0 },
     wear: 0.4,
     // Its head's `tool_durability`.

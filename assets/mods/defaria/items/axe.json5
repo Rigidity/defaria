@@ -23,7 +23,7 @@
   // `tool_level`.
   tool: {
     kind: "axe",
-    interval: 0.32,
+    interval: 0.288,
     damage: { materials: { head: 1 }, default: 0.35 },
     level: { materials: { head: 1 }, default: 0 },
     // Its head's `tool_durability`.
