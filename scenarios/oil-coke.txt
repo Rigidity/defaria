@@ -1,5 +1,4 @@
 # A finite pool supplies two batches with a quarter block left over.
-mods mods
 camera 48 88 52 0 -18
 settle
 time set noon

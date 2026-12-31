@@ -493,11 +493,9 @@ fn a_stick_starts_two_batches_of_oil_coke() {
         recipe_knowledge::known_recipes,
     };
 
-    let (pool, line) = include_str!("../../../scenarios/oil-coke.txt")
-        .split_once("\n\n")
-        .unwrap();
-    let mut app = test_game(Script::parse(pool).unwrap());
-    run_more(&mut app, "");
+    let scene = include_str!("../../../scenarios/oil-coke.txt");
+    let (pool, line) = scene.split_at(scene.find("# Draw through").unwrap());
+    let mut app = workshop(pool);
     let world = server(&mut app);
     let content = world.resource::<Content>();
     assert!(
@@ -534,6 +532,33 @@ fn a_stick_starts_two_batches_of_oil_coke() {
         remaining + stored(burner) + stored(intake),
         2500 + 40000 - 4000
     );
+}
+
+#[test]
+fn a_partial_oil_batch_waits_then_fuels_a_metal_smelting_job() {
+    let mut app = workshop(
+        "camera 48 88 52 0 -18\nsettle\ntime set noon\nweather clear\n\
+         fill 48 85 44 48 85 44 seep_refinery\n\
+         fill 49 86 44 52 86 44 solar_panel\n\
+         fill 49 85 44 52 85 44 wire[on=up]\n\
+         fill 48 84 44 48 84 45 tube\n\
+         fill 48 84 46 48 84 46 furnace\nwait 10\n\
+         put 48 84 46 input 1 metal_chunk\nput 48 85 44 feed 0.25 oil\nwait 360",
+    );
+    let furnace = IVec3::new(48, 84, 46);
+    let world = server(&mut app);
+    let intake = world
+        .resource::<BlockEntities>()
+        .get(IVec3::new(48, 85, 44))
+        .unwrap();
+    assert_eq!(
+        world.get::<Tanks>(intake).unwrap().total("defaria:oil"),
+        250
+    );
+    run_more(&mut app, "put 48 85 44 feed 0.25 oil\nwait 1300");
+    let world = server(&mut app);
+    assert_eq!(world.get::<Tanks>(intake).unwrap().total("defaria:oil"), 0);
+    check_delivery(world, furnace, "output", "defaria:ingot", 1);
 }
 
 #[test]
