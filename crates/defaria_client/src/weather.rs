@@ -33,7 +33,7 @@ impl Plugin for WeatherPlugin {
 }
 
 /// How hard it's raining as the client shows it.
-#[derive(Resource, Reflect, Debug, Clone, Copy, Default, PartialEq)]
+#[derive(Resource, Reflect, Debug, Clone, Default, PartialEq)]
 #[reflect(Resource)]
 pub struct Clouds {
     /// What the server last said, 0 to 1.
@@ -44,14 +44,21 @@ pub struct Clouds {
     /// Whether the server has said on this visit. Show the first weather
     /// at once, then ease through changes on the same planet.
     pub told: bool,
+    /// Server's precipitation and the one still visible during a change.
+    pub kind: Option<String>,
+    pub shown: Option<String>,
 }
 
 fn hear_the_weather(mut messages: MessageReader<FromServer>, mut clouds: ResMut<Clouds>) {
     for message in messages.read() {
-        match message.0 {
+        match &message.0 {
             ServerMessage::Planet { .. } => *clouds = default(),
-            ServerMessage::Weather(rain) => {
-                clouds.heard = rain.clamp(0.0, 1.0);
+            ServerMessage::Weather(weather) => {
+                clouds.heard = weather.rain.clamp(0.0, 1.0);
+                clouds.kind.clone_from(&weather.kind);
+                if !clouds.told || clouds.rain == 0.0 {
+                    clouds.shown.clone_from(&weather.kind);
+                }
                 if !clouds.told {
                     clouds.rain = clouds.heard;
                     clouds.told = true;
@@ -65,7 +72,15 @@ fn hear_the_weather(mut messages: MessageReader<FromServer>, mut clouds: ResMut<
 /// Eases what's shown toward what was heard.
 fn drift(time: Res<Time>, mut clouds: ResMut<Clouds>) {
     let step = time.delta_secs() / CLOUDING_SECONDS;
-    let rain = if clouds.rain < clouds.heard {
+    // A direct switch between two wet spells (usually a command) lets
+    // the old particles die away before replacing their geometry.
+    let rain = if clouds.shown != clouds.kind {
+        let rain = (clouds.rain - step).max(0.0);
+        if rain == 0.0 {
+            clouds.shown = clouds.kind.clone();
+        }
+        rain
+    } else if clouds.rain < clouds.heard {
         (clouds.rain + step).min(clouds.heard)
     } else {
         (clouds.rain - step).max(clouds.heard)
@@ -100,10 +115,20 @@ mod tests {
         app.update();
         // Coming into a world, it's as the server first says at once.
         app.world_mut()
-            .write_message(FromServer(ServerMessage::Weather(0.0)));
+            .write_message(FromServer(ServerMessage::Weather(
+                defaria_core::weather::Weather {
+                    rain: 0.0,
+                    ..default()
+                },
+            )));
         app.update();
         app.world_mut()
-            .write_message(FromServer(ServerMessage::Weather(0.5)));
+            .write_message(FromServer(ServerMessage::Weather(
+                defaria_core::weather::Weather {
+                    rain: 0.5,
+                    ..default()
+                },
+            )));
         app.update();
         assert_eq!(app.world().resource::<Clouds>().heard, 0.5);
         // Half the way, at 1/8 a second: four seconds.
@@ -117,7 +142,12 @@ mod tests {
         }
         assert_eq!(app.world().resource::<Clouds>().rain, 0.5);
         app.world_mut()
-            .write_message(FromServer(ServerMessage::Weather(0.0)));
+            .write_message(FromServer(ServerMessage::Weather(
+                defaria_core::weather::Weather {
+                    rain: 0.0,
+                    ..default()
+                },
+            )));
         for _ in 0..50 {
             app.update();
         }
@@ -134,7 +164,12 @@ mod tests {
             .add_plugins(WeatherPlugin);
         app.update();
         app.world_mut()
-            .write_message(FromServer(ServerMessage::Weather(0.8)));
+            .write_message(FromServer(ServerMessage::Weather(
+                defaria_core::weather::Weather {
+                    rain: 0.8,
+                    ..default()
+                },
+            )));
         app.update();
         assert_eq!(app.world().resource::<Clouds>().rain, 0.8);
 
@@ -147,7 +182,12 @@ mod tests {
         app.update();
         assert_eq!(*app.world().resource::<Clouds>(), Clouds::default());
         app.world_mut()
-            .write_message(FromServer(ServerMessage::Weather(0.5)));
+            .write_message(FromServer(ServerMessage::Weather(
+                defaria_core::weather::Weather {
+                    rain: 0.5,
+                    ..default()
+                },
+            )));
         app.update();
         assert_eq!(app.world().resource::<Clouds>().rain, 0.5);
     }

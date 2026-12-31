@@ -22,7 +22,7 @@ use bevy::prelude::*;
 
 use crate::{meshing::draw_order::LandSide, session::GameState, weather::Clouds};
 use defaria_core::{
-    content::{Content, Direction, MAX_LIGHT, RainLook},
+    content::{Content, MAX_LIGHT, RainLook},
     light::{ChunkLight, SKY, SkyLight},
     perlin::splitmix64,
     world::{Chunk, ChunkCoord, ChunkMap, ChunkReader},
@@ -37,10 +37,6 @@ pub const BELOW: f32 = 8.0;
 const TOP: f32 = 2.0;
 /// How far from the camera across streaks keep, in blocks.
 pub const CLEAR: f32 = 2.0;
-/// How far above the camera a roof that lets the sky's light through, such
-/// as glass, still counts as one, in blocks.
-const ROOF: i32 = 32;
-
 pub struct RainPlugin;
 
 impl Plugin for RainPlugin {
@@ -74,8 +70,9 @@ struct DropLook {
 }
 
 /// How rain looks on the world's planet, if it rains there.
-fn rain_look(content: &Content) -> Option<RainLook> {
-    Some(content.planet()?.weather.as_ref()?.look)
+fn rain_look(content: &Content, kind: Option<&str>) -> Option<RainLook> {
+    let climate = content.planet()?.weather.as_ref()?;
+    Some(climate.variant(kind).map_or(climate.look, |v| v.look))
 }
 
 /// Spawns the streaks, the first time it rains in a world, spread
@@ -93,7 +90,8 @@ fn spawn_drops(
     materials: Option<ResMut<Assets<StandardMaterial>>>,
     mut dice: Local<Dice>,
 ) {
-    let Some(look) = rain_look(&content).filter(|_| clouds.rain > 0.0) else {
+    let Some(look) = rain_look(&content, clouds.shown.as_deref()).filter(|_| clouds.rain > 0.0)
+    else {
         return;
     };
     let there = !drops.is_empty() || look.count == 0;
@@ -151,14 +149,6 @@ fn under_open_sky(map: &ChunkMap, lights: &Query<&ChunkLight>, voxel: IVec3) -> 
         .is_none_or(|light| light.at(local).get(SKY) == MAX_LIGHT)
 }
 
-/// Whether a block that covers its whole cell is above the `voxel`, within
-/// [`ROOF`] of it. The light can't tell: glass lets all of it through.
-fn under_a_roof(content: &Content, blocks: &ChunkReader, voxel: IVec3) -> bool {
-    (1..=ROOF)
-        .filter_map(|up| blocks.get(voxel + IVec3::Y * up))
-        .any(|block| content.state(block).occludes(Direction::Down))
-}
-
 /// Moves the streaks down, starts again those that have landed or fallen
 /// out of the box, keeps the rest around the camera as it moves, and shows
 /// as many as the rain calls for of those under open sky.
@@ -166,10 +156,12 @@ fn fall(
     origin: crate::origin::Origin,
     time: Res<Time>,
     clouds: Res<Clouds>,
+    content: Res<Content>,
     look: Option<Res<DropLook>>,
     cameras: Query<&GlobalTransform, With<Camera3d>>,
     map: Res<ChunkMap>,
     lights: Query<&ChunkLight>,
+    chunks: Query<&'static Chunk>,
     mut drops: Query<(&mut Raindrop, &mut Transform, &mut Visibility)>,
     mut dice: Local<Dice>,
 ) {
@@ -182,8 +174,20 @@ fn fall(
     ) else {
         return;
     };
+    let variant = content
+        .planet()
+        .and_then(|p| p.weather.as_ref())
+        .and_then(|weather| weather.variant(clouds.shown.as_deref()));
+    let seconds = time.elapsed_secs();
+    let gust = 1.0 + 0.22 * (seconds * 1.7).sin() + 0.12 * (seconds * 0.73).sin();
+    let wind = variant.map_or(Vec2::ZERO, |v| v.wind * gust);
     let shown = (clouds.rain * look.count as f32).round() as usize;
-    let open_sky = |at: Vec3| under_open_sky(&map, &lights, origin.voxel(at));
+    let blocks = ChunkReader::new(&map, &chunks);
+    let open_sky = |at: Vec3| {
+        let pos = origin.voxel(at);
+        under_open_sky(&map, &lights, pos)
+            && !defaria_core::weather::under_roof(&content, pos - IVec3::Y, |p| blocks.get(p))
+    };
     // Where a long streak has landed: its lower end, but for the half block
     // that even a slab's roof hides.
     let end = Vec3::Y * (look.size.y / 2.0 - 0.5).max(0.0);
@@ -193,28 +197,57 @@ fn fall(
             visibility.set_if_neq(Visibility::Hidden);
             continue;
         }
-        let mut at = transform.translation - Vec3::Y * fell;
-        let landed = drop.open && !open_sky(at - end);
+        let phase = drop.index as f32 * 2.4;
+        let mut velocity = Vec3::new(wind.x, -look.speed, wind.y);
+        if let Some(v) = variant
+            && v.drift > 0.0
+        {
+            let (dx, dz) = (seconds * (1.4 + (drop.index % 7) as f32 * 0.12) + phase).sin_cos();
+            velocity += Vec3::new(dx, 0.0, dz) * v.drift;
+        }
+        let mut at = transform.translation + velocity * time.delta_secs();
+        let open = open_sky(at - end);
+        let landed = drop.open && !open;
         // Past the bottom of the box, but not so far that the camera must
         // have jumped up.
         let under = -BELOW - (at.y - camera.y);
         let fallen_out = under > 0.0 && under <= TOP + fell;
-        at = camera
-            + if landed || fallen_out {
-                // Again from the top, somewhere new.
-                dice.in_box(ABOVE - TOP, ABOVE)
-            } else {
-                around(at - camera)
-            };
-        drop.open = open_sky(at - end);
+        let relative = at - camera;
+        let wrapped = around(relative);
+        if landed || fallen_out {
+            at = camera + dice.in_box(ABOVE - TOP, ABOVE);
+            drop.open = open_sky(at - end);
+        } else if relative != wrapped {
+            at = camera + wrapped;
+            drop.open = open_sky(at - end);
+        } else {
+            drop.open = open;
+        }
         let facing = camera - at;
         transform.translation = at;
-        transform.rotation = Quat::from_rotation_y(facing.x.atan2(facing.z));
-        visibility.set_if_neq(if drop.open {
-            Visibility::Inherited
+        let yaw = Quat::from_rotation_y(facing.x.atan2(facing.z));
+        transform.rotation = if variant.is_none() {
+            yaw
+        } else if look.size.y > look.size.x * 2.0 {
+            // Lean streaks along their projected velocity.
+            yaw * Quat::from_rotation_z(velocity.dot(yaw * Vec3::X).atan2(look.speed))
         } else {
-            Visibility::Hidden
-        });
+            // Compact grains face the camera even when looking straight up.
+            Transform::IDENTITY
+                .looking_to(-facing.normalize_or(Vec3::Z), Vec3::Y)
+                .rotation
+                * Quat::from_rotation_z(phase + seconds * variant.map_or(0.0, |v| v.drift))
+        };
+        if variant.is_some() {
+            transform.scale = Vec3::splat(0.65 + (drop.index % 8) as f32 * 0.05);
+        }
+        visibility.set_if_neq(
+            if drop.open && (variant.is_none() || facing.length_squared() >= CLEAR * CLEAR) {
+                Visibility::Inherited
+            } else {
+                Visibility::Hidden
+            },
+        );
     }
 }
 
@@ -282,8 +315,9 @@ fn choose_side(
         return;
     };
     let eyes = origin.previous(camera).floor().as_ivec3();
+    let blocks = ChunkReader::new(&map, &chunks);
     let side = if under_open_sky(&map, &lights, eyes)
-        && !under_a_roof(&content, &ChunkReader::new(&map, &chunks), eyes)
+        && !defaria_core::weather::under_roof(&content, eyes, |at| blocks.get(at))
     {
         LandSide::InFront
     } else {
@@ -348,6 +382,7 @@ mod tests {
                 heard: rain,
                 rain,
                 told: true,
+                ..default()
             })
             .init_resource::<Assets<Mesh>>()
             .init_resource::<Assets<StandardMaterial>>()
@@ -441,7 +476,7 @@ mod tests {
         let mut app = app(0.5, sky_lit());
         app.update();
         let first = shown(&mut app);
-        let count = rain_look(fixture()).unwrap().count;
+        let count = rain_look(fixture(), None).unwrap().count;
         assert_eq!(first.len(), count / 2);
         for _ in 0..40 {
             app.update();
@@ -529,7 +564,7 @@ mod tests {
                 Vec4::from(color.to_f32_array()) - Vec4::from(look.color.to_srgba().to_f32_array());
             assert!(off.length() < 1e-4, "{color:?}");
         };
-        let home = rain_look(fixture()).unwrap();
+        let home = rain_look(fixture(), None).unwrap();
         looks(&mut app, home);
         let (count, fall) = fell(&mut app);
         assert_eq!(count, home.count);
@@ -537,7 +572,7 @@ mod tests {
 
         let mut content = fixture().clone();
         content.set_planet("fixture:pools").unwrap();
-        let pools = rain_look(&content).unwrap();
+        let pools = rain_look(&content, None).unwrap();
         assert_ne!(pools, home);
         app.insert_resource(content);
         app.update();
@@ -643,5 +678,39 @@ mod tests {
             }
         }
         assert!(seen > 0);
+    }
+
+    #[test]
+    fn snow_drifts_and_a_glass_roof_keeps_out_every_kind() {
+        let mut app = app(1.0, sky_lit());
+        let mut roof = Chunk::default();
+        for x in 0..16 {
+            for z in 0..16 {
+                roof.put(IVec3::new(x, 8, z), block("glass"));
+            }
+        }
+        insert_chunk(&mut app, IVec3::ZERO, (roof, sky_lit()));
+        for name in ["snow", "hail", "storm"] {
+            app.world_mut().resource_mut::<Clouds>().shown = Some(name.into());
+            app.update();
+            let first = shown(&mut app);
+            app.update();
+            let after = shown(&mut app);
+            assert!(!after.is_empty());
+            assert!(
+                after.iter().all(|p| p.y >= 9.0
+                    || !(0.0..16.0).contains(&p.x)
+                    || !(0.0..16.0).contains(&p.z)),
+                "{name}"
+            );
+            if name == "snow" {
+                let moved = first
+                    .iter()
+                    .zip(&after)
+                    .filter(|(a, b)| (a.x - b.x).abs() > 0.001 && (a.y - b.y - 0.075).abs() < 0.001)
+                    .count();
+                assert!(moved > 0, "flakes drift and descend");
+            }
+        }
     }
 }

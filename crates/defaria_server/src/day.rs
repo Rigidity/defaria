@@ -54,7 +54,7 @@ pub struct ClockSet(pub bool);
 /// Counts the world's time out of fixed time, a tick each network tick's
 /// length (`network::TICK`). Not the network clock itself: that one runs
 /// only with the networks, and from 0 each time the server starts.
-fn advance_time(
+pub(crate) fn advance_time(
     time: Res<Time>,
     follows: Option<Res<FollowsClock>>,
     mut since: Local<Duration>,
@@ -139,7 +139,7 @@ fn save_time(
         folder,
         &planet.id,
         sea.map_or(0, |sea| sea.0),
-        weather.map_or_else(Weather::default, |weather| *weather),
+        weather.map_or_else(Weather::default, |weather| weather.clone()),
         soaked.map_or_else(Soaked::default, |soaked| *soaked),
     );
 }
@@ -175,12 +175,43 @@ pub fn set(world: &mut World, time: f64) -> Result<String, String> {
             clock(sky.start)
         ));
     }
-    let mut world_time = world.resource_mut::<WorldTime>();
-    world_time.ticks = sky.next(world_time.ticks, time);
+    let ticks = sky.next(world.resource::<WorldTime>().ticks, time);
+    set_ticks(world, ticks);
+    Ok(format!("set the time to {}", report(world)))
+}
+
+/// Move to this date at the current local time, going forward as /time set does.
+pub fn set_season(world: &mut World, name: &str, day: u16) -> Result<String, String> {
+    let planet = world.resource::<Content>().planet().ok_or("no planet")?;
+    let calendar = planet
+        .calendar
+        .as_ref()
+        .ok_or("no seasons on this planet")?;
+    let length = planet.sky.day.ok_or("no days on this planet")?;
+    let index = calendar
+        .seasons
+        .iter()
+        .position(|s| s.name.eq_ignore_ascii_case(name))
+        .ok_or_else(|| format!("unknown season {name}"))?;
+    if !(1..=calendar.days).contains(&day) {
+        return Err(format!("season day must be 1 to {}", calendar.days));
+    }
+    let year = calendar.seasons.len() as u64 * u64::from(calendar.days);
+    let target = index as u64 * u64::from(calendar.days) + u64::from(day - 1);
+    let now = world.resource::<WorldTime>().ticks;
+    let ahead = (target + year - (now / length) % year) % year;
+    let ticks = now
+        .checked_add(ahead * length)
+        .ok_or("date too far ahead")?;
+    set_ticks(world, ticks);
+    Ok(format!("set the date to {name}, day {day}"))
+}
+
+fn set_ticks(world: &mut World, ticks: u64) {
+    world.resource_mut::<WorldTime>().ticks = ticks;
     if let Some(mut set) = world.get_resource_mut::<ClockSet>() {
         set.0 = true;
     }
-    Ok(format!("set the time to {}", report(world)))
 }
 
 #[cfg(test)]
@@ -341,10 +372,11 @@ mod tests {
         app.world_mut().resource_mut::<WorldTime>().ticks = 12_345;
         app.world_mut().resource_mut::<SeaBalance>().0 = -777;
         let rain = Weather {
+            kind: Some("snow".into()),
             rain: 0.5,
             until: Some(20_000),
         };
-        app.world_mut().insert_resource(rain);
+        app.world_mut().insert_resource(rain.clone());
         let soaked = Soaked {
             fallen: 1.5,
             wet: 0.25,
@@ -356,7 +388,10 @@ mod tests {
         let saved = info.time.unwrap();
         assert_eq!(saved, 12_345);
         let (_, planet) = defaria_core::save::open_planet(&folder, "fixture:home").unwrap();
-        assert_eq!((planet.sea, planet.weather), (Some(-777), Some(rain)));
+        assert_eq!(
+            (planet.sea, planet.weather),
+            (Some(-777), Some(rain.clone()))
+        );
         assert_eq!(planet.soaked, Some(soaked));
         // And it opens with it.
         let app = crate::testing::world_app(content_with_days(60))
@@ -395,5 +430,27 @@ mod tests {
         );
         let info = defaria_core::save::open_world(&folder, 0, "fixture:home").unwrap();
         assert_eq!(info.planet, "test:far");
+    }
+
+    #[test]
+    fn season_skips_preserve_local_time_and_wrap_forward() {
+        let mut app = app(content_with_days(60));
+        app.world_mut().resource_mut::<WorldTime>().ticks = 777;
+        for (name, date, elapsed_days) in [
+            ("winter", 3, 11),
+            ("Spring", 1, 12),
+            ("SPRING", 1, 12),
+            ("Summer", 2, 16),
+        ] {
+            set_season(app.world_mut(), name, date).unwrap();
+            assert_eq!(
+                app.world().resource::<WorldTime>().ticks,
+                elapsed_days * 1200 + 777
+            );
+            assert!(app.world().resource::<ClockSet>().0);
+        }
+        for (name, date) in [("winter", 0), ("winter", 4), ("fifth", 1)] {
+            assert!(set_season(app.world_mut(), name, date).is_err());
+        }
     }
 }

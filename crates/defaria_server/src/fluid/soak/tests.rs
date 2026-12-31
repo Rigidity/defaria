@@ -228,6 +228,7 @@ fn the_land_gets_wet_in_the_rain_and_dries_after() {
     let mut app = app(Soaked::default(), |_| None);
     app.insert_resource(EvaporationSpeed(1.0))
         .insert_resource(Weather {
+            kind: None,
             rain: 1.0,
             until: None,
         });

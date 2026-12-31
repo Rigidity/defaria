@@ -707,6 +707,17 @@ fn time_table(lua: &Lua, content: &Content, ticks: u64) -> mlua::Result<Value> {
     let table = lua.create_table_with_capacity(0, 4)?;
     table.raw_set("ticks", ticks)?;
     table.raw_set("day", day)?;
+    if let Some(calendar) = content.planet().and_then(|p| p.calendar.as_ref()) {
+        let (season, date, year) = calendar.date(day);
+        table.raw_set("season", season.name.as_str())?;
+        table.raw_set("season_day", date)?;
+        table.raw_set(
+            "season_progress",
+            ((date - 1) as f64 + time) / f64::from(calendar.days),
+        )?;
+        table.raw_set("temperature", season.temperature)?;
+        table.raw_set("year", year)?;
+    }
     table.raw_set("time", time)?;
     table.raw_set("daylight", daylight)?;
     Ok(Value::Table(table))
@@ -796,8 +807,12 @@ pub(crate) fn world_table(lua: &Lua) -> mlua::Result<Table> {
     )?;
     table.raw_set(
         "weather",
-        lua.create_function(|lua, ()| {
-            world_op(lua, current_serial(lua), Op::Weather, IVec3::ZERO, ())
+        lua.create_function(|lua, args: MultiValue| {
+            if args.is_empty() {
+                return world_op(lua, current_serial(lua), Op::Weather, IVec3::ZERO, ());
+            }
+            let pos = super::block::position(lua, args)?;
+            world_op(lua, current_serial(lua), Op::Weather, pos, true)
         })?,
     )?;
     table.raw_set(

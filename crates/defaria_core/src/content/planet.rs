@@ -13,7 +13,7 @@ use bevy::prelude::*;
 
 use super::{
     BlockState, Content, FULL_FLUID, Structure, block_state,
-    climate::{Climate, bake_climate},
+    climate::{Calendar, Climate, bake_calendar, bake_climate},
     feature::{Feature, Pool, Rock, StructureFeature, Tree, Vein, bake_fill},
     player::PlayerRules,
     qualify,
@@ -103,6 +103,7 @@ pub struct Planet {
     pub mending: Option<Mending>,
     /// Its sky and days.
     pub sky: Sky,
+    pub calendar: Option<Calendar>,
     /// How it rains; none if it never does.
     pub weather: Option<Climate>,
     pub ground: Ground,
@@ -986,8 +987,22 @@ pub fn bake_planet(
             let sound = (weather.sound.as_ref())
                 .map(|sound| super::sound::sound_ref("weather.sound", sound, namespace, content))
                 .transpose()?;
-            bake_climate(weather, fluid, rained.view_color, rained.film, sound)
+            bake_climate(
+                weather,
+                fluid,
+                rained.view_color,
+                rained.film,
+                sound,
+                |sound| {
+                    super::sound::sound_ref("weather.variants.sound", sound, namespace, content)
+                },
+            )
         })
+        .transpose()?;
+    let calendar = def
+        .calendar
+        .as_ref()
+        .map(|c| bake_calendar(c, &sky, weather.as_ref()))
         .transpose()?;
     let ambience = (def.ambience.iter().enumerate())
         .map(|(i, ambience)| {
@@ -1023,6 +1038,7 @@ pub fn bake_planet(
         cracks,
         mending,
         sky,
+        calendar,
         weather,
         ground,
         strata,

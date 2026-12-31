@@ -151,10 +151,10 @@ played, and again with the time whenever its chunks are saved.
 
 ```json5
 {
-  format: 2,          // this file's format
+  format: 3,          // this file's format
   planet: "defaria:home",  // whose folder this is, by id
   sea: -184000,       // what its sea holds over what it started with, once it's moved any
-  weather: { rain: 0.6, until: 61000 },  // its weather, once it's been played
+  weather: { rain: 0.6, kind: "hail", until: 61000 },  // its weather, once it's been played
   soaked: { fallen: 1.25, wet: 0.1 },    // how much rain its land has had, likewise
 }
 ```
@@ -166,7 +166,11 @@ the planet's `sea.area`. A planet with none (one not yet played) has
 its sea where the planet puts it. `weather` is how hard it's raining,
 `rain` (0 for not at all, up to 1), and the world's time that changes
 next, `until`, if that's been decided (`weather::Weather`); a planet
-without it starts dry. `soaked`
+without it starts dry. Format 3 adds optional `kind`, the named form of
+precipitation. Without it, including formats 1 and 2, a wet spell is rain.
+A variant removed from the mod becomes ordinary rain for the remaining
+time. The calendar uses the existing world time and the planet’s day
+length, with no second clock to save. `soaked`
 (`weather::Soaked`, new in format 2; without it, none) is what of the
 rain lies on the land: how much has ever `fallen`, and how much of it is
 `wet` still, in blocks deep. A folder whose file

@@ -2035,6 +2035,9 @@ pub struct PlanetDef {
     #[serde(default)]
     pub gravity: Option<f32>,
     pub sky: SkyDef,
+    /// An optional cycle of equal-length seasons, for planets with days.
+    #[serde(default)]
+    pub calendar: Option<CalendarDef>,
     /// How it rains here. Left out, it never does.
     #[serde(default)]
     pub weather: Option<WeatherDef>,
@@ -2567,6 +2570,62 @@ pub struct WeatherDef {
     /// How the rain looks falling.
     #[serde(default)]
     pub look: RainLookDef,
+    /// Other forms of this same precipitation. Each has its own command name.
+    #[serde(default)]
+    pub variants: Vec<PrecipitationDef>,
+}
+
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct CalendarDef {
+    /// Whole local days in every season, at least one.
+    pub days: u16,
+    /// In order, from the first day of a new world. Repeats each year.
+    pub seasons: Vec<SeasonDef>,
+}
+
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct SeasonDef {
+    /// Unique single word shown on the HUD and used by the time command.
+    pub name: String,
+    /// Ambient temperature in Celsius for scripts, if supplied.
+    #[serde(default)]
+    pub temperature: Option<f32>,
+    /// Clear sky colour at full daylight (#rrggbb).
+    pub sky: String,
+    /// Daylight tint for the landscape (#rrggbb).
+    pub light: String,
+    /// Choices for the next wet spell. Repeat a name for greater odds.
+    /// Leave empty to use regular rain on a wet planet.
+    #[serde(default)]
+    pub precipitation: Vec<String>,
+    /// Override the range of clear spell lengths in seconds.
+    #[serde(default)]
+    pub dry: Option<[f64; 2]>,
+}
+
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct PrecipitationDef {
+    /// Unique word for the weather command, other than rain or clear.
+    pub name: String,
+    /// The falling particles.
+    pub look: RainLookDef,
+    /// Horizontal wind [x, z] in blocks per second, each from -30 to 30.
+    pub wind: [f32; 2],
+    /// Side-to-side flutter in blocks per second, 0 to 5.
+    pub drift: f32,
+    /// How overcast the sky becomes at full strength, 0 to 1.
+    pub gloom: f32,
+    /// Tint at full strength, applied to overcast sky and light (#rrggbb).
+    pub tint: String,
+    /// Fraction of the normal rain loop heard, 0 to 1.
+    pub rain_volume: f32,
+    /// Additional loop at full strength, also quieter under cover.
+    #[serde(default)]
+    #[schemars(extend("x-ref" = "sounds"))]
+    pub sound: Option<String>,
 }
 
 /// The puddles rain leaves on level ground: patches a film deep, which

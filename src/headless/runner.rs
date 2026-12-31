@@ -547,6 +547,7 @@ fn take_replies(
                 | ServerCommand::List
                 | ServerCommand::Help
                 | ServerCommand::Time(_)
+                | ServerCommand::Season(..)
                 | ServerCommand::Weather(_)
                 | ServerCommand::Planet(_)
                 | ServerCommand::Health(_)

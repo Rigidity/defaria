@@ -32,12 +32,13 @@ pub struct ReadoutsPlugin;
 impl Plugin for ReadoutsPlugin {
     fn build(&self, app: &mut App) {
         app.register_type::<Readout>()
+            .register_type::<CalendarLabel>()
             .init_resource::<FrameRate>()
             // Before `Startup`, when others add their lines.
             .add_systems(PreStartup, spawn_corner.after(ThemeSystems))
             .add_systems(
                 Update,
-                (measure_frame_rate, show_readouts, show_power).chain(),
+                (measure_frame_rate, show_readouts, show_power, show_calendar).chain(),
             );
     }
 }
@@ -161,11 +162,47 @@ fn spawn_corner(mut commands: Commands, theme: Res<UiTheme>) {
             Pickable::IGNORE,
         ))
         .with_children(|corner| {
+            corner.spawn((CalendarLabel, corner_line(&theme, "")));
             corner.spawn((PowerLabel, corner_line(&theme, "")));
             for readout in Readout::ALL {
                 corner.spawn((readout, corner_line(&theme, "")));
             }
         });
+}
+
+#[derive(Component, Reflect)]
+#[reflect(Component)]
+pub struct CalendarLabel;
+
+fn show_calendar(
+    content: Option<Res<defaria_core::content::Content>>,
+    clock: Option<Res<crate::sky::SkyClock>>,
+    player: Query<(), With<LocalPlayer>>,
+    mut labels: Query<(&mut Node, &mut Text), With<CalendarLabel>>,
+) {
+    let label = content.as_deref().and_then(|content| {
+        let planet = content.planet()?;
+        let ticks = clock?.heard?;
+        player.single().ok()?;
+        let time = defaria_core::day::clock(planet.sky.time_of_day(ticks as f64));
+        let day = planet.sky.day_number(ticks);
+        Some(if let Some(calendar) = &planet.calendar {
+            let (season, date, _) = calendar.date(day);
+            format!("{time}  ·  {} {date}", season.name)
+        } else if planet.sky.day.is_some() {
+            format!("{time}  ·  Day {day}")
+        } else {
+            time
+        })
+    });
+    for (mut node, mut text) in &mut labels {
+        show_line(&mut node, label.is_some());
+        if let Some(label) = &label
+            && &text.0 != label
+        {
+            text.0.clone_from(label);
+        }
+    }
 }
 
 #[derive(Component)]

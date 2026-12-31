@@ -90,6 +90,8 @@ pub enum LoopKey {
     Flow { chunk: IVec3, sound: u32 },
     /// The rain.
     Rain,
+    /// The variant loop, keyed separately so a previous sound can fade.
+    Precipitation(u32),
     /// One of the planet's `ambience`, by its index.
     Ambience(usize),
 }
@@ -394,14 +396,29 @@ fn choose_loops(
     let mut wanted = nearest(ear, heard);
 
     if let Some(planet) = content.planet() {
-        if let Some(sound) = planet.weather.as_ref().and_then(|weather| weather.sound) {
+        if let (Some(weather), Some(clouds)) = (&planet.weather, clouds)
+            && clouds.rain > 0.0
+        {
+            let variant = weather.variant(clouds.shown.as_deref());
             let eyes = ear.floor().as_ivec3();
-            let sky_light = around.sky_light(eyes);
+            let sky_light = around.sky_light(eyes).filter(|_| !around.under_roof(eyes));
             let sky_above =
                 (1..=ROOF_REACH).any(|up| around.sky_light(eyes + IVec3::Y * up) == Some(15));
-            let rain = clouds.map_or(0.0, |clouds| clouds.rain);
-            let volume = rain * shelter(sky_light.unwrap_or(0), sky_above);
-            if volume > 0.0 {
+            let level = clouds.rain * shelter(sky_light.unwrap_or(0), sky_above);
+            if let Some(sound) = variant.and_then(|v| v.sound)
+                && level > 0.0
+            {
+                wanted.push(Wanted {
+                    key: LoopKey::Precipitation(sound),
+                    sound,
+                    at: None,
+                    volume: level,
+                });
+            }
+            let volume = level * variant.map_or(1.0, |v| v.rain_volume);
+            if let Some(sound) = weather.sound
+                && volume > 0.0
+            {
                 wanted.push(Wanted {
                     key: LoopKey::Rain,
                     sound,

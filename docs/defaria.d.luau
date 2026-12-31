@@ -267,12 +267,19 @@ export type WorldTime = {
 	day: number,
 	time: number,
 	daylight: number,
+	season: string?,
+	season_day: number?,
+	season_progress: number?,
+	temperature: number?,
+	year: number?,
 }
 
 export type Weather = {
+	kind: string,
 	raining: boolean,
 	-- How hard, 0 to 1.
 	rain: number,
+	rate: number,
 }
 
 declare world: {
@@ -295,7 +302,7 @@ declare world: {
 	) -> boolean,
 	play_sound: (id: string, place: vector | Block) -> (),
 	show_particles: (id: string, place: vector | Block) -> (),
-	weather: () -> Weather?,
+	weather: (() -> Weather?) & ((pos: vector) -> Weather?) & ((x: number, y: number, z: number) -> Weather?),
 	faces: { Face },
 }
 

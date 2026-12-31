@@ -178,7 +178,7 @@ impl<'w, 's> ScriptWorld<'w, 's> {
         WorldCall(RefCell::new(Call {
             content,
             time: time.ticks,
-            weather: weather.as_deref().copied(),
+            weather: weather.as_deref(),
             voxels,
             block_entities,
             data,
@@ -344,7 +344,7 @@ pub(super) struct Call<'a, 'w, 's> {
     pub(super) content: &'a Content,
     /// The world's time as the call began.
     time: u64,
-    weather: Option<Weather>,
+    weather: Option<&'a Weather>,
     pub(super) voxels: &'a mut Voxels<'w, 's>,
     pub(super) block_entities: &'a BlockEntities,
     data: &'a mut Query<'w, 's, &'static mut BlockData>,
@@ -420,8 +420,29 @@ impl Call<'_, '_, '_> {
                     return Ok(Value::Nil);
                 };
                 let table = lua.create_table()?;
-                table.raw_set("raining", weather.raining())?;
-                table.raw_set("rain", weather.rain)?;
+                let local = !args.is_empty();
+                let rain = if local
+                    && weather.raining()
+                    && (self.block(pos).is_none()
+                        || self
+                            .light(pos + IVec3::Y)
+                            .is_none_or(|light| light.sky() != defaria_core::content::MAX_LIGHT)
+                        || defaria_core::weather::under_roof(self.content, pos, |at| {
+                            self.block(at)
+                        })) {
+                    0.0
+                } else {
+                    weather.rain
+                };
+                let rate = self
+                    .content
+                    .planet()
+                    .and_then(|p| p.weather.as_ref())
+                    .map_or(0.0, |c| c.rate);
+                table.raw_set("raining", rain > 0.0)?;
+                table.raw_set("rain", rain)?;
+                table.raw_set("rate", rate * f64::from(rain))?;
+                table.raw_set("kind", weather.name())?;
                 return Ok(Value::Table(table));
             }
             Op::PlayerData => {

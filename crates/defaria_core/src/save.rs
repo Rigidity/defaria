@@ -276,7 +276,7 @@ pub const PLANETS_DIR: &str = "planets";
 /// A planet's file, in its folder: [`PlanetInfo`].
 pub const PLANET_FILE: &str = "planet.json5";
 /// The `planet.json5` format this build writes.
-pub const PLANET_FORMAT: u32 = 2;
+pub const PLANET_FORMAT: u32 = 3;
 
 /// The planet a server app plays, of its world's (`defaria::planets`
 /// runs one app a planet). Without it, the world's own: the planet it
@@ -331,11 +331,14 @@ impl PlanetInfo {
         let sea = self
             .sea
             .map_or(String::new(), |sea| format!("  sea: {sea},\n"));
-        let weather = self.weather.map_or(String::new(), |weather| {
+        let weather = self.weather.as_ref().map_or(String::new(), |weather| {
             let until = weather
                 .until
                 .map_or(String::new(), |until| format!(", until: {until}"));
-            format!("  weather: {{ rain: {}{until} }},\n", weather.rain)
+            let kind = weather.kind.as_ref().map_or(String::new(), |name| {
+                format!(", kind: {}", serde_json::Value::String(name.clone()))
+            });
+            format!("  weather: {{ rain: {}{kind}{until} }},\n", weather.rain)
         });
         let soaked = self.soaked.map_or(String::new(), |soaked| {
             format!(
@@ -848,6 +851,7 @@ mod tests {
         assert!(folder.join(REGIONS_DIR).is_dir());
         assert_eq!((info.sea, info.weather), (None, None));
         let rain = crate::weather::Weather {
+            kind: Some("sleet".into()),
             rain: 0.75,
             until: Some(20_000),
         };
@@ -856,7 +860,7 @@ mod tests {
             fallen: 1.25,
             wet: 0.125,
         };
-        save_planet_info(&files, &folder, "a:home", -6_789, rain, soaked);
+        save_planet_info(&files, &folder, "a:home", -6_789, rain.clone(), soaked);
         let (moon, _) = open_planet(&world, "b:moon").unwrap();
         save_planet_info(
             &files,
@@ -1078,5 +1082,23 @@ mod tests {
         assert_eq!(seed_from_text("glacier"), seed_from_text("glacier"));
         assert_ne!(seed_from_text("glacier"), seed_from_text("Glacier"));
         assert_ne!(seed_from_text(""), seed_from_text(""));
+    }
+
+    #[test]
+    fn format_two_weather_keeps_its_remaining_rain() {
+        let folder = crate::testing::temp_folder("old-rain");
+        let (planet, _) = open_planet(&folder, "a:home").unwrap();
+        std::fs::write(
+            planet.join(PLANET_FILE),
+            r#"{ format: 2, planet: "a:home", weather: { rain: 0.5, until: 456 }, sea: -3 }"#,
+        )
+        .unwrap();
+        let (_, saved) = open_planet(&folder, "a:home").unwrap();
+        assert_eq!(saved.sea, Some(-3));
+        let rain = saved.weather.unwrap();
+        assert_eq!(
+            (rain.name(), rain.rain, rain.until),
+            ("rain", 0.5, Some(456))
+        );
     }
 }

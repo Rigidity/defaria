@@ -57,10 +57,34 @@
     ],
     stars: { count: 900, color: "#e6ebff", size: 0.35 },
   },
-  // Dry spells of 20 minutes to an hour, then rain for 3 to 10 minutes,
-  // light to heavy: at its heaviest about a block of water every quarter
-  // of an hour on each open column, under a grey sky.
+  // Seven local days per season. The first morning starts dry.
+  calendar: {
+    days: 7,
+    seasons: [
+      { name: "Spring", temperature: 16, sky: "#87bff2", light: "#ffffff", dry: [900, 2100],
+        precipitation: ["rain", "rain", "rain", "hail"] },
+      { name: "Summer", temperature: 26, sky: "#58adee", light: "#fff5dc", dry: [1800, 3600],
+        precipitation: ["storm", "storm", "rain"] },
+      { name: "Autumn", temperature: 12, sky: "#efbc94", light: "#ffcf9e", dry: [1050, 2400],
+        precipitation: ["rain", "storm", "rain", "hail"] },
+      { name: "Winter", temperature: -4, sky: "#bfd8ee", light: "#b8d8ff", dry: [1200, 2400],
+        precipitation: ["snow", "snow", "snow", "hail"] },
+    ],
+  },
   weather: {
+    // All precipitation counts as water on landing. The winter flakes
+    // flutter, the ice pellets cut across the wind, storms sweep sideways.
+    variants: [
+      { name: "snow", wind: [0.65, 0.3], drift: 1.1, gloom: 0.27,
+        tint: "#e4f2ff", rain_volume: 0, sound: "wind",
+        look: { color: "#ffffff", opacity: 0.93, speed: 1.5, size: [0.095, 0.095], count: 1600 } },
+      { name: "hail", wind: [-5, 2], drift: 0, gloom: 0.64,
+        tint: "#c1dcf8", rain_volume: 1,
+        look: { color: "#daffff", opacity: 1, speed: 31, size: [0.13, 0.16], count: 1200 } },
+      { name: "storm", wind: [16, -6], drift: 0, gloom: 0.96,
+        tint: "#8493b4", rain_volume: 1, sound: "wind",
+        look: { color: "#c5dafe", opacity: 0.65, speed: 23, size: [0.035, 1.1], count: 1800 } },
+    ],
     fluid: { block: "water" },
     rate: 0.0005,
     dry: [1200, 3600],
