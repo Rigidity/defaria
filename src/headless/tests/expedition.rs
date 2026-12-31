@@ -321,7 +321,7 @@ fn farming_survival_from_hand_crafting_to_second_harvest() {
     let mut app = workshop(start);
     run_more(
         &mut app,
-        "give stick 4\ngive loose_stone 2\ngive ribbon_grass 1\ngive honeybell 1\nwait 4",
+        "give stick 4\ngive loose_stone 2\ngive ribbon_grass 1\nwait 4",
     );
     let world = server(&mut app);
     let player = world
@@ -329,6 +329,11 @@ fn farming_survival_from_hand_crafting_to_second_harvest() {
         .single(world)
         .unwrap();
     assert_eq!(world.get::<GameMode>(player), Some(&GameMode::Survival));
+    let stock = world
+        .resource::<Content>()
+        .default_item("defaria:honeybell")
+        .unwrap();
+    assert_eq!(world.get::<Inventory>(player).unwrap().count(stock), 1);
     world
         .run_system_once(
             |mut players: Query<(&mut Inventory, &mut CraftingQueue), With<Player>>,
@@ -340,27 +345,23 @@ fn farming_survival_from_hand_crafting_to_second_harvest() {
             },
         )
         .unwrap();
-    run_more(&mut app, "wait 135");
+    // The four ingredients took slots 1–4. Free the crafted tool's
+    // automatic binding before selecting the same unique hoe in slot 1.
+    run_more(&mut app, "wait 135\nhotbar 5 none\nwait 3");
     let (_, steps) = rest.split_once("# Till").unwrap();
     let (steps, _) = steps.split_once("# Mature").unwrap();
     run_more(&mut app, steps);
     let bed = IVec3::new(48, 80, 45);
     let plant = bed + IVec3::Y;
     let world = server(&mut app);
-    assert!(farm_state(world, bed).contains("kind=loam"));
+    let soil = farm_state(world, bed);
+    assert!(soil.contains("kind=loam"), "{soil}");
     let seed = farm_state(world, plant);
     assert!(
         seed.contains("crop_honeybell") && seed.contains("sprout"),
         "{seed}"
     );
-    let count = |world: &World| {
-        world.get::<Inventory>(player).unwrap().count(
-            world
-                .resource::<Content>()
-                .default_item("defaria:honeybell")
-                .unwrap(),
-        )
-    };
+    let count = |world: &World| world.get::<Inventory>(player).unwrap().count(stock);
     assert_eq!(count(world), 0);
     let can = world
         .get::<Inventory>(player)

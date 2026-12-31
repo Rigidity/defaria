@@ -53,7 +53,7 @@ end
 
 local function conditions(crop, soil, kind, moisture, brightness, temperature, season, tired)
 	if moisture == 0 then return 0, "Dry • water the roots" end
-	if brightness < 0.5 then return 0, "Dark • add a lamp" end
+	if brightness < 2 then return 0, "Dark • add a lamp" end
 	local rate = soil.fertility
 	local worst, hint = 1, "Healthy"
 	local function factor(value, advice)

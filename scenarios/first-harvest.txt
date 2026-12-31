@@ -1,6 +1,6 @@
 # Use a hoe, refill the can from a pond and plant one gathered flower.
 # Run with cargo headless scenarios/first-harvest.txt --radius 4
-camera 48.5 82.56 47.5 0 -43
+camera 48.5 82.56 47.5 0 -36
 settle
 time set noon
 weather clear 600
@@ -12,11 +12,18 @@ hold MouseLeft 1
 wait 6
 hold KeyC 1
 wait 24
+# Pick the wild flower before tilling its patch of dirt.
+fill 48 81 45 48 81 45 honeybell
+wait 15
+hold MouseLeft 3
+wait 20
 # Supplies
 give hoe 1
 give watering_can 1
-give honeybell 1
 wait 5
+# Release the new hoe's automatic slot before moving it to slot 1.
+hotbar 2 none
+wait 3
 # Till
 hotbar 1 hoe
 wait 5
@@ -38,7 +45,7 @@ wait 8
 hold MouseRight 1
 wait 12
 # Water
-camera 48.5 82.56 47.5 0 -34
+camera 48.5 82.56 47.5 0 -26
 wait 8
 hold MouseRight 1
 wait 12
