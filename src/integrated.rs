@@ -60,7 +60,7 @@ use defaria_core::{
     content::Content,
     far::MAX_LEVELS,
     identity::PlayerId,
-    net::link,
+    net::{Backlog, link},
     save::{
         NewWorldPlanet, PlanetToPlay, WorldFolder, WorldLock, WorldRefused, WorldUnsaved,
         check_world,
@@ -272,8 +272,9 @@ impl Threaded {
             .name("integrated server".into())
             .spawn(move || {
                 let mut planets = Planets::start(build);
+                let backlog = joining.link.backlog().clone();
                 planets.join(joining);
-                run_until_stopped(&mut planets, &ordered);
+                run_until_stopped(&mut planets, &ordered, &backlog);
                 Ended::of(&planets)
             })
             .expect("a thread for the server");
@@ -322,10 +323,20 @@ impl Drop for Threaded {
 
 /// The server's frames, sixty a second at most, until it stops on its own
 /// or is told to (or its client goes), when it saves the world.
-fn run_until_stopped(planets: &mut Planets, ordered: &mpsc::Receiver<Distances>) {
+fn run_until_stopped(
+    planets: &mut Planets,
+    ordered: &mpsc::Receiver<Distances>,
+    backlog: &Backlog,
+) {
     loop {
         let start = Instant::now();
         planets.update(None);
+        // A fast server can still outrun its client. Fall back to the
+        // normal rate at the same backlog that slows a network transfer.
+        planets.note_spare_time(
+            start.elapsed() < THREAD_FRAME / 2
+                && backlog.waiting() < crate::quic::Limits::default().bulk_budget,
+        );
         if planets.should_exit().is_some() {
             planets.stop();
             return;
