@@ -12,6 +12,8 @@
 //! Every function here is plain data in, pixels out: sRGB RGBA8, rows top
 //! first.
 
+use std::sync::LazyLock;
+
 use bevy::prelude::*;
 
 use crate::block_texture::TILE_SIZE;
@@ -98,6 +100,7 @@ pub fn shade(normal: Vec3) -> f32 {
 /// skipped; the rest go through a depth buffer, so any shape draws right,
 /// or, translucent, blend over the ones behind them.
 pub fn block_icon(faces: &[BakedFace], render: Render, tiles: &[Vec<u8>], size: u32) -> Vec<u8> {
+    let linear = &*LINEAR;
     let samples = size * SUPERSAMPLE;
     let count = (samples * samples) as usize;
     let see_through = render == Render::Translucent;
@@ -125,7 +128,7 @@ pub fn block_icon(faces: &[BakedFace], render: Render, tiles: &[Vec<u8>], size: 
             let triangle = [points[0], points[i], points[i + 1]];
             fill_triangle(triangle, samples, |index, uv, near| {
                 let texel = sample(tile, uv);
-                let rgb = Vec3::from_array(std::array::from_fn(|c| to_linear(texel[c])));
+                let rgb = Vec3::from_array(std::array::from_fn(|c| linear[texel[c] as usize]));
                 let rgb = rgb * brightness;
                 if see_through {
                     let alpha = texel[3] as f32 / 255.0;
@@ -237,6 +240,10 @@ fn downsample(color: &[Vec4], size: u32) -> Vec<u8> {
     out
 }
 
+/// Decode each possible sRGB byte once instead of raising three channels
+/// to a power for every sample of every icon.
+static LINEAR: LazyLock<[f32; 256]> = LazyLock::new(|| std::array::from_fn(|i| to_linear(i as u8)));
+
 fn to_linear(value: u8) -> f32 {
     let c = value as f32 / 255.0;
     if c <= 0.04045 {
@@ -260,6 +267,14 @@ fn to_srgb(value: f32) -> u8 {
 mod tests {
     use super::*;
     use defaria_core::content::{BlockState, block, fixture, grass};
+
+    #[test]
+    fn linear_table_preserves_every_srgb_byte() {
+        for value in 0..=u8::MAX {
+            assert_eq!(LINEAR[value as usize].to_bits(), to_linear(value).to_bits());
+            assert_eq!(to_srgb(LINEAR[value as usize]), value);
+        }
+    }
 
     /// One solid tile per texture: tile `i` is the color `colors(i)`.
     fn solid_tiles(colors: impl Fn(usize) -> [u8; 4]) -> Vec<Vec<u8>> {
