@@ -1,0 +1,13 @@
+{
+  name: "Rain Catcher",
+  description: "Leave the blue basin under open sky. Draw water by hand or pipe it to a Tank or Sprinkler.",
+  model: "cube",
+  textures: { all: "fluid_port", up: "rain_basin" },
+  hardness: 2, weight: 2, made_of: "brindle",
+  category: "machines",
+  machine: {
+    irrigation: "collector",
+    ports: [{ faces: ["down", "north", "east", "south", "west"], network: "fluid", role: "output" }],
+    tanks: { water: { capacity: 2, accepts: "water", label: "Rain" } },
+  },
+}

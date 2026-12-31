@@ -146,6 +146,10 @@ function on_use(block)
     local cleared = down:set("air")
     local broke, why = pcall(east.set, east, "air")
     local built, reason = pcall(west.set, west, "test:switch")
+    -- An opted-in destination still cannot replace data or fluid.
+    assert(not pcall(east.set, east, "fixture:test_plot"))
+    assert(not pcall(down.set, down, "fixture:test_plot"))
+    assert(block:neighbour("south"):set("fixture:test_plot"))
     log.info(made, drained, halved, cleared, broke, built, cornered, said, why, reason)
 end
 "#;
@@ -762,7 +766,7 @@ fn positions_no_world_reaches_are_errors() {
 
 /// `set` and `set_state` neither make nor destroy fluid, nor does `set`
 /// replace a block with a block entity (with what that holds), nor make
-/// one.
+/// one without explicit opt-in.
 #[test]
 fn set_doesnt_make_or_lose_fluid_or_block_entities() {
     let mut app = app();
@@ -815,6 +819,10 @@ fn set_doesnt_make_or_lose_fluid_or_block_entities() {
     assert!(message.contains("tanks pour and draw"), "{message}");
     assert!(message.contains("can't replace `test:switch`"), "{message}");
     assert!(message.contains("can't make `test:switch`"), "{message}");
+    assert_eq!(
+        get(&mut app, AT + IVec3::Z),
+        state("fixture:test_plot", &[])
+    );
     assert!(get(&mut app, AT + IVec3::Y).is_air());
     assert!(get(&mut app, AT - IVec3::X).is_air());
     let below = app

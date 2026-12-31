@@ -84,6 +84,7 @@ pub struct ScriptWorld<'w, 's> {
     lights: Query<'w, 's, &'static ChunkLight>,
     machines: Query<'w, 's, MachineParts>,
     networks: Option<Res<'w, Networks>>,
+    fluid_stats: Option<ResMut<'w, crate::fluid::FluidStats>>,
     report: Option<ResMut<'w, EnergyReport>>,
     /// Loaded chunks' scheduled ticks, which `block:schedule` adds to and
     /// running one takes from.
@@ -163,6 +164,7 @@ impl<'w, 's> ScriptWorld<'w, 's> {
             lights,
             machines,
             networks,
+            fluid_stats,
             report,
             schedules,
             schedule_queue,
@@ -188,6 +190,7 @@ impl<'w, 's> ScriptWorld<'w, 's> {
             lights,
             machines,
             networks: networks.as_deref(),
+            fluid_stats: fluid_stats.as_deref_mut(),
             report: report.as_deref_mut(),
             schedules,
             schedule_queue: schedule_queue.as_deref_mut(),
@@ -350,10 +353,11 @@ pub(super) struct Call<'a, 'w, 's> {
     data: &'a mut Query<'w, 's, &'static mut BlockData>,
     laid: &'a Query<'w, 's, &'static LaidItem>,
     map: &'a ChunkMap,
-    frozen: Option<&'a FrozenChunks>,
+    pub(super) frozen: Option<&'a FrozenChunks>,
     lights: &'a Query<'w, 's, &'static ChunkLight>,
     pub(super) machines: &'a mut Query<'w, 's, MachineParts>,
     pub(super) networks: Option<&'a Networks>,
+    pub(super) fluid_stats: Option<&'a mut crate::fluid::FluidStats>,
     pub(super) report: Option<&'a mut EnergyReport>,
     schedules: &'a mut Query<'w, 's, &'static mut ScheduledTicks>,
     schedule_queue: Option<&'a mut ScheduleQueue>,
@@ -506,7 +510,13 @@ impl Call<'_, '_, '_> {
                 if content.state(after).block == info.block {
                     // Another state of the same block: not a new block.
                     Value::Boolean(self.voxels.update(pos, after))
-                } else if content.block_of(after).has_block_entity() {
+                } else if content.block_of(after).has_block_entity()
+                    && !content
+                        .block_of(after)
+                        .block_entity
+                        .as_ref()
+                        .is_some_and(|def| def.script_placeable)
+                {
                     // A new block entity would come from nothing: a
                     // machine (a creative generator, an item source) made
                     // without being placed, which mining then gives.

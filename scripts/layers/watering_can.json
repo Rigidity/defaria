@@ -1,0 +1,32 @@
+{
+  "source": "drafts/tools/container-water-canister_1.png",
+  "layers": {
+    "can_shell": {
+      "key": "a",
+      "levels": [
+        0,
+        7
+      ],
+      "colors": [
+        "#4d4e4f",
+        "#feffff",
+        "#adadad",
+        "#777676",
+        "#3b3b3b",
+        "#919190"
+      ]
+    },
+    "can_level": {
+      "key": "b",
+      "levels": [
+        0,
+        7
+      ],
+      "colors": [
+        "#006770",
+        "#94e8d9",
+        "#48bae0"
+      ]
+    }
+  }
+}

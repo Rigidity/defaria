@@ -1943,6 +1943,11 @@ breaking it gives it to the block's item (below).
 }
 ```
 
+Set `block_entity: { script_placeable: true }` to allow a script to
+create this block with `block:set`, for example when a hoe tills dirt.
+It starts with fresh parts. A script still cannot overwrite an existing
+block entity this way. Only opt in for blocks safe to create for free.
+
 `block_entity: {}` gives the block one with no data of its own (or an
 empty table, for a block with a [script](#scripts)). Features of the
 game (machines, conduits, scripts) add their own parts to the block
@@ -2348,6 +2353,17 @@ Every field is optional; `machine: {}` is a machine with nothing.
   whose output depends on its surroundings (the test mods' solar panel
   makes up to 60 W as the sky above it allows). Without it a script
   can't make energy.
+- **`irrigation`** uses exactly one tank. `"collector"` and `"soil"`
+  intercept the planet's rain fluid in open sky. Only new rain in a
+  simulated chunk counts. Excess runs off. A `"sprinkler"` supplies
+  surrounding soil on request from its script. See
+  [tank methods](scripting.md#machines) for amounts in thousandths of
+  a block. A plant whose downward support lists the soil shares the
+  plot's status and watering target. For a watering can set
+  `fluid_container: { capacity: 0.42, water_to: 0.07 }` on an item.
+  It refills only from fluids accepted by some soil and pours only into
+  tanks. A use on soil tops up to `water_to` blocks, bounded by supply
+  and tank space. Ordinary buckets keep their usual behavior.
 - **`tanks`**: each by name, with a **`capacity`** in blocks of fluid and
   the fluids it **`accepts`**: a fluid (a block with `fluid`), `#tag` for
   every fluid with that tag, or a list of them; left out, any. A tank

@@ -112,6 +112,7 @@ impl Plugin for FluidPlugin {
                 FixedUpdate,
                 (
                     soak::soak,
+                    soak::collect,
                     soak::go_over_chunks,
                     rain::rain,
                     rain::wake_rained,

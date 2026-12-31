@@ -1,0 +1,10 @@
+{
+  count: 24,
+  colors: ["#a1e2ff", "#6fb7de", "#defaff"],
+  spread: 0.2,
+  speed: 2.3,
+  lift: 2.5,
+  gravity: 8,
+  life: 0.65,
+  size: 0.045,
+}

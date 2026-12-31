@@ -1,0 +1,6 @@
+{
+  tags: ["hand"],
+  inputs: [{ item: "loose_stone" }],
+  repair: { item: "hoe", share: 0.5 },
+  time: 1,
+}

@@ -1,0 +1,11 @@
+{
+  name: "Test Plot",
+  model: "cube",
+  textures: { all: { texture: "stone", materials: { rock: "stone" } } },
+  block_entity: { script_placeable: true },
+  machine: {
+    irrigation: "soil",
+    tanks: { moisture: { capacity: 0.1, accepts: "water" } },
+  },
+  script: "test_plot",
+}

@@ -1,0 +1,13 @@
+{
+  "source": "drafts/plants/home-curled-grass_2.png",
+  "layers": {
+    "field_blades": {
+      "key": "a",
+      "levels": [
+        0,
+        7
+      ]
+    }
+  },
+  "down": 1
+}

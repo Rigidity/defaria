@@ -59,6 +59,9 @@ const LOADED_PER_TICK: usize = 16;
 /// The chunks waiting to be gone over, and where the planet's puddles are.
 #[derive(Resource, Debug, Default)]
 pub struct Soaking {
+    /// Whole fluid units of precipitation this step, from the same
+    /// saved cumulative rainfall as hollows. No rounding per frame.
+    caught: u64,
     /// What a chunk that has had all the rain so far has had.
     now: RainHad,
     /// The rain's fluid.
@@ -161,6 +164,7 @@ pub(super) fn soak(
     mut soaked: ResMut<Soaked>,
     mut soaking: ResMut<Soaking>,
 ) {
+    soaking.caught = 0;
     let climate = content.planet().and_then(|planet| planet.weather.as_ref());
     let Some((climate, fluid)) =
         climate.and_then(|climate| Some((climate, content.state(climate.fluid).fluid.as_ref()?)))
@@ -178,6 +182,8 @@ pub(super) fn soak(
         fallen: soaked.fallen + fell,
         wet: (soaked.wet + fell - dried).clamp(0.0, most),
     };
+    let units = |fallen: f64| (fallen * f64::from(FULL_FLUID)) as u64;
+    soaking.caught = units(next.fallen).saturating_sub(units(soaked.fallen));
     soaked.set_if_neq(next);
 
     let seed = settings.map_or(0, |settings| settings.seed);
@@ -187,6 +193,79 @@ pub(super) fn soak(
     }
     soaking.fluid = climate.fluid;
     soaking.now = had(&soaked, climate, fluid.film);
+}
+
+/// Rain goes to one place in a column. A collector or soil intercepts
+/// it before puddles and reactions, even if full (excess runs off).
+pub(super) fn intercepts(content: &Content, voxels: &Voxels, at: IVec3) -> bool {
+    use defaria_core::content::Irrigation;
+    matches!(
+        voxels
+            .get(at)
+            .and_then(|state| content.machine(state))
+            .and_then(|m| m.irrigation),
+        Some(Irrigation::Collector | Irrigation::Soil)
+    )
+}
+
+/// Nonempty chunks above this one, including the chunk itself, highest
+/// first. The same search bounds apply to tanks, hollows and puddles.
+fn rain_layers<'a>(voxels: &'a Voxels, coord: ChunkCoord) -> impl Iterator<Item = i32> + 'a {
+    (coord.0.y..=coord.0.y + CHUNKS_ABOVE)
+        .rev()
+        .filter(move |&y| {
+            voxels
+                .chunk(ChunkCoord(coord.0.with_y(y)))
+                .is_some_and(|chunk| {
+                    chunk.voxels().uniform() != Some(BlockState::AIR)
+                        || chunk.fluids().next().is_some()
+                })
+        })
+}
+
+/// Only newly fallen rain, on simulated plots. Reusing landing handles
+/// plants, leaves, transparent roofs and stacked catchers like other rain.
+pub(super) fn collect(
+    soaking: Res<Soaking>,
+    content: Res<Content>,
+    map: Res<ChunkMap>,
+    lights: Query<&ChunkLight>,
+    voxels: Voxels,
+    mut stats: ResMut<FluidStats>,
+    mut tanks: Query<
+        (
+            &crate::block_entity::BlockEntity,
+            &mut defaria_core::machine::Tanks,
+        ),
+        Without<crate::simulation::Frozen>,
+    >,
+) {
+    if soaking.caught == 0 {
+        return;
+    }
+    let Some(climate) = content.planet().and_then(|p| p.weather.as_ref()) else {
+        return;
+    };
+    let fluid = &content.block_of(climate.fluid).id;
+    for (entity, mut tanks) in &mut tanks {
+        let pos = entity.pos;
+        if !intercepts(&content, &voxels, pos)
+            || !tanks
+                .0
+                .first()
+                .is_some_and(|tank| tank.takes(fluid) && tank.room() > 0)
+        {
+            continue;
+        }
+        let coord = ChunkCoord::split(pos).0;
+        let size = CHUNK_SIZE as i32;
+        let heights = rain_layers(&voxels, coord)
+            .flat_map(|layer| (layer * size..(layer + 1) * size).rev())
+            .take_while(|y| *y >= pos.y);
+        if landing(pos.xz(), heights, &content, &map, &lights, &voxels) == Some(pos) {
+            stats.rained += tanks.0[0].fill(fluid, soaking.caught);
+        }
+    }
 }
 
 /// Notes the chunks that have loaded, once those around them have.
@@ -313,7 +392,7 @@ impl Land<'_, '_, '_, '_, '_> {
         let more_risen = now.risen > before.risen;
         let (mut leaves, mut dries) = (Vec::new(), Vec::new());
         if !solid && (more_risen || before.spread != now.spread) {
-            let layers = self.layers();
+            let layers: Vec<_> = rain_layers(&self.cells.voxels, self.coord).collect();
             let mut hollows = HollowSearch::new(self.climate.hollows.map_or(0, |h| h.floor));
             let origin = self.coord.origin();
             let size = CHUNK_SIZE as i32;
@@ -349,22 +428,6 @@ impl Land<'_, '_, '_, '_, '_> {
         Some((left, dried))
     }
 
-    /// The chunks a drop falls through to this one, by height, from the
-    /// highest, but those of nothing but air.
-    fn layers(&self) -> Vec<i32> {
-        let y = self.coord.0.y;
-        (y..=y + CHUNKS_ABOVE)
-            .rev()
-            .filter(|&y| {
-                let above = (self.cells.voxels).chunk(ChunkCoord(self.coord.0.with_y(y)));
-                above.is_some_and(|chunk| {
-                    chunk.voxels().uniform() != Some(BlockState::AIR)
-                        || chunk.fluids().next().is_some()
-                })
-            })
-            .collect()
-    }
-
     /// The voxel of this chunk that rain on `column` would lie in, if it's
     /// in it.
     fn lies(&self, column: IVec2, layers: &[i32]) -> Option<IVec3> {
@@ -384,6 +447,9 @@ impl Land<'_, '_, '_, '_, '_> {
     /// it had risen the first of `risen` steps, up to the second; on level
     /// ground, a puddle, if there's one now (`wetter`).
     fn more(&self, pos: IVec3, risen: [u32; 2], wetter: bool, hollows: &mut HollowSearch) -> u16 {
+        if intercepts(self.content, &self.cells.voxels, pos - IVec3::Y) {
+            return 0;
+        }
         let kind = self.climate.fluid;
         let held = u32::from(self.cells.voxels.fluid_amount(pos));
         let film = u32::from(self.fluid.film);

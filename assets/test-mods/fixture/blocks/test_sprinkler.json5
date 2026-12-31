@@ -1,0 +1,11 @@
+{
+  name: "Test Sprinkler",
+  model: "cube",
+  textures: { all: { texture: "stone", materials: { rock: "stone" } } },
+  block_entity: { data: { moved: 0 } },
+  machine: {
+    irrigation: "sprinkler",
+    tanks: { supply: { capacity: 1, accepts: "water" } },
+  },
+  script: "test_sprinkler",
+}

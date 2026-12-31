@@ -1167,6 +1167,10 @@ impl TryFrom<MatcherMap> for MatcherDef {
 #[derive(Deserialize, JsonSchema, Debug, Clone, Default)]
 #[serde(deny_unknown_fields)]
 pub struct MachineDef {
+    /// What its single tank does in irrigation. Soil and collectors catch
+    /// rain. A sprinkler can water nearby soil from its own tank.
+    #[serde(default)]
+    pub irrigation: Option<Irrigation>,
     /// Slot group for rechargeable items. Shares the energy buffer's max_in
     /// watts between cells in slot order.
     #[serde(default)]
@@ -1694,10 +1698,23 @@ pub struct TankDef {
     pub label: Option<String>,
 }
 
+/// How a single tank connects to rainfall and irrigation.
+#[derive(Deserialize, JsonSchema, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Irrigation {
+    Soil,
+    Collector,
+    Sprinkler,
+}
+
 /// A block's block entity: what a new one starts with.
 #[derive(Deserialize, JsonSchema, Debug, Clone, Default, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct BlockEntityDef {
+    /// Let block:set make a fresh one from a plain block, for example
+    /// when tilling the ground. Never permits replacing a block entity.
+    #[serde(default)]
+    pub script_placeable: bool,
     /// Plain data to start with, by key: numbers, strings, booleans, lists
     /// and tables of them.
     #[serde(default)]
@@ -4607,6 +4624,10 @@ pub struct ItemVariantDef {
 #[derive(Deserialize, JsonSchema, Debug, Clone, Copy, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct FluidContainerDef {
+    /// Water soil through a plant, up to this amount per plot in blocks.
+    /// Caps the resulting level, so a second click doesn't flood it.
+    #[serde(default)]
+    pub water_to: Option<f32>,
     /// The most it holds, in blocks of fluid.
     pub capacity: f32,
 }

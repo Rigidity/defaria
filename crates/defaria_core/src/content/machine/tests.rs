@@ -324,6 +324,11 @@ fn machine_mistakes_are_reported() {
         r##"{ textures: { all: "a" }, fluid: { rate: 10, speed: 10, fall: 1, film: 0.06, ripple: 0.01, move_speed: 0.5, view: { color: "#203060", distance: 12 } } }"##,
     );
     for (machine, error) in [
+        (r#"{ irrigation: "sprinkler" }"#, "needs exactly one tank"),
+        (
+            r#"{ irrigation: "soil", tanks: { a: { capacity: 1 }, b: { capacity: 1 } } }"#,
+            "needs exactly one tank",
+        ),
         (
             r#"{ ports: [{ faces: ["up"], network: "pipes", role: "store", tank: "out" }], tanks: { in: { capacity: 1 } } }"#,
             "names tank `out`",

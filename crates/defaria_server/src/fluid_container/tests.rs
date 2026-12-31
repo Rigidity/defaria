@@ -691,3 +691,50 @@ fn a_box_with_things_in_it_isnt_filled() {
     assert_eq!(inventory.entries()[0], full);
     assert_eq!(inventory.entries()[1].data, ItemData::holding(WATER, 300));
 }
+
+#[test]
+fn a_watering_can_refills_only_with_fluids_that_water_soil_and_never_floods_land() {
+    let mut app = world_app();
+    let can = fixture().default_item("fixture:test_can").unwrap();
+    let mut held = inventory(&[ItemStack::new(can, 1)]);
+    let use_can = |app: &mut App, held: &mut Inventory, pos| {
+        let mut bag = std::mem::take(held);
+        let (used, bag) = app
+            .world_mut()
+            .run_system_once(move |content: Res<Content>, mut voxels: Voxels| {
+                let hit = Hit {
+                    block: pos,
+                    normal: IVec3::Y,
+                    shape_box: 0,
+                    at: Vec3::new(0.5, 1.0, 0.5),
+                };
+                let used = use_on_world(
+                    &content,
+                    &mut voxels,
+                    &mut bag,
+                    can,
+                    capacity(&content, can).unwrap(),
+                    hit,
+                    false,
+                    |_| false,
+                );
+                (used, std::mem::take(&mut bag))
+            })
+            .unwrap();
+        *held = bag;
+        used
+    };
+    put(&mut app, A, block("water"), None);
+    put(&mut app, B, block("lava"), None);
+    assert!(!use_can(&mut app, &mut held, B));
+    assert!(use_can(&mut app, &mut held, A));
+    assert!(!use_can(&mut app, &mut held, A));
+    assert_eq!(at(&mut app, A), (block("water"), Some(550)));
+    assert_eq!(
+        held.entries()[0].data.fluid,
+        Some(FluidAmount {
+            fluid: WATER.into(),
+            amount: 450
+        })
+    );
+}

@@ -206,6 +206,7 @@ fn block_item(
         file.is_some_and(|file| file.def.uses_shift),
         file.is_some_and(|file| file.def.place_on_fluid),
         fluid_capacity,
+        water_to(file.and_then(|file| file.def.fluid_container))?,
         file.and_then(|file| file.def.light)
             .map(check_light)
             .transpose()?,
@@ -370,6 +371,7 @@ fn standalone_item(
         item_def.uses_shift,
         item_def.place_on_fluid,
         fluid_capacity(item_def.fluid_container)?,
+        water_to(item_def.fluid_container)?,
         item_def.light.map(check_light).transpose()?,
         item_def.extended_light.unwrap_or_default(),
         item_def.flip_in_hand,
@@ -442,6 +444,17 @@ fn placed_state(block: &Block, values: &[(String, String)]) -> Result<BlockState
             .unwrap_or_default();
         format!("block `{}` has no `{name}` value `{value}`", block.id)
     })
+}
+
+fn water_to(def: Option<FluidContainerDef>) -> Result<Option<u64>, String> {
+    let Some(level) = def.and_then(|def| def.water_to) else {
+        return Ok(None);
+    };
+    let units = (level * FULL_FLUID as f32).round();
+    if !units.is_finite() || units < 1.0 {
+        return Err("fluid_container.water_to must be a positive fluid amount".into());
+    }
+    Ok(Some(units as u64))
 }
 
 /// A `fluid_container`'s capacity in [`FULL_FLUID`] units: at least one.
@@ -615,6 +628,7 @@ fn push_item(
     uses_shift: bool,
     place_on_fluid: bool,
     fluid_capacity: Option<u64>,
+    water_to: Option<u64>,
     light: Option<[u8; 3]>,
     extended_light: bool,
     flip_in_hand: bool,
@@ -641,6 +655,7 @@ fn push_item(
         uses_shift,
         place_on_fluid,
         fluid_capacity,
+        water_to,
         light,
         extended_light,
         flip_in_hand,

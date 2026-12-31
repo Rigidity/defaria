@@ -1419,3 +1419,91 @@ fn a_recipe_cannot_finish_on_a_replacement_before_its_parts_are_rebuilt() {
     world.run_system_once(run_recipe_hooks).unwrap();
     assert_eq!(int(&app, pos, "done"), 0);
 }
+
+#[test]
+fn a_sprinkler_shares_only_its_supply_driest_first_and_loss_is_counted() {
+    use crate::fluid::FluidStats;
+    let mut app = app();
+    app.init_resource::<FluidStats>();
+    let source = IVec3::splat(3);
+    let dry = source + IVec3::new(1, 0, 1);
+    let damp = source - IVec3::X;
+    let far = source + 2 * IVec3::Z;
+    let plot = block("fixture:test_plot");
+    set(
+        &mut app,
+        &[
+            (source, block("fixture:test_sprinkler")),
+            (dry, plot),
+            (damp, plot),
+            (far, plot),
+        ],
+    );
+    let add = |app: &mut App, pos, amount| {
+        let ent = entity(app, pos);
+        assert_eq!(
+            app.world_mut().get_mut::<Tanks>(ent).unwrap().0[0].fill("fixture:water", amount),
+            amount
+        );
+    };
+    let held = |app: &App, pos| {
+        app.world()
+            .get::<Tanks>(entity(app, pos))
+            .unwrap()
+            .total("fixture:water")
+    };
+    let click = |app: &mut App, pos| {
+        app.world_mut()
+            .write_message(BlockUsed { pos, player: None });
+        app.update();
+        app.update();
+    };
+    add(&mut app, damp, 20);
+    add(&mut app, source, 79);
+    click(&mut app, source);
+    assert_eq!(int(&app, source, "moved"), 79);
+    assert_eq!(held(&app, dry), 60);
+    assert_eq!(held(&app, damp), 39);
+    assert_eq!(held(&app, far), 0);
+    assert_eq!(held(&app, source), 0);
+    add(&mut app, source, 100);
+    click(&mut app, source);
+    assert_eq!(int(&app, source, "moved"), 21);
+    assert_eq!(held(&app, damp), 60);
+    assert_eq!(held(&app, source), 79);
+    click(&mut app, source);
+    assert_eq!(int(&app, source, "moved"), 0);
+    click(&mut app, damp);
+    assert_eq!(held(&app, damp), 40);
+    assert_eq!(app.world().resource::<FluidStats>().evaporated, 20);
+}
+
+#[test]
+fn irrigation_stops_at_the_edge_of_simulation_and_resumes_after_thaw() {
+    use crate::simulation::FrozenChunks;
+    let mut app = app();
+    spawn(&mut app, IVec3::X, Chunk::default());
+    let bed = IVec3::new(defaria_core::world::CHUNK_SIZE as i32, 3, 3);
+    let source = bed - IVec3::X;
+    set(
+        &mut app,
+        &[
+            (source, block("fixture:test_sprinkler")),
+            (bed, block("fixture:test_plot")),
+        ],
+    );
+    let [sprinkler, soil] = [source, bed].map(|pos| entity(&app, pos));
+    app.world_mut().get_mut::<Tanks>(sprinkler).unwrap().0[0].fill("fixture:water", 80);
+    for (frozen, received) in [(true, 0), (false, 60)] {
+        app.insert_resource(FrozenChunks::of(frozen.then_some(IVec3::X)));
+        app.world_mut().write_message(BlockUsed {
+            pos: source,
+            player: None,
+        });
+        app.update();
+        app.update();
+        let amount = |id| app.world().get::<Tanks>(id).unwrap().total("fixture:water");
+        assert_eq!(amount(soil), received);
+        assert_eq!(amount(sprinkler), 80 - received);
+    }
+}

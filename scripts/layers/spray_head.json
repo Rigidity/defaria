@@ -1,0 +1,12 @@
+{
+  "source": "drafts/machines/ceramic-pump-grate_2_front.png",
+  "layers": {
+    "spray_head": {
+      "key": "a",
+      "levels": [
+        0,
+        7
+      ]
+    }
+  }
+}

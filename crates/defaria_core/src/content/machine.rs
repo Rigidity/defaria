@@ -10,7 +10,7 @@
 use std::{collections::BTreeMap, sync::Arc};
 
 use super::{
-    BlockState, Content, Direction, FULL_FLUID, Property, Recipe,
+    BlockState, Content, Direction, FULL_FLUID, Irrigation, Property, Recipe,
     bake::{Mix, fluids_named, rotation, title_case},
     check_namespace,
     matcher::{block_states, item_states},
@@ -33,6 +33,7 @@ pub const MAX_PUMP_REACH: u32 = 32;
 /// conduits join it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Machine {
+    pub irrigation: Option<Irrigation>,
     /// At most one per face and network kind.
     pub ports: Vec<MachinePort>,
     /// World direction of each local face, for settings that turn with the machine.
@@ -387,6 +388,7 @@ pub(super) struct MachineMix {
     emits: Option<Emits>,
     drill: Option<Drill>,
     charges: Option<usize>,
+    irrigation: Option<Irrigation>,
     pump: Option<Pump>,
     outlet: Option<FluidMover>,
     gauge: Option<Gauge>,
@@ -448,6 +450,9 @@ impl MachineMix {
             let accepts = fluids_named(accepts, namespace, content)
                 .map_err(|error| format!("machine tank `{name}` accepts: {error}"))?;
             tanks.push((name.clone(), capacity, accepts, tank.label.clone()));
+        }
+        if def.irrigation.is_some() && tanks.len() != 1 {
+            return Err("machine `irrigation` needs exactly one tank".into());
         }
         let nesting = def.nesting.unwrap_or(MAX_NESTING);
         if nesting == 0 || nesting > MAX_NESTING {
@@ -855,6 +860,7 @@ impl MachineMix {
         }
 
         Ok(MachineMix {
+            irrigation: def.irrigation,
             ports,
             energy,
             tanks,
@@ -988,6 +994,7 @@ impl MachineMix {
             Direction::ALL.map(turn)
         };
         Ok(Machine {
+            irrigation: self.irrigation,
             ports,
             sides,
             sources: Vec::new(),

@@ -113,7 +113,7 @@ pub use quest::{Goal, GoalKind, Quest, Reach};
 pub use reaction::Reaction;
 pub use recipe::{HAND, Recipe, RecipeInput, RecipeOutput, share};
 pub use schema::GameSound;
-pub use schema::{Direction, ItemAction, ModSide, PlaceFrom, PortRole, Render, Solver};
+pub use schema::{Direction, Irrigation, ItemAction, ModSide, PlaceFrom, PortRole, Render, Solver};
 pub use ship::{LaunchPad, MAX_SHIP_SIZE, ShipPart, Thruster};
 pub use sky::{
     MAX_DAY, MAX_MOONS, MAX_SKY_PLANETS, MAX_STARS, Moon, Sky, SkyBodies, SkyBody, SkyColors,
@@ -1139,6 +1139,8 @@ pub struct Item {
     /// How much fluid one of it holds, in [`FULL_FLUID`] units, if it's a
     /// fluid container (a bucket; see `fluid_container`).
     pub fluid_capacity: Option<u64>,
+    /// Fill irrigated soil to this level, in thousandths of a block.
+    pub water_to: Option<u64>,
     /// Placing this item targets the surface of fluids.
     pub place_on_fluid: bool,
     /// The light it gives off in hand, if not its block's.
@@ -1362,6 +1364,7 @@ pub struct Content {
 /// What's known of a fluid before blocks bake.
 #[derive(Debug, Clone)]
 struct FluidKind {
+    irrigates: bool,
     name: String,
     tags: Vec<String>,
 }
@@ -1601,6 +1604,11 @@ impl Content {
     /// Whether using `state` sets the player's respawn point.
     pub fn is_respawn(&self, state: BlockState) -> bool {
         self.block_of(state).respawn
+    }
+
+    /// Whether at least one soil accepts this fluid in a watering can.
+    pub fn irrigates(&self, id: &str) -> bool {
+        self.fluids.get(id).is_some_and(|kind| kind.irrigates)
     }
 
     /// What a full block of the fluid `id` weighs, wherever it is.
@@ -2672,7 +2680,8 @@ mod tests {
         let ids = |ids: &'static str| ids.split_whitespace().collect::<Vec<_>>();
         let axe = ids("log planks crate");
         let hand = ids(
-            "leaves ribbon_grass rattlebrush loose_stone loose_stick foldleaf duskbell pinlight \
+            "crop_honeybell crop_duskbell crop_cinderbloom crop_stillbloom crop_silverreed crop_ribbon_grass \
+             leaves ribbon_grass rattlebrush loose_stone loose_stick foldleaf duskbell pinlight \
              cinderbloom honeybell marshcap silverreed stillbloom raftleaf milkcap sapling glass \
              stained_glass thatch torch bedroll lamp powered_lamp wool \
              wick_tip velvet_moss wick_lantern light_tile laid_item bellows glass_threads ringcap lamproot",

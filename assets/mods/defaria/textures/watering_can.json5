@@ -1,0 +1,6 @@
+{
+  layers: [
+    {"image": "can_shell", "material": "sailwood"},
+    {"image": "can_level", "palette": ["#113245", "#136a89", "#3ab4ca", "#bffbff"]},
+  ],
+}

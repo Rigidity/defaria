@@ -162,6 +162,9 @@ pub(super) fn rain(
         ) else {
             continue;
         };
+        if super::soak::intercepts(&content, &cells.voxels, landed) {
+            continue;
+        }
         stats.rained += u64::from(fall_onto(
             &mut cells,
             landed,

@@ -1,0 +1,6 @@
+{
+  layers: [
+    { image: "field_buds", material: "fern_grass" },
+    { image: "field_tips", material: "$color", role: "petals" },
+  ],
+}

@@ -90,14 +90,34 @@ A full 3×3 shaft takes 216 seconds and 108 kJ. It also removes placed
 rock. It skips obstructed columns, including water, Esharan ores and
 blocks supporting a wire, and waits on full output. Move it after 24 layers.
 
-**Food.** A shovel needs two matching loose stones and a stick. Mix Dirt
-with Thatch from four Ribbon Grass or four Silverreed. Set the growing bed beside water at
-least a quarter block deep. Sneak to plant a Duskbell, Cinderbloom,
-Honeybell, Stillbloom, Silverreed or Ribbon Grass on neighbouring ground at the same height.
-Leave the parent and keep the bed nearby while working. Growth is random.
-Harvest by hand. Roast two matching blooms for 18 hunger or turn Duskbells
-into Glow Paste for circuits or purple dye. Honeybells give yellow dye.
-Stillblooms give white dye. Cinderblooms give matching dye.
+## A first harvest
+
+Gather a Honeybell, two loose stones, four sticks and one Ribbon Grass.
+Craft a Stone Hoe and a Watering Can by hand. Use the hoe on clear dirt
+under the sun. Hold Sneak and use the Honeybell on the tilled loam. Use
+the can on pond water, then on the sprout. One full can waters six dry
+plots. Aim at the sprout to see progress, moisture and what would help.
+Use a ripe flower to pick two blooms or four from a thriving crop. The
+roots regrow. Break it instead to take the planting stock too. Roast two
+matching blooms for 18 hunger or eat a Honeybell as it is.
+
+| Soil | What to try |
+| --- | --- |
+| Tilled Loam | Fertile, good for a quick Honeybell in spring or Ribbon Grass in summer. |
+| Tilled Sand | Drains fast. Give Duskbells some shade in autumn, then make Glow Paste or purple dye. |
+| Tilled Rust Sand | Warmer. Grow Cinderblooms dry and sunny in summer for dye in the parent color. |
+| Mulched Bed | Mix Dirt and Thatch. Holds water for Silverreed and keeps Stillbloom moist through winter. |
+
+Four Ribbon Grass or Silverreed make Thatch. Existing beds are Mulched
+Beds. Move a nearby wild plant onto one to start it. Change species
+after a harvest for stronger growth. Stress slows or pauses a crop.
+A lamp can warm and light a cold, dark plot. A glass roof keeps out rain.
+
+A water channel level with a plot feeds both banks as long as water
+remains. For automatic watering, set a Sprinkler level with eight plots
+around it. Run pipe underneath to the bottom of a Tank. Connect another
+pipe from its top to a Rain Catcher in open sky. Sneak and use a full can
+on the tank to prime it. Rain alone also wets exposed soil.
 
 ## Build for two launches
 
@@ -229,7 +249,8 @@ name below. Screenshots go under `target/scenarios/`.
 | --- | --- |
 | `first-line.txt` | Two ingots arrive below the furnace |
 | `industry.txt` | Two presses turn one batch into four motors |
-| `growing-beds.txt` | Wet and dry rows, regrowth, food and circuits |
+| `first-harvest.txt` | Hoe, plant, refill, water and harvest in Survival |
+| `growing-beds.txt` | Crop stages, furrows, sprinkler, rain storage, food and circuits |
 | `quarry.txt` | Two layers disappear and the crate gets the rock and ore |
 | `field-notes.txt` | Open tasks, an analysed ingot and a running line |
 | `expedition.txt` | Both thruster routes, fuel transfer, launch and arrival |

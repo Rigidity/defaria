@@ -198,6 +198,13 @@ fn take_from_tanks(
         let Some(fluid) = tank.fluid.clone() else {
             continue;
         };
+        if content
+            .item_of(item)
+            .is_some_and(|def| def.water_to.is_some())
+            && !content.irrigates(&fluid)
+        {
+            continue;
+        }
         let Some(kind) = taker(inventory, item, capacity, &fluid) else {
             continue;
         };
@@ -321,7 +328,11 @@ fn use_on_world(
     let in_front = hit.place_at().map(|(pos, _)| pos);
     // A voxel's fluid, beside its block (a slab in a pond has water too).
     let fluid = here.map(|here| content.block_of(here.kind).id.clone());
+    let watering = content
+        .item_of(item)
+        .is_some_and(|def| def.water_to.is_some());
     if let Some(fluid) = &fluid
+        && (!watering || content.irrigates(fluid))
         && !pour_only
         && let Some(kind) = taker(inventory, item, capacity, fluid)
     {
@@ -330,7 +341,9 @@ fn use_on_world(
         take_from_world(content, voxels, inventory, &kind, capacity, hit.block);
         return true;
     }
-    if fluid.is_none() && !pour_only && usable(state) {
+    // A can only pours into tanks or soil. A second click by the
+    // pond doesn't empty the can back into the pond.
+    if watering || (fluid.is_none() && !pour_only && usable(state)) {
         return false;
     }
     // Onto fluid, only that fluid: into it, and what doesn't fit in front
@@ -373,6 +386,30 @@ fn use_container(
         };
         let pour_only = using.sneak;
         let inventory = inventory.as_mut();
+        // A watering can tops up a plot even through the plant. No
+        // fallback to emptying the can into the world or pulling water
+        // back out of wet soil when the plot is already watered.
+        if let Some(level) = content.item_of(item).and_then(|def| def.water_to)
+            && let Some(pos) = defaria_core::looked_at::soil_at(&content, &voxels, hit.block)
+        {
+            action.claim();
+            if let Some(mut tanks) = index.get(pos).and_then(|e| tanks.get_mut(e).ok())
+                && let Some(tank) = tanks.0.first()
+                && tank.amount < level
+                && tank.room() > 0
+                && let Some(kind) = pourer(inventory, item, |held| tank.takes(&held.fluid))
+            {
+                let want = level - tank.amount;
+                with_container(&content, inventory, &kind, capacity, |can| {
+                    let Some(fluid) = can.fluid.as_deref() else {
+                        return 0;
+                    };
+                    let given = tanks.0[0].fill(fluid, want.min(can.amount));
+                    can.drain(given)
+                });
+            }
+            continue;
+        }
         let used = if let Some(mut tanks) = index.get(hit.block).and_then(|e| tanks.get_mut(e).ok())
         {
             use_on_tanks(&content, inventory, item, capacity, &mut tanks, pour_only)

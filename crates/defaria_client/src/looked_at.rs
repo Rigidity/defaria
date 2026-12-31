@@ -289,7 +289,8 @@ fn show(
     // What the server says of it, if it has: until then the panel stays as
     // it was, for a moment.
     let asks = match seen {
-        Some(Seen::Block(pos, state)) if has_more(&content, state) => Some(pos),
+        Some(Seen::Block(pos, state)) => defaria_core::looked_at::soil_at(&content, &voxels, pos)
+            .or_else(|| has_more(&content, state).then_some(pos)),
         _ => None,
     };
     let of = said.of.as_ref().filter(|of| asks == Some(of.pos)).cloned();
@@ -447,16 +448,16 @@ fn machine_lines(
     pos: IVec3,
     of: &MachineDoing,
 ) -> Vec<Line> {
-    // Another block stands there by now.
-    let Some(machine) = content.machine(state) else {
-        return Vec::new();
-    };
     let mut lines = Vec::new();
     let status = |text: &str, color| Line::Status(text.to_owned(), color);
     if let Some(says) = of.status.as_ref().filter(|says| !says.0.is_empty()) {
         lines.push(status(&says.0, theme.text));
     }
 
+    // A plant inherits just the status of its soil.
+    let Some(machine) = content.machine(state) else {
+        return lines;
+    };
     // Short of power, and why.
     let role = power_role(content, machine);
     let power = of.power.unwrap_or_default();

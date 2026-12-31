@@ -1,0 +1,8 @@
+{
+  name: "Test Seedling",
+  model: "cross",
+  render: "cutout",
+  textures: { all: "bluebell" },
+  support: "test_plot",
+  item: false,
+}

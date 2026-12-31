@@ -1,6 +1,6 @@
 {
   name: "Ribbon Grass",
-  description: "Bundle four into Thatch for a Growing Bed",
+  description: "Sneak to plant in tilled soil. Bundle four into Thatch for a Mulched Bed.",
   tags: ["bed_crop"],
   properties: {
     // Which way it's turned: the way you look as you plant it, and any way

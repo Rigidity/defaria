@@ -1,0 +1,5 @@
+{
+  name: "Test Can",
+  texture: "bucket",
+  fluid_container: { capacity: 0.45, water_to: 0.07 },
+}
