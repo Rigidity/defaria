@@ -465,8 +465,8 @@ mod tests {
     use bevy::platform::collections::HashSet;
     use defaria_core::content::{BlockState, block, fixture};
 
-    // Independent reference: walk every incoming face separately,
-    // carrying the path history rather than inferring it from the eye.
+    // Reference walk: queue each incoming face separately instead of
+    // combining entrances before expanding the cell.
     impl Grid {
         fn reference_reach(&self, eye: IVec3) -> Reached<'_> {
             let mut entered = vec![0u8; self.cells.len()];
@@ -892,7 +892,7 @@ mod tests {
         assert!(frames > 1, "walked at once");
 
         // A pending load must not delay a camera crossing or a jump.
-        insert_chunk(
+        let far = insert_chunk(
             &mut app,
             IVec3::X * 4,
             (Chunk::filled(BlockState::AIR), Visibility::default()),
@@ -903,11 +903,21 @@ mod tests {
             app.update();
         };
         move_eye(&mut app, 31.99);
+        assert_eq!(
+            *app.world().get::<Visibility>(far).unwrap(),
+            Visibility::Hidden,
+            "crossing into the next air chunk walks the pending load"
+        );
         assert!(hidden(&app));
         move_eye(&mut app, 32.0);
         assert!(!hidden(&app), "opaque eye shows everything");
         move_eye(&mut app, 64.0);
         assert!(!hidden(&app), "on the far side");
+        insert_chunk(
+            &mut app,
+            IVec3::X * 5,
+            (Chunk::filled(BlockState::AIR), Visibility::default()),
+        );
         move_eye(&mut app, 8.0);
         assert!(hidden(&app), "back behind the wall");
     }
