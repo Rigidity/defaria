@@ -1,0 +1,10 @@
+{
+  model: "surface_trace",
+  textures: { all: "moss" },
+  render: "cutout",
+  support: { solid: true },
+  item: false,
+  replaceable: true,
+  targetable: false,
+  fluid_room: 1,
+}

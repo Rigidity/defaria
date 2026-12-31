@@ -734,6 +734,10 @@ pub struct BlockDef {
     /// one placed beside something can go where it stands. For plants.
     #[serde(default)]
     pub replaceable: bool,
+    /// Whether the crosshair picks this block. Set false for replaceable
+    /// surface details with no collision, target boxes or neighbour parts.
+    #[serde(default = "default_true")]
+    pub targetable: bool,
     /// Its faces show from behind as well as in front.
     #[serde(default)]
     pub double_sided: bool,

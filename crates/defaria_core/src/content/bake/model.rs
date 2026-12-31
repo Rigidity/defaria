@@ -533,6 +533,43 @@ mod tests {
         assert_eq!(base.state(stone).collision, [BlockBox::FULL]);
     }
 
+    #[test]
+    fn only_replaceable_details_without_boxes_can_skip_targeting() {
+        let base = crate::content::fixture();
+        let trace = base.default_state("fixture:trace").unwrap();
+        let state = base.state(trace);
+        assert!(state.replaceable && state.collision.is_empty() && state.target.is_empty());
+        assert!(base.roll_drops(trace, &mut 0).is_empty());
+        for (model, block) in [
+            ("collision: []", r#"model: "detail""#),
+            (
+                "collision: [{ from: [0,0,0], to: [1,1,1] }]",
+                r#"model: "detail", replaceable: true"#,
+            ),
+            (
+                "collision: [], target: [{ from: [0,0,0], to: [1,1,1] }]",
+                r#"model: "detail", replaceable: true"#,
+            ),
+            (
+                "collision: []",
+                r#"replaceable: true, parts: [{ model: "detail", next: { down: { block: "detail" } } }]"#,
+            ),
+        ] {
+            let content = content(&[
+                ("models/detail.json5", &format!("{{ {model}, faces: [] }}")),
+                (
+                    "blocks/detail.json5",
+                    &format!("{{ {block}, targetable: false }}"),
+                ),
+            ]);
+            assert!(
+                errors(&content).contains("`targetable: false`"),
+                "{}",
+                errors(&content)
+            );
+        }
+    }
+
     /// The crosshair picks a model's `target` boxes, turned with the
     /// block, or else its collision boxes, or else the whole block; a
     /// fluid nothing. An empty `target` is an error.

@@ -93,9 +93,17 @@ pub(super) fn bake_state(
             None => error,
         })?;
     }
-    // Something to aim at, unless it's a fluid, which the crosshair
-    // passes through, or its parts drawn by the neighbours give it some.
-    if state.target.is_empty() && state.next_target.is_empty() && fluid.is_none() {
+    // A detail the crosshair passes through must also be possible to
+    // build over. Neighbour parts have their own whole-block fallback.
+    if !def.targetable {
+        if !def.replaceable
+            || !state.collision.is_empty()
+            || !state.target.is_empty()
+            || !state.next_parts.is_empty()
+        {
+            return Err("`targetable: false` needs a replaceable block without collision, target boxes or `next` parts".into());
+        }
+    } else if state.target.is_empty() && state.next_target.is_empty() && fluid.is_none() {
         state.target.push(BlockBox::FULL);
         state.target_reaches.push(None);
     }

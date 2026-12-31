@@ -192,7 +192,7 @@ pub fn ray_box(origin: Vec3, dir: Vec3, b: &BlockBox) -> Option<(f32, IVec3)> {
 /// `around` it: its target boxes (its model's `target`, or its collision
 /// boxes, or the whole block for one you walk through), with those of its
 /// parts drawn by its neighbours ([`Content::target`]). Nothing for air
-/// or a fluid, which the crosshair passes through.
+/// or a fluid, or a block with `targetable: false`.
 pub fn target_shape<'c>(
     content: &'c Content,
     state: BlockState,

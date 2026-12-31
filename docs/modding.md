@@ -1390,6 +1390,11 @@ replaceable: true,
 
 - The crosshair still picks it, unlike a fluid, so you can mine it: give
   its model a small [`target`](#models) so it's easy to aim past.
+- For a surface detail such as a shell impression, add `targetable: false`
+  to the block so the crosshair picks the ground through it. This requires
+  `replaceable: true`, no collision or target boxes and no `next` parts.
+  Give it `item: false` and no drops for decoration alone. It still occupies
+  a voxel. Use `fluid_room: 1` to leave it all to water.
 - In survival, its item goes into the inventory of the player who builds
   over it, if it fits; otherwise it's lost.
 - A block isn't placed over another state of the same block: a tuft
