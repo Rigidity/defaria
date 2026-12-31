@@ -18,7 +18,10 @@
 
 use bevy::prelude::*;
 
-use std::sync::{Arc, Mutex};
+use std::{
+    collections::VecDeque,
+    sync::{Arc, Mutex},
+};
 
 use bevy::platform::collections::HashMap;
 use defaria_core::{
@@ -1305,10 +1308,16 @@ impl Terrain {
 
 /// Chunk columns' worked-out ground or plans, kept a while, since every
 /// chunk of a column and the trees and structures of the columns around
-/// it ask again. It keeps up to its `size`, then starts again.
+/// it ask again. At capacity, evict only the oldest entry so nearby
+/// columns can still reuse the rest.
 struct Cache<T> {
-    kept: Mutex<HashMap<IVec2, Arc<T>>>,
+    kept: Mutex<Columns<T>>,
     size: usize,
+}
+
+struct Columns<T> {
+    values: HashMap<IVec2, Arc<T>>,
+    order: VecDeque<IVec2>,
 }
 
 /// How many chunk columns' ground a [`Terrain`] keeps: about 6 KiB each.
@@ -1320,7 +1329,10 @@ const PLANS_KEPT: usize = 512;
 impl<T> Cache<T> {
     fn new(size: usize) -> Self {
         Self {
-            kept: default(),
+            kept: Mutex::new(Columns {
+                values: default(),
+                order: default(),
+            }),
             size,
         }
     }
@@ -1328,15 +1340,23 @@ impl<T> Cache<T> {
     /// What's kept for `column`, or `make` made and kept. Made without
     /// the lock held, so other tasks needn't wait.
     fn get_or_make(&self, column: IVec2, make: impl FnOnce() -> T) -> Arc<T> {
-        if let Some(found) = self.kept.lock().unwrap().get(&column) {
+        if let Some(found) = self.kept.lock().unwrap().values.get(&column) {
             return found.clone();
         }
         let made = Arc::new(make());
         let mut kept = self.kept.lock().unwrap();
-        if kept.len() >= self.size {
-            kept.clear();
+        // Another worker may have inserted it while we worked. Each
+        // column in the map must occur exactly once in the queue.
+        if let Some(found) = kept.values.get(&column) {
+            return found.clone();
         }
-        kept.entry(column).or_insert(made).clone()
+        if kept.order.len() == self.size {
+            let oldest = kept.order.pop_front().unwrap();
+            kept.values.remove(&oldest);
+        }
+        kept.order.push_back(column);
+        kept.values.insert(column, made.clone());
+        made
     }
 }
 
@@ -1624,6 +1644,29 @@ mod tests {
         world::{Voxels, WorldPlugin, split_fluid},
     };
     use testing::spawn_patch;
+
+    #[test]
+    fn cache_evicts_only_the_oldest_even_when_two_workers_make_a_column() {
+        let cache = Cache::new(2);
+        let first = cache.get_or_make(IVec2::ZERO, || 1);
+        // Finish a competing build while the outer one is making X.
+        let second = cache.get_or_make(IVec2::X, || {
+            cache.get_or_make(IVec2::X, || 2);
+            3
+        });
+        assert_eq!(*second, 2);
+        assert!(Arc::ptr_eq(
+            &first,
+            &cache.get_or_make(IVec2::ZERO, || panic!())
+        ));
+        cache.get_or_make(IVec2::Y, || 4);
+        assert!(Arc::ptr_eq(
+            &second,
+            &cache.get_or_make(IVec2::X, || panic!())
+        ));
+        assert_eq!(*cache.get_or_make(IVec2::ZERO, || 5), 5);
+        assert_eq!(*cache.get_or_make(IVec2::X, || 6), 6);
+    }
 
     fn terrain() -> Terrain {
         terrain_with(TerrainSettings::default())
