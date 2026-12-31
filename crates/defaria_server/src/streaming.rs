@@ -1729,6 +1729,16 @@ mod tests {
     #[test]
     fn replanning_preserves_the_exact_pop_order_for_one_and_overlapping_loaders() {
         let mut chunks = Chunks::default();
+        let loaded = IVec3::new(0, 0, 2);
+        chunks.loaded.insert(
+            loaded,
+            LoadedChunk {
+                entity: Entity::PLACEHOLDER,
+                edited: false,
+                saved: false,
+                complete: true,
+            },
+        );
         for chunk in [IVec3::new(-2, 1, 3), IVec3::new(1, 0, 2)] {
             chunks.centers.push(Center {
                 chunk,
@@ -1742,6 +1752,7 @@ mod tests {
                 .collect();
             expected.sort_by_key(|c| c.to_array());
             expected.dedup();
+            expected.retain(|&c| c != loaded);
             expected.sort_by_key(|&c| std::cmp::Reverse(distance_squared(&chunks.centers, c)));
             chunks.rebuild_queue();
             assert_eq!(chunks.queue, expected);
