@@ -44,7 +44,7 @@ No task unlocks a recipe.
 Sneak to place against a machine. Face the furnace toward you. Three
 Brindle ingots, two sets of five matching planks and one glass cover
 two crates and three tubes. Add a third crate for automatic fuel. For the cheapest
-test, use
+test, use just a feed crate and one tube, then collect directly from the furnace.
 
 ```text
                   chunk crate
