@@ -388,7 +388,7 @@ pub struct Animation {
     pub blend: bool,
     /// Blocks a second it scrolls along a flowing fluid's faces, 0 or more.
     pub scroll: f32,
-    /// Optional movement and brightness of the top of the model.
+    /// Optional pulsing glow in the top rows of the texture.
     pub flicker: Option<schema::FlickerDef>,
 }
 

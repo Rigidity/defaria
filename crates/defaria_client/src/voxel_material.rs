@@ -92,7 +92,7 @@ pub struct VoxelMaterial {
     pub lighting: Handle<ShaderBuffer>,
     /// Each texture's frames and how it moves
     /// ([`block_texture::Animations::words`]).
-    #[storage(3, read_only, visibility(vertex, fragment))]
+    #[storage(3, read_only, visibility(fragment))]
     pub animations: Handle<ShaderBuffer>,
     /// The model face table ([`ModelFaces::words`]).
     #[storage(4, read_only, visibility(vertex))]
@@ -700,9 +700,7 @@ mod tests {
                 "scroll: f32,",
                 "blend: u32,",
                 "pieces: u32,",
-                "base: f32,",
-                "tip: f32,",
-                "motion: f32,",
+                "rows: u32,",
                 "glow: f32,",
                 "rate: f32,",
             ]
@@ -1027,7 +1025,7 @@ mod tests {
         assert_eq!(words[start], 1);
         assert_eq!(
             &words[start + 6..start + block_texture::ANIMATION_WORDS],
-            &[0.25_f32, 0.9, 0.04, 0.1, 0.5].map(f32::to_bits)
+            &[7, 0.1_f32.to_bits(), 0.5_f32.to_bits()]
         );
     }
 

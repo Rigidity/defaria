@@ -233,7 +233,7 @@ pub struct Frame {
 
 /// 32-bit words per [`Animated`] in the shader's table. Must match the
 /// `Animation` struct in `assets/shaders/voxel.wesl`.
-pub const ANIMATION_WORDS: usize = 11;
+pub const ANIMATION_WORDS: usize = 9;
 
 impl Animations {
     /// Places every texture's frames, then its other pieces if it connects
@@ -344,7 +344,7 @@ impl Animations {
     /// The table the shader reads, [`ANIMATION_WORDS`] words per texture:
     /// frames, the layer of the second frame, seconds a frame, scroll
     /// speed (both `f32` bits), whether it blends and the layer of its
-    /// first other piece, then the five flicker parameters. Never empty, since a storage buffer can't be.
+    /// first other piece, then the three flicker parameters. Never empty, since a storage buffer can't be.
     pub fn words(&self) -> Vec<u32> {
         let still = [Animated {
             frames: 1,
@@ -372,9 +372,7 @@ impl Animations {
                     animation.scroll.to_bits(),
                     animation.blend as u32,
                     a.pieces,
-                    f.map_or(0.0, |f| f.base).to_bits(),
-                    f.map_or(0.0, |f| f.tip).to_bits(),
-                    f.map_or(0.0, |f| f.motion).to_bits(),
+                    f.map_or(0, |f| f.rows),
                     f.map_or(0.0, |f| f.glow).to_bits(),
                     f.map_or(0.0, |f| f.rate).to_bits(),
                 ]
@@ -1177,19 +1175,7 @@ pub(crate) mod tests {
         assert_eq!(words.len(), 3 * ANIMATION_WORDS);
         assert_eq!(
             words[..ANIMATION_WORDS],
-            [
-                3,
-                3,
-                0.25f32.to_bits(),
-                0.5f32.to_bits(),
-                0,
-                0,
-                0,
-                0,
-                0,
-                0,
-                0
-            ]
+            [3, 3, 0.25f32.to_bits(), 0.5f32.to_bits(), 0, 0, 0, 0, 0]
         );
         assert_eq!(words[2 * ANIMATION_WORDS + 4], 1);
     }

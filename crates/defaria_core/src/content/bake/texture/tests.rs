@@ -602,8 +602,8 @@ fn textures_load_their_animation() {
             r#"{ layers: [{ image: "a", material: "grey" }], animation: { frame_time: Infinity } }"#,
         ),
         (
-            "textures/invalid_tip.json5",
-            r#"{ layers: [{ image: "a", material: "grey" }], animation: { flicker: { base: 0.5, tip: 0.5, motion: 0.1, glow: 1, rate: 2 } } }"#,
+            "textures/invalid_rows.json5",
+            r#"{ layers: [{ image: "a", material: "grey" }], animation: { flicker: { rows: 17, glow: 1, rate: 2 } } }"#,
         ),
         (
             "textures/unknown.json5",
@@ -635,7 +635,7 @@ fn textures_load_their_animation() {
         ("backwards", "scroll"),
         ("endless", "frame_time"),
         ("unknown", "scroll"),
-        ("invalid_tip", "flicker"),
+        ("invalid_rows", "flicker"),
     ] {
         assert!(texture(&format!("test:{id}")).is_none(), "{id}");
         assert!(

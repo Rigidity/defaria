@@ -407,21 +407,17 @@ pub struct AnimationDef {
     /// second.
     #[serde(default)]
     pub scroll: f32,
-    /// Pulse the brightness and move the top of the textured model.
+    /// Pulse the brightness of the top rows of the texture on a block.
     #[serde(default)]
     pub flicker: Option<FlickerDef>,
 }
 
-/// Per-block motion in the voxel shader. Use on a free tip with room to move.
+/// Animated emission from a band of texels. Does not change world lighting.
 #[derive(Deserialize, JsonSchema, Debug, Clone, Copy, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct FlickerDef {
-    /// Height in the block below which the model stays still and unmodified.
-    pub base: f32,
-    /// Height at which the motion and glow reach full strength, above base.
-    pub tip: f32,
-    /// Maximum displacement along each axis in blocks, 0 to 0.25.
-    pub motion: f32,
+    /// How many rows of pixels glow, counting from the top of the tile (1 to 16).
+    pub rows: u32,
     /// Maximum added brightness as a multiple of the texture, 0 to 4.
     pub glow: f32,
     /// Main oscillations per second, above 0 and up to 10.

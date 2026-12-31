@@ -89,10 +89,8 @@ struct Animation {
     // A connected texture's first other piece's array layer, the rest
     // following it; 0 if it doesn't connect.
     pieces: u32,
-    // Rate zero switches off both glow and movement.
-    base: f32,
-    tip: f32,
-    motion: f32,
+    // The top rows can glow, independently of the frame sequence.
+    rows: u32,
     glow: f32,
     rate: f32,
 };
@@ -244,7 +242,6 @@ struct VertexOutput {
     // Where the mesh is in fading in or out over other land (its tag; see
     // `fade_out_pixel`): 0 if it isn't.
     @location(11) @interpolate(flat) fade: u32,
-    @location(12) glow: f32,
 };
 
 // The horizontal axis along a side facing `normal`, a quarter turn from
@@ -294,22 +291,6 @@ fn vertex(vertex: Vertex) -> VertexOutput {
             // A fall's corner, anywhere in the voxel.
             local = fall_corner(height - u32(HEIGHT_STEPS) - 1u);
         }
-    }
-    // All corners at a height move together, including the two sides
-    // of a seam. The floating origin shifts in multiples of 32 blocks.
-    let anim = animations[faces[face].texture];
-    out.glow = 0.0;
-    if anim.rate > 0.0 && !wrapped && local.y > anim.base {
-        let world = get_world_from_local(vertex.instance_index);
-        let cell = vec3<i32>(floor(world[3].xyz + voxel + 0.5)) & vec3<i32>(31);
-        let seed = fract(dot(vec3<f32>(cell), vec3<f32>(0.618034, 0.414214, 0.732051)));
-        let t = bevy_pbr::render::mesh_view_bindings::globals.time * anim.rate;
-        // Overlapping rhythms, with different phases for neighbouring blocks.
-        let waves = sin(6.2831853 * (t * vec3<f32>(1.0, 1.73, 0.47) + seed * vec3<f32>(1.0, 3.0, 5.0)));
-        let pulse = dot(waves, vec3<f32>(0.48, 0.22, 0.30));
-        let weight = smoothstep(anim.base, anim.tip, local.y);
-        local += anim.motion * weight * vec3<f32>(waves.z * 0.55 + waves.y * 0.2, pulse, waves.x * 0.45);
-        out.glow = anim.glow * weight * (0.5 + 0.5 * pulse);
     }
     let position = voxel + local;
     let back = field(words, BACK) != 0u;
@@ -691,7 +672,20 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let occlusion = untwist(vec4<f32>(in.occlusion), vec4<f32>(in.occlusion_twist), in.corner).x;
     let ao = mix(OCCLUDED, 1.0, occlusion / 3.0);
     var alpha = cut_out(texel.a);
-    var color = texel.rgb * (light * ao + in.glow);
+    var color = texel.rgb * light * ao;
+    if animation.rows > 0u && (in.face.y & WRAPS) == 0u {
+        let row = floor(in.uv.y * size.y);
+        if row < f32(animation.rows) {
+            // The origin shifts in multiples of 32. Keep the same phase
+            // across a shift, with a small delay up the rows of the tile.
+            let cell = vec3<f32>(in.lit_voxel & vec3<i32>(31));
+            let seed = fract(dot(cell, vec3<f32>(0.618034, 0.414214, 0.732051)));
+            let t = time * animation.rate + row * 0.045;
+            let waves = sin(6.2831853 * (t * vec3<f32>(1.0, 1.73, 0.47) + seed * vec3<f32>(1.0, 3.0, 5.0)));
+            let pulse = dot(waves, vec3<f32>(0.48, 0.22, 0.30));
+            color += texel.rgb * animation.glow * smoothstep(-0.75, 0.85, pulse);
+        }
+    }
     let reach = lighting.sky.w;
     if (in.face.y & (FAR | WRAPS)) == (FAR | WRAPS) && reach > 0.0 {
         // Far water: deep water's colour, the surface over the dark under

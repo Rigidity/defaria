@@ -1,4 +1,4 @@
 {
-  animation: { flicker: { base: 0.25, tip: 0.9, motion: 0.04, glow: 0.1, rate: 0.5 } },
+  animation: { flicker: { rows: 7, glow: 0.1, rate: 0.5 } },
   layers: [{ image: "fern", material: "grass" }],
 }

@@ -1,7 +1,7 @@
 // The torch: a bound reed with a flame on top. The models show the middle
 // of the tile (scripts/torch-models.py); its item shows all of it.
 {
-  animation: { flicker: { base: 0.5, tip: 0.76, motion: 0.055, glow: 1.35, rate: 2 } },
+  animation: { flicker: { rows: 5, glow: 2.8, rate: 1.5 } },
   layers: [
     { image: "torch_stick", palette: ["#2a1a10", "#573820", "#8b5f34", "#bb8544", "#e4b267", "#f7d691"] },
     { image: "torch_binding", palette: ["#3d3a3c", "#6b686b", "#98989a"] },

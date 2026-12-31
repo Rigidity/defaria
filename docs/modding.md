@@ -505,21 +505,19 @@ The game's clock restarts every hour, so a loop (frames times
 `frame_time`) and a scroll that fit a whole number of times into an hour
 never jump.
 
-A texture can also animate a free tip on a block model, even with a
-single image. Each block flickers at its own phase. For example, in
-`textures/torch.json5`:
+A texture can pulse with light even with a single image. For example,
+the flame in `textures/torch.json5` occupies the top five rows of the tile.
 
 ```json5
-animation: { flicker: { base: 0.5, tip: 0.76, motion: 0.055, glow: 1.35, rate: 2 } },
+animation: { flicker: { rows: 5, glow: 2.8, rate: 1.5 } },
 ```
 
-Corners up to `base` stay fixed. Motion and extra brightness grow to full
-strength at `tip` (heights in blocks, 0 ≤ base < tip ≤ 1). Allow space for
-`motion` (0 to 0.25 blocks per axis) and use the same settings on faces
-that meet. `glow` adds up to 4 times the tile's own brightness. Set either
-to 0 to use just the other. `rate` controls the main rhythm in cycles per
-second (above 0, at most 10). This affects only drawing, leaving the light
-cast, collision and targeting alone. Fluid faces ignore it.
+`rows` counts pixels from the top of the texture (1 to 16). The glow
+brightens the existing colours by up to `glow` times their brightness
+(0 to 4). `rate` controls the main rhythm in cycles per second (above 0,
+at most 10). The pulse travels up the rows with a phase set by the
+voxel lighting each face. The model, texture coordinates and light cast
+stay fixed. Fluid faces ignore this setting.
 
 ### Connected textures
 
