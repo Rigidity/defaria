@@ -243,6 +243,7 @@ pub(crate) fn remesh_changed_chunks(
             &content,
             content.is_changed(),
             changed,
+            |coord| map.get(coord).is_some_and(|entity| chunks.contains(entity)),
             |coord| Some(chunks.get(map.get(coord)?).ok()?.2.into_inner()),
             &mut dirty,
         );

@@ -20,6 +20,7 @@ fn refresh(
         content,
         false,
         [changed].into_iter().collect(),
+        |coord| coord == HERE || (coord == NEXT && next.is_some()),
         |coord| match coord {
             HERE => Some(here),
             NEXT => next,
@@ -133,6 +134,7 @@ fn refreshing_a_border_keeps_light_from_two_chunks_away() {
             fixture(),
             false,
             changed,
+            |c| c == HERE || c == NEXT || c == far,
             |c| match c {
                 HERE => Some(&chunks[0]),
                 NEXT => Some(&chunks[1]),
@@ -189,6 +191,7 @@ fn primary_reaches_across_two_borders_only_with_the_middle_loaded() {
             &content,
             false,
             [changed].into_iter().collect(),
+            |c| c == HERE || c == far || (loaded && c == NEXT),
             |c| {
                 if c == HERE {
                     Some(here)
@@ -303,6 +306,7 @@ fn a_large_refresh_matches_isolated_pairs_after_border_lamps_are_removed() {
             fixture(),
             false,
             coords.clone(),
+            |c| coords.contains(&c),
             |c| {
                 coords
                     .contains(&c)
