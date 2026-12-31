@@ -22,11 +22,7 @@
 //! are kept by name and written back, with what their network held, until
 //! something is built in their place.
 
-use std::{
-    collections::VecDeque,
-    io,
-    path::{Path, PathBuf},
-};
+use std::{collections::VecDeque, io, path::Path};
 
 use bevy::{
     platform::collections::{HashMap, HashSet},
@@ -66,8 +62,6 @@ pub struct RememberedConduits {
     pub fluid: Vec<(IVec3, Vec<FluidAmount>)>,
     /// Conduits no loaded mod defines, on no network, to be written back.
     gone: Vec<(IVec3, String)>,
-    /// Where the file goes; none for a world in memory.
-    folder: Option<PathBuf>,
 }
 
 impl RememberedConduits {
@@ -231,7 +225,7 @@ pub struct SavedConduits {
 /// as chunks are (one of a material no mod defines as of its default one,
 /// which is what's written back until its chunk loads), and conduits no
 /// mod defines are kept by name.
-pub fn read(folder: &Path, content: &Content) -> Result<SavedConduits, String> {
+fn read(folder: &Path, content: &Content, names: &StateNames) -> Result<SavedConduits, String> {
     let path = folder.join(CONDUITS_FILE);
     let text = match std::fs::read_to_string(&path) {
         Ok(text) => text,
@@ -249,7 +243,6 @@ pub fn read(folder: &Path, content: &Content) -> Result<SavedConduits, String> {
     if !file.conduits.len().is_multiple_of(4) || !file.joined.len().is_multiple_of(3) {
         return Err(bad("`conduits` or `joined` isn't whole entries"));
     }
-    let names = StateNames::new(content);
     let states: Vec<BlockState> = file.states.iter().map(|name| names.state(name)).collect();
     let coord = |n: i64| i32::try_from(n).map_err(|_| bad("a position is out of range"));
     let mut saved = SavedConduits::default();
@@ -276,8 +269,7 @@ pub fn read(folder: &Path, content: &Content) -> Result<SavedConduits, String> {
 
 /// Writes `saved`, with `files`, as the world in `folder`'s
 /// `conduits.json5`.
-pub fn write(files: &WorldFiles, folder: &Path, saved: &SavedConduits, content: &Content) {
-    let names = StateNames::new(content);
+fn write(files: &WorldFiles, folder: &Path, saved: &SavedConduits, names: &StateNames) {
     let known = (saved.conduits.iter()).map(|&(pos, state)| (pos, names.name(state)));
     let gone = (saved.gone.iter()).map(|(pos, name)| (*pos, name.as_str()));
     let mut conduits: Vec<(IVec3, &str)> = known.chain(gone).collect();
@@ -318,6 +310,12 @@ pub fn write(files: &WorldFiles, folder: &Path, saved: &SavedConduits, content: 
 #[derive(Resource, Debug, Default)]
 pub struct SavingFluid(pub Vec<(IVec3, Vec<FluidAmount>)>);
 
+/// Use the same state names as the planet's chunks, built once when
+/// the store opened even if it has no conduits.
+fn conduit_file(source: &WorldSource) -> Option<(&Path, &StateNames)> {
+    Some((source.folder.as_deref()?, &source.store.names))
+}
+
 /// Reads the world's remembered conduits as it opens: they join their
 /// networks on the first update.
 pub(super) fn open_conduits(
@@ -325,12 +323,10 @@ pub(super) fn open_conduits(
     content: Res<Content>,
     mut remembered: ResMut<RememberedConduits>,
 ) {
-    let folder = source.and_then(|source| source.folder.clone());
-    remembered.folder = folder.clone();
-    let Some(folder) = folder else {
+    let Some((folder, names)) = source.as_deref().and_then(conduit_file) else {
         return;
     };
-    let saved = match read(&folder, &content) {
+    let saved = match read(folder, &content, names) {
         Ok(saved) => saved,
         Err(error) => {
             error!("{error}; networks start from the loaded chunks alone");
@@ -360,6 +356,7 @@ pub(super) fn open_conduits(
 /// remembered as it was, holding what it held.
 pub fn save_conduits(
     saving: Option<Res<ChunksSaving>>,
+    source: Option<Res<WorldSource>>,
     networks: Res<Networks>,
     mut remembered: ResMut<RememberedConduits>,
     mut fluid: ResMut<SavingFluid>,
@@ -373,7 +370,7 @@ pub fn save_conduits(
         return;
     }
     let remembered = remembered.bypass_change_detection();
-    let Some(folder) = remembered.folder.clone() else {
+    let Some((folder, names)) = source.as_deref().and_then(conduit_file) else {
         return;
     };
     let still_there = |pos| {
@@ -403,7 +400,7 @@ pub fn save_conduits(
         fluid: fluid_left,
         gone: remembered.gone.clone(),
     };
-    write(&files, &folder, &saved, &content);
+    write(&files, folder, &saved, names);
 }
 
 #[cfg(test)]
