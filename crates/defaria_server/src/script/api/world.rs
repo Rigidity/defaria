@@ -224,6 +224,11 @@ impl<'w, 's> ScriptWorld<'w, 's> {
     /// another block) or been replaced, so the hook shouldn't.
     pub fn take_scheduled(&mut self, pos: IVec3, due: u64) -> Option<Scheduled> {
         let (coord, local) = ChunkCoord::split(pos);
+        // A hook can wait in the queue past the last simulated frame.
+        // Leave its tick in the chunk for queue_thawed.
+        if self.frozen.as_ref().is_some_and(|f| f.contains(coord.0)) {
+            return None;
+        }
         let mut ticks = self.schedules.get_mut(self.map.get(coord)?).ok()?;
         let taken = ticks.take(local, due)?;
         if let Some(edited) = self.edited.as_deref_mut() {
@@ -925,6 +930,9 @@ impl Call<'_, '_, '_> {
     /// The `data` table of the block entity at `pos`, the same one each
     /// time in a call. `None` if it has no [`BlockData`].
     fn data_table(&mut self, lua: &Lua, pos: IVec3) -> mlua::Result<Option<Table>> {
+        if self.voxels.retiring(pos) {
+            return Ok(None);
+        }
         if let Some(table) = self.kept(&Kept::Block(pos)) {
             return Ok(Some(table));
         }

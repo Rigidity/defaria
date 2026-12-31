@@ -447,17 +447,25 @@ fill 43 81 42 53 88 50 air
 fill 45 80 45 49 80 45 growing_bed[kind=loam]
 fill 46 80 45 46 80 45 growing_bed[kind=sand]
 fill 45 81 45 47 81 45 honeybell
+fill 48 80 45 48 80 45 growing_bed[kind=rust]
 fill 48 81 45 48 81 45 cinderbloom[color=pink]
 fill 50 81 45 50 81 45 honeybell
 wait 8
 put 45 80 45 moisture 0.07 water
 put 46 80 45 moisture 0.07 water
-put 48 80 45 moisture 0.07 water
+put 48 80 45 moisture 0.05 water
 put 49 80 45 moisture 0.07 water
 wait 5",
     );
     let at = |x| IVec3::new(x, 81, 45);
     let crop = |app: &mut App, x| farm_state(server(app), at(x));
+    let pink = crop(&mut app, 48);
+    assert!(
+        pink.starts_with("defaria:crop_cinderbloom")
+            && pink.contains("sprout")
+            && pink.contains("color=defaria:pink"),
+        "{pink}"
+    );
     grow(&mut app, 20);
     assert!(crop(&mut app, 45).contains("prime"));
     assert!(crop(&mut app, 46).contains("young"));
@@ -470,7 +478,11 @@ wait 5",
     grow(&mut app, 21);
     assert!(crop(&mut app, 46).contains("ripe"));
     assert!(crop(&mut app, 47).contains("prime"));
-    assert!(crop(&mut app, 48).contains("color=defaria:pink"));
+    let mature = crop(&mut app, 48);
+    assert!(
+        mature.contains("color=defaria:pink") && mature.contains("prime"),
+        "{mature}"
+    );
     assert_eq!(crop(&mut app, 49), "air");
     assert!(crop(&mut app, 50).starts_with("defaria:honeybell"));
     run_more(
@@ -478,6 +490,21 @@ wait 5",
         "fill 45 81 45 45 81 45 air\nwait 4\nfill 45 81 45 45 81 45 honeybell\nwait 8",
     );
     assert!(crop(&mut app, 45).contains("sprout"));
+    run_more(
+        &mut app,
+        "camera 48.5 82.56 47.5 0 -26\nwait 8\nhold MouseLeft 1\nwait 4\nhold KeyC 1\nwait 12\nhotbar 4 none\nwait 5\nhold MouseRight 1\nwait 10",
+    );
+    assert_eq!(crop(&mut app, 48), pink);
+    let world = server(&mut app);
+    let stock = world
+        .resource::<Content>()
+        .saved_item("defaria:cinderbloom[color=defaria:pink]")
+        .unwrap();
+    let inventory = world
+        .query_filtered::<&Inventory, With<Player>>()
+        .single(world)
+        .unwrap();
+    assert_eq!(inventory.count(stock), 4);
 }
 
 #[test]

@@ -30,7 +30,7 @@ pub fn has_more(content: &Content, state: BlockState) -> bool {
 pub fn soil_at(content: &Content, voxels: &crate::world::Voxels, pos: IVec3) -> Option<IVec3> {
     let state = voxels.get(pos)?;
     let soil = if content.state(state).rests_on == Some(crate::content::Direction::Down)
-        && !content.block_of(state).has_block_entity()
+        && !has_more(content, state)
         && content
             .block_of(state)
             .support

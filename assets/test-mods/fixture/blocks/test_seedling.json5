@@ -5,5 +5,6 @@
   render: "cutout",
   textures: { all: "bluebell" },
   support: "test_plot",
+  block_entity: { data: { age: 0 } },
   item: false,
 }

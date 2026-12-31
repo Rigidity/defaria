@@ -387,7 +387,10 @@ impl Call<'_, '_, '_> {
         if role(pos) != Some(Irrigation::Sprinkler) {
             return Err(mlua::Error::runtime("sprinkle needs a sprinkler"));
         }
-        if self.voxels.retiring(pos) {
+        if self
+            .frozen
+            .is_some_and(|f| f.contains(defaria_core::world::ChunkCoord::split(pos).0.0))
+        {
             return Ok(0);
         }
         let source = self
@@ -453,6 +456,9 @@ impl Call<'_, '_, '_> {
             return Err(mlua::Error::runtime(
                 "a machine's handle works only in its own hooks",
             ));
+        }
+        if self.voxels.retiring(pos) {
+            return Err(mlua::Error::runtime("the machine was replaced"));
         }
         let content = self.content;
         let entity = self

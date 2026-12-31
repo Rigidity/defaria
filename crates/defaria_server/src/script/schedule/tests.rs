@@ -323,6 +323,27 @@ fn a_tick_waiting_for_its_hook_is_still_saved() {
     assert!(scheduled(&mut app).is_empty());
 }
 
+#[test]
+fn a_queued_tick_waits_if_its_chunk_froze_while_it_was_pending() {
+    use crate::simulation::{ChunkThawed, FrozenChunks};
+    let mut app = app();
+    set(&mut app, AT, state("test:timer", &[]));
+    frames(&mut app, 3);
+    app.world_mut().resource_mut::<HookSettings>().max_per_tick = 0;
+    at_tick(&mut app, 105);
+    app.insert_resource(FrozenChunks::of([IVec3::ZERO]));
+    app.world_mut().resource_mut::<HookSettings>().max_per_tick = 1024;
+    frames(&mut app, 2);
+    assert_eq!(get(&mut app, AT), state("test:timer", &[]));
+    assert_eq!(scheduled(&mut app), [(AT, 105)]);
+    app.insert_resource(FrozenChunks::default());
+    app.world_mut()
+        .write_message(ChunkThawed(ChunkCoord(IVec3::ZERO)));
+    frames(&mut app, 2);
+    assert_eq!(get(&mut app, AT), lit());
+    assert!(scheduled(&mut app).is_empty());
+}
+
 const REMAKER: &str = r#"
 -- Breaks, puts a swapper where it was and asks for the swapper's tick.
 function on_use(block)

@@ -289,6 +289,23 @@ fn mods() -> Vec<ModFiles> {
     let wrecker = machine_file("wrecker", "", "");
     let ghost = machine_file("ghost", "slots: { store: 1 }", "");
     test_mods(&[
+        (
+            "blocks/replacing.json5",
+            &machine_file("replacing", "tanks: { supply: { capacity: 1 } }", ""),
+        ),
+        (
+            "scripts/replacing.luau",
+            r#"
+function on_use(m)
+    local old = m.tanks.supply
+    assert(m:destroy())
+    assert(m:set("fixture:test_plot"))
+    assert(not pcall(function() old:evaporate(20) end))
+    assert(not pcall(function() m.tanks.supply:draw("east", 20) end))
+    m:neighbour("up"):set("fixture:stone")
+end
+"#,
+        ),
         ("blocks/probe.json5", &probe),
         (
             "scripts/probe.luau",
@@ -1556,5 +1573,32 @@ fn a_sprinkler_waits_for_replaced_plots_even_when_the_same_kind_is_put_back() {
             .unwrap()
             .total("fixture:water"),
         20
+    );
+}
+
+#[test]
+fn a_script_cannot_operate_the_tanks_of_a_replaced_machine() {
+    let mut app = app();
+    app.init_resource::<crate::fluid::FluidStats>();
+    let pos = IVec3::splat(3);
+    set(
+        &mut app,
+        &[
+            (pos, block("test:replacing")),
+            (pos + IVec3::X, block("fixture:water")),
+        ],
+    );
+    let old = entity(&app, pos);
+    let world = app.world_mut();
+    world.get_mut::<Tanks>(old).unwrap().0[0].fill("fixture:water", 80);
+    world.write_message(BlockUsed { pos, player: None });
+    world.run_schedule(FixedUpdate);
+    assert_eq!(world.get::<Tanks>(old).unwrap().total("fixture:water"), 80);
+    assert_eq!(world.resource::<crate::fluid::FluidStats>().evaporated, 0);
+    assert_eq!(bored_voxel(&mut app, pos), block("fixture:test_plot"));
+    // Only placed if both attempts returned errors.
+    assert_eq!(
+        bored_voxel(&mut app, pos + IVec3::Y),
+        block("fixture:stone")
     );
 }
