@@ -3,7 +3,6 @@ use std::sync::Arc;
 use super::*;
 use crate::light::sky::AssumeOpenSky;
 use defaria_core::content::{BlockState, FULL_FLUID, block, fixture};
-use defaria_core::light::Light;
 
 /// Chunks in memory, for driving the fill without an ECS world.
 #[derive(Clone)]
@@ -309,6 +308,45 @@ fn coords(size: IVec3) -> Vec<IVec3> {
 
 /// The [`DIRECTIONS`] index of up.
 const UP: usize = 2;
+
+#[test]
+fn isolated_air_and_exceptions_match_the_reference_fill() {
+    struct OneShadow;
+    impl OutsideSky for OneShadow {
+        fn shines_into(&self, _: IVec3, x: i32, z: i32) -> bool {
+            (x, z) != (15, 15)
+        }
+    }
+
+    let air = Chunk::default();
+    let mut water = Chunk::default();
+    let fluid = block("water");
+    for i in 0..CHUNK_VOLUME {
+        water.fill_fluid_at(Chunk::position_of(i), fluid);
+    }
+    water.compact();
+    let mut lamp = Chunk::default();
+    lamp.put(IVec3::ZERO, block("lamp"));
+    let roof = Chunk::filled(block("stone"));
+    let origin = IVec3::new(-1, 2, 3);
+    for (mut world, chunks) in [
+        (TestWorld::open(), vec![(origin, &air)]),
+        (TestWorld::with_sky(OneShadow), vec![(origin, &air)]),
+        (TestWorld::open(), vec![(origin, &water)]),
+        (TestWorld::open(), vec![(origin, &lamp)]),
+        (
+            TestWorld::open(),
+            vec![(origin, &air), (origin + IVec3::Y, &roof)],
+        ),
+    ] {
+        let lights = light_alone(&chunks, &TestWorld::table(), &*world.sky);
+        assert_eq!(lights.len(), chunks.len());
+        for ((coord, chunk), light) in chunks.into_iter().zip(lights) {
+            world.chunks.insert(coord, (chunk.clone(), light));
+        }
+        world.assert_matches_reference();
+    }
+}
 
 /// Stone at and below `y = 3`, air above.
 fn flat(pos: IVec3) -> BlockState {
