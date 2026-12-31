@@ -38,13 +38,35 @@ local function sound(center)
     return table.concat(clues, ", ")
 end
 
+-- The click supplies both its target and its own eye position. Check
+-- the nearest point of the block against the server's player instead.
+local function inReach(player, pos)
+    for _, current in world.players() do
+        if current.id == player.id then
+            local nearest = vector.clamp(current.pos, pos, pos + vector.create(1, 1, 1))
+            return vector.magnitude(nearest - current.pos) <= 8
+        end
+    end
+    return false
+end
+
 function on_use(item, player)
     if not player.target then
         player:tell("Aim the fork at the ground.")
         return
     end
     local pos = player.target.pos
-    local upper = sound(pos - vector.create(0, 5, 0))
-    local lower = sound(pos - vector.create(0, 16, 0))
-    player:tell("Fork  |  0-10 down: " .. upper .. "  |  11-21 down: " .. lower)
+    if not inReach(player, pos) then
+        player:tell("Move closer to sample that spot.")
+        return
+    end
+    local upper = "Fork  |  0-10 down: " .. sound(pos - vector.create(0, 5, 0))
+    local lower = "11-21 down: " .. sound(pos - vector.create(0, 16, 0))
+    local line = upper .. "  |  " .. lower
+    if #line <= 256 then
+        player:tell(line)
+    else
+        player:tell(upper)
+        player:tell("Fork  |  " .. lower)
+    end
 end

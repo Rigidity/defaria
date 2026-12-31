@@ -171,3 +171,91 @@ wait 8",
         ]
     );
 }
+
+#[test]
+fn fork_rechecks_reach_when_a_delayed_use_arrives() {
+    use defaria_core::{
+        content::{Content, Direction},
+        game_mode::GameMode,
+        identity::PlayerId,
+    };
+    use defaria_server::script::{ItemUsed, api::PlayerView};
+
+    let mut app = test_game(
+        Script::parse(
+            "mods trial-mods
+camera 8.5 162.56 8.5 0 -89
+settle
+fill 20 160 8 20 160 8 stone
+hotbar 1 prospect:fork
+wait 6",
+        )
+        .unwrap(),
+    );
+    run_more(&mut app, "");
+    let world = crate::headless::server(&mut app);
+    let (player, &id) = world
+        .query_filtered::<(Entity, &PlayerId), With<Player>>()
+        .single(world)
+        .unwrap();
+    let item = world
+        .resource::<Content>()
+        .default_item("prospect:fork")
+        .unwrap();
+    world.write_message(ItemUsed {
+        player,
+        item,
+        copy: None,
+        view: PlayerView {
+            id: Some(id),
+            pos: Vec3::new(20.5, 162.56, 8.5),
+            look: Vec3::NEG_Y,
+            mode: GameMode::Creative,
+            sneaking: false,
+            target: Some((IVec3::new(20, 160, 8), Some(Direction::Up))),
+        },
+    });
+    run_more(&mut app, "wait 12");
+    assert!(readings(&app).is_empty());
+    assert!(
+        app.world()
+            .resource::<ChatLog>()
+            .lines
+            .iter()
+            .any(|(line, _)| line.text == "Move closer to sample that spot.")
+    );
+}
+
+#[test]
+fn mixed_ores_can_span_two_chat_lines() {
+    let mut text = String::from(
+        "mods trial-mods\ncamera 8.5 162.56 8.5 0 -89\nsettle\nfill 8 160 8 8 160 8 stone\n",
+    );
+    for (index, ore) in [
+        "aurex",
+        "brindle",
+        "cindral",
+        "luma",
+        "prism_salt",
+        "silven",
+        "veyrite",
+        "volcanite",
+    ]
+    .iter()
+    .enumerate()
+    {
+        for y in [159 - index, 148 - index] {
+            text.push_str(&format!("fill 8 {y} 8 8 {y} 8 stone[ore={ore}]\n"));
+        }
+    }
+    text.push_str(
+        "hotbar 1 prospect:fork\nwait 6\nhold MouseLeft 1\nwait 4\nhold MouseRight 1\nwait 8",
+    );
+    let mut app = test_game(Script::parse(&text).unwrap());
+    run_more(&mut app, "");
+    let lines = readings(&app);
+    assert_eq!(lines.len(), 2);
+    for line in lines {
+        assert_eq!(line.matches("strong").count(), 8, "{line}");
+    }
+}
