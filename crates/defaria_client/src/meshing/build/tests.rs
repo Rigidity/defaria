@@ -237,12 +237,20 @@ fn gathered_rows_match_individual_voxel_lookups() {
             let world = coord.origin() + local;
             let seed = (world.x + 37 * world.y + 1369 * world.z).unsigned_abs();
             light.set_at(local, Light(seed as u16));
-            if seed.is_multiple_of(7) {
+            if coord.0 == IVec3::NEG_Y {
+                chunk.fill_fluid_at(local, water);
+            } else if seed.is_multiple_of(7) {
                 chunk.set(x, y, z, stone);
             } else if coord.0.x >= 0 && seed.is_multiple_of(3) {
                 let amount = 1 + seed as u16 % FULL_FLUID;
                 chunk.set_fluid_at(local, VoxelFluid::of(water, amount), FULL_FLUID);
             }
+        }
+        if coord.0 == IVec3::NEG_Y {
+            chunk.compact();
+            assert!(
+                matches!(chunk.fluid_layer(), ChunkArray::Uniform((kind, _)) if *kind == water)
+            );
         }
         chunks.insert(coord, (chunk, light));
     }
