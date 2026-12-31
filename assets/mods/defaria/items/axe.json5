@@ -23,12 +23,13 @@
   // `tool_level`.
   tool: {
     kind: "axe",
+    interval: 0.32,
     damage: { materials: { head: 1 }, default: 0.35 },
     level: { materials: { head: 1 }, default: 0 },
     // Its head's `tool_durability`.
     durability: { materials: { head: 1 } },
     // How much of it each hit costs: more than a pickaxe's, as wood takes fewer hits than rock.
-    wear: 1.5,
+    wear: 0.6,
   },
   category: "tools",
 }

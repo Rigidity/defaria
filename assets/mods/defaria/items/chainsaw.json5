@@ -16,17 +16,16 @@
     chain: { item: "saw_chain", wears: true },
     body: { item: "chainsaw_body" },
   },
-  // Twice an axe's damage per second cold. A hot chain also beats
-  // the axe on short trunks where its first swing does half the work.
+  // 3.2 times an axe's damage per second cold, before heat speeds it up.
   tool: {
     kind: "axe",
-    interval: 0.1,
+    interval: 0.08,
     steady: true,
     damage: { base: 0.8, materials: { chain: 1 } },
     level: { materials: { chain: 1 }, default: 0 },
     durability: { materials: { chain: 1 }, default: 300 },
-    // A full hit costs 90% of an axe swing.
-    wear: 0.9,
+    // A full hit costs 60% of an axe swing.
+    wear: 0.36,
     heat: {
       heating: { materials: { body: 1 }, default: 0.22 },
       cooling: { materials: { body: 1 }, default: 0.8 },

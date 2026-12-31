@@ -13,7 +13,7 @@
   // sweep up a felled tree by walking round the stump.
   pickup: { reach: 1.5, delay: 1 },
   hand: {
-    damage: 0.2,
+    damage: 0.125,
     interval: 0.25,
     // A work glove and a suit's sleeve: the palm and its heel, four fingers
     // round the handle, each a front and a tip, the thumb, then the cuff.

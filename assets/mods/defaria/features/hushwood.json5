@@ -3,7 +3,7 @@
   type: "tree",
   log: { block: "log", properties: { wood: "hushwood", axis: "y" } },
   leaves: { block: "leaves", properties: { wood: "hushwood" } },
-  felling: { tool: "axe", cost: 0.3 },
+  felling: { tool: "axe", cost: 0.4 },
   leaf_decay: 60,
   forms: [
     { trunk: [6, 8], crown: { layers: [[-4, 2], [-3, 3], [-2, 3], [-1, 2]] }, top: "cross" },
