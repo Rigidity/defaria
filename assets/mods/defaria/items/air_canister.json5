@@ -1,0 +1,10 @@
+{
+  name: "Air Canister",
+  description: "Hold Use to restore 25 oxygen. At midday on Eshara, seek shade to make it last four times longer.",
+  texture: "air_canister",
+  upright_in_hand: true,
+  food: { feeds: { oxygen: 25 }, time: 0.5 },
+  sounds: { eat: "click" },
+  weight: 0.5,
+  category: "tools",
+}

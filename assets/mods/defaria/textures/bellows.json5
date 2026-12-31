@@ -1,0 +1,7 @@
+{
+  layers: [
+    { image: "bellows_stem", palette: ["#144046", "#1e7864", "#46b697"] },
+    { image: "bellows", palette: ["#369782", "#60c3a2", "#a0eac4", "#e4ffda"] },
+  ],
+  animation: { frame_time: 1.65, blend: true },
+}

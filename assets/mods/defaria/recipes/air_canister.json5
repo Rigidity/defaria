@@ -1,0 +1,6 @@
+{
+  tags: ["hand"],
+  inputs: [{ item: "glass" }, { item: "ingot", when: { metal: "brindle" } }],
+  outputs: [{ item: "air_canister", count: 4 }],
+  time: 2,
+}

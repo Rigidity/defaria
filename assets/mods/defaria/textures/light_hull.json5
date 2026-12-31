@@ -1,0 +1,5 @@
+{
+  layers: [
+    { image: "light_hull", palette: ["#3c4554", "#7a919f", "#b9d0d7", "#f9fffb"] },
+  ],
+}

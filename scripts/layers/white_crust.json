@@ -1,0 +1,12 @@
+{
+  "source": "drafts/terrain/white-salt-plates_4.png",
+  "layers": {
+    "white_crust": {
+      "key": "s",
+      "levels": [
+        0,
+        7
+      ]
+    }
+  }
+}

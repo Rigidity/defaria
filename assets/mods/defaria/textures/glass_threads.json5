@@ -1,0 +1,5 @@
+{
+  layers: [
+    { image: "glass_threads", palette: ["#2e283c", "#3a7085", "#6ecad8", "#d9fffc", "#ffffff"] },
+  ],
+}

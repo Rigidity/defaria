@@ -1,0 +1,13 @@
+{
+  "source": "work/amber-seep/waves.png",
+  "note": "Resin ripples 3 followed by a copy rolled +3+5, wrapping both edges so the highlights drift as the frames blend.",
+  "layers": {
+    "amber_seep": {
+      "key": "s",
+      "levels": [
+        0,
+        7
+      ]
+    }
+  }
+}

@@ -1,0 +1,14 @@
+{
+  name: "Glass Threads",
+  description: "Hang from a ceiling or weave into a filter to double a canister's oxygen.",
+  model: "cross",
+  render: "cutout",
+  textures: { all: "glass_threads" },
+  light: [3, 4, 6],
+  support: { side: "up", solid: true },
+  drops_unsupported: true,
+  hardness: 0.15,
+  weight: 0.05,
+  category: "natural",
+  sounds: { break: "glass_break", place: "glass", hit: "glass", step: "stone_step" },
+}

@@ -1,0 +1,7 @@
+{
+  layers: [
+    { image: "air_canister", palette: ["#303140", "#797677", "#d6cebc", "#fff8e6"] },
+    { image: "canister_band", palette: ["#0a2858", "#127ccc", "#6dd7ff"] },
+    { image: "canister_valve", palette: ["#381d16", "#b46b33", "#ffd477"] },
+  ],
+}

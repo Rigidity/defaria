@@ -1,0 +1,31 @@
+{
+  "source": "drafts/story/glyph-terminal_3_front.png",
+  "layers": {
+    "record_plate": {
+      "key": "f",
+      "colors": [
+        "#020201",
+        "#281915",
+        "#493c38",
+        "#5e504c",
+        "#a16e5d"
+      ],
+      "levels": [
+        0,
+        7
+      ]
+    },
+    "record_glyphs": {
+      "key": "g",
+      "colors": [
+        "#00614e",
+        "#00dcc5",
+        "#00fad2"
+      ],
+      "levels": [
+        0,
+        7
+      ]
+    }
+  }
+}

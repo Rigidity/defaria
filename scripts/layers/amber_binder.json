@@ -1,0 +1,12 @@
+{
+  "source": "drafts/materials/amber-resin-lump_4.png",
+  "layers": {
+    "items/amber_binder": {
+      "key": "r",
+      "levels": [
+        0,
+        7
+      ]
+    }
+  }
+}

@@ -1,0 +1,5 @@
+{
+  layers: [
+    { image: "white_crust", palette: ["#b7a898", "#cec4b4", "#e6ded0", "#f7f1df"] },
+  ],
+}

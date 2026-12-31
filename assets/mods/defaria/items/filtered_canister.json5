@@ -1,0 +1,10 @@
+{
+  name: "Filtered Canister",
+  description: "Hold Use to restore 50 oxygen. Stand in Bellows to refill your breath between trips.",
+  texture: "filtered_canister",
+  upright_in_hand: true,
+  food: { feeds: { oxygen: 50 }, time: 0.5 },
+  sounds: { eat: "click" },
+  weight: 0.55,
+  category: "tools",
+}

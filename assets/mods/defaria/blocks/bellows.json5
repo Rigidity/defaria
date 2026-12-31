@@ -1,0 +1,15 @@
+{
+  name: "Bellows",
+  description: "Stand among the glowing folds to refill oxygen in four seconds.",
+  model: "cross",
+  render: "cutout",
+  textures: { all: "bellows" },
+  light: [6, 11, 10],
+  contact: { stats: { oxygen: 26 } },
+  support: { solid: true },
+  drops_unsupported: true,
+  hardness: 0.1,
+  weight: 0.25,
+  category: "natural",
+  sounds: { all: "leaves", step: "soil_step" },
+}

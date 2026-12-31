@@ -1,0 +1,12 @@
+{
+  "source": "drafts/terrain/rust-fin-bands_4.png",
+  "layers": {
+    "finstone": {
+      "key": "s",
+      "levels": [
+        0,
+        7
+      ]
+    }
+  }
+}

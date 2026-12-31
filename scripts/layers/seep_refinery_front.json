@@ -1,0 +1,30 @@
+{
+  "source": "drafts/machines/retort-porthole_3_front.png",
+  "layers": {
+    "seep_refinery_front": {
+      "key": "f",
+      "colors": [
+        "#141212",
+        "#665d5b",
+        "#c1b2ad",
+        "#fdfcf1"
+      ],
+      "levels": [
+        0,
+        7
+      ]
+    },
+    "seep_refinery_window": {
+      "key": "w",
+      "colors": [
+        "#9d3c0f",
+        "#be3900",
+        "#ff9e08"
+      ],
+      "levels": [
+        0,
+        7
+      ]
+    }
+  }
+}

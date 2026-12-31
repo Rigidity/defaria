@@ -1,0 +1,10 @@
+{
+  name: "Finstone",
+  model: "cube",
+  textures: { all: "finstone" },
+  made_of: "greystone",
+  hardness: 1.6,
+  weight: 2,
+  category: "natural",
+  sounds: { all: "stone", step: "stone_step" },
+}

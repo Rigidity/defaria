@@ -1,0 +1,49 @@
+# A raised solar roof shades the left half of the seam. Neither night
+# nor the roof can make the spent block on the far left sweat again.
+planet defaria:near
+camera 64.5 102.56 92.5 0 -20
+settle
+time set midnight
+fill 59 100 84 69 100 94 white_crust
+fill 61 100 89 61 100 89 spent_porous_metal
+fill 62 100 89 67 100 89 porous_metal
+wait 60
+screenshot target/scenarios/eshara-shade/night.png
+wait 1
+time set noon
+fill 61 104 89 64 104 89 solar_panel
+fill 61 103 89 61 103 89 glass_threads
+fill 62 101 88 62 101 88 bellows
+wait 150
+screenshot target/scenarios/eshara-shade/canopy.png
+wait 1
+hold MouseLeft 1
+hold KeyC 1
+wait 30
+stat oxygen 24
+wait 240
+stat oxygen                         # noon in the open, about 22
+fill 64 104 92 64 104 92 solar_panel
+wait 240
+stat oxygen                         # under the panel, about 21.2
+fill 64 104 92 64 104 92 air
+time set midnight
+wait 240
+stat oxygen                         # same slow drain at night
+give air_canister 1
+hotbar 1 air_canister
+wait 10
+hold MouseRight 45
+wait 15
+stat oxygen                         # about 45
+give filtered_canister 1
+hotbar 1 filtered_canister
+wait 10
+hold MouseRight 45
+wait 15
+stat oxygen                         # about 95
+stat oxygen 1
+fill 64 101 92 64 101 92 bellows
+wait 300
+stat oxygen                         # full from contact
+wait 2
