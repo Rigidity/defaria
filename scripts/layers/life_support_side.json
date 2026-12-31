@@ -1,0 +1,7 @@
+{
+  "source": "drafts/machines/ceramic-air-maker_3_front.png",
+  "layers": {
+    "life_support_side": {"key": "m", "levels": [3, 7], "colors": ["#6a635f", "#aaa299", "#c9c0b7", "#fef8e9"]},
+    "life_support_bubbles": {"key": "b", "levels": [0, 7], "colors": ["#0f381d", "#288012", "#45c51c", "#548f6b"]}
+  }
+}

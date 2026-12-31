@@ -1,7 +1,6 @@
-// Until it has art of its own: a pump's front in a fresh green.
 {
   layers: [
-    { image: "pump_front", palette: ["#1c3a30", "#28503f", "#356751", "#437f63", "#559878", "#6bb08d", "#8ac8a6", "#aee0c2"] },
-    { image: "pump_grate", palette: ["#1c3a30", "#28503f", "#356751", "#437f63", "#559878", "#6bb08d", "#8ac8a6", "#aee0c2"] },
+    { image: "life_support_side", material: "brindle" },
+    { image: "life_support_bubbles", palette: ["#103634", "#196358", "#318d69", "#84d2a2", "#d7fce5"] },
   ],
 }

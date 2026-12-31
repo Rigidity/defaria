@@ -1,0 +1,7 @@
+{
+  "source": "drafts/machines/scrap-drill_3_front.png",
+  "layers": {
+    "quarry_side": {"key": "m", "levels": [0, 7], "colors": ["#161614", "#4b2410", "#5b5b5c", "#939392", "#feffff"]},
+    "quarry_stripes": {"key": "s", "levels": [0, 7], "colors": ["#9e5608", "#c47607", "#e9a324"]}
+  }
+}

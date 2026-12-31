@@ -1,0 +1,6 @@
+{
+  layers: [
+    { image: "press_front", material: "brindle" },
+    { image: "press_piston", material: "brindle" },
+  ],
+}

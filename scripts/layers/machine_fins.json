@@ -1,0 +1,6 @@
+{
+  "source": "drafts/machines/ceramic-heat-generator_3_side.png",
+  "layers": {
+    "machine_fins": {"key": "m", "levels": [2, 7]}
+  }
+}

@@ -2,7 +2,7 @@
 // second, as much as fits in that voxel; flow spreads it from there (see
 // "Fluid networks" in docs/modding.md). It faces you as you place it,
 // so place it from where the fluid should go. Pipes join it on every
-// other side: the Brindle sockets.
+// other side.
 {
   name: "Outlet",
   properties: {
@@ -16,8 +16,9 @@
     },
   },
   model: "cube",
-  textures: { all: "fluid_port", north: "outlet_front" },
+  textures: { side: "machine_seam", end: "machine_side", north: "outlet_front" },
   variants: [
+    { when: { running: "true" }, textures: { north: "outlet_front_running" }, glows: { north: 6 } },
     { when: { facing: "south" }, rotate: [0, 180, 0] },
     { when: { facing: "west" }, rotate: [0, 90, 0] },
     { when: { facing: "east" }, rotate: [0, 270, 0] },

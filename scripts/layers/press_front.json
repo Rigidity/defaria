@@ -1,0 +1,7 @@
+{
+  "source": "drafts/machines/ceramic-press-piston_1_front.png",
+  "layers": {
+    "press_front": {"key": "m", "levels": [4, 7], "colors": ["#9c928a", "#c8c4bb", "#fefef9"]},
+    "press_piston": {"key": "p", "levels": [0, 7], "colors": ["#281d1a", "#605550", "#895332", "#b5784a", "#ce814e", "#fda969"]}
+  }
+}

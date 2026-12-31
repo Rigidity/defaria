@@ -1,5 +1,6 @@
 {
   layers: [
     { image: "separator_front", material: "brindle" },
+    { image: "separator_rim", palette: ["#362321", "#744a32", "#a56d49", "#c79069"] },
   ],
 }

@@ -1,6 +1,7 @@
 {
   "source": "drafts/machines/ceramic-crusher-teeth_1_front.png",
   "layers": {
-    "crusher_front": { "key": "m", "levels": [0, 7] }
+    "crusher_front": {"key": "m", "levels": [2, 7], "colors": ["#47464a", "#78797e", "#d0c6be", "#f7eee3"]},
+    "crusher_jaws": {"key": "j", "levels": [0, 7], "colors": ["#0f0e15", "#1e1c24", "#252226"]}
   }
 }

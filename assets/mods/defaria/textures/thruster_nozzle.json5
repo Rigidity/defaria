@@ -1,2 +1,5 @@
-// Until it has art of its own: a furnace's front in Luma, cold.
-{ layers: [{ image: "furnace_front", material: "luma" }] }
+{
+  layers: [
+    { image: "thruster_nozzle", material: "brindle" },
+  ],
+}

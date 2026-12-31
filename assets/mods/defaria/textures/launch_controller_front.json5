@@ -1,6 +1,7 @@
-// Until it has art of its own: a separator's front in the outline's blue.
 {
   layers: [
-    { image: "separator_front", palette: ["#12222c", "#1c3644", "#284c5e", "#36647a", "#478098", "#5fa2bb", "#7fc8dd", "#b0e6f4"] },
+    { image: "launch_controller_front", material: "brindle" },
+    { image: "launch_controller_display", palette: ["#18313e", "#2d5873", "#478098", "#7fc8dd"] },
+    { image: "launch_controller_keys", material: "luma" },
   ],
 }

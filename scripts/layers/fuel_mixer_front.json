@@ -1,0 +1,7 @@
+{
+  "source": "drafts/machines/ceramic-mixer-two-windows_3_front.png",
+  "layers": {
+    "fuel_mixer_front": {"key": "m", "levels": [4, 7], "colors": ["#b9b7b8", "#c5c5c5", "#f5f5f4"]},
+    "fuel_mixer_glass": {"key": "g", "levels": [0, 7], "colors": ["#c7297e", "#ff76b9", "#0e82c7", "#49cafe"]}
+  }
+}

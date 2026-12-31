@@ -7,11 +7,7 @@
   name: "Solar Panel",
   description: "Veyrite cells turn daylight into power. Keep the top clear for full power.",
   model: "cube",
-  textures: {
-    side: "energy_port",
-    up: "solar_panel_top",
-    down: "energy_port",
-  },
+  textures: { all: "machine_side", up: "solar_panel_top" },
   hardness: 2,
   made_of: "brindle",
   weight: 3,

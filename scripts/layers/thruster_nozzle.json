@@ -1,0 +1,6 @@
+{
+  "source": "drafts/ships/thruster-blue_1_front.png",
+  "layers": {
+    "thruster_nozzle": {"key": "m", "levels": [0, 7]}
+  }
+}

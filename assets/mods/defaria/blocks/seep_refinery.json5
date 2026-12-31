@@ -11,13 +11,7 @@
   },
   model: "cube",
   // The cube's north face is the front; it turns to face `facing`.
-  textures: {
-    side: "fluid_port",
-    up: "machine_side",
-    south: "machine_side",
-    down: "item_port",
-    north: "seep_refinery_front",
-  },
+  textures: { side: "machine_bands", end: "machine_side", north: "seep_refinery_front" },
   variants: [
     { when: { lit: "true" }, textures: { north: "seep_refinery_front_lit" }, light: [6, 4, 2], glows: { north: 8 } },
     { when: { facing: "south" }, rotate: [0, 180, 0] },

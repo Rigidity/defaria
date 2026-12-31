@@ -1,0 +1,6 @@
+{
+  layers: [
+    { image: "press_front", material: "brindle" },
+    { image: "press_piston", palette: ["#291912", "#58321c", "#a45120", "#df862d", "#fcc05c", "#fff2c1"] },
+  ],
+}

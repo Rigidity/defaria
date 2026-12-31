@@ -1,0 +1,160 @@
+# Base game. Compare the working row on the step to identical idle machines.
+# Run with cargo headless scenarios/machine-housings.txt --radius 4
+camera 48 85 51 0 -19
+settle
+weather clear
+time set noon
+fill 32 75 30 63 96 60 air
+fill 32 80 30 63 80 60 smooth_stone
+fill 39 81 39 56 82 42 smooth_stone
+fill 42 81 44 42 81 44 combustion_generator
+fill 44 81 44 44 81 44 crusher
+fill 46 81 44 46 81 44 separator
+fill 48 81 44 48 81 44 electric_furnace
+fill 50 81 44 50 81 44 press
+fill 52 81 44 52 81 44 seep_refinery
+fill 54 81 44 54 81 44 quarry
+fill 42 83 42 42 83 42 combustion_generator
+fill 44 83 42 44 83 42 crusher
+fill 46 83 42 46 83 42 separator
+fill 48 83 42 48 83 42 electric_furnace
+fill 50 83 42 50 83 42 press
+fill 52 83 42 52 83 42 seep_refinery
+fill 54 83 42 54 83 42 quarry
+fill 53 78 41 55 82 43 stone
+# Each working machine has its own supply.
+fill 42 83 41 42 83 41 wire
+fill 42 82 41 42 82 41 battery
+fill 44 83 41 44 83 41 wire
+fill 44 82 41 44 82 41 combustion_generator
+fill 46 83 41 46 83 41 wire
+fill 46 82 41 46 82 41 combustion_generator
+fill 48 83 41 48 83 41 wire
+fill 48 82 41 48 82 41 combustion_generator
+fill 50 83 41 50 83 41 wire
+fill 50 82 41 50 82 41 combustion_generator
+fill 52 83 41 52 83 41 wire
+fill 52 82 41 52 82 41 combustion_generator
+fill 54 83 41 54 83 41 wire[on=south]
+fill 54 83 40 54 83 40 combustion_generator[facing=north]
+wait 5
+put 42 83 42 fuel 2 log
+put 44 82 41 fuel 2 log
+put 46 82 41 fuel 2 log
+put 48 82 41 fuel 2 log
+put 50 82 41 fuel 2 log
+put 52 82 41 fuel 2 log
+put 54 83 40 fuel 2 log
+put 44 83 42 input 16 metal_chunk[metal=brindle]
+put 46 83 42 input 8 stone[ore=luma]
+put 48 83 42 input 4 metal_chunk[metal=brindle]
+put 50 83 42 input 3 silven_plate
+put 50 83 42 feed 3 amber_binder
+put 52 83 42 feed 4 amber_seep
+hotbar 1 combustion_generator
+hotbar 2 crusher
+hotbar 3 separator
+hotbar 4 electric_furnace
+hotbar 5 press
+hotbar 6 seep_refinery
+hotbar 7 quarry
+hotbar 8 fuel_mixer
+hotbar 9 none
+camera 48.5 85.6 51.4 0 -20
+wait 95
+network 54 83 41
+inspect MachineStatus
+screenshot target/scenarios/machine-housings/day.png
+wait 1
+time set midnight
+# Give the drill a full recharge after jumping the world clock.
+wait 48
+inspect MachineStatus
+screenshot target/scenarios/machine-housings/night.png
+wait 1
+time set noon
+# View a rotated line from its service end. Power, items and fluid each
+# connect to a different face of the mixer. The other tank has no pipes.
+fill 42 81 53 42 81 53 solar_panel
+fill 43 81 53 43 81 53 wire
+fill 44 81 53 44 81 53 battery[facing=east]
+fill 45 81 53 45 81 53 wire
+fill 46 81 53 46 81 53 powered_lamp
+fill 47 81 53 47 81 53 wire
+fill 45 81 52 47 81 52 wire
+fill 48 81 53 48 81 53 fuel_mixer
+fill 48 82 53 48 82 53 tube
+fill 48 83 53 48 83 53 cargo_crate
+fill 49 81 53 49 82 53 pipe
+fill 50 82 53 50 82 53 pipe
+fill 50 81 53 50 81 53 tank
+fill 52 81 53 52 81 53 flight_tank
+fill 54 81 53 54 81 53 outlet[facing=west]
+fill 56 81 53 56 81 53 pump[facing=south]
+hotbar 1 solar_panel
+hotbar 2 battery
+hotbar 3 powered_lamp
+hotbar 4 cargo_crate
+hotbar 5 tank
+hotbar 6 flight_tank
+hotbar 7 outlet
+hotbar 8 pump
+hotbar 9 none
+wait 5
+put 48 83 53 items 2 charcoal
+put 50 81 53 fluid 4 rocket_fuel
+put 52 81 53 fluid 12 water
+camera 50.5 85.6 61 5 -21
+wait 30
+network 47 81 53
+network 48 82 53
+network 49 81 53
+screenshot target/scenarios/machine-housings/connections.png
+wait 1
+camera 46.5 84.5 45.5 -162 -21
+wait 6
+screenshot target/scenarios/machine-housings/back.png
+wait 1
+# The two propulsion units, from above and then below the nozzles.
+fill 40 83 34 40 83 34 machine_casing
+fill 42 83 34 42 83 34 launch_controller
+fill 44 83 34 44 83 34 life_support
+fill 46 83 34 46 83 34 thruster
+fill 48 83 34 48 83 34 high_lift_thruster
+fill 50 83 34 50 83 34 cargo_crate
+hotbar 1 machine_casing
+hotbar 2 launch_controller
+hotbar 3 life_support
+hotbar 4 thruster
+hotbar 5 high_lift_thruster
+hotbar 6 cargo_crate
+hotbar 7 launch_pad
+hotbar 8 ship_seat
+hotbar 9 none
+camera 45.5 86 40 0 -22
+wait 8
+screenshot target/scenarios/machine-housings/flight.png
+wait 1
+camera 46.5 81.3 37 0 37
+wait 5
+screenshot target/scenarios/machine-housings/nozzles.png
+wait 1
+# Both grates face the camera. A shallow pool drives only one pair.
+fill 39 81 56 56 82 60 smooth_stone
+fill 40 82 57 55 82 59 air
+fill 42 83 57 42 83 57 pump
+fill 44 83 57 44 83 57 outlet
+fill 46 83 57 46 83 57 pump
+fill 48 83 57 48 83 57 outlet
+fill 46 83 56 48 83 56 pipe
+fill 45 82 58 47 82 59 stone
+fill 45 83 57 45 83 60 glass
+camera 45.5 85.5 62.4 0 -23
+wait 8
+screenshot target/scenarios/machine-housings/dry.png
+wait 1
+fill 46 83 58 46 83 59 water
+wait 18
+network 47 83 56
+screenshot target/scenarios/machine-housings/flow.png
+wait 1

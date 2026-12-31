@@ -1,5 +1,5 @@
 // Stores energy. Its front faces you as you place it, and wires join it
-// on any side (Luma sockets mark the plain ones).
+// on any side.
 {
   name: "Battery",
   description: "Connect to power. Insert a cell or pack to charge it from stored energy.",
@@ -13,7 +13,7 @@
   },
   model: "cube",
   // The cube's north face is the front; it turns to face `facing`.
-  textures: { all: "energy_port", north: "battery_side" },
+  textures: { side: "machine_seam", end: "machine_side", north: "battery_side" },
   variants: [
     { when: { facing: "south" }, rotate: [0, 180, 0] },
     { when: { facing: "east" }, rotate: [0, 270, 0] },

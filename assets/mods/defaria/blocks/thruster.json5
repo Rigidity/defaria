@@ -4,7 +4,7 @@
   name: "Thruster",
   description: "Lifts 150, and burns rocket fuel from the ship's tanks",
   model: "cube",
-  textures: { all: "thruster_side", down: "thruster_nozzle" },
+  textures: { side: "thruster_side", up: "machine_side", down: "thruster_nozzle" },
   ship: { thruster: { lift: 150, burn: 0.01, fuel: "#rocket_fuel" } },
   hardness: 2,
   made_of: "brindle",

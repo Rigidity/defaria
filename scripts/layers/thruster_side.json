@@ -1,0 +1,7 @@
+{
+  "source": "drafts/ships/thruster-blue_1_side.png",
+  "layers": {
+    "thruster_side": {"key": "m", "levels": [4, 7], "colors": ["#a29c9d", "#c9c3c1", "#f4f3eb"]},
+    "thruster_bands": {"key": "b", "levels": [1, 5], "colors": ["#6c402f", "#b88063", "#e9b48e"]}
+  }
+}

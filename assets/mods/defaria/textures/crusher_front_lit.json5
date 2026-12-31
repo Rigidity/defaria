@@ -1,5 +1,6 @@
 {
   layers: [
-    { image: "crusher_front", palette: ["#361910", "#974522", "#ed882d", "#ffc460", "#aaa6a0", "#c6c4bb", "#dbd6ce", "#f0ece0"] },
+    { image: "crusher_front", material: "brindle" },
+    { image: "crusher_jaws", palette: ["#652816", "#b34413", "#e47721", "#ffb73b"] },
   ],
 }
