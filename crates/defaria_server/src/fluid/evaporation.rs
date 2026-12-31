@@ -174,6 +174,9 @@ pub(super) fn note_films(
         .collect();
     // Read from the chunk's fluid, without looking each voxel up.
     for (coord, chunk) in added.iter().chain(chunks.iter_many(&thawed).flatten()) {
+        if super::known_dry(chunk) {
+            continue;
+        }
         let origin = coord.origin();
         for (index, fluid) in chunk.fluids() {
             if evaporating(content, fluid.kind).is_some_and(|f| fluid.amount < f.film) {
