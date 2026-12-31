@@ -1,0 +1,6 @@
+{
+  line: "Optional milestones",
+  title: "Follow the Flow",
+  text: "Analyse an ingot to discover how to keep a furnace fed.",
+  goals: [{ clue: "defaria:smelter", text: "Discover Three furnace connections" }],
+}

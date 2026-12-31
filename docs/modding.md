@@ -5736,6 +5736,18 @@ items, though they're kept for when it's back.
 
 The trials there are now:
 
+- `milestones` adds three optional quests to J. Start a fresh world with
+  `cargo play -- --mods trial-mods` and look under **Optional milestones**.
+  Use an ingot in hand to discover **Three furnace connections**. Mine a
+  flower or Ribbon Grass growing on a Growing Bed. Mine Silven ore and
+  carry a Silven Plate, in either order. You can split ore by hand or use
+  a Separator. A plate from a friend counts too.
+  Progress belongs to each player in that world. Friends joining later
+  earn their own credit. The log checks known clues and current inventory,
+  but doesn't reconstruct past mining. Hand-planted crops on beds count
+  because they look identical to propagated ones. Normal quest notices
+  and automatic HUD tracking apply. There are no rewards or unlocks.
+  See `scenarios/milestones.txt`.
 - `ship` adds a sample yard and Far World for testing flight range.
   [Ships](#ships), fuel, Alderra and Eshara are in the base game.
   In a fresh trial world use

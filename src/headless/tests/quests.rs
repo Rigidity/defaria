@@ -94,3 +94,74 @@ fn rows_and_track_are_clicked() {
     run_more(&mut app, "hold KeyJ 1\nwait 3");
     assert_eq!(screens.iter(app.world()).count(), 0);
 }
+
+#[test]
+fn optional_milestones_are_independent() {
+    let script = include_str!("../../../scenarios/milestones.txt");
+    let mut steps = script.split("\nquests");
+    let mut app = test_game(Script::parse(steps.next().unwrap()).unwrap());
+    run_more(&mut app, "");
+    let done = |app: &mut App, name: &str| log(app).done.contains(&format!("milestones:{name}"));
+    assert!(!done(&mut app, "harvest"));
+    run_more(&mut app, steps.next().unwrap());
+    assert!(done(&mut app, "harvest"));
+    assert!(!done(&mut app, "workshop"));
+    run_more(&mut app, steps.next().unwrap());
+    assert!(done(&mut app, "workshop"));
+    assert!(!done(&mut app, "silven"));
+    run_more(&mut app, steps.next().unwrap());
+    assert!(done(&mut app, "silven"));
+}
+
+#[test]
+fn late_joiner_earns_their_own_milestones() {
+    use crate::headless::{test_player_id, test_server_with};
+    use defaria_core::{
+        clue::ClueLog,
+        content::TRIAL_MODS_DIR,
+        identity::PlayerId,
+        net::{ClientLink, ServerMessage, link},
+    };
+    use defaria_server::server::{Incoming, Joining};
+
+    let mut app = test_server_with(None, Some(Content::load(TRIAL_MODS_DIR)));
+    let join = |app: &mut App, index| {
+        let (client, link) = link();
+        app.world_mut().resource_mut::<Incoming>().0.push(Joining {
+            id: test_player_id(index),
+            name: format!("Player {index}"),
+            link,
+            in_process: false,
+        });
+        client
+    };
+    let next_log = |app: &mut App, client: &mut ClientLink| {
+        for _ in 0..600 {
+            app.update();
+            for message in client.receive() {
+                if let ServerMessage::Quests(log) = message {
+                    return log;
+                }
+            }
+        }
+        panic!("no quest update");
+    };
+    let discover = |app: &mut App, index| {
+        let world = app.world_mut();
+        let mut players = world.query::<(&PlayerId, &mut ClueLog)>();
+        let (_, mut clues) = players
+            .iter_mut(world)
+            .find(|(id, _)| **id == test_player_id(index))
+            .unwrap();
+        assert!(clues.find("defaria:smelter"));
+    };
+    let mut first = join(&mut app, 0);
+    let id = "milestones:workshop";
+    assert!(!next_log(&mut app, &mut first).done.contains(id));
+    discover(&mut app, 0);
+    assert!(next_log(&mut app, &mut first).done.contains(id));
+    let mut late = join(&mut app, 1);
+    assert!(!next_log(&mut app, &mut late).done.contains(id));
+    discover(&mut app, 1);
+    assert!(next_log(&mut app, &mut late).done.contains(id));
+}

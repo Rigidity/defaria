@@ -1,0 +1,7 @@
+{
+  id: "milestones",
+  name: "Optional milestones (trial)",
+  version: "0.1.0",
+  dependencies: ["defaria"],
+  main: "harvest",
+}
