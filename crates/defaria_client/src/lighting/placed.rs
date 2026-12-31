@@ -14,6 +14,7 @@ use super::{EXTRA, brightness, reach, tint};
 use bevy::{
     platform::collections::{HashMap, HashSet},
     prelude::*,
+    tasks::{ComputeTaskPool, ParallelSlice},
 };
 use defaria_core::light::Light;
 use defaria_core::{
@@ -136,6 +137,30 @@ impl Colors {
         }
     }
 
+    // Each source contributes a channel-wise maximum. The fluid depth
+    // (hence whether a separate underwater sample exists) belongs to the
+    // destination voxel and is the same in every batch.
+    fn merge(&mut self, other: Self) {
+        for (row, src) in other.rows.into_iter().enumerate() {
+            if src == 0 {
+                continue;
+            }
+            let values = other.values[src as usize - 1];
+            let dst = &mut self.rows[row];
+            if *dst == 0 {
+                self.values.push(values);
+                *dst = self.values.len() as u16;
+            } else {
+                for (a, b) in self.values[*dst as usize - 1].iter_mut().zip(values) {
+                    raise(a, b);
+                }
+            }
+        }
+        for (i, rgb) in other.under {
+            raise(self.under.entry(i).or_default(), rgb);
+        }
+    }
+
     fn at(&self, index: usize) -> Extra {
         let row = self.rows[index / CHUNK_SIZE];
         if row == 0 {
@@ -220,7 +245,7 @@ impl Tints {
         content: &Content,
         reset: bool,
         mut changed: HashSet<ChunkCoord>,
-        read: impl Fn(ChunkCoord) -> Option<&'a Chunk>,
+        read: impl Fn(ChunkCoord) -> Option<&'a Chunk> + Sync,
         dirty: &mut HashSet<ChunkCoord>,
     ) {
         if reset {
@@ -445,7 +470,7 @@ impl Flood {
         affected: &HashSet<ChunkCoord>,
         table: &LightTable,
         content: &Content,
-        read: &impl Fn(ChunkCoord) -> Option<&'a Chunk>,
+        read: &(impl Fn(ChunkCoord) -> Option<&'a Chunk> + Sync),
         out: &mut HashMap<ChunkCoord, Colors>,
     ) {
         if sources.is_empty() {
@@ -457,16 +482,52 @@ impl Flood {
         for &target in affected {
             groups.extend(target.around(radius).filter(|c| sources.contains_key(c)));
         }
-        for center in groups {
-            let chunks: [_; N] = std::array::from_fn(|i| {
-                let i = i as i32;
-                let coord = ChunkCoord(
-                    center.0 + IVec3::new(i % side, i / side % side, i / (side * side))
-                        - IVec3::splat(radius),
-                );
-                Some((coord, read(coord)?, affected.contains(&coord)))
-            });
-            self.spread(&sources[&center], table, content, &chunks, out);
+        let spread =
+            |flood: &mut Flood, center: ChunkCoord, out: &mut HashMap<ChunkCoord, Colors>| {
+                let chunks: [_; N] = std::array::from_fn(|i| {
+                    let i = i as i32;
+                    let coord = ChunkCoord(
+                        center.0 + IVec3::new(i % side, i / side % side, i / (side * side))
+                            - IVec3::splat(radius),
+                    );
+                    Some((coord, read(coord)?, affected.contains(&coord)))
+                });
+                flood.spread(&sources[&center], table, content, &chunks, out);
+            };
+        // Each source chunk floods independently. Keep small edits serial
+        // and bound the scratch grids for a large streaming update.
+        // Each grid alone takes 324 KiB for short or 1500 KiB for long rays.
+        const MIN_BATCH: usize = 16;
+        const MAX_BATCHES: usize = 6;
+        if groups.len() >= 2 * MIN_BATCH
+            && let Some(pool) = ComputeTaskPool::try_get()
+            && pool.thread_num() > 1
+        {
+            let groups: Vec<_> = groups.into_iter().collect();
+            let size = groups
+                .len()
+                .div_ceil(pool.thread_num().min(MAX_BATCHES))
+                .max(MIN_BATCH);
+            for batch in groups.par_chunk_map(pool, size, |_, batch| {
+                let mut flood = Flood::default();
+                let mut partial = HashMap::new();
+                for &center in batch {
+                    spread(&mut flood, center, &mut partial);
+                }
+                partial
+            }) {
+                for (coord, colors) in batch {
+                    if let Some(existing) = out.get_mut(&coord) {
+                        existing.merge(colors);
+                    } else {
+                        out.insert(coord, colors);
+                    }
+                }
+            }
+        } else {
+            for center in groups {
+                spread(self, center, out);
+            }
         }
     }
 
