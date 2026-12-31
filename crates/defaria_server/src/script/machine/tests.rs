@@ -387,6 +387,10 @@ fn block(id: &str) -> BlockState {
 /// Machines, networks, energy, recipes and scripts over chunk (0, 0, 0),
 /// dark but for what a test lights, stepping 10 ms a frame.
 fn app() -> App {
+    app_with(())
+}
+
+fn app_with<M>(plugins: impl bevy::app::Plugins<M>) -> App {
     let mut app = chunk_app(content().clone(), Duration::from_millis(10));
     app.add_plugins(AssetPlugin::default())
         .insert_resource(ScriptSettings::untimed())
@@ -404,6 +408,7 @@ fn app() -> App {
             crate::catch_up::CatchUpPlugin,
         ))
         .init_resource::<defaria_core::day::WorldTime>();
+    app.add_plugins(plugins);
     spawn(&mut app, IVec3::ZERO, Chunk::default());
     app.update();
     app
@@ -1275,6 +1280,37 @@ fn drilling_sweeps_each_layer_north_to_south_and_west_to_east() {
         let taken = app.world_mut().get_mut::<Slots>(e).unwrap().0[0].slots[0].take();
         assert_eq!(taken, Some(ItemStack::one(stone())));
     }
+}
+
+#[test]
+fn drilling_through_a_surface_detail_takes_only_the_ground() {
+    let mut app = app_with(crate::support::SupportPlugin);
+    let at = v(6, 8, 6);
+    let trace = at - IVec3::Y;
+    let ground = trace - IVec3::Y;
+    set(
+        &mut app,
+        &[
+            (at, block("fixture:borer")),
+            (ground, block("fixture:stone")),
+            (trace, block("fixture:trace")),
+            (trace, block("fixture:water")),
+        ],
+    );
+    assert_eq!(bored_voxel(&mut app, trace), block("fixture:trace"));
+    charge_borer(&mut app, at, 400);
+    ticks(&mut app, 2);
+    assert_eq!(borer_status(&app, at), "blocked");
+    assert_eq!(stored(&app, at), 400);
+    app.world_mut()
+        .run_system_once(move |mut voxels: Voxels| {
+            assert!(voxels.set_fluid(trace, None));
+        })
+        .unwrap();
+    ticks(&mut app, 2);
+    assert_eq!(stored(&app, at), 300);
+    assert_eq!(bored_voxel(&mut app, ground), BlockState::AIR);
+    assert_eq!(bored_voxel(&mut app, trace), BlockState::AIR);
 }
 
 #[test]

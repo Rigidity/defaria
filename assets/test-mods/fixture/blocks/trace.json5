@@ -5,6 +5,6 @@
   support: { solid: true },
   item: false,
   replaceable: true,
-  targetable: false,
+  surface_detail: true,
   fluid_room: 1,
 }

@@ -103,7 +103,7 @@ fn target(
                     blocked = true;
                     break;
                 };
-                if state.is_air() {
+                if state.is_air() || content.state(state).surface_detail {
                     continue;
                 }
                 let Some(&item) = drill.targets.get(&state) else {
@@ -117,6 +117,11 @@ fn target(
                         unloaded = true;
                         break 'column;
                     };
+                    // Only ignore a mark we already passed in this column,
+                    // after the fluid, kept voxel and frozen chunk checks.
+                    if neighbour == at + IVec3::Y && content.state(next).surface_detail {
+                        continue;
+                    }
                     if content
                         .support_side(next)
                         .is_some_and(|side| neighbour + side.normal() == at)

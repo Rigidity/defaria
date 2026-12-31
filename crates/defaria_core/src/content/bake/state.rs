@@ -81,6 +81,7 @@ pub(super) fn bake_state(
         stats: numbers.stats,
         fluid_room,
         replaceable: def.replaceable,
+        surface_detail: def.surface_detail,
         gives_off,
         ..default()
     };
@@ -95,13 +96,15 @@ pub(super) fn bake_state(
     }
     // A detail the crosshair passes through must also be possible to
     // build over. Neighbour parts have their own whole-block fallback.
-    if !def.targetable {
+    if def.surface_detail {
         if !def.replaceable
+            || fluid_room != FULL_FLUID
+            || state.occludes != 0
             || !state.collision.is_empty()
             || !state.target.is_empty()
             || !state.next_parts.is_empty()
         {
-            return Err("`targetable: false` needs a replaceable block without collision, target boxes or `next` parts".into());
+            return Err("`surface_detail: true` needs a replaceable block with full fluid room and without occlusion, collision, target boxes or `next` parts".into());
         }
     } else if state.target.is_empty() && state.next_target.is_empty() && fluid.is_none() {
         state.target.push(BlockBox::FULL);

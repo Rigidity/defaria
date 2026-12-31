@@ -606,7 +606,8 @@ pub struct ModelDef {
     pub collision: Option<Vec<BoxDef>>,
     /// The boxes the crosshair picks, within the block: smaller than the
     /// block for a plant, so you can aim past it. Left out, its
-    /// `collision`, or the whole block if that's `[]`.
+    /// `collision`, or the whole block if that's `[]` unless the block
+    /// is a `surface_detail`.
     #[serde(default)]
     pub target: Option<Vec<BoxDef>>,
     /// Hand-made faces. A model gives these or `boxes`.
@@ -734,10 +735,12 @@ pub struct BlockDef {
     /// one placed beside something can go where it stands. For plants.
     #[serde(default)]
     pub replaceable: bool,
-    /// Whether the crosshair picks this block. Set false for replaceable
-    /// surface details with no collision, target boxes or neighbour parts.
-    #[serde(default = "default_true")]
-    pub targetable: bool,
+    /// A decorative mark on its support. The crosshair and drills pass
+    /// through it and a ship may land over it. Needs `replaceable: true`,
+    /// `item: false`, full fluid room and no collision, targets, neighbour
+    /// parts, drops, script or block entity.
+    #[serde(default)]
+    pub surface_detail: bool,
     /// Its faces show from behind as well as in front.
     #[serde(default)]
     pub double_sided: bool,

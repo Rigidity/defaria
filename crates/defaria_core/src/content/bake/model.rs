@@ -538,10 +538,23 @@ mod tests {
         let base = crate::content::fixture();
         let trace = base.default_state("fixture:trace").unwrap();
         let state = base.state(trace);
-        assert!(state.replaceable && state.collision.is_empty() && state.target.is_empty());
+        assert!(
+            state.surface_detail
+                && state.replaceable
+                && state.collision.is_empty()
+                && state.target.is_empty()
+        );
         assert!(base.roll_drops(trace, &mut 0).is_empty());
         for (model, block) in [
             ("collision: []", r#"model: "detail""#),
+            (
+                "collision: []",
+                r#"model: "detail", replaceable: true, block_entity: {}"#,
+            ),
+            (
+                "collision: []",
+                r#"model: "detail", replaceable: true, script: "react""#,
+            ),
             (
                 "collision: [{ from: [0,0,0], to: [1,1,1] }]",
                 r#"model: "detail", replaceable: true"#,
@@ -559,11 +572,13 @@ mod tests {
                 ("models/detail.json5", &format!("{{ {model}, faces: [] }}")),
                 (
                     "blocks/detail.json5",
-                    &format!("{{ {block}, targetable: false }}"),
+                    &format!(
+                        "{{ {block}, surface_detail: true, item: false, fluid_room: 1, support: {{ solid: true }} }}"
+                    ),
                 ),
             ]);
             assert!(
-                errors(&content).contains("`targetable: false`"),
+                errors(&content).contains("`surface_detail: true`"),
                 "{}",
                 errors(&content)
             );

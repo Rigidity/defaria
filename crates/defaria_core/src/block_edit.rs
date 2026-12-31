@@ -12,8 +12,8 @@
 //!   places nothing. A block that needs support (a plant, see `support`)
 //!   is only placed on a block that supports it. Nothing solid goes where
 //!   a body or your eyes are, but a block you walk through (a torch) does.
-//! - A `replaceable` block (a plant) is replaced as air is: the crosshair
-//!   still picks it (by its model's smaller `target` box), so you can
+//! - A `replaceable` block is replaced as air is. The crosshair passes
+//!   through a surface detail but still picks a plant, so you can
 //!   break it, but a block placed against it goes into its voxel, and
 //!   one placed beside another block can go where it stands. In survival
 //!   its item goes into the inventory, if it fits. The same plant placed
@@ -192,7 +192,7 @@ pub fn ray_box(origin: Vec3, dir: Vec3, b: &BlockBox) -> Option<(f32, IVec3)> {
 /// `around` it: its target boxes (its model's `target`, or its collision
 /// boxes, or the whole block for one you walk through), with those of its
 /// parts drawn by its neighbours ([`Content::target`]). Nothing for air
-/// or a fluid, or a block with `targetable: false`.
+/// or a fluid, or a block with `surface_detail: true`.
 pub fn target_shape<'c>(
     content: &'c Content,
     state: BlockState,

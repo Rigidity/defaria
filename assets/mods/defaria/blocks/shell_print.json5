@@ -11,6 +11,6 @@
   render: "cutout",
   fluid_room: 1,
   replaceable: true,
-  targetable: false,
+  surface_detail: true,
   support: { block: "colored_sand", when: { color: "black" } },
 }
