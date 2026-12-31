@@ -369,33 +369,37 @@ pub(super) fn move_carried(
             .is_some_and(|frozen| frozen.contains(ChunkCoord::split(pos).0.0))
     };
     freed.0.clear();
+    let items = carried.iter();
     let mut tubes = Tubes {
         content: &content,
         networks: &networks,
         map: &map,
-        counts: occupancy(carried.iter().map(|(_, item, ..)| item)),
-        jammed: jammed(carried.iter().map(|(_, item, ..)| item)),
+        counts: HashMap::with_capacity(items.len()),
+        jammed: HashSet::new(),
     };
+    // Items at the end of a tube, waiting for the next: by their tube,
+    // with the tube they want. Two waiting for each other's tubes swap.
+    let mut waiting = HashMap::new();
+    let mut order = Vec::with_capacity(items.len());
+    for (entity, item, ..) in items {
+        tubes.enter(item.tube);
+        order.push((entity, item.ahead.len(), item.along, item.tube.to_array()));
+        if item.along >= 1.0 {
+            tubes.jammed.insert(item.tube);
+            if let Some(&next) = item.ahead.first() {
+                waiting.insert(item.tube, (entity, next));
+            }
+        }
+    }
     // Those nearest their destination first, so a line moves up
     // together, each into the room the one ahead left; the same order
     // every run.
-    let mut order: Vec<(Entity, usize, f32, [i32; 3])> = carried
-        .iter()
-        .map(|(entity, item, ..)| (entity, item.ahead.len(), item.along, item.tube.to_array()))
-        .collect();
     order.sort_by(|a, b| {
         (a.1.cmp(&b.1))
             .then(b.2.total_cmp(&a.2))
             .then(a.3.cmp(&b.3))
             .then(a.0.cmp(&b.0))
     });
-    // Items at the end of a tube, waiting for the next: by their tube,
-    // with the tube they want. Two waiting for each other's tubes swap.
-    let mut waiting: HashMap<IVec3, (Entity, IVec3)> = carried
-        .iter()
-        .filter(|(_, item, ..)| item.along >= 1.0)
-        .filter_map(|(entity, item, ..)| Some((item.tube, (entity, *item.ahead.first()?))))
-        .collect();
     for (entity, ..) in order {
         let mut swap = None;
         let Ok((_, mut item, mut transform, mut looked)) = carried.get_mut(entity) else {
