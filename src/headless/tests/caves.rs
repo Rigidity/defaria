@@ -53,7 +53,8 @@ fn a_tunnel_under_the_land_is_drawn_from_far_off() {
     assert!(
         tunnel
             .iter()
-            .all(|chunk| chunk.x + 2 > settings.radius + settings.unload_margin)
+            .all(|chunk| ChunkCoord::split(IVec3::Y * 100).0.0.y - chunk.y
+                > settings.below + settings.unload_margin)
     );
     for chunk in tunnel {
         assert!(drawn(&app, chunk), "{chunk} isn't drawn");

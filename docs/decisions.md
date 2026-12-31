@@ -6716,3 +6716,26 @@ chunks cost too much.
 The server still sends plain text for death and respawn notices, including a
 skipped bed or a move to a refuge. Move these together to message keys and
 mod-defined strings when chat supports localized notices.
+
+## Keep the full player view loaded in caves (2026-12-30)
+
+This supersedes the underground widening and skylit cave loading decisions
+of 2026-12-02. Noclip can take the eyes from sunlight through solid rock
+into an opening in a few frames. Neither the sky light at the eyes nor
+light spreading from a tunnel mouth predicts which chunks will be seen.
+
+The player cylinder uses the configured render distance at every height.
+It keeps its existing four levels above and below the player. The surface
+band still follows terrain beyond those levels so mountains and valleys
+stay visible. It always includes the previous four levels of cave depth
+and a neighbour for meshing. Overlaps count once. These are engine
+streaming budgets, shared across planets. Simulation distance stays
+separate. The rendered eye determines culling, and fog colour can still
+change in the dark without changing the horizon.
+
+The tradeoff is more resident chunks and longer initial loads. At radius
+24 the cylinder alone is 16,137 chunks. A vertical step can request a disk
+of 1,793 chunks. The outer layer counts toward settling but doesn't pull
+in horizontal fog. Very fast movement can still outrun generation. If
+that becomes limiting, improve the throughput for uniform chunks and
+measure with scenarios/cave-flight.txt before changing coverage.

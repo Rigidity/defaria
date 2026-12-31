@@ -45,11 +45,11 @@ use std::collections::VecDeque;
 
 use bevy::prelude::*;
 
-use crate::fly_camera::FlyCamera;
+use crate::fly_camera::EyeView;
 use defaria_core::{
     content::Content,
     player::{LocalPlayer, Player},
-    world::{CHUNK_SIZE, CHUNK_VOLUME, Chunk, ChunkCoord},
+    world::{CHUNK_SIZE, CHUNK_VOLUME, Chunk, ChunkCoord, ChunkMap, ChunkReader},
 };
 
 pub struct ChunkCullingPlugin;
@@ -201,8 +201,11 @@ const LOADS_WAIT_FRAMES: u32 = 10;
 /// [`LOADS_WAIT_FRAMES`] after chunks load or unload.
 fn cull_hidden_chunks(
     origin: crate::origin::Origin,
-    camera: Option<Single<&GlobalTransform, With<FlyCamera>>>,
+    camera: Option<Single<&GlobalTransform, With<EyeView>>>,
     players: Query<&Player, With<LocalPlayer>>,
+    map: Res<ChunkMap>,
+    blocks: Query<&'static Chunk>,
+    content: Res<Content>,
     opened: Query<Ref<ChunkOpenings>, Changed<ChunkOpenings>>,
     added: Query<(), Added<Chunk>>,
     mut removed: RemovedComponents<Chunk>,
@@ -214,8 +217,15 @@ fn cull_hidden_chunks(
     let Some(camera) = camera else {
         return;
     };
-    let eye = ChunkCoord::split(origin.voxel(camera.translation())).0.0;
-    let through_walls = players.iter().any(|player| player.noclip);
+    // The rendered eye can cross a face before the body (view bob,
+    // interpolation, or switching noclip off inside a block). No walk
+    // from an opaque or missing voxel can prove anything is hidden.
+    let voxel = origin.voxel(camera.translation());
+    let eye = ChunkCoord::split(voxel).0.0;
+    let through_walls = players.iter().any(|player| player.noclip)
+        || ChunkReader::new(&map, &blocks)
+            .get(voxel)
+            .is_none_or(|state| content.state(state).is_opaque());
     if !added.is_empty() || removed.read().count() > 0 {
         loads_waiting.get_or_insert(0);
     }
@@ -638,7 +648,7 @@ mod tests {
         app.add_plugins((MinimalPlugins, ChunkMapPlugin, ChunkCullingPlugin))
             .insert_resource(fixture().clone());
         app.world_mut().spawn((
-            FlyCamera::default(),
+            EyeView,
             GlobalTransform::from_translation(Vec3::new(8.0, 8.0, 8.0)),
         ));
         let mut entities = bevy::platform::collections::HashMap::new();
@@ -695,7 +705,7 @@ mod tests {
             .insert_resource(fixture().clone());
         // The camera inside a wall of rock, air either side of it.
         app.world_mut().spawn((
-            FlyCamera::default(),
+            EyeView,
             GlobalTransform::from_translation(Vec3::new(40.0, 8.0, 8.0)),
         ));
         let player = app
@@ -722,6 +732,13 @@ mod tests {
                 .filter(|&&e| *app.world().get::<Visibility>(e).unwrap() == Visibility::Hidden)
                 .count()
         };
+        assert_eq!(hidden(&app), 0, "the rendered eye is in rock");
+        // In the same chunk but now standing in a pocket of air.
+        app.world_mut()
+            .get_mut::<Chunk>(entities[2])
+            .unwrap()
+            .set_at(IVec3::splat(8), BlockState::AIR);
+        app.update();
         assert_eq!(hidden(&app), 2, "the air beyond the rock either side");
         app.world_mut().get_mut::<Player>(player).unwrap().noclip = true;
         app.update();
@@ -740,7 +757,7 @@ mod tests {
         app.add_plugins((MinimalPlugins, ChunkMapPlugin, ChunkCullingPlugin))
             .insert_resource(fixture().clone());
         app.world_mut().spawn((
-            FlyCamera::default(),
+            EyeView,
             GlobalTransform::from_translation(Vec3::new(8.0, 8.0, 8.0)),
         ));
         for x in 0..3 {

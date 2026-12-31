@@ -11,12 +11,16 @@ use bevy::{
     tasks::{AsyncComputeTaskPool, Task, futures::check_ready},
 };
 
-use super::caves::Caves;
 use crate::light::surface::SurfaceTracker;
 use defaria_core::{
     profile::{self, Area},
     world::CHUNK_SIZE,
 };
+
+/// Keep the former maximum cave depth behind surface openings even
+/// when the player is far overhead. The player cylinder overlaps it
+/// near the ground, so shared chunks are loaded only once.
+pub(super) const CAVE_DEPTH: i32 = 4;
 
 /// How many chunk columns' bands are worked out at once.
 const BAND_TASKS: usize = 32;
@@ -34,16 +38,11 @@ pub(super) struct Bands {
     /// Known columns whose land moved again while their band was being
     /// worked out again: asked once more when that's done.
     dirty: HashSet<IVec2>,
-    /// What's under the land beside what the sky lights, loaded with it.
-    pub caves: Caves,
-    /// Columns whose band came in, changed or was forgotten since the
-    /// caves were last looked at.
-    moved: Vec<IVec2>,
 }
 
 impl Bands {
     /// The chunk levels to load in chunk column `column`, both included:
-    /// from the chunk under the lowest surface of it and the columns
+    /// from the cave layers under the lowest surface of it and the columns
     /// around it, to the chunk over the top of what's on any of them. So
     /// each chunk holding land has every chunk around it loaded, which it
     /// needs to be drawn. `None` until all their bands are known, and
@@ -56,54 +55,14 @@ impl Bands {
                 let Some((low, high)) = *self.known.get(&(column + IVec2::new(dx, dz)))? else {
                     continue;
                 };
-                let (low, high) = (low.div_euclid(size) - 1, high.div_euclid(size) + 1);
+                let (low, high) = (
+                    low.div_euclid(size) - 1 - CAVE_DEPTH,
+                    high.div_euclid(size) + 1,
+                );
                 levels = Some(levels.map_or((low, high), |(l, h)| (l.min(low), h.max(high))));
             }
         }
         Some(levels)
-    }
-
-    /// Takes in which loaded chunks have sky light in them, or none
-    /// (unloaded), for the caves the sky lights (see `caves`).
-    pub fn light(&mut self, chunks: impl IntoIterator<Item = (IVec3, bool)>) {
-        let mut caves = std::mem::take(&mut self.caves);
-        {
-            let mut under = self.under();
-            for (chunk, lit) in chunks {
-                caves.light(chunk, lit, &mut under);
-            }
-        }
-        self.caves = caves;
-    }
-
-    /// Looks again at the caves the sky lights near where the land moved
-    /// (bands came in, changed or were forgotten) since this was last
-    /// done, and says whether any chunk was taken in or let go since.
-    pub fn find_caves(&mut self) -> bool {
-        let moved = std::mem::take(&mut self.moved);
-        let mut caves = std::mem::take(&mut self.caves);
-        caves.land_moved(moved, &mut self.under());
-        let changed = caves.take_changed();
-        self.caves = caves;
-        changed
-    }
-
-    /// Whether a chunk is under its column's land, as far as it's known,
-    /// remembering each column's.
-    fn under(&self) -> impl FnMut(IVec3) -> bool + '_ {
-        let mut lows: HashMap<IVec2, Option<i32>> = HashMap::default();
-        move |chunk: IVec3| {
-            let low = *lows
-                .entry(chunk.xz())
-                .or_insert_with(|| self.levels(chunk.xz()).flatten().map(|(low, _)| low));
-            low.is_some_and(|low| chunk.y < low)
-        }
-    }
-
-    /// Whether `chunk` is in (or around) a cave under the land the sky
-    /// lights.
-    pub fn cave(&self, chunk: IVec3) -> bool {
-        self.caves.contains(chunk)
     }
 
     /// Whether `column` and those around it have their bands known.
@@ -196,7 +155,6 @@ impl Bands {
         for (column, band) in done {
             let before = self.known.insert(column, band);
             if before.map(chunks) != Some(chunks(band)) {
-                self.moved.push(column);
                 any = true;
             }
         }
@@ -215,24 +173,9 @@ impl Bands {
     /// no; they're asked for again if they're wanted again, as they may
     /// have changed.
     pub fn forget(&mut self, keep: impl Fn(IVec2) -> bool) {
-        let moved = &mut self.moved;
-        self.known.retain(|&column, _| {
-            let kept = keep(column);
-            if !kept {
-                moved.push(column);
-            }
-            kept
-        });
+        self.known.retain(|&column, _| keep(column));
         self.tasks.retain(|&column, _| keep(column));
         self.dirty.retain(|&column| keep(column));
-    }
-
-    /// Takes `band` as known for `column`, without working it out: for
-    /// tests.
-    #[cfg(test)]
-    pub fn know(&mut self, column: IVec2, band: Band) {
-        self.known.insert(column, band);
-        self.moved.push(column);
     }
 
     /// Blocks until the bands being worked out are done: for tests.
@@ -299,11 +242,11 @@ mod tests {
                 bands.known.insert(IVec2::new(dx, dz), Some((40, 50)));
             }
         }
-        assert_eq!(bands.levels(IVec2::ZERO), Some(Some((1, 4))));
+        assert_eq!(bands.levels(IVec2::ZERO), Some(Some((-3, 4))));
         bands.known.insert(IVec2::new(1, 1), Some((-3, 100)));
-        assert_eq!(bands.levels(IVec2::ZERO), Some(Some((-2, 7))));
+        assert_eq!(bands.levels(IVec2::ZERO), Some(Some((-6, 7))));
         bands.known.insert(IVec2::new(-1, 0), None);
-        assert_eq!(bands.levels(IVec2::ZERO), Some(Some((-2, 7))));
+        assert_eq!(bands.levels(IVec2::ZERO), Some(Some((-6, 7))));
         assert_eq!(bands.levels(IVec2::new(2, 0)), None, "not all known");
         let mut air = Bands::default();
         for dx in -1..=1 {

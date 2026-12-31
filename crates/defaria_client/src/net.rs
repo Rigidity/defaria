@@ -29,8 +29,7 @@ use defaria_core::{
     world::{AwaitingNeighbours, Chunk, ChunkCoord, ChunkMap, spawn_chunk},
 };
 
-/// On a chunk the server says is under the land, loaded only in the box
-/// around the player: out of sight from above the land (see `fog`).
+/// The server places this chunk below the surface band.
 #[derive(Component, Reflect, Debug, Clone, Copy, Default)]
 #[reflect(Component)]
 pub struct UnderTheLand;

@@ -225,8 +225,7 @@ pub enum ServerMessage {
         coord: ChunkCoord,
         chunk: Chunk,
         light: ChunkLight,
-        /// Under the land of its column and those around it, loaded only
-        /// in the box around the player: out of sight from above the land.
+        /// Below the visible surface band, including cave layers.
         under_the_land: bool,
     },
     /// A chunk's blocks or fluid changed visibly. Any change to its
@@ -296,12 +295,9 @@ pub enum ServerMessage {
     /// early.
     Settled(Option<IVec3>),
     /// How far out around the chunk `around` (its player's eyes') the
-    /// client has everything in its range, in chunks sideways: every chunk
-    /// column nearer than `radius` to `around`'s has all its chunks, and
-    /// whether the distant land is all sent too (`far`, always with none).
-    /// `land` is as far as it has the land, leaving out the box around the
-    /// player under it, which can't be seen from above. `box_radius` is
-    /// how wide that box is (sideways, in chunks): wider underground.
+    /// client has the terrain and cylinder interior, in chunks sideways.
+    /// The top and bottom neighbour layers count toward `Settled` only.
+    /// `far` says whether distant land is all sent.
     /// `surface` is how far out the server was loading the land then
     /// (`StreamingSettings::surface`), which tells a word said before the
     /// player changed that from one said since. Sent as any of it changes,
@@ -310,8 +306,6 @@ pub enum ServerMessage {
     Loaded {
         around: IVec3,
         radius: f32,
-        land: f32,
-        box_radius: i32,
         surface: i32,
         far: bool,
     },
