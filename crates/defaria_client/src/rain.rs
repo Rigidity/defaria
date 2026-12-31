@@ -12,8 +12,8 @@
 //! again from the top of the box somewhere new, and one the camera leaves
 //! behind comes back in from the opposite side ([`around`]). They're shown
 //! only while they're under open sky: full sky light, or a chunk that isn't
-//! loaded (the empty sky above the land). They face the camera, turning
-//! only about the vertical, and take the sky light's colour. While
+//! loaded (the empty sky above the land), and no nearby glass roof.
+//! Wind leans the streaks, while compact grains face the viewer. While
 //! the camera's in the open they're drawn over the water and glass in their
 //! chunks, and while it's under a roof (a glass one too) or water, behind them
 //! ([`choose_side`]).
@@ -37,6 +37,7 @@ pub const BELOW: f32 = 8.0;
 const TOP: f32 = 2.0;
 /// How far from the camera across streaks keep, in blocks.
 pub const CLEAR: f32 = 2.0;
+
 pub struct RainPlugin;
 
 impl Plugin for RainPlugin {
@@ -238,9 +239,11 @@ fn fall(
                 .rotation
                 * Quat::from_rotation_z(phase + seconds * variant.map_or(0.0, |v| v.drift))
         };
-        if variant.is_some() {
-            transform.scale = Vec3::splat(0.65 + (drop.index % 8) as f32 * 0.05);
-        }
+        transform.scale = if variant.is_some() {
+            Vec3::splat(0.65 + (drop.index % 8) as f32 * 0.05)
+        } else {
+            Vec3::ONE
+        };
         visibility.set_if_neq(
             if drop.open && (variant.is_none() || facing.length_squared() >= CLEAR * CLEAR) {
                 Visibility::Inherited
@@ -272,6 +275,9 @@ fn around(away: Vec3) -> Vec3 {
 
 /// Lights the streaks as the sky's light does the world.
 fn color_drops(
+    content: Res<Content>,
+    clock: Option<Res<crate::sky::SkyClock>>,
+    clouds: Res<Clouds>,
     sky: Option<Res<SkyLight>>,
     look: Option<Res<DropLook>>,
     mut materials: Option<ResMut<Assets<StandardMaterial>>>,
@@ -282,7 +288,20 @@ fn color_drops(
     let Some(material) = &look.material else {
         return;
     };
-    let light = sky.map_or(LinearRgba::WHITE, |sky| sky.0.to_linear());
+    // Light scattered by flakes and ice comes from above the overcast.
+    // Keep their own colours readable against grey sky even in a storm,
+    // while still following the day and night.
+    let light = if clouds.shown.is_some()
+        && let (Some(planet), Some(clock)) = (content.planet(), clock)
+    {
+        planet
+            .sky
+            .at(clock.time_of_day(&planet.sky))
+            .light
+            .to_linear()
+    } else {
+        sky.map_or(LinearRgba::WHITE, |sky| sky.0.to_linear())
+    };
     let base = look.look.color.to_linear();
     let color = Color::from(LinearRgba::new(
         base.red * light.red,

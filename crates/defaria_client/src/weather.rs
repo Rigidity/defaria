@@ -154,6 +154,41 @@ mod tests {
         assert_eq!(app.world().resource::<Clouds>().rain, 0.0);
     }
 
+    #[test]
+    fn changing_kind_fades_the_old_particles_before_switching() {
+        use defaria_core::weather::Weather;
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, StatesPlugin))
+            .init_state::<GameState>()
+            .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
+                100,
+            )))
+            .add_message::<FromServer>()
+            .add_plugins(WeatherPlugin);
+        let tell = |app: &mut App, name: &str| {
+            app.world_mut()
+                .write_message(FromServer(ServerMessage::Weather(Weather {
+                    kind: Some(name.into()),
+                    rain: 0.5,
+                    until: None,
+                })));
+            app.update();
+        };
+        tell(&mut app, "hail");
+        assert_eq!(app.world().resource::<Clouds>().rain, 0.5);
+        tell(&mut app, "snow");
+        let c = app.world().resource::<Clouds>();
+        assert_eq!(c.kind.as_deref(), Some("snow"));
+        assert_eq!(c.shown.as_deref(), Some("hail"));
+        assert!(c.rain > 0.45 && c.rain < 0.5);
+        for _ in 0..45 {
+            app.update();
+        }
+        let c = app.world().resource::<Clouds>();
+        assert_eq!(c.shown.as_deref(), Some("snow"));
+        assert!(c.rain > 0.0 && c.rain < 0.1);
+    }
+
     /// Coming into a world while it rains, the rain is there at once.
     #[test]
     fn joining_in_the_rain_shows_it_at_once() {

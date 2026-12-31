@@ -3019,7 +3019,7 @@ mod tests {
             (
                 "        { feature",
                 r#""fixture:oak", form: 0.3 }"#,
-                "unknown field `form`, expected one of `feature`, `from`, `to` at line 103 column 35",
+                "unknown field `form`, expected one of `feature`, `from`, `to` at line 129 column 35",
             ),
             (
                 "    { feature",
