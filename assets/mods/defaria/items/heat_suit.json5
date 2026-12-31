@@ -1,0 +1,8 @@
+{
+  name: "Cindral Heat Suit",
+  description: "Cuts contact damage from lava by 90%. Get out before it burns through your health.",
+  texture: "heat_suit",
+  category: "tools",
+  weight: 6,
+  wear: { slots: ["torso"], adds: { contact_protection: 0.9 } },
+}

@@ -1,0 +1,10 @@
+{
+  tags: ["pressing"],
+  inputs: [
+    { item: "glass_threads" },
+    { item: "amber_binder" },
+    { energy: 1000 },
+  ],
+  outputs: [{ item: "polymer", count: 3 }],
+  time: 3,
+}

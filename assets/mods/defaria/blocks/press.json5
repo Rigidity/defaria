@@ -1,5 +1,5 @@
 // Give the two ingredients their own slots, even on one shared tube.
-// The top takes the metal stock, the back everything else the recipe
+// The top takes metal stock or Glass Threads, the back everything else the recipe
 // takes. Loading by hand works in either order.
 {
   name: "Press",
@@ -37,11 +37,11 @@
       { faces: ["left", "right"], network: "fluid", role: "input" },
       {
         faces: ["up"], network: "item", role: "input", slots: "input",
-        filter: ["ingot", "silven_plate", "wire", "machine_casing", { item: "metal_dust", when: { metal: "brindle" } }],
+        filter: ["ingot", "glass_threads", "silven_plate", "wire", "machine_casing", { item: "metal_dust", when: { metal: "brindle" } }],
       },
       {
         faces: ["back"], network: "item", role: "input", slots: "feed",
-        filter: { not: ["ingot", "silven_plate", "wire", "machine_casing", { item: "metal_dust", when: { metal: "brindle" } }] },
+        filter: { not: ["ingot", "glass_threads", "silven_plate", "wire", "machine_casing", { item: "metal_dust", when: { metal: "brindle" } }] },
       },
       { faces: ["down"], network: "item", role: "output", slots: "output" },
     ],

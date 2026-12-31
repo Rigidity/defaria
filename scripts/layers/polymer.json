@@ -1,0 +1,12 @@
+{
+  "source": "drafts/materials/resin-slab_2.png",
+  "layers": {
+    "items/polymer": {
+      "key": "s",
+      "levels": [
+        1,
+        7
+      ]
+    }
+  }
+}

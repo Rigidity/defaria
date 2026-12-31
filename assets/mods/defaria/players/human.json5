@@ -48,6 +48,7 @@
   wears: {
     head: { name: "Head" },
     backpack: { name: "Backpack", order: 1 },
+    torso: { name: "Torso", order: 2 },
   },
   // Shift and right click puts down whatever's in hand.
   lays: "laid_item",

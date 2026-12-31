@@ -4404,6 +4404,15 @@ pub struct WearDef {
 #[derive(Deserialize, JsonSchema, Debug, Clone, Copy, PartialEq, Default)]
 #[serde(deny_unknown_fields)]
 pub struct WearAddsDef {
+    /// Allow flight while equipped, without letting the wearer pass through blocks.
+    #[serde(default)]
+    pub flight: bool,
+    /// Fraction of direct contact damage prevented, from 0 to 1. Strongest wins.
+    #[serde(default)]
+    pub contact_protection: f32,
+    /// Fraction of atmospheric breath loss prevented, from 0 to 1. Strongest wins.
+    #[serde(default)]
+    pub breath_protection: f32,
     /// How much more they carry, on the scale of their `max_weight`. A
     /// player can't take off what they couldn't carry everything without.
     #[serde(default)]

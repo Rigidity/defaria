@@ -3,7 +3,7 @@
 // underneath, with energy sockets on the sides.
 {
   name: "Quarry",
-  description: "Digs 3×3 down 24, even placed stone. Wire the side, tube out the top. Clear plants first.",
+  description: "Digs 3×3 down 24, leaving Esharan ores in place. Wire the side, tube out the top. Clear plants first.",
   properties: { lit: ["false", "true"] },
   model: "cube",
   textures: { side: "energy_port", up: "item_port", down: "crusher_front" },
@@ -25,7 +25,8 @@
     slots: { output: 4 },
     drill: {
       blocks: [
-        "stone", "soil", "shore_slate", "petrified_wood",
+        { block: "stone", when: { ore: ["none", "brindle", "luma", "veyrite", "volcanite"] } },
+        "soil", "shore_slate", "petrified_wood",
       ],
       radius: 1, depth: 24, energy: 500,
     },

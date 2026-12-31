@@ -1,0 +1,7 @@
+{
+  name: "Prism Salt",
+  description: "Crystals from the White Flats. A Separator recovers twice as much as splitting by hand.",
+  texture: "prism_salt",
+  category: "materials",
+  weight: 0.2,
+}

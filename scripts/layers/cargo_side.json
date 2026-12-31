@@ -1,0 +1,12 @@
+{
+  "source": "drafts/ships/cargo-container_2_front.png",
+  "layers": {
+    "cargo_side": {
+      "key": "s",
+      "levels": [
+        1,
+        7
+      ]
+    }
+  }
+}

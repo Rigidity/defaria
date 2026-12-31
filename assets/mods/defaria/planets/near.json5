@@ -95,9 +95,7 @@
     { structure: "seep_hollow", at: [46, 17, 59] },
   ],
   features: [
-    { feature: "brindle_ore", placement: { type: "depth", depth: [5, 68], cell: 16, count: 6, contained: true } },
-    { feature: "luma_ore", placement: { type: "depth", depth: [4, 52], cell: 16, count: 5, contained: true } },
-    { feature: "silven_ore", placement: { type: "depth", depth: [3, 38], cell: 16, count: 4, contained: true } },
+    { feature: "silven_ore", placement: { type: "depth", depth: [3, 38], cell: 16, count: 6, contained: true } },
     { feature: "amber_pocket", placement: { type: "pools", depth: [12, 65], cell: 80, count: 1.5 } },
     { feature: "loose_stone", placement: { type: "surface", chance: 0.009 } },
   ],

@@ -1,0 +1,12 @@
+{
+  "source": "drafts/gear/suit-chest_2.png",
+  "layers": {
+    "items/heat_suit": {
+      "key": "s",
+      "levels": [
+        1,
+        7
+      ]
+    }
+  }
+}

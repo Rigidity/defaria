@@ -1,0 +1,12 @@
+{
+  "source": "drafts/materials/part-rubber-roll_2.png",
+  "layers": {
+    "items/seal": {
+      "key": "s",
+      "levels": [
+        1,
+        7
+      ]
+    }
+  }
+}

@@ -451,6 +451,8 @@ pub struct Player {
     /// `game_mode::ground_in_survival`). Without it, it stops flying and
     /// can't start.
     pub can_fly: bool,
+    /// Flight from worn equipment grants neither noclip nor fall immunity on foot.
+    pub worn_flight: bool,
     /// Flying through blocks: only while flying, and so only where it may
     /// fly. The body moves with nothing in its way.
     pub noclip: bool,
@@ -478,6 +480,7 @@ impl Default for Player {
         Self {
             flying: false,
             can_fly: true,
+            worn_flight: false,
             noclip: false,
             sneaking: false,
             sprinting: false,
@@ -592,21 +595,22 @@ fn move_player(
     if dt == 0.0 {
         return;
     }
+    let allows_flight = player.can_fly || player.worn_flight;
     if controls.toggle_fly {
         controls.toggle_fly = false;
-        if player.can_fly || player.flying {
+        if allows_flight || player.flying {
             player.flying = !player.flying;
             body.velocity.y = 0.0;
         }
     }
-    if player.flying && !player.can_fly {
+    if player.flying && !allows_flight {
         player.flying = false;
     }
     if controls.toggle_noclip {
         controls.toggle_noclip = false;
         player.noclip = !player.noclip && player.flying;
     }
-    if !player.flying {
+    if !player.flying || !player.can_fly {
         player.noclip = false;
     }
     let Controls {
@@ -2014,6 +2018,27 @@ pub mod tests {
         run(&mut app, 0.5);
         assert!(!self::player(&app, other).flying);
         assert!(body(&app, other).position.y < 7.0, "it falls");
+        // Equipment allows flight but never noclip, even when requested together.
+        app.world_mut()
+            .get_mut::<Player>(other)
+            .unwrap()
+            .worn_flight = true;
+        app.world_mut()
+            .get_mut::<Body>(other)
+            .unwrap()
+            .teleport(DVec3::new(4.5, 7.0, 8.5));
+        let mut controls = app.world_mut().get_mut::<Controls>(other).unwrap();
+        controls.toggle_fly = true;
+        controls.toggle_noclip = true;
+        run(&mut app, 0.1);
+        assert!(self::player(&app, other).flying);
+        assert!(!self::player(&app, other).noclip);
+        app.world_mut()
+            .get_mut::<Player>(other)
+            .unwrap()
+            .worn_flight = false;
+        run(&mut app, 0.1);
+        assert!(!self::player(&app, other).flying);
         // Asking to fly as it falls doesn't stop its fall either.
         app.world_mut()
             .get_mut::<Body>(other)

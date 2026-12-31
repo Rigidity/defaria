@@ -1,7 +1,7 @@
 {
   line: "Eshara",
   title: "Pack for two launches",
-  text: "Use charcoal in hand for a cabin plan. Fill a tank from a powered Fuel Mixer. The pad and controller stay on Alderra. For a four by four ship, pack the spares below along with food, tools and roof blocks. Check return fuel with your pack on. Leave the landing field blank.",
+  text: "Use charcoal in hand for a cabin plan. Fill a tank from a powered Fuel Mixer. The pad and controller stay on Alderra. For a four by four ship, pack the spares below along with food, tools and roof blocks. Bring a Veyrite pickaxe or drill bit for Esharan ores. Check return fuel with your pack on. Leave the landing field blank.",
   goals: [
     { have: "launch_pad", count: 16, text: "Pack a second pad" },
     { have: "launch_controller", text: "Pack a spare controller" },

@@ -1,0 +1,10 @@
+{
+  tags: ["hand"],
+  inputs: [
+    { item: "filtered_canister" },
+    { item: "prism_salt", count: 3 },
+    { item: "seal" },
+  ],
+  outputs: [{ item: "respirator", count: 1 }],
+  time: 3,
+}

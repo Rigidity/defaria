@@ -1,0 +1,8 @@
+{
+  tags: ["hand"],
+  inputs: [
+    { item: "polymer" },
+  ],
+  outputs: [{ item: "seal", count: 2 }],
+  time: 3,
+}

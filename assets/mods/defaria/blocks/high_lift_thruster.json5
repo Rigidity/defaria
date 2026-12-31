@@ -1,0 +1,13 @@
+// Lifts 240 where gravity is home's, and burns a block of fuel for every
+// 133 of the ship's weight and each step of the trip.
+{
+  name: "High-Lift Thruster",
+  description: "Lifts 240, and burns rocket fuel from the ship's tanks",
+  model: "cube",
+  textures: { all: "ion_shell", down: "ion_nozzle" },
+  ship: { thruster: { lift: 240, burn: 0.0075, fuel: "#rocket_fuel" } },
+  hardness: 2,
+  made_of: "cindral",
+  weight: 3,
+  category: "machines",
+}

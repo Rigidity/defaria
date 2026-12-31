@@ -1,0 +1,11 @@
+{
+  tags: ["hand"],
+  inputs: [
+    { item: "thruster" },
+    { item: "ingot", when: { metal: "cindral" }, count: 2 },
+    { item: "control_chip" },
+    { item: "silven_plate", count: 2 },
+  ],
+  outputs: [{ item: "high_lift_thruster", count: 1 }],
+  time: 3,
+}

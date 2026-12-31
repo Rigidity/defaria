@@ -399,6 +399,93 @@ fn stalled_quarries_restart_even_when_the_planet_clock_skips_ticks() {
 }
 
 #[test]
+fn esharan_gear_line_makes_chips_polymer_and_concentrated_fuel() {
+    let mut app = workshop(include_str!("../../../scenarios/eshara-gear.txt"));
+    let world = server(&mut app);
+    check_delivery(
+        world,
+        IVec3::new(44, 83, 44),
+        "output",
+        "defaria:control_chip",
+        2,
+    );
+    check_delivery(
+        world,
+        IVec3::new(48, 83, 44),
+        "output",
+        "defaria:polymer",
+        3,
+    );
+    let tank = world
+        .resource::<BlockEntities>()
+        .get(IVec3::new(50, 81, 44))
+        .unwrap();
+    assert_eq!(
+        world
+            .get::<Tanks>(tank)
+            .unwrap()
+            .total("defaria:rocket_fuel"),
+        4000
+    );
+}
+
+#[test]
+fn esharan_minerals_require_veyrite() {
+    use defaria_core::mining::{Blocked, hit_rule};
+
+    let content = Content::load(defaria_core::content::MODS_DIR);
+    let tool = |id: &str, part: &str, metal: &str| {
+        content.item(id).unwrap().state(&[(part, metal)]).unwrap()
+    };
+    let quarry = content
+        .machine(content.default_state("defaria:quarry").unwrap())
+        .unwrap();
+    let targets = &quarry.drill.as_ref().unwrap().targets;
+    assert!(
+        targets.contains_key(
+            &content
+                .block_state("defaria:stone", &[("ore", "defaria:veyrite")])
+                .unwrap()
+        )
+    );
+    for rock in [
+        "defaria:saltstone",
+        "defaria:finstone",
+        "defaria:basin_rock",
+    ] {
+        for mineral in [
+            "defaria:aurex",
+            "defaria:cindral",
+            "defaria:silven",
+            "defaria:prism_salt",
+        ] {
+            let ore = content
+                .block_state("defaria:stone", &[("rock", rock), ("ore", mineral)])
+                .unwrap();
+            assert!(!targets.contains_key(&ore));
+            for (id, part) in [("defaria:pickaxe", "head"), ("defaria:drill", "bit")] {
+                let hit = |metal| hit_rule(&content, ore, Some(tool(id, part, metal)));
+                for metal in ["defaria:brindle", "defaria:luma"] {
+                    assert_eq!(hit(metal), Err(Blocked::Level));
+                }
+                for metal in ["defaria:silven", "defaria:aurex", "defaria:cindral"] {
+                    assert!(hit(metal).unwrap() > hit("defaria:veyrite").unwrap());
+                }
+            }
+        }
+    }
+    let pick = |metal| {
+        content
+            .tool(tool("defaria:pickaxe", "head", metal))
+            .unwrap()
+    };
+    let (silven, veyrite) = (pick("defaria:silven"), pick("defaria:veyrite"));
+    assert_eq!(silven.level, 4.0);
+    assert!(silven.interval < veyrite.interval);
+    assert!(silven.durability.unwrap() < veyrite.durability.unwrap());
+}
+
+#[test]
 fn silven_makes_light_hulls_and_pumped_amber_fuels_the_ship() {
     let mut app = workshop(include_str!("../../../scenarios/seep-refinery.txt"));
     let world = server(&mut app);
@@ -568,7 +655,7 @@ fn eshara_has_local_soils_and_ore_bearing_rock() {
     for x in [-420, -160, 60, 320, 550] {
         for z in [-460, -210, 90, 300, 520] {
             let top = terrain.top(x, z);
-            for y in [top - 1, top - 24] {
+            for y in [top - 1, top - 24, top - 48, top - 65] {
                 let chunk = terrain.chunk(ChunkCoord::split(IVec3::new(x, y, z)).0);
                 found.extend(chunk.voxels().iter().copied());
             }
@@ -589,12 +676,33 @@ fn eshara_has_local_soils_and_ore_bearing_rock() {
         "defaria:finstone",
         "defaria:basin_rock",
     ];
+    for ore in [
+        "defaria:aurex",
+        "defaria:cindral",
+        "defaria:silven",
+        "defaria:prism_salt",
+    ] {
+        assert!(
+            rocks.iter().any(|rock| {
+                let state = content
+                    .block_state("defaria:stone", &[("rock", rock), ("ore", ore)])
+                    .unwrap();
+                found.contains(&state)
+            }),
+            "missing {ore}"
+        );
+    }
     for rock in rocks {
-        for ore in ["none", "defaria:brindle", "defaria:luma", "defaria:silven"] {
+        for ore in [
+            "defaria:brindle",
+            "defaria:luma",
+            "defaria:veyrite",
+            "defaria:volcanite",
+        ] {
             let state = content
                 .block_state("defaria:stone", &[("rock", rock), ("ore", ore)])
                 .unwrap();
-            assert!(found.contains(&state), "{ore} in {rock}");
+            assert!(!found.contains(&state), "{ore} in {rock}");
         }
     }
     for state in found {

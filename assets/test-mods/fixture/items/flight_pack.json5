@@ -1,0 +1,7 @@
+{
+  name: "Flight Pack",
+  texture: "thatch",
+  weight: 2,
+  category: "tools",
+  wear: { slots: ["back"], adds: { flight: true, contact_protection: 0.75, breath_protection: 0.5 } },
+}

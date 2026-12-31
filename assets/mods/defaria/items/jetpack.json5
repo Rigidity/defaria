@@ -1,0 +1,8 @@
+{
+  name: "Silven Jetpack",
+  description: "Wear on your back. Double-tap Jump to fly or land. Hold Jump to rise or Sneak to descend.",
+  texture: "jetpack",
+  category: "tools",
+  weight: 5,
+  wear: { slots: ["backpack"], adds: { flight: true } },
+}

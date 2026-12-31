@@ -1,0 +1,12 @@
+{
+  "source": "drafts/ores/lump-rainbow-oxide_2.png",
+  "layers": {
+    "items/prism_salt": {
+      "key": "s",
+      "levels": [
+        1,
+        7
+      ]
+    }
+  }
+}

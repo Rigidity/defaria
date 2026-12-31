@@ -1,0 +1,12 @@
+{
+  name: "Aurex",
+  description: "The best conductor. High capacity wires and fast pipes.",
+  tags: ["metal", "ore"],
+  palette: ["#4b2810", "#754015", "#a55e13", "#d68a19", "#f9b82a", "#ffda59", "#fff494", "#fffff1"],
+  images: { ore: "aurex_ore" },
+  hardness: 2.4,
+  tool: { kind: "pickaxe", level: 3 },
+  weight: 4,
+  stats: { conductivity: 1.5, throughput: 2, max_temperature: 1200, tool_damage: 2.6, mining_damage: 2.3, tool_interval: 0.21, tool_level: 4, tool_durability: 1100, tool_heating: 0.15, tool_cooling: 1.5 },
+  sounds: { break: "metal_break", place: "metal", hit: "metal_hit", step: "stone_step" },
+}

@@ -85,8 +85,8 @@ plates, one motor, one circuit and one casing by hand from five Brindle.
 One plate remains. Clear plants first. Mount wire against the side of the
 quarry and tube from its top to a crate lid outside the pit. Stand clear.
 A full 3×3 shaft takes 216 seconds and 108 kJ. It also removes placed
-rock. It skips obstructed columns, including water and blocks supporting
-a wire, and waits on full output. Move it after 24 layers.
+rock. It skips obstructed columns, including water, Esharan ores and
+blocks supporting a wire, and waits on full output. Move it after 24 layers.
 
 **Food.** A shovel needs two matching loose stones and a stick. Mix Dirt
 with Thatch from four Ribbon Grass or four Silverreed. Set the growing bed beside water at
@@ -137,7 +137,7 @@ TK.T        ####        #SL#        #..#        ####
    T is a thruster, K the full tank, S the seat, L life support, C the
    crate, G glass and # a plank. Leave the air above the seat clear.
 4. **Pack 16 more pad blocks and the other controller.** Take an axe,
-   pick, shovel, food and a light. Craft four Air Canisters from glass and
+   Veyrite pickaxe or drill bit, shovel, food and a light. Craft four Air Canisters from glass and
    Brindle. Pack some spare roof blocks. Seal the cabin, disconnect external
    pipes and use the controls. Inspect gaps, total weight and return
    fuel with your pack on. Two thrusters lift 300 at Alderra. At weight
@@ -157,7 +157,8 @@ Stand in Bellows to refill oxygen. Use a canister if the way back is long.
 Cover slows the drain, especially at midday. Look above pools for Glass
 Threads to upgrade a canister.
 
-1. Mine the silver-blue Silven ore by the hollow. Crack it by hand or
+1. Mine the silver-blue Silven ore by the hollow with a Veyrite or better
+   pickaxe or drill bit. Quarries leave it in place. Crack it by hand or
    use a Separator. Smelt the chunk with charcoal or Volcanite, then
    shape the ingot by hand into one Silven Plate.
 2. Bring a bucket of Amber Seep to a powered Seep Refinery or face a Pump
@@ -173,10 +174,40 @@ Threads to upgrade a canister.
 
 Dig through Salt Dust in the White Flats, Rust Sand in the Fins, or
 Volcanic Grit in the Black Basins. Follow the exposed rock across the
-biome edges. Silven, Brindle and Luma can occur in all three kinds of rock.
+biome edges. Bring circuits and spare parts from Alderra. Brindle and
+Luma do not occur in Eshara’s rock.
 Try four matching loose stones for a tool head. Saltstone is light and
 brittle, Finstone cuts hard, and Basin Rock lasts longest. Hollow out
 a plain Finstone block by hand to make a pipe that carries lava.
+
+## Esharan equipment
+
+Bring a Veyrite pickaxe or a drill with a Veyrite bit for all four ores.
+The three local metals make tier 4 tools. Silven swings fastest, Aurex
+carries 6000 W per wire, and Cindral takes the most wear and carries lava.
+
+| Deposit | Where to dig | Depth in blocks |
+| --- | --- | --- |
+| Silven | All regions, extra shallow veins in the Fins | 3–38, 2–12 in the extra veins |
+| Prism Salt | White Flats | 3–18 |
+| Aurex | White Flats | 16–56 |
+| Cindral | Black Basins | 20–78 |
+
+Split Prism Salt by hand for one crystal or separate it for two. Mix a
+crystal with two Amber Binders by hand. One concentrate gives four blocks
+of rocket fuel in the mixer. In a dry Press put Glass Threads in the top
+and binder in the back for three polymers. Each makes two seals by hand.
+Press an Aurex ingot with a circuit for two control chips.
+
+Select gear in the inventory and choose **Wear**. The Prism Respirator
+quarters oxygen loss. The Cindral Heat Suit cuts lava damage by 90%.
+The Silven Jetpack uses the backpack slot. Double-tap Jump to toggle
+flight, hold Jump to rise or Sneak to descend. Land before taking it off.
+The concentrate goes into construction. Flying consumes no additional fuel.
+
+Upgrade a tank or crate to halve its empty weight. A High-Lift Thruster
+lifts 240 on Alderra and uses 25% less fuel per unit of weight than a
+standard thruster. Check the controller again after loading cargo.
 
 ## Jump to a milestone
 
@@ -196,6 +227,7 @@ name below. Screenshots go under `target/scenarios/`.
 | `eshara-materials.txt` | Three soils over their rocks, ores and bricks, with a Finstone pipe |
 | `eshara-walk.txt` | Walk in, refill oxygen, walk back to the landing |
 | `eshara-shade.txt` | Night, a solar roof and two portable air supplies |
+| `eshara-gear.txt` | Two control chips, three polymers and four blocks of fuel |
 | `seep-refinery.txt` | Solar refining, Silven separation and smelting, fuel and hull panels |
 
 To skip manufacturing and inspect example hulls, run

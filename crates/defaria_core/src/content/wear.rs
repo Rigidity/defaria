@@ -13,6 +13,12 @@ use super::{
 /// What wearing an item does.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Wear {
+    /// Enables flight in survival while worn.
+    pub flight: bool,
+    /// Fraction of direct contact damage prevented, from 0 to 1. Strongest wins.
+    pub contact_protection: f32,
+    /// Fraction of atmospheric breath loss prevented, from 0 to 1. Strongest wins.
+    pub breath_protection: f32,
     /// The slots it goes in, any one of them.
     pub slots: Vec<String>,
     /// How much more its wearer carries.
@@ -48,6 +54,9 @@ impl Content {
             return None;
         }
         let mut does = Vec::new();
+        if wear.flight {
+            does.push("allows flight".to_owned());
+        }
         if wear.max_weight > 0.0 {
             does.push(format!("carry {} more", wear.max_weight));
         }
@@ -100,6 +109,14 @@ pub(super) fn bake_wear(id: &str, def: &WearDef, content: &mut Content) -> Resul
         ));
     }
     check_amount("wear.adds.max_weight", def.adds.max_weight)?;
+    for (key, value) in [
+        ("contact_protection", def.adds.contact_protection),
+        ("breath_protection", def.adds.breath_protection),
+    ] {
+        if !(0.0..=1.0).contains(&value) {
+            return Err(format!("`wear.adds.{key}` must be between 0 and 1"));
+        }
+    }
     let light = check_light(def.light.unwrap_or_default())?;
     let item = &content.items[index];
     // A block can have things packed in it, which would weigh nothing, worn.
@@ -114,6 +131,9 @@ pub(super) fn bake_wear(id: &str, def: &WearDef, content: &mut Content) -> Resul
     }
     content.items[index].wear = Some(Wear {
         slots: def.slots.clone(),
+        flight: def.adds.flight,
+        contact_protection: def.adds.contact_protection,
+        breath_protection: def.adds.breath_protection,
         max_weight: def.adds.max_weight,
         light,
         extended_light: def.extended_light.unwrap_or_default(),

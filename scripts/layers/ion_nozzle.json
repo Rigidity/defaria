@@ -1,0 +1,12 @@
+{
+  "source": "drafts/ships/thruster-blue_2_front.png",
+  "layers": {
+    "ion_nozzle": {
+      "key": "s",
+      "levels": [
+        1,
+        7
+      ]
+    }
+  }
+}

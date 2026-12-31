@@ -1,6 +1,6 @@
 //! Creative and survival: whether items are used up.
 //!
-//! - **Survival**: no flying (see [`ground_in_survival`]); breaking a block puts its item in the breaker's
+//! - **Survival**: flight requires equipment (see [`ground_in_survival`]); breaking a block puts its item in the breaker's
 //!   inventory (and a block whose item is too heavy to carry won't break),
 //!   placing one uses it up (and needs one to place), and what's carried is
 //!   capped by weight. A fluid's block (water, lava) isn't placed at all:
@@ -52,16 +52,25 @@ impl GameMode {
     }
 }
 
-/// Lets a player fly in creative, and not in survival: one flying when it
-/// switches comes down on its next physics step. Both sides run it, so a
-/// client predicts its player as the server moves it.
+/// Recompute flight on both sides, including when equipment is removed.
+/// Keep creative permissions separate so equipment cannot grant noclip.
 pub fn ground_in_survival(
-    mut players: Query<(&GameMode, &mut crate::player::Player), Changed<GameMode>>,
+    content: Option<Res<Content>>,
+    mut players: Query<(
+        &GameMode,
+        &mut crate::player::Player,
+        Option<&crate::worn::Worn>,
+    )>,
 ) {
-    for (mode, mut player) in &mut players {
-        let can_fly = mode.is_creative();
-        if player.can_fly != can_fly {
-            player.can_fly = can_fly;
+    for (mode, mut player, worn) in &mut players {
+        let equipped = worn.zip(content.as_deref()).is_some_and(|(worn, content)| {
+            worn.0
+                .values()
+                .any(|stack| content.wear(stack.item).is_some_and(|wear| wear.flight))
+        });
+        if player.can_fly != mode.is_creative() || player.worn_flight != equipped {
+            player.can_fly = mode.is_creative();
+            player.worn_flight = equipped;
         }
     }
 }
@@ -189,10 +198,32 @@ mod tests {
     use crate::content::{block, fixture};
     use crate::player::Player;
 
+    #[test]
+    fn flight_follows_worn_equipment() {
+        use crate::{inventory::ItemStack, worn::Worn};
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(fixture().clone())
+            .add_systems(Update, ground_in_survival);
+        let pack = fixture().default_item("fixture:flight_pack").unwrap();
+        let mut worn = Worn::default();
+        worn.0.insert("back".into(), ItemStack::new(pack, 1));
+        let id = app
+            .world_mut()
+            .spawn((Player::default(), GameMode::Survival, worn))
+            .id();
+        app.update();
+        let player = app.world().get::<Player>(id).unwrap();
+        assert!(player.worn_flight && !player.can_fly);
+        app.world_mut().entity_mut(id).remove::<Worn>();
+        app.update();
+        assert!(!app.world().get::<Player>(id).unwrap().worn_flight);
+    }
+
     /// A player may fly in creative and not in survival, from the moment
     /// it has the mode, and as it switches.
     #[test]
-    fn only_creative_flies() {
+    fn unequipped_survivors_cannot_fly() {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
             .add_systems(Update, ground_in_survival);

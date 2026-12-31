@@ -13,7 +13,7 @@
 // Wires join wires (any conduit on the electric network), not pipes.
 {
   name: "{metal} Wire",
-  description: "Carries power. Luma conducts the most.",
+  description: "Carries power. Aurex conducts the most.",
   properties: {
     metal: { materials: "#metal", default: "luma" },
     on: {

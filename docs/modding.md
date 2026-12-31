@@ -375,15 +375,19 @@ still use `tool_damage`.
 | Saltstone | 0.52 | 0.52 | 0.22 | 1 | 85 |
 | Finstone | 0.85 | 0.85 | 0.25 | 1 | 220 |
 | Basin Rock | 0.72 | 0.72 | 0.29 | 1 | 440 |
-| Silven | 1.1 | 1 | 0.23 | 2 | 360 |
 | Brindle | 1 | 1.08 | 0.27 | 2 | 1000 |
 | Luma | 1.5 | 1.5 | 0.25 | 2 | 460 |
 | Veyrite | 2.4 | 2.208 | 0.23 | 3 | 1500 |
+| Aurex | 2.6 | 2.3 | 0.21 | 4 | 1100 |
+| Cindral | 3.5 | 3.2 | 0.25 | 4 | 2400 |
+| Silven | 2.7 | 2.4 | 0.18 | 4 | 1200 |
 
 And its drill and chainsaw bodies:
 
 | Body | `tool_heating` | `tool_cooling` | Works from cold to overheating |
 |---|---|---|---|
+| Aurex | 0.15 | 1.5 | 6.7 seconds |
+| Cindral | 0.12 | 1 | 8.3 seconds |
 | Silven | 0.2 | 1 | 5 seconds |
 | Brindle | 0.22 | 0.8 | 4.5 seconds |
 | Veyrite | 0.18 | 1 | 5.6 seconds |
@@ -2968,7 +2972,11 @@ wear: { slots: ["head"], light: [8, 12, 11] },
   `players/` files name them. Each must be a slot some player has, but not
   every player needs it.
 - **`adds`** is what it adds to the rules its wearer plays by, on top of what
-  everything else they wear adds: `max_weight` is how much more they carry.
+  everything else they wear adds. `max_weight` is how much more they carry.
+  `flight: true` allows double-tap flight while worn, without noclip.
+  `contact_protection` and `breath_protection` prevent a fraction (0 to 1)
+  of direct contact damage and negative atmospheric rates on breath stats
+  respectively. The strongest equipped value wins for each. All default off.
 - **`extended_light`** inside `wear` extends only the worn glow, independently
   of the item's light in hand. See [block lighting](#blocks).
 - **`light`** is the light it gives off while it's worn, as an item's

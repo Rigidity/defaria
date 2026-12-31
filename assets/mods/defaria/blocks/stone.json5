@@ -18,7 +18,7 @@
   ],
   // Half rock, half ore: Brindle ore is harder to mine than plain stone.
   hardness: { materials: { rock: 1, ore: 1 } },
-  // Mined as its rock is, whatever ore's in it.
+  // The rock sets the tool kind. The ore can raise the required level.
   made_of: "{rock}",
   // The rock and what's in it: a quarter of a block of its ore, which is
   // what a chunk weighs, so opening ore never makes it heavier.
