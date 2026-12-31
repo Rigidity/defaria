@@ -545,6 +545,8 @@ struct Details {
     variants: Vec<VariantRow>,
     needs: Vec<Needed>,
     batch: Option<MakeVariants>,
+    multiple_ways: bool,
+    other_way_ready: bool,
     most: u32,
     unique: bool,
     repair: bool,
@@ -563,6 +565,7 @@ impl Details {
     ) -> Self {
         let have = craftable_items(inventory);
         let most = most(content, inventory, &have, recipe, known);
+        let ways = hand_ways(content, recipe, known);
         Self {
             icon,
             makes: made_text(content, recipe, icon),
@@ -572,6 +575,11 @@ impl Details {
             variants: variants(content, &have, recipe, known),
             batch: batch_variants(content, &have, recipe, known),
             needs: needs(content, &have, recipe, most > 0),
+            multiple_ways: ways.len() > 1,
+            other_way_ready: most == 0
+                && ways
+                    .iter()
+                    .any(|way| way.id != recipe.id && can_make(content, inventory, way, known)),
             most,
             unique: unique_output(content, recipe),
             repair: recipe.repair.is_some(),
@@ -583,6 +591,7 @@ impl Details {
     fn can_make(&self) -> String {
         match self.most {
             0 if self.mended => "nothing left to mend".to_owned(),
+            0 if self.other_way_ready => "other way ready".to_owned(),
             0 => "can't make it yet".to_owned(),
             most if most >= MAX_REQUEST => format!("enough for {MAX_REQUEST}+"),
             most => format!("enough for {most}"),
@@ -739,8 +748,8 @@ fn body(panel: &mut ChildSpawnerCommands, theme: &UiTheme, details: &Details) {
                     TextColor(theme.text),
                 ));
                 if let Some(about) = &details.about {
-                    // Two rows of choices need the space for both ingredients.
-                    if details.variants.len() > 1 {
+                    // Leave room for ingredients and the buttons to switch ways.
+                    if details.variants.len() > 1 || details.multiple_ways {
                         title.insert(Tooltip(about.clone()));
                     } else {
                         words.spawn(dim(about.clone()));
