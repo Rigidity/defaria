@@ -19,6 +19,7 @@ pub struct Wear {
     pub max_weight: f32,
     /// The light it gives off, worn: red, green and blue, 0 to 15 each.
     pub light: [u8; 3],
+    pub extended_light: bool,
 }
 
 impl WearSlot {
@@ -115,6 +116,7 @@ pub(super) fn bake_wear(id: &str, def: &WearDef, content: &mut Content) -> Resul
         slots: def.slots.clone(),
         max_weight: def.adds.max_weight,
         light,
+        extended_light: def.extended_light.unwrap_or_default(),
     });
     Ok(())
 }

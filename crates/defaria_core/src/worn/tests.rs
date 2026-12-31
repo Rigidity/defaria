@@ -238,3 +238,28 @@ fn what_isnt_worn_there_comes_off() {
     let left: Vec<_> = worn.0.into_values().collect();
     assert_eq!(left, [stack("fixture:pack", 1), missing]);
 }
+
+#[test]
+fn held_block_and_worn_light_choose_their_own_curve() {
+    let content = fixture();
+    let worn = Worn([("head".to_owned(), stack("fixture:long_cap", 1))].into());
+    let mut bar = Hotbar::default();
+    bar.0[0] = Some(item("fixture:long_cap"));
+    bar.0[1] = Some(item("fixture:long_lamp"));
+    bar.0[2] = Some(item("fixture:long_hand_lamp"));
+    let by = |slot| {
+        light(
+            content,
+            &bar,
+            ActiveSlot(slot),
+            None,
+            GameMode::Creative,
+            Some(&worn),
+        )
+        .visual_sources()
+        .collect::<Vec<_>>()
+    };
+    assert_eq!(by(2), [([5, 4, 2], true), ([4, 9, 6], true)]);
+    assert_eq!(by(0), [([4, 9, 6], false), ([4, 9, 6], true)]);
+    assert_eq!(by(1), [([4, 9, 6], true), ([15, 14, 12], true)]);
+}

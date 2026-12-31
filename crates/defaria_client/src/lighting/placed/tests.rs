@@ -170,3 +170,94 @@ fn a_thin_fall_filters_borrowed_air_by_its_own_depth() {
     assert!(borrowed.levels(4)[2] < beside.levels(0)[2]);
     assert_eq!(beside.borrowed(12).levels(12)[1..], [0; 3]);
 }
+
+#[test]
+fn primary_reaches_across_two_borders_only_with_the_middle_loaded() {
+    let mut content = fixture().clone();
+    let lamp = block("lamp");
+    content.states[lamp.0 as usize].extended_light = true;
+    content.states[lamp.0 as usize].light = [15, 0, 0];
+    let source = IVec3::new(15, 8, 8);
+    let mut here = Chunk::default();
+    here.put(source, lamp);
+    let air = Chunk::default();
+    let far = ChunkCoord(IVec3::X * 2);
+    let mut tints = Tints::default();
+    let mut update = |here: &Chunk, loaded, changed| {
+        let mut dirty = HashSet::new();
+        tints.refresh(
+            &content,
+            false,
+            [changed].into_iter().collect(),
+            |c| {
+                if c == HERE {
+                    Some(here)
+                } else if c == far || (loaded && c == NEXT) {
+                    Some(&air)
+                } else {
+                    None
+                }
+            },
+            &mut dirty,
+        );
+        let red = |d| read(&tints, source + IVec3::X * d).levels(0)[1];
+        (red(18), red(20), red(22), dirty.contains(&far))
+    };
+    assert_eq!(update(&here, false, HERE), (0, 0, 0, false));
+    assert_eq!(update(&here, true, NEXT), (34, 17, 0, true));
+    assert_eq!(update(&here, false, NEXT), (0, 0, 0, true));
+    assert_eq!(update(&here, true, NEXT), (34, 17, 0, true));
+    here.put(source, BlockState::AIR);
+    assert_eq!(update(&here, true, HERE), (0, 0, 0, true));
+}
+
+#[test]
+fn a_dim_glow_can_win_nearby_then_lose_to_the_longer_tail() {
+    let mut content = fixture().clone();
+    let bright = block("red_lamp");
+    let dim = block("blue_lamp");
+    content.states[bright.0 as usize].extended_light = true;
+    content.states[bright.0 as usize].light = [15, 0, 0];
+    content.states[dim.0 as usize].light = [10, 0, 2];
+    let mut here = Chunk::default();
+    here.put(AT - 6 * IVec3::X, bright);
+    here.put(AT, dim);
+    let mut tints = Tints::default();
+    refresh(&mut tints, &content, &here, None, HERE);
+    let beside = read(&tints, AT + IVec3::Z).levels(0);
+    assert_eq!(beside[1], 9 * 17);
+    assert!(beside[3] > 0);
+    assert_eq!(read(&tints, AT + 6 * IVec3::Z).levels(0)[1], 85);
+}
+
+#[test]
+fn extension_depends_on_the_source_even_at_low_peaks() {
+    let mut content = fixture().clone();
+    let lamp = block("lamp");
+    let mut chunk = Chunk::default();
+    chunk.put(AT, lamp);
+    for peak in [1, 4, 7, 8, 12, 15] {
+        for extended in [false, true] {
+            let state = &mut content.states[lamp.0 as usize];
+            state.light = [peak; 3];
+            state.extended_light = extended;
+            let mut tints = Tints::default();
+            refresh(&mut tints, &content, &chunk, Some(&Chunk::default()), HERE);
+            if !extended {
+                assert!(tints.field.is_empty());
+                continue;
+            }
+            let end = i32::from(peak + peak.min(7));
+            for d in 0..=22 {
+                let level = (f32::from(peak) - d as f32)
+                    .max((end - d) as f32 / 2.)
+                    .max(0.);
+                let measured = read(&tints, AT + IVec3::X * d).levels(0);
+                assert!(
+                    (f32::from(measured[1]) - 17. * level).abs() <= 0.51,
+                    "{peak} at {d}"
+                );
+            }
+        }
+    }
+}

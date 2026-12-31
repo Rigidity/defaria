@@ -835,6 +835,7 @@ pub struct State {
     /// The light it gives off: red, green and blue levels, up to
     /// [`MAX_LIGHT`].
     pub light: [u8; 3],
+    pub extended_light: bool,
     /// How many levels light loses coming into it, on top of the level
     /// per block it always loses: water's 2 and leaves' 1 dim what's
     /// under them. Up to [`MAX_LIGHT`].
@@ -1140,6 +1141,7 @@ pub struct Item {
     pub place_on_fluid: bool,
     /// The light it gives off in hand, if not its block's.
     pub light: Option<[u8; 3]>,
+    pub extended_light: bool,
     /// Its icon is turned over along its rising diagonal in hand
     /// (`flip_in_hand`).
     pub flip_in_hand: bool,

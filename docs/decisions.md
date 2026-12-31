@@ -3,6 +3,21 @@
 Choices made deliberately simple for now, with what's wrong with them and
 what should replace them. Newest first.
 
+## Optional longer visual falloff (2026-12-30)
+
+**Decision.** A source can request `extended_light`. A fixed curve
+doubles the last seven levels, keeping the largest budget at 22.
+Separate placed floods avoid pruning rays whose falloffs cross.
+Equipment groups by peak and curve, sharing a shadow box sized for
+the longest reach. No existing game source opts in.
+
+**Limits.** The two curves bound the work and storage. Only loaded
+chunks transmit light. An opaque fluid's thin fall borrowing mixed
+light still dims the combined sample at the ordinary rate, so with
+a nonzero filter it can look too dark. Revisit the two curves if
+mods need more distances, or the borrowing if a filtered opaque fluid
+needs to preserve the extended tail.
+
 ## Fade a whole tint over the lamp's reach (2026-12-29)
 
 **Context.** Subtracting one from each level turns amber red and a
@@ -1664,11 +1679,11 @@ Until now they shone through walls.
 
 **Decision.** The client spreads each drawn light through the voxels
 around it by block light's own rules (`LightTable::crossing`, tested
-against the server's flood fill's), within a box 32 voxels a side, and
+against the server's flood fill's), within a box 32 voxels a side (48 beyond 15 steps), and
 keeps each voxel's *detour*: how much more the light lost getting there
 than the straight line along the axes, or that it doesn't get there. The
-boxes go to the shader in a storage buffer (half a megabyte with every
-light drawn), which takes the detour off the light's level less its
+boxes go to the shader in a storage buffer (half a megabyte for 16 ordinary lights,
+1.69 MiB for 16 long ones), which takes the detour off the light's level less its
 straight distance, blended across a face with its neighbours as the
 mesher blends block light, leaving out voxels it doesn't reach.
 

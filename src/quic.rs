@@ -99,7 +99,7 @@ pub use defaria_core::server_list::DEFAULT_PORT;
 
 /// The protocol's version: a client and server of different ones refuse
 /// each other.
-pub const PROTOCOL: u32 = 80;
+pub const PROTOCOL: u32 = 81;
 
 fn protocol_refusal(protocol: u32) -> Option<String> {
     (protocol != PROTOCOL)
@@ -1537,7 +1537,7 @@ mod tests {
 
     #[test]
     fn older_wire_formats_require_a_new_handshake() {
-        for old in [78, 79] {
+        for old in [78, 79, 80] {
             assert!(!alpn().contains(&format!("defaria/{old}").into_bytes()));
             assert!(protocol_refusal(old).is_some());
         }

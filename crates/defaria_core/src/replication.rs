@@ -38,8 +38,8 @@ pub struct Replicated(pub Kind);
 /// entity's replica, which lights the world around it from its eyes
 /// (`defaria_client::dynamic_light`).
 ///
-/// Lights at the same point with the same reach fade together and can be
-/// merged at the source. Keep different reaches separate until shading.
+/// Lights at the same point with the same peak and curve fade together and can be
+/// merged at the source. Keep different curves and peaks separate until shading.
 /// A single light (or none) takes just four bytes on the wire.
 #[derive(
     Component, Reflect, Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize,
@@ -48,6 +48,8 @@ pub struct Replicated(pub Kind);
 pub enum HandLight {
     Single([u8; 3]),
     ByReach([[u8; 3]; MAX_LIGHT as usize]),
+    Extended([u8; 3]),
+    Mixed([[u8; 3]; MAX_LIGHT as usize * 2]),
 }
 
 impl Default for HandLight {
@@ -57,16 +59,36 @@ impl Default for HandLight {
 }
 
 impl HandLight {
-    /// Each distinct reach, with the brightest emission at it per channel.
-    pub fn sources(&self) -> impl Iterator<Item = [u8; 3]> + '_ {
+    /// Group only identical falloffs. The second half of Mixed holds
+    /// extended sources, in the same peak order as the first half.
+    pub fn visual_sources(&self) -> impl Iterator<Item = ([u8; 3], bool)> + '_ {
         let all: &[[u8; 3]] = match self {
-            Self::Single(rgb) => std::slice::from_ref(rgb),
-            Self::ByReach(by_reach) => by_reach,
+            Self::Single(rgb) | Self::Extended(rgb) => std::slice::from_ref(rgb),
+            Self::ByReach(rows) => rows,
+            Self::Mixed(rows) => rows,
         };
+        let extended = matches!(self, Self::Extended(_));
         all.iter()
-            .copied()
-            .filter(|rgb| *rgb != [0; 3])
-            .map(|rgb| rgb.map(|level| level.min(MAX_LIGHT)))
+            .enumerate()
+            .filter(|(_, rgb)| **rgb != [0; 3])
+            .map(move |(i, rgb)| {
+                (
+                    rgb.map(|level| level.min(MAX_LIGHT)),
+                    extended || i >= MAX_LIGHT as usize,
+                )
+            })
+    }
+
+    pub fn sources(&self) -> impl Iterator<Item = [u8; 3]> + '_ {
+        self.visual_sources().map(|(rgb, _)| rgb)
+    }
+
+    pub fn single(rgb: [u8; 3], extended: bool) -> Self {
+        if extended && rgb != [0; 3] {
+            Self::Extended(rgb)
+        } else {
+            Self::Single(rgb)
+        }
     }
 
     /// At the eyes, before any distance or filters.
@@ -75,16 +97,18 @@ impl HandLight {
             .fold([0; 3], |a, b| std::array::from_fn(|i| a[i].max(b[i])))
     }
 
-    pub(crate) fn combine(lights: impl Iterator<Item = [u8; 3]>) -> Self {
-        let mut by_reach = [[0; 3]; MAX_LIGHT as usize];
+    pub(crate) fn combine(lights: impl Iterator<Item = ([u8; 3], bool)>) -> Self {
+        let mut by_reach = [[0; 3]; MAX_LIGHT as usize * 2];
+        let mut any_extended = false;
         let mut count = 0;
         let mut last = 0;
-        for rgb in lights {
+        for (rgb, extended) in lights {
             let reach = rgb.into_iter().max().unwrap().min(MAX_LIGHT);
             if reach == 0 {
                 continue;
             }
-            last = usize::from(reach - 1);
+            any_extended |= extended;
+            last = usize::from(reach - 1) + usize::from(extended) * MAX_LIGHT as usize;
             let row = &mut by_reach[last];
             if *row == [0; 3] {
                 count += 1;
@@ -94,9 +118,11 @@ impl HandLight {
             }
         }
         if count <= 1 {
-            Self::Single(by_reach[last])
+            Self::single(by_reach[last], any_extended)
+        } else if any_extended {
+            Self::Mixed(by_reach)
         } else {
-            Self::ByReach(by_reach)
+            Self::ByReach(std::array::from_fn(|i| by_reach[i]))
         }
     }
 }
@@ -105,10 +131,20 @@ impl HandLight {
 #[test]
 fn equipment_only_combines_equal_reaches_and_bounds_the_wire_size() {
     use crate::net::{decode, encode};
-    let same = HandLight::combine([[15, 2, 0], [1, 15, 0]].into_iter());
+    let mixed = HandLight::combine([([8, 0, 0], false), ([0, 0, 8], true)].into_iter());
+    assert_eq!(
+        mixed.visual_sources().collect::<Vec<_>>(),
+        [([8, 0, 0], false), ([0, 0, 8], true)]
+    );
+    assert_eq!(decode::<HandLight>(&encode(&mixed)).unwrap(), mixed);
+    let same = HandLight::combine([[15, 2, 0], [1, 15, 0]].into_iter().map(|rgb| (rgb, false)));
     assert_eq!(same, HandLight::Single([15, 15, 0]));
     assert_eq!(encode(&same).len(), 4);
-    let both = HandLight::combine([[15, 0, 0], [0, 0, 8], [0; 3]].into_iter());
+    let both = HandLight::combine(
+        [[15, 0, 0], [0, 0, 8], [0; 3]]
+            .into_iter()
+            .map(|rgb| (rgb, false)),
+    );
     assert_eq!(both.emission(), [15, 0, 8]);
     assert_eq!(both.sources().collect::<Vec<_>>(), [[0, 0, 8], [15, 0, 0]]);
     assert_eq!(encode(&both).len(), 46);

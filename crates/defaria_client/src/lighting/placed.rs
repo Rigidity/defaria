@@ -1,15 +1,16 @@
 //! Color correction for placed lights. The server's block levels are
-//! still authoritative for gameplay, sky, reach and pure primaries. But
+//! still authoritative for gameplay, sky and ordinary primaries. But
 //! subtracting distance separately from a weaker channel loses the tint.
 //! Carry that channel along the same paths at the peak's strength here.
 //!
 //! For source levels c <= p and cost d, B(c-d) <= B(c)*B(p-d)/B(p)
 //! for our zero-based exponential B. So the corrected values only ever
-//! add to the old ones. We need no second flood for white or primaries.
-//! Only chunks reached by a mixed source keep the extra three bytes per
+//! add to the old ones. We need no second flood for ordinary white or primaries.
+//! Only chunks reached by a mixed or extended source keep the extra three bytes per
 //! voxel, regardless of how many tints overlap.
 
-use super::{brightness, tint};
+use super::{EXTRA, brightness, reach, tint};
+
 use bevy::{
     platform::collections::{HashMap, HashSet},
     prelude::*,
@@ -85,7 +86,12 @@ impl Sample {
 
 type Rgb = [u8; 3];
 
-const _: () = assert!((MAX_LIGHT as usize) <= CHUNK_SIZE);
+const MAX_REACH: u8 = MAX_LIGHT + EXTRA;
+// Each source sits in the middle chunk. A path loses at least one
+// level per step, so it cannot walk off the corresponding grid.
+const SHORT: usize = 3usize.pow(3);
+const LONG: usize = 5usize.pow(3);
+const _: () = assert!(MAX_LIGHT as usize <= CHUNK_SIZE && MAX_REACH as usize <= 2 * CHUNK_SIZE);
 
 /// Supplement to the original levels, in the same fractional levels
 /// already used by vertices (17 steps per level).
@@ -113,7 +119,8 @@ impl Colors {
         }
     }
 
-    fn put(&mut self, index: usize, color: Rgb, level: u8, dim: u8) {
+    fn put(&mut self, index: usize, color: Rgb, level: u8, dim: u8, extended: bool) {
+        let faded = if extended { extended_fade } else { faded };
         let row = &mut self.rows[index / CHUNK_SIZE];
         if *row == 0 {
             self.values.push([[0; 3]; CHUNK_SIZE]);
@@ -194,6 +201,7 @@ impl Colors {
 #[derive(Resource, Default)]
 pub(crate) struct Tints {
     sources: HashMap<ChunkCoord, Vec<Ray>>,
+    extended: HashMap<ChunkCoord, Vec<Ray>>,
     field: HashMap<ChunkCoord, Colors>,
     flood: Flood,
     table: Option<LightTable>,
@@ -205,7 +213,7 @@ impl Tints {
     }
 
     /// An edit (including closing a path, losing a chunk or removing a
-    /// source) can only affect its own chunk and the 26 around it. A
+    /// source) can affect a second ring only near an extended source. A
     /// weaker channel changing needn't change any of the server's levels.
     pub fn refresh<'a>(
         &mut self,
@@ -228,43 +236,44 @@ impl Tints {
         if changed.is_empty() {
             return;
         }
+        let mut affected = HashSet::new();
         for &coord in &changed {
             self.sources.remove(&coord);
+            // Remember the old reach even if the last source disappears.
+            if self.extended.remove(&coord).is_some() {
+                affected.extend(coord.around(2));
+            }
             if let Some(chunk) = read(coord) {
-                let lamps = emitters(content, chunk);
+                let (lamps, extended) = emitters(content, chunk);
                 if !lamps.is_empty() {
                     self.sources.insert(coord, lamps);
                 }
+                if !extended.is_empty() {
+                    self.extended.insert(coord, extended);
+                }
             }
         }
-        if self.sources.is_empty() && self.field.is_empty() {
+        if self.sources.is_empty() && self.extended.is_empty() && self.field.is_empty() {
             return;
         }
 
-        let mut affected = HashSet::new();
         for coord in changed {
-            if coord
+            if !self.extended.is_empty() && coord.around(2).any(|c| self.extended.contains_key(&c))
+            {
+                affected.extend(coord.around(2));
+            } else if coord
                 .around(1)
                 .any(|c| self.sources.contains_key(&c) || self.field.contains_key(&c))
             {
                 affected.extend(coord.around(1));
             }
         }
-        let mut groups = HashSet::new();
-        for &target in &affected {
-            groups.extend(target.around(1).filter(|c| self.sources.contains_key(c)));
-        }
         let table = self.table.get_or_insert_with(|| LightTable::new(content));
         let mut next = HashMap::new();
-        for center in groups {
-            let chunks: [_; 27] = std::array::from_fn(|i| {
-                let i = i as i32;
-                let coord = ChunkCoord(center.0 + IVec3::new(i % 3, i / 3 % 3, i / 9) - IVec3::ONE);
-                Some((coord, read(coord)?, affected.contains(&coord)))
-            });
-            self.flood
-                .spread(&self.sources[&center], table, content, &chunks, &mut next);
-        }
+        self.flood
+            .refresh::<SHORT>(&self.sources, &affected, table, content, &read, &mut next);
+        self.flood
+            .refresh::<LONG>(&self.extended, &affected, table, content, &read, &mut next);
         for coord in affected {
             let before = self.field.remove(&coord);
             let after = next.remove(&coord);
@@ -306,22 +315,26 @@ fn unit(rgb: Rgb) -> Rgb {
 }
 
 /// Light escaping a closed face directly onto an exposed film.
-pub(crate) fn one_step(rgb: Rgb) -> Rgb {
+pub(crate) fn one_step(rgb: Rgb, extended: bool) -> Rgb {
     let peak = rgb[0].max(rgb[1]).max(rgb[2]);
+    if extended && peak > 0 {
+        return extended_fade(unit(rgb), reach(peak, true) - 1);
+    }
     if peak <= 1 {
         return [0; 3];
     }
     faded(unit(rgb), peak - 1)
 }
 
-fn emitters(content: &Content, chunk: &Chunk) -> Vec<Ray> {
+fn emitters(content: &Content, chunk: &Chunk) -> (Vec<Ray>, Vec<Ray>) {
+    let mut long = Vec::new();
     let mut rays = Vec::new();
     if let ChunkArray::Uniform(block) = chunk.voxels()
         && let ChunkArray::Uniform((fluid, _)) = chunk.fluid_layer()
         && content.state(*block).light == [0; 3]
         && content.state(*fluid).light == [0; 3]
     {
-        return rays;
+        return (rays, long);
     }
     for (index, (block, (fluid, _))) in chunk
         .voxels()
@@ -330,18 +343,27 @@ fn emitters(content: &Content, chunk: &Chunk) -> Vec<Ray> {
         .enumerate()
     {
         for state in [block, fluid] {
-            let rgb = content.state(*state).light;
+            let source = content.state(*state);
+            let rgb = source.light;
             let peak = rgb[0].max(rgb[1]).max(rgb[2]);
-            if rgb.iter().any(|&c| c > 0 && c < peak) {
+            if peak == 0 {
+                continue;
+            }
+            if source.extended_light || rgb.iter().any(|&c| c > 0 && c < peak) {
+                let (rays, center) = if source.extended_light {
+                    (&mut long, LONG / 2)
+                } else {
+                    (&mut rays, SHORT / 2)
+                };
                 rays.push(Ray {
-                    address: (13 * CHUNK_VOLUME + index) as u32,
+                    address: (center * CHUNK_VOLUME + index) as u32,
                     color: unit(rgb),
-                    strength: peak,
+                    strength: reach(peak, source.extended_light),
                 });
             }
         }
     }
-    rays
+    (rays, long)
 }
 
 /// Brightest first. Once an equal or stronger ray has carried as much
@@ -350,7 +372,7 @@ fn emitters(content: &Content, chunk: &Chunk) -> Vec<Ray> {
 /// because a stronger light passed through.
 #[derive(Default)]
 struct Flood {
-    buckets: [Vec<Ray>; MAX_LIGHT as usize + 1],
+    buckets: [Vec<Ray>; MAX_REACH as usize + 1],
     best: Vec<Rgb>,
 }
 
@@ -362,53 +384,102 @@ fn raise(dest: &mut Rgb, other: Rgb) -> bool {
     *dest != old
 }
 
-/// The 27 chunks are consecutive, the source chunk in the middle.
+/// The chunks are consecutive, the source chunk in the middle.
 /// One step from each local index, including strides across a chunk
 /// boundary. A level-15 lamp dies before it can step out of this box.
-fn strides() -> &'static [[i32; 6]] {
+fn strides(side: i32) -> &'static [[i32; 6]] {
     use std::sync::LazyLock;
-    static STEPS: LazyLock<Vec<[i32; 6]>> = LazyLock::new(|| {
+    static SHORT_STEPS: LazyLock<Vec<[i32; 6]>> = LazyLock::new(|| build(3));
+    static LONG_STEPS: LazyLock<Vec<[i32; 6]>> = LazyLock::new(|| build(5));
+    fn build(side: i32) -> Vec<[i32; 6]> {
         (0..CHUNK_VOLUME)
             .map(|index| {
                 DIRECTIONS.map(|delta| {
                     let (offset, local) = ChunkCoord::split(Chunk::position_of(index) + delta);
                     let c = offset.0;
-                    (c.x + 3 * c.y + 9 * c.z) * CHUNK_VOLUME as i32 + Chunk::index_of(local) as i32
+                    (c.x + side * c.y + side * side * c.z) * CHUNK_VOLUME as i32
+                        + Chunk::index_of(local) as i32
                         - index as i32
                 })
             })
             .collect()
-    });
-    &STEPS
+    }
+    if side == 3 { &SHORT_STEPS } else { &LONG_STEPS }
+}
+
+fn extended_fade(color: Rgb, budget: u8) -> Rgb {
+    // A budget of 14 or less loses half a level per step.
+    if budget >= 2 * EXTRA {
+        return faded(color, budget - EXTRA);
+    }
+    if budget.is_multiple_of(2) {
+        return faded(color, budget / 2);
+    }
+    use std::sync::LazyLock;
+    static HALF: LazyLock<[[u8; 256]; EXTRA as usize]> =
+        LazyLock::new(|| std::array::from_fn(|i| fade_row(super::power(i as f32 + 0.5))));
+    color.map(|v| HALF[budget as usize / 2][v as usize])
 }
 
 fn faded(color: Rgb, level: u8) -> Rgb {
     use std::sync::LazyLock;
-    static LEVELS: LazyLock<[[u8; 256]; MAX_LIGHT as usize + 1]> = LazyLock::new(|| {
-        std::array::from_fn(|level| {
-            std::array::from_fn(|t| {
-                let power = brightness(level as u8) * t as f32 / 255.;
-                let black = super::LEVEL_FALLOFF.powi(MAX_LIGHT as i32);
-                let value =
-                    MAX_LIGHT as f32 - (power * (1. - black) + black).log(super::LEVEL_FALLOFF);
-                (value * 17.).round() as u8
-            })
-        })
-    });
+    static LEVELS: LazyLock<[[u8; 256]; MAX_LIGHT as usize + 1]> =
+        LazyLock::new(|| std::array::from_fn(|level| fade_row(brightness(level as u8))));
     color.map(|v| LEVELS[level as usize][v as usize])
 }
 
+fn fade_row(peak: f32) -> [u8; 256] {
+    std::array::from_fn(|t| {
+        let power = peak * t as f32 / 255.;
+        let black = super::LEVEL_FALLOFF.powi(MAX_LIGHT as i32);
+        let value = MAX_LIGHT as f32 - (power * (1. - black) + black).log(super::LEVEL_FALLOFF);
+        (value * 17.).round() as u8
+    })
+}
+
 impl Flood {
-    fn spread(
+    // Separate floods so a short ray cannot prune a longer, dimmer one.
+    fn refresh<'a, const N: usize>(
+        &mut self,
+        sources: &HashMap<ChunkCoord, Vec<Ray>>,
+        affected: &HashSet<ChunkCoord>,
+        table: &LightTable,
+        content: &Content,
+        read: &impl Fn(ChunkCoord) -> Option<&'a Chunk>,
+        out: &mut HashMap<ChunkCoord, Colors>,
+    ) {
+        if sources.is_empty() {
+            return;
+        }
+        let side = if N == SHORT { 3 } else { 5 };
+        let radius = side / 2;
+        let mut groups = HashSet::new();
+        for &target in affected {
+            groups.extend(target.around(radius).filter(|c| sources.contains_key(c)));
+        }
+        for center in groups {
+            let chunks: [_; N] = std::array::from_fn(|i| {
+                let i = i as i32;
+                let coord = ChunkCoord(
+                    center.0 + IVec3::new(i % side, i / side % side, i / (side * side))
+                        - IVec3::splat(radius),
+                );
+                Some((coord, read(coord)?, affected.contains(&coord)))
+            });
+            self.spread(&sources[&center], table, content, &chunks, out);
+        }
+    }
+
+    fn spread<const N: usize>(
         &mut self,
         lamps: &[Ray],
         table: &LightTable,
         content: &Content,
-        chunks: &[Option<(ChunkCoord, &Chunk, bool)>; 27],
+        chunks: &[Option<(ChunkCoord, &Chunk, bool)>; N],
         out: &mut HashMap<ChunkCoord, Colors>,
     ) {
-        let offsets = strides();
-        let mut result: [_; 27] = std::array::from_fn(|i| {
+        let offsets = strides(if N == SHORT { 3 } else { 5 });
+        let mut result: [_; N] = std::array::from_fn(|i| {
             let (coord, _, write) = chunks[i]?;
             if write { out.remove(&coord) } else { None }
         });
@@ -435,16 +506,20 @@ impl Flood {
                 } else {
                     0
                 };
-                result[slot]
-                    .get_or_insert_with(Colors::new)
-                    .put(index, ray.color, level, dim);
+                result[slot].get_or_insert_with(Colors::new).put(
+                    index,
+                    ray.color,
+                    level,
+                    dim,
+                    N == LONG,
+                );
             }
             let offer = table.offered(voxel, level, 1, 0);
             if offer > 0 {
                 buckets[offer as usize].push(ray);
             }
         };
-        let Some((center_coord, center, write_center)) = chunks[13] else {
+        let Some((center_coord, center, write_center)) = chunks[N / 2] else {
             return;
         };
         for &lamp in lamps {
@@ -468,10 +543,10 @@ impl Flood {
             enter(lamp, voxel, lamp.strength, &mut self.buckets);
         }
         if self.buckets.iter().any(|b| !b.is_empty()) {
-            self.best.resize(27 * CHUNK_VOLUME, [0; 3]);
+            self.best.resize(N * CHUNK_VOLUME, [0; 3]);
             self.best.fill([0; 3]);
         }
-        for offer in (1..MAX_LIGHT).rev() {
+        for offer in (1..if N == SHORT { MAX_LIGHT } else { MAX_REACH }).rev() {
             while let Some(ray) = self.buckets[offer as usize].pop() {
                 let addr = ray.address as usize;
                 let index = addr % CHUNK_VOLUME;

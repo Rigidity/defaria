@@ -209,6 +209,8 @@ fn block_item(
         file.and_then(|file| file.def.light)
             .map(check_light)
             .transpose()?,
+        file.and_then(|file| file.def.extended_light)
+            .unwrap_or_default(),
         file.is_some_and(|file| file.def.flip_in_hand),
         file.and_then(|file| file.def.upright_in_hand)
             .unwrap_or(true),
@@ -362,6 +364,7 @@ fn standalone_item(
         item_def.place_on_fluid,
         fluid_capacity(item_def.fluid_container)?,
         item_def.light.map(check_light).transpose()?,
+        item_def.extended_light.unwrap_or_default(),
         item_def.flip_in_hand,
         item_def.upright_in_hand.unwrap_or(item_def.block.is_some()),
         food,
@@ -606,6 +609,7 @@ fn push_item(
     place_on_fluid: bool,
     fluid_capacity: Option<u64>,
     light: Option<[u8; 3]>,
+    extended_light: bool,
     flip_in_hand: bool,
     upright_in_hand: bool,
     food: Option<Food>,
@@ -631,6 +635,7 @@ fn push_item(
         place_on_fluid,
         fluid_capacity,
         light,
+        extended_light,
         flip_in_hand,
         upright_in_hand,
         food,

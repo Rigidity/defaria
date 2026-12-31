@@ -1,0 +1,28 @@
+# The editor works on a private copy. Variants can turn the switch off.
+wait 3
+open defaria/blocks/lamp.json5
+set .extended_light true
+set .variants[1].extended_light false
+errors 0
+save
+unsaved 0
+expect .extended_light true
+expect .variants[1].extended_light false
+remove .variants[1].extended_light
+remove .extended_light
+save
+unsaved 0
+open defaria/items/wick_headlamp.json5
+set .wear.extended_light true
+set .light [1, 3, 5]
+set .extended_light false
+errors 0
+save
+unsaved 0
+expect .wear.extended_light true
+expect .extended_light false
+remove .extended_light
+remove .wear.extended_light
+save
+unsaved 0
+errors 0

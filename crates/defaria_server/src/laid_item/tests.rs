@@ -666,6 +666,23 @@ fn it_is_saved_with_its_block() {
 /// Clients are shown it as it's laid, with the light it gives off in hand,
 /// and not once it's gone.
 #[test]
+fn extended_item_stays_extended_when_laid_down() {
+    let mut app = app();
+    let lamp = item("fixture:long_hand_lamp");
+    let player = player(&mut app, GameMode::Survival, Some(ItemStack::one(lamp)));
+    click(&mut app, player, eyes(0.0), true);
+    let mut shown = app.world_mut().query::<(&Replicated, &HandLight)>();
+    let (_, hand) = shown
+        .iter(app.world())
+        .find(|(shown, _)| shown.0 == Kind::Laid(lamp))
+        .unwrap();
+    assert_eq!(
+        hand.visual_sources().collect::<Vec<_>>(),
+        [([5, 4, 2], true)]
+    );
+}
+
+#[test]
 fn clients_are_shown_it() {
     let mut app = app();
     let lamp = item("fixture:hand_lamp");

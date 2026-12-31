@@ -51,12 +51,24 @@ pub fn item_light(
     inventory: Option<&Inventory>,
     mode: GameMode,
 ) -> [u8; 3] {
-    let Some(item) = held_item(hotbar, active, inventory, mode) else {
-        return [0; 3];
-    };
-    let own = content.item_of(item).and_then(|item| item.light);
-    own.or_else(|| Some(content.state(hotbar.block(active, content)?).light))
+    item_source(content, hotbar, active, inventory, mode)
         .unwrap_or_default()
+        .0
+}
+
+pub(crate) fn item_source(
+    content: &Content,
+    hotbar: &Hotbar,
+    active: ActiveSlot,
+    inventory: Option<&Inventory>,
+    mode: GameMode,
+) -> Option<([u8; 3], bool)> {
+    let item = content.item_of(held_item(hotbar, active, inventory, mode)?)?;
+    if let Some(rgb) = item.light {
+        return Some((rgb, item.extended_light));
+    }
+    let state = content.state(hotbar.block(active, content)?);
+    Some((state.light, state.extended_light))
 }
 
 /// The item in a player's hand: the active slot's, while they have one of

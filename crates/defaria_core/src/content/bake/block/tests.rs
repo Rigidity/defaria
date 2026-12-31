@@ -33,11 +33,15 @@ fn blocks_give_off_the_light_they_say() {
         (
             "blocks/lamp.json5",
             r#"{
-                properties: { color: ["red", "off"] },
+                properties: { color: ["red", "off", "blue"] },
+                extended_light: true,
                 model: "quad",
                 textures: { all: "a" },
                 light: [15, 2, 0],
-                variants: [{ when: { color: "off" }, light: [0, 0, 0] }],
+                variants: [
+                    { when: { color: "off" }, light: [0, 0, 0] },
+                    { when: { color: "blue" }, light: [0, 0, 15], extended_light: false },
+                ],
             }"#,
         ),
         (
@@ -50,10 +54,18 @@ fn blocks_give_off_the_light_they_say() {
     let red = content.state(lamp.state(&[("color", "red")]).unwrap());
     assert_eq!(red.light, [15, 2, 0]);
     assert!(red.emits_light());
+    assert!(red.extended_light);
+    assert!(
+        !content
+            .state(lamp.state(&[("color", "blue")]).unwrap())
+            .extended_light
+    );
     let off = content.state(lamp.state(&[("color", "off")]).unwrap());
     assert!(!off.emits_light());
+    assert!(off.extended_light);
     let plain = content.state(content.default_state("test:plain").unwrap());
     assert_eq!(plain.light, [0; 3]);
+    assert!(!plain.extended_light);
     assert!(!plain.is_opaque(), "a quad lets light through");
     assert!(
         crate::content::fixture()

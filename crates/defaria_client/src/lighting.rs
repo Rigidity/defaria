@@ -6,6 +6,18 @@ pub(crate) mod placed;
 use bevy::prelude::*;
 use defaria_core::light::{Light, MAX_LIGHT};
 
+/// Double the distance covered by the last seven levels. The inverse
+/// curve is shared with voxel.wesl. Zero emission always stays dark.
+pub(crate) const EXTRA: u8 = 7;
+
+pub(crate) fn reach(peak: u8, extended: bool) -> u8 {
+    if extended {
+        peak + peak.min(EXTRA)
+    } else {
+        peak
+    }
+}
+
 /// Each level of light down is this much dimmer.
 const LEVEL_FALLOFF: f32 = 0.85;
 /// The least light anything gets, so unlit caves aren't pure black.
@@ -22,8 +34,7 @@ fn power(level: f32) -> f32 {
     (scaled - darkest) / (1.0 - darkest)
 }
 
-/// The source's linear color at unit peak and the number of levels it
-/// reaches. Fade the peak alone, so the weaker channels don't die first.
+/// The source's linear color at unit peak and its peak level. Fade the peak alone, so the weaker channels don't die first.
 pub(crate) fn tint(levels: Vec3) -> Vec4 {
     let reach = levels.max_element();
     let rgb = Vec3::from_array(levels.to_array().map(power));

@@ -705,6 +705,16 @@ A block that gives off light is drawn fully lit, unless its `glows`
 says otherwise. Variants can set `light` too; a later one replaces an
 earlier one's.
 
+**`extended_light: true`** doubles the distance covered by the last seven
+levels for drawing only. For example, `light: [15, 14, 12], extended_light: true`
+keeps the first eight steps unchanged and fades out at step 22 instead
+of 15. A level-4 glow fades out at 8. Zero stays dark. Walls still stop
+light, and filters and detours spend the same path budget as steps.
+Scripts and gameplay keep the ordinary levels. Omit the field for normal
+reach. A variant inherits it independently of `light` and can set it to
+`false` again. The longer reach costs extra work near edits and for
+shadows of moving lights.
+
 Its item gives off the same light in the player's hand, while they have
 one (or play in creative): a torch lights the way as it's carried, for
 everyone who can see the player carrying it. The light is the state its
@@ -2680,6 +2690,10 @@ and weight are those of the block state the item places, or 0 for an
 item that places none. An item has the stats of the block state it
 places as well as its own, its own winning where both have one.
 
+Set **`extended_light: true`** alongside an item's own `light` to extend
+its [visual reach](#blocks) in hand or when laid down. With no item
+`light`, the hand inherits both settings from the placed state.
+
 **`light`** is the light it gives off in a player's hand: red, green and
 blue, 0 to 15 each, as a block's [`light`](#blocks). Left out, that of the
 block it places: a lantern that places nothing needs its own, and a lamp
@@ -2950,6 +2964,8 @@ wear: { slots: ["head"], light: [8, 12, 11] },
   every player needs it.
 - **`adds`** is what it adds to the rules its wearer plays by, on top of what
   everything else they wear adds: `max_weight` is how much more they carry.
+- **`extended_light`** inside `wear` extends only the worn glow, independently
+  of the item's light in hand. See [block lighting](#blocks).
 - **`light`** is the light it gives off while it's worn, as an item's
   [`light`](#items) is in the hand. With several, and one in the hand, the
   lights fade over their own ranges before the brightest of each colour

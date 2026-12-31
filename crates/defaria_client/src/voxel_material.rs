@@ -126,7 +126,7 @@ impl From<&VoxelMaterial> for VoxelMaterialKey {
 
 /// The light that isn't baked into chunk meshes. Kept up to date by
 /// `dynamic_light`.
-#[derive(ShaderType, Debug, Clone, Copy, PartialEq)]
+#[derive(ShaderType, Debug, Clone, PartialEq)]
 pub struct Lighting {
     /// Sky light's linear colour at full strength; `w` is how far out the
     /// loaded land reaches, in blocks, past which distant land's water
@@ -135,8 +135,9 @@ pub struct Lighting {
     /// How many of `dynamic` are in use.
     pub dynamic_count: u32,
     pub dynamic: [GpuDynamicLight; MAX_DYNAMIC_LIGHTS],
-    /// Linear tints and their individual ranges, grouped by light position.
-    pub sources: [[Vec4; defaria_core::light::MAX_LIGHT as usize]; MAX_DYNAMIC_LIGHTS],
+    /// Linear tints and signed peaks (negative for extended lights), grouped by light position.
+    #[shader(size(runtime))]
+    pub sources: Vec<Vec4>,
 }
 
 impl Default for Lighting {
@@ -145,7 +146,7 @@ impl Default for Lighting {
             sky: Vec4::ONE,
             dynamic_count: 0,
             dynamic: [GpuDynamicLight::default(); MAX_DYNAMIC_LIGHTS],
-            sources: [[Vec4::ZERO; defaria_core::light::MAX_LIGHT as usize]; MAX_DYNAMIC_LIGHTS],
+            sources: Vec::new(),
         }
     }
 }
@@ -646,9 +647,9 @@ mod tests {
             "let sides = select(openings, 0u, wrapped);",
             "flags | (pieces << PIECES_SHIFT) | (sides << SIDES_SHIFT)",
             "dynamic_light(in.world_position, normal, in.lit_voxel, in.face.y >> SIDES_SHIFT)",
-            "around = detour_at(i, light.origin.xyz, voxel);",
+            "around = detour_at(base, size, light.origin.xyz, voxel);",
             "if (sides & (1u << side)) != 0u {",
-            "around = min(around, detour_at(i, light.origin.xyz, voxel + SIDES[side]));",
+            "around = min(around, detour_at(base, size, light.origin.xyz, voxel + SIDES[side]));",
             "out.flow = vec3<f32>(vertex.flow, local.x + local.z - 1.0);",
             "let gap = select(in.flow.x, in.flow.y, in.flow.z > 0.0);",
             "let width = fwidth(gap);",
@@ -741,15 +742,24 @@ mod tests {
         use crate::dynamic_light::reach::{PARTS, REACH_SIZE, UNREACHED};
         for line in [
             format!("const REACH_SIZE: i32 = {REACH_SIZE};"),
-            format!("const UNREACHED: f32 = {UNREACHED}.0;"),
+            format!("if packed == {UNREACHED}.0 {{ return UNREACHED; }}"),
             format!("const REACH_PARTS: f32 = {PARTS}.0;"),
-            format!(
-                "sources: array<array<vec4<f32>, {}>, MAX_DYNAMIC_LIGHTS>,",
-                defaria_core::light::MAX_LIGHT
-            ),
+            "if size == LONG_SIZE { return max(packed, 2.0 * (packed - 64.0)); }".into(),
+            "sources: array<vec4<f32>>,".into(),
             "let cost = away + around / REACH_PARTS;".into(),
-            "let source = lighting.sources[i][j];".into(),
-            "let level = max(source.w - cost, 0.0) * facing;".into(),
+            "let source = lighting.sources[first + j];".into(),
+            format!(
+                "let budget = peak + min(peak, {}.0) - cost;",
+                crate::lighting::EXTRA
+            ),
+            format!(
+                "level = max(budget - {}.0, budget * 0.5);",
+                crate::lighting::EXTRA
+            ),
+            format!(
+                "const LONG_SIZE: i32 = {};",
+                crate::dynamic_light::reach::LONG_SIZE
+            ),
             "result = max(result, source.rgb * brightness(vec3<f32>(level)));".into(),
             "origin: vec4<i32>,".into(),
         ] {
