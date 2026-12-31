@@ -52,12 +52,13 @@ wood works. Save fuel for three seconds of firing.
    and the smooth stone, then one Batch Bin with the other two planks
    and the plain rock.
 2. Sneak to put the tube on the furnace. Stand on a step to put the bin
-   on the tube. Put two logs in Fuel and two cobbles in the bin. Watch
-   the cobbles travel down and the furnace light up.
+   on the tube. Put two logs in Fuel and two matching cobbles in the bin.
+   Watch the cobbles travel down and the furnace light up.
 3. To leave it running through a change of product, add a second tube
    and bin below the furnace. If building from scratch, start with the
    lower bin, then stack tube, furnace, tube and bin. Use a ledge to
-   reach the top. Put two cobbles and two matching logs in the top bin.
+   reach the top. Put two matching cobbles and two matching logs
+   in the top bin.
    With two logs for fuel, the lower bin should collect two smooth stone
    and three charcoal. Keep pairs of logs together. An odd log left in
    the furnace input blocks the next job.

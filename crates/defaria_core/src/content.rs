@@ -2557,18 +2557,21 @@ mod tests {
                 plan_known(&content, &have, recipe, 1, Known::Only(&known))
             };
             // One log's three planks cover both. The tube needs a real firing.
-            assert_eq!(
-                craft("batch_bin", [(planks, 2), (stone, 1)].into()).units,
-                1
-            );
+            let bin = craft("batch_bin", [(planks, 2), (stone, 1)].into());
+            assert_eq!(bin.units, 1);
+            assert_eq!(bin.steps[0].outputs, [(item("defaria:batch_bin"), 1)]);
             assert_eq!(
                 craft("wooden_tube", [(planks, 1), (stone, 1)].into()).units,
                 0
             );
             let tube = craft("wooden_tube", [(planks, 1), (smooth, 1)].into());
             assert_eq!(tube.units, 1);
-            let (frame, count) = tube.steps.last().unwrap().outputs[0];
-            assert_eq!(count, 1);
+            let frame = content
+                .item("defaria:tube")
+                .unwrap()
+                .state(&[("frame", wood)])
+                .unwrap();
+            assert_eq!(tube.steps[0].outputs, [(frame, 1)]);
             let block = content.item_state(frame).unwrap().block.unwrap();
             let conduit = content.conduit(block).unwrap();
             assert_eq!(conduit.throughput, 2.);

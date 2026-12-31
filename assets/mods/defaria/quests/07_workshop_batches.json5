@@ -1,10 +1,10 @@
 {
   line: "First steps",
   title: "Two Jobs, One Fire",
-  text: "Sneak to put a tube on the furnace. Stand on a step to top it with a bin. Put two logs in Fuel and two cobbles in the bin. Watch them drop.\n\nDig below the furnace for another tube and bin. Add two matching logs up top. Find smooth stone and charcoal below.",
+  text: "Sneak to put a tube on the furnace. Stand on a step to top it with a bin. Put two logs in Fuel and two matching cobbles in the bin. Watch them drop.\n\nDig below the furnace for another tube and bin. Add two matching logs up top. Find smooth stone and charcoal below.",
   goals: [
-    { place: "tube", text: "Place a tube above the furnace" },
-    { place: "batch_bin", text: "Place a bin on the tube" },
+    { place: "tube", text: "Place a tube" },
+    { place: "batch_bin", text: "Place a Batch Bin" },
     { have: "charcoal", text: "Collect charcoal" },
   ],
 }
