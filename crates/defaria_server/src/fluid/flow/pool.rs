@@ -598,7 +598,8 @@ fn level_found(
     let the_sea = sea.filter(|sea| {
         sea.fluid == kind && found.frontier.iter().any(|c| sea.holds(c.head, ripple))
     });
-    let groups = groups(found, the_sea.is_some());
+    let has_heaps = found.columns.iter().any(|c| c.heap);
+    let mut groups = groups(found, has_heaps && the_sea.is_none());
     // The sea itself is the group (but gaps) with the most columns where
     // it stands (see `SeaLevel::holds`), or full to a ceiling below it; the
     // rest (a basin filling through a gap from it, a lower body the region
@@ -621,33 +622,30 @@ fn level_found(
             .max_by_key(|&(_, at_level, size)| (at_level, size))
             .map(|(i, ..)| i)
     });
-    // Only the sea takes in heaps: the rest are grouped again without them
-    // (a lake behind a gap from the sea doesn't pour itself into the heap
-    // under its waterfall).
-    let mut levelling: Vec<(Vec<usize>, Target)> = Vec::new();
-    match (the_sea.map(|sea| sea.band()), sea_group) {
-        (Some(band), Some(sea)) => {
-            let ours: HashSet<usize> = groups[sea].0.iter().copied().collect();
-            levelling.push((groups[sea].0.clone(), Target::Sea(band)));
-            levelling.extend(
-                self::groups(found, false)
-                    .into_iter()
-                    .filter(|(members, _)| members.iter().all(|m| !ours.contains(m)))
-                    .map(|(members, _)| (members, Target::Own)),
-            );
+    // Only the sea takes in heaps. Without heaps, the same groups
+    // serve both purposes: take the sea first and keep the rest in order.
+    let mut levelling = Vec::new();
+    if let Some(sea) = the_sea {
+        let mut rest = has_heaps.then(|| self::groups(found, true));
+        if let Some(i) = sea_group {
+            let (members, _) = groups.remove(i);
+            if let Some(rest) = &mut rest {
+                // A lake behind a gap from the sea doesn't pour itself
+                // into the heap under its waterfall.
+                let ours: HashSet<usize> = members.iter().copied().collect();
+                rest.retain(|(group, _)| group.iter().all(|m| !ours.contains(m)));
+            }
+            levelling.push((members, Target::Sea(sea.band())));
         }
-        // (Without a sea, the groups were made without heaps already.)
-        (None, _) => levelling.extend(
-            groups
-                .into_iter()
-                .map(|(members, _)| (members, Target::Own)),
-        ),
-        (Some(_), None) => levelling.extend(
-            self::groups(found, false)
-                .into_iter()
-                .map(|(members, _)| (members, Target::Own)),
-        ),
+        if let Some(rest) = rest {
+            groups = rest;
+        }
     }
+    levelling.extend(
+        groups
+            .into_iter()
+            .map(|(members, _)| (members, Target::Own)),
+    );
     let mut moved = Vec::new();
     for (members, target) in &levelling {
         let columns: Vec<&Column> = members.iter().map(|&i| &found.columns[i]).collect();
@@ -683,18 +681,26 @@ fn share(fluid: &Fluid) -> f32 {
 /// narrow columns, see [`SHORT`]) and the rest apart, each group joined
 /// through its own kind, each with whether it's a gap. Groups of a single
 /// column are left out.
-fn groups(found: &Found, heaps: bool) -> Vec<(Vec<usize>, bool)> {
-    // Heaps are left out (but for the sea), so they join nothing either.
-    let left_out = |i: usize| !heaps && found.columns[i].heap;
-    let neighbours: Vec<Vec<usize>> = (0..found.columns.len())
-        .map(|i| {
-            found.neighbours[i]
-                .iter()
-                .copied()
-                .filter(|&next| !left_out(next))
-                .collect()
-        })
-        .collect();
+fn groups(found: &Found, exclude_heaps: bool) -> Vec<(Vec<usize>, bool)> {
+    // Only copy the neighbours when we have heaps to filter out.
+    let left_out = |i: usize| exclude_heaps && found.columns[i].heap;
+    let filtered;
+    let neighbours = if exclude_heaps {
+        filtered = found
+            .neighbours
+            .iter()
+            .map(|around| {
+                around
+                    .iter()
+                    .copied()
+                    .filter(|&next| !left_out(next))
+                    .collect()
+            })
+            .collect::<Vec<Vec<usize>>>();
+        &filtered
+    } else {
+        &found.neighbours
+    };
     // Narrow: not a corner of any two by two square of the body's columns
     // (neighbours along each axis that share another neighbour). A
     // trench's turns and side pockets aren't wide, a pond's edge is.
@@ -714,13 +720,14 @@ fn groups(found: &Found, heaps: bool) -> Vec<(Vec<usize>, bool)> {
         })
         .collect();
     // Each run of narrow columns, and whether it's short enough to be a gap.
-    let joined = |gap: &[bool], seed: usize| -> Vec<usize> {
+    let joined = |gap: &[bool], seed: usize, seen: &mut [bool]| -> Vec<usize> {
         let mut members = vec![seed];
-        let mut seen = HashSet::from([seed]);
+        seen[seed] = true;
         let mut queue = vec![seed];
         while let Some(here) = queue.pop() {
             for &next in &neighbours[here] {
-                if gap[next] == gap[seed] && seen.insert(next) {
+                if gap[next] == gap[seed] && !seen[next] {
+                    seen[next] = true;
                     members.push(next);
                     queue.push(next);
                 }
@@ -736,12 +743,11 @@ fn groups(found: &Found, heaps: bool) -> Vec<(Vec<usize>, bool)> {
         if !narrow[seed] || looked[seed] || left_out(seed) {
             continue;
         }
-        let run = joined(&narrow, seed);
+        let run = joined(&narrow, seed, &mut looked);
         // (One with a drop beside it, a wall's top, say, is a gap too: what
         // runs along it falls off it.)
         let drops = run.iter().any(|&i| found.columns[i].drop);
         for &i in &run {
-            looked[i] = true;
             gap[i] = run.len() <= SHORT || drops;
         }
     }
@@ -751,10 +757,7 @@ fn groups(found: &Found, heaps: bool) -> Vec<(Vec<usize>, bool)> {
         if grouped[seed] || left_out(seed) {
             continue;
         }
-        let members = joined(&gap, seed);
-        for &i in &members {
-            grouped[i] = true;
-        }
+        let members = joined(&gap, seed, &mut grouped);
         if members.len() > 1 {
             groups.push((members, gap[seed]));
         }
@@ -1622,6 +1625,61 @@ mod tests {
             .map(|(pos, _)| pos.y)
             .max();
         assert_eq!(highest, Some(5 + 4), "{writes:?}");
+    }
+
+    /// Whether first or second to be found, the sea levels first,
+    /// then both gaps in discovery order, each on its own.
+    #[test]
+    fn sea_levels_before_the_gaps_on_either_side() {
+        let mut grid = Grid::default();
+        grid.open(IVec3::ZERO, IVec3::new(5, 1, 1));
+        for (x, z) in (0..6).map(|x| (x, 0)).chain([(2, 1), (3, 1)]) {
+            let amount = if x % 2 == 0 { 500 } else { 600 };
+            grid.set(IVec3::new(x, 0, z), Cell::Fluid(WATER, amount, FULL_FLUID));
+        }
+        for (start, [a, b]) in [(IVec3::ZERO, [0, 1]), (IVec3::X * 2, [1, 0])] {
+            let mut found = find(
+                &grid,
+                WATER,
+                start,
+                &HashSet::new(),
+                &mut Plan::default(),
+                REACH,
+            )
+            .unwrap();
+            found.frontier.push(column(6, 500));
+            let sea = SeaLevel {
+                fluid: WATER,
+                base: 500,
+                surface: 500,
+            };
+            let moved = level_found(
+                &found,
+                WATER,
+                1.0,
+                0,
+                Some(sea),
+                |_, _, _, _| false,
+                |_, _| false,
+            );
+            let order: Vec<_> = moved
+                .iter()
+                .map(|m| (m.column.floor.x, m.column.floor.z, m.head))
+                .collect();
+            assert_eq!(
+                order,
+                [
+                    (2, 0, 500),
+                    (3, 0, 500),
+                    (2, 1, 500),
+                    (3, 1, 500),
+                    (a, 0, 550),
+                    (b, 0, 550),
+                    (4, 0, 550),
+                    (5, 0, 550),
+                ]
+            );
+        }
     }
 
     /// A basin reached from a sea only through a gap one wide is a body of
