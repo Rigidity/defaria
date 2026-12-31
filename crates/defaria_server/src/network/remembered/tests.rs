@@ -30,7 +30,8 @@ use defaria_core::{
 fn the_file_is_written_and_read_back() {
     let folder = temp_folder("conduits-file");
     let content = fixture();
-    assert_eq!(read(&folder, content), Ok(SavedConduits::default()));
+    let names = StateNames::new(content);
+    assert_eq!(read(&folder, content, &names), Ok(SavedConduits::default()));
     let saved = SavedConduits {
         conduits: vec![
             (IVec3::new(-3, 40, 7), block("wire")),
@@ -49,8 +50,8 @@ fn the_file_is_written_and_read_back() {
         )],
         gone: vec![(IVec3::new(2, 2, 3), "gone:pipe[metal=gone:tin]".into())],
     };
-    write(&WorldFiles::at_once(), &folder, &saved, content);
-    let mut back = read(&folder, content).unwrap();
+    write(&WorldFiles::at_once(), &folder, &saved, &names);
+    let mut back = read(&folder, content, &names).unwrap();
     back.conduits.sort_by_key(|(pos, _)| pos.to_array());
     let mut want = saved.clone();
     want.conduits.sort_by_key(|(pos, _)| pos.to_array());
@@ -63,7 +64,7 @@ fn the_file_is_written_and_read_back() {
         "not json",
     ] {
         std::fs::write(folder.join(CONDUITS_FILE), bad).unwrap();
-        assert!(read(&folder, content).is_err(), "{bad}");
+        assert!(read(&folder, content, &names).is_err(), "{bad}");
     }
     // A state that isn't a conduit any more is left out.
     std::fs::write(
@@ -71,7 +72,7 @@ fn the_file_is_written_and_read_back() {
         "{ format: 1, states: [\"fixture:stone\"], conduits: [1, 2, 3, 0] }",
     )
     .unwrap();
-    assert_eq!(read(&folder, content), Ok(SavedConduits::default()));
+    assert_eq!(read(&folder, content, &names), Ok(SavedConduits::default()));
 }
 
 /// The west loader block, in the player's world at [`HOME`].
@@ -332,7 +333,12 @@ fn missing_pipes_come_back(name: &str, built_over: &str, conduits: usize) {
     assert!(nets.iter().all(|(_, net)| net.total() == 0));
     assert_eq!(water(&mut app), Some(5000), "still remembered");
     exit(app);
-    let saved = read(&crate::testing::planet_folder(&folder), &with).unwrap();
+    let saved = read(
+        &crate::testing::planet_folder(&folder),
+        &with,
+        &StateNames::new(&with),
+    )
+    .unwrap();
 
     let mut app = app_with(with, Some(&folder), HOME);
     ticks(&mut app, 10);
@@ -585,4 +591,34 @@ fn exiting_as_unlisted_pipes_load_doubles_nothing() {
     ticks(&mut app, 10);
     let water = held_in_pipes(app.world_mut()).get("fixture:water").copied();
     assert_eq!(water, Some(5999));
+}
+
+#[test]
+fn repeated_saves_keep_the_latest_conduits() {
+    use crate::streaming::{SaveNow, is_saving};
+
+    let folder = temp_folder("conduit-saves");
+    let planet = crate::testing::planet_folder(&folder);
+    let mut app = app(Some(&folder), HOME);
+    let names = StateNames::new(fixture());
+    let pos = HOME.as_ivec3();
+    set(&mut app, &[(pos, block("pipe"))]);
+    for present in [true, true, false] {
+        if !present {
+            set(&mut app, &[(pos, BlockState::AIR)]);
+        }
+        app.world_mut().resource_mut::<SaveNow>().ask(SaveNow::Now);
+        until(&mut app, "saved", |app| !is_saving(app.world()));
+        let saved = read(&planet, fixture(), &names).unwrap();
+        let expected = app.world().resource::<Networks>().state(pos);
+        assert_eq!(expected.is_some(), present);
+        assert!(
+            saved
+                .conduits
+                .into_iter()
+                .eq(expected.map(|state| (pos, state)))
+        );
+        // The next save must write the file even without an edit.
+        std::fs::remove_file(planet.join(CONDUITS_FILE)).unwrap();
+    }
 }

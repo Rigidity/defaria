@@ -100,7 +100,7 @@ pub enum Outcome {
 pub struct WorldStore {
     /// The `regions` folder, or `None` to keep everything in memory.
     regions_dir: Option<PathBuf>,
-    names: StateNames,
+    pub(crate) names: StateNames,
     /// What the surface leaves are worked out with.
     table: LightTable,
     regions: Mutex<HashMap<IVec3, Arc<Mutex<Region>>>>,
