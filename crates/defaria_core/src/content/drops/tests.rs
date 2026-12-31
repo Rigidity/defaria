@@ -142,6 +142,14 @@ fn some_drops_take_a_tool() {
 #[test]
 fn bad_drops_are_errors() {
     for (drops, error) in [
+        (
+            r#"[{ item: "fixture:glass", tool: { kind: "axe" }, unless_tool: { kind: "axe" } }]"#,
+            "choose either",
+        ),
+        (
+            r#"[{ item: "fixture:glass", unless_tool: { kind: "axe", level: 99 } }]"#,
+            "unless_tool: no item",
+        ),
         (r#"[{ item: "cheese" }]"#, "drop 1: no item `test:cheese`"),
         (r#"[{ item: "fixture:glass", chance: 0 }]"#, "`chance` is 0"),
         (
@@ -328,5 +336,36 @@ fn a_block_says_which_tool_keeps_it() {
     assert_eq!(kept_with("test:either", Some("test:shears")), None);
     for id in ["test:bush", "test:both", "test:dust", "fixture:stone"] {
         assert_eq!(kept_with(id, None), None, "{id}");
+    }
+}
+
+#[test]
+fn rattlebrush_gives_either_sticks_or_a_placeable_shrub() {
+    let content = Content::load(crate::content::MODS_DIR);
+    let bush = content.default_state("defaria:rattlebrush").unwrap();
+    let item = |id| content.default_item(id).unwrap();
+    let shrub = item("defaria:rattlebrush");
+    assert_eq!(
+        crate::game_mode::item_for_block(&content, bush),
+        Some(shrub)
+    );
+    for held in [
+        None,
+        Some(item("defaria:pickaxe")),
+        Some(item("defaria:axe")),
+        Some(item("defaria:chainsaw")),
+    ] {
+        let axe = held
+            .and_then(|i| content.tool(i))
+            .is_some_and(|t| t.is("axe"));
+        let expected = if axe { shrub } else { item("defaria:stick") };
+        assert_eq!(content.kept_with(bush, held).is_none(), axe);
+        assert_eq!(content.guaranteed_drops(bush, held), [(expected, 1)]);
+        for mut seed in 0..32 {
+            let drops = content.roll_drops_with(bush, held, &mut seed);
+            assert_eq!(drops.len(), 1);
+            assert_eq!(drops[0].0, expected);
+            assert!((1..=if axe { 1 } else { 2 }).contains(&drops[0].1));
+        }
     }
 }

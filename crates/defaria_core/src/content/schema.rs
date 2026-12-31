@@ -975,6 +975,10 @@ pub struct DropDef {
     /// of this level or more. Left out, however the block breaks.
     #[serde(default)]
     pub tool: Option<MaterialToolDef>,
+    /// Skip this drop with a matching tool of at least this level.
+    /// Use instead of `tool` for what gathering by hand gives.
+    #[serde(default)]
+    pub unless_tool: Option<MaterialToolDef>,
 }
 
 /// How many of an item: a number, or `[min, max]`, any number between them

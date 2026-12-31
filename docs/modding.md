@@ -1913,6 +1913,11 @@ drops: [
   is told so under its name: "Only kept with an axe", or "a better axe" with
   one in hand that isn't of its level. Listed for several kinds of tool, it
   names the first.
+- **`unless_tool`**: the same kind and minimum level as `tool`, but skips
+  the drop when the tool matches. Use only one per drop. For example,
+  sticks with `unless_tool: { kind: "axe" }` and a shrub with
+  `tool: { kind: "axe" }` give sticks by hand and just the shrub with an axe.
+  A broken tool counts as an empty hand.
 
 `drops: []` gives nothing. What a block drops goes into the miner's
 inventory, all of it or, if it's too heavy to carry, none, and the

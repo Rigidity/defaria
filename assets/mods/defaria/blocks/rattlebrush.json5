@@ -20,8 +20,11 @@
   // Building over it replaces it, as it would air.
   replaceable: true,
   category: "natural",
-  description: "Break by hand for sticks",
-  drops: [{ item: "stick", count: [1, 2] }],
+  description: "Gather by hand for sticks or cut with an axe to replant",
+  drops: [
+    { item: "stick", count: [1, 2], unless_tool: { kind: "axe" } },
+    { item: "rattlebrush", tool: { kind: "axe" } },
+  ],
   support: [{ block: "soil" }, { block: "colored_sand" }],
   sounds: { all: "leaves", step: "soil_step" },
 }

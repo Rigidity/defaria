@@ -18,10 +18,15 @@ function moss.can_grow_on(block): boolean
 	return false
 end
 
--- Used on bare stone, it makes the stone mossy and is used up.
+-- Only plant above dirt (including turf), where Velvet Moss can stand.
 function on_use(item, player)
 	local target = player.target
-	if target and moss.can_grow_on(target) then
+	if target and target.id == "defaria:soil" and target.state.soil == "defaria:dirt" and player.face == "up" then
+		local above = target:neighbour("up")
+		if above and above.id == "air" and above.fluid == nil then
+			return above:set("defaria:velvet_moss")
+		end
+	elseif target and moss.can_grow_on(target) then
 		return target:set("defaria:mossy_stone", { rock = target.state.rock })
 	end
 	return false
