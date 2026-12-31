@@ -439,8 +439,8 @@ fn surface_columns(reach: Reach, center: IVec3, extra: i32) -> impl Iterator<Ite
 
 /// The chunks a loader in chunk `center` with `reach` loads, as far as
 /// `bands` know: its box and the land around it.
-fn window(reach: Reach, center: IVec3, bands: &Bands) -> Vec<IVec3> {
-    let mut chunks: Vec<IVec3> = reach.window(center).collect();
+fn extend_window(chunks: &mut Vec<IVec3>, reach: Reach, center: IVec3, bands: &Bands) {
+    chunks.extend(reach.window(center));
     for column in surface_columns(reach, center, 0) {
         if let Some(Some((low, high))) = bands.levels(column) {
             // Most columns overlap the cylinder. Avoid sorting and
@@ -452,7 +452,6 @@ fn window(reach: Reach, center: IVec3, bands: &Bands) -> Vec<IVec3> {
             );
         }
     }
-    chunks
 }
 
 /// Each player loads the world around its eyes (not its feet, so the
@@ -591,7 +590,9 @@ impl Chunks {
     /// The chunks a player's loader in chunk `center` (with the settings'
     /// `reach`) loads, as far as is known yet.
     pub fn player_window(&self, reach: Reach, center: IVec3) -> Vec<IVec3> {
-        window(reach, center, &self.bands)
+        let mut window = Vec::new();
+        extend_window(&mut window, reach, center, &self.bands);
+        window
     }
 
     /// Distance to the first incomplete column, or one past the radius.
@@ -678,6 +679,34 @@ impl Chunks {
                 ((coord.y <= old) != (coord.y <= new)).then_some((coord, coord.y <= new))
             })
             .collect()
+    }
+
+    fn rebuild_queue(&mut self) {
+        // Reuse the previous plan's storage as the land comes in. Most
+        // chunks are already present when the player moves one chunk.
+        let mut queue = std::mem::take(&mut self.queue);
+        queue.clear();
+        for center in &self.centers {
+            extend_window(&mut queue, center.reach, center.chunk, &self.bands);
+        }
+        queue.retain(|&c| !self.has(c));
+        // Furthest first, so the nearest pops off the end. Keep the
+        // coordinate tie-break even when there's only one loader.
+        if let [center] = self.centers.as_slice() {
+            queue.sort_unstable_by_key(|&c| {
+                (
+                    std::cmp::Reverse((c - center.chunk).as_i64vec3().length_squared()),
+                    c.to_array(),
+                )
+            });
+        } else {
+            // Overlapping windows: deduplicate before comparing distances
+            // to every loader.
+            queue.sort_unstable_by_key(|c| c.to_array());
+            queue.dedup();
+            queue.sort_by_key(|&c| std::cmp::Reverse(distance_squared(&self.centers, c)));
+        }
+        self.queue = queue;
     }
 
     /// Whether `chunk` is loaded, loading, or loaded and waiting to spawn.
@@ -978,15 +1007,7 @@ fn plan_chunks(
         return;
     }
     chunks.changes += 1;
-    let mut queue: Vec<IVec3> = (chunks.centers.iter())
-        .flat_map(|center| window(center.reach, center.chunk, &chunks.bands))
-        .collect();
-    queue.sort_by_key(|c| c.to_array());
-    queue.dedup();
-    queue.retain(|&c| !chunks.has(c));
-    // Furthest first, so the nearest pops off the end.
-    queue.sort_by_key(|&c| std::cmp::Reverse(distance_squared(&chunks.centers, c)));
-    chunks.queue = queue;
+    chunks.rebuild_queue();
     if !moved {
         return;
     }
@@ -1703,6 +1724,29 @@ mod tests {
         assert_eq!(settings.unloads_this_frame(100), 16);
         assert_eq!(settings.unloads_this_frame(1000), 34);
         assert_eq!(settings.unloads_this_frame(30_000), 1000);
+    }
+
+    #[test]
+    fn replanning_preserves_the_exact_pop_order_for_one_and_overlapping_loaders() {
+        let mut chunks = Chunks::default();
+        for chunk in [IVec3::new(-2, 1, 3), IVec3::new(1, 0, 2)] {
+            chunks.centers.push(Center {
+                chunk,
+                reach: Reach::round(4),
+                drawn: true,
+            });
+            let mut expected: Vec<_> = chunks
+                .centers
+                .iter()
+                .flat_map(|center| center.reach.window(center.chunk))
+                .collect();
+            expected.sort_by_key(|c| c.to_array());
+            expected.dedup();
+            expected.sort_by_key(|&c| std::cmp::Reverse(distance_squared(&chunks.centers, c)));
+            chunks.rebuild_queue();
+            assert_eq!(chunks.queue, expected);
+            chunks.queue.pop();
+        }
     }
 
     /// Moving while loaded chunks are still waiting to be spawned doesn't
