@@ -120,6 +120,7 @@ fn raised_exits_reach_high_plateaus_in_chunks_and_distant_land() {
     let start = net.junction(IVec3::ZERO);
     let mut at = generated(&terrain);
     let mut openings = 0;
+    let mut tiles = HashMap::new();
     for dir in [IVec2::X, IVec2::Y, IVec2::NEG_X, IVec2::NEG_Y] {
         let end = start.pos.xz() + dir * net.def.spacing;
         for x in end.x - 10..=end.x + 10 {
@@ -127,8 +128,15 @@ fn raised_exits_reach_high_plateaus_in_chunks_and_distant_land() {
                 let col = terrain.column_at(x, z);
                 let p = IVec3::new(x, col.top - 1, z);
                 assert!(p.y > sea + 48);
+                let (coord, _) = ChunkCoord::split(p);
+                let tile = defaria_core::far::Tile::of_chunk(1, coord.0);
+                let local = (p - tile.origin()) / tile.cell();
+                if tile.origin() + local * tile.cell() + tile.cell() / 2 != p {
+                    continue;
+                }
+                let cells = tiles.entry(tile).or_insert_with(|| terrain.far_tile(tile));
                 let open = col.caves.unwrap().open;
-                assert_eq!(open, net.far_mouth(p, col.band.floor()));
+                assert_eq!(open, cells.cells.at(local).is_air());
                 assert_eq!(open, fixture().state(at(p)).collision.is_empty());
                 openings += usize::from(open);
             }

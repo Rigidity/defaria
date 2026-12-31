@@ -14,6 +14,7 @@ use defaria_core::{
 
 const SIZE: i32 = CHUNK_SIZE as i32;
 const MAX_PATH_HEIGHT: i32 = 20;
+const MAX_ROOM_HEIGHT: i32 = 24;
 const BANK_RADIUS: i32 = 7;
 const SEAL_RADIUS: i32 = 5;
 // The outermost bank column needs to see anything touching the seal.
@@ -134,11 +135,12 @@ impl Network {
     ) {
         let d = &self.def;
         let top = self.sea - d.start;
+        let reach_up = MAX_ROOM_HEIGHT.max(MAX_PATH_HEIGHT) + Galleries::VERTICAL_JITTER;
         let first = ((top - high - 8).div_euclid(d.drop) - 1).max(0);
         let last = if mouths_only {
             0
         } else {
-            (top - low + 28).div_euclid(d.drop).max(0)
+            (top - low + reach_up).div_euclid(d.drop).max(0)
         };
         let s = IVec2::splat(d.spacing);
         let a = min.div_euclid(s) - 1;
@@ -157,10 +159,10 @@ impl Network {
                         end.pos.y = self.sea + d.exit_height;
                         self.path(start, end, key, min, max, &mut emit);
                     }
-                    if mouths_only || low > top + 28 {
+                    if mouths_only || low > top + reach_up {
                         continue;
                     }
-                    if start.pos.y <= high && start.pos.y + 24 >= low {
+                    if start.pos.y <= high && start.pos.y + MAX_ROOM_HEIGHT >= low {
                         self.room(start, min, max, &mut emit);
                     }
                     for dir in [IVec3::X, IVec3::Z] {
@@ -220,7 +222,9 @@ impl Network {
                     at,
                     Cut {
                         floor,
-                        roof: (j.pos.y + height.min(24)).max(floor + 3).min(self.sea - 2),
+                        roof: (j.pos.y + height.min(MAX_ROOM_HEIGHT))
+                            .max(floor + 3)
+                            .min(self.sea - 2),
                         region,
                         room: Some(j),
                     },

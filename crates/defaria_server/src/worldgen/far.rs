@@ -53,6 +53,8 @@ struct FarColumn {
     /// Its middle's block position, `x` and `z`.
     at: IVec2,
     band: Band,
+    /// Lowest solid floor here or beside this column, as in make_ground.
+    lowest: i32,
     /// Bare rock: a cliff.
     steep: bool,
     /// Which of the planet's biomes it is.
@@ -66,20 +68,29 @@ impl Terrain {
         match &self.density {
             Density::Land { shape, .. } => {
                 let here = shape.sample(at.x, at.y);
-                let around =
-                    super::NEIGHBOURS.map(|(dx, dz)| shape.sample(at.x + dx, at.y + dz).surface);
+                let band = |s: super::Sample| Band::Land {
+                    height: s.surface.round() as i32,
+                    amount: self.density.amount(s.rugged),
+                };
+                let mut lowest = band(here).floor();
+                let around = super::NEIGHBOURS.map(|(dx, dz)| {
+                    let sample = shape.sample(at.x + dx, at.y + dz);
+                    if self.galleries.is_some() {
+                        lowest = lowest.min(band(sample).floor());
+                    }
+                    sample.surface
+                });
                 FarColumn {
                     at,
-                    band: Band::Land {
-                        height: here.surface.round() as i32,
-                        amount: self.density.amount(here.rugged),
-                    },
+                    band: band(here),
+                    lowest,
                     steep: shape.is_steep(around),
                     biome: here.surface_biome,
                 }
             }
             Density::Masses { floor, ceiling, .. } => FarColumn {
                 at,
+                lowest: *floor,
                 band: Band::Masses {
                     floor: *floor,
                     ceiling: *ceiling,
@@ -291,7 +302,7 @@ impl Terrain {
     /// where caves are dry (see `caves`).
     fn far_cave(&self, column: &FarColumn, pos: IVec3) -> bool {
         if let Some(network) = &self.galleries {
-            return network.far_mouth(pos, column.band.floor());
+            return network.far_mouth(pos, column.lowest);
         }
         let (Some(carver), Band::Land { height, .. }) = (&self.carver, column.band) else {
             return false;
@@ -567,6 +578,41 @@ mod tests {
                 .count();
             assert!(leafy > 0, "level {level}: no trees");
         }
+    }
+
+    #[test]
+    fn distant_gallery_mouths_use_the_same_shoreline_as_chunks() {
+        let mut planet = fixture()
+            .planets
+            .iter()
+            .find(|p| p.id == "fixture:underground")
+            .unwrap()
+            .clone();
+        let land = planet.shape.land_mut().unwrap();
+        land.height = planet.sea.level as f32;
+        for knot in land
+            .continental_height
+            .iter_mut()
+            .chain(&mut land.peak_height)
+        {
+            knot.y = 0.;
+            knot.slope = 0.;
+        }
+        let terrain = Terrain::new(17, &planet);
+        let net = terrain.galleries.as_ref().unwrap();
+        let mut shore = 0;
+        for x in -64..64 {
+            for z in -64..64 {
+                let c = terrain.far_column(IVec2::new(x, z));
+                if c.band.floor() >= planet.sea.level && c.lowest < planet.sea.level {
+                    let near = terrain.column_at(x, z).caves.unwrap();
+                    assert_eq!(net.roof(c.at, c.lowest), near.gallery_roof);
+                    assert!(!terrain.far_cave(&c, IVec3::new(x, c.band.floor(), z)));
+                    shore += 1;
+                }
+            }
+        }
+        assert!(shore > 0);
     }
 
     /// Caves open where they reach the sky: every cell a cave takes has
