@@ -1,0 +1,9 @@
+{
+  "source": "drafts/ores/lump-black-facets_1.png",
+  "layers": {
+    "items/oil_coke": {
+      "key": "l",
+      "levels": [0, 7]
+    }
+  }
+}

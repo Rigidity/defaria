@@ -486,6 +486,82 @@ fn esharan_minerals_require_veyrite() {
 }
 
 #[test]
+fn a_stick_starts_two_batches_of_oil_coke() {
+    use defaria_core::{
+        machine::{Burning, EnergyBuffer},
+        network::TICKS_PER_SECOND,
+        recipe_knowledge::known_recipes,
+    };
+
+    let scene = include_str!("../../../scenarios/oil-coke.txt");
+    let (pool, line) = scene.split_at(scene.find("# Draw through").unwrap());
+    let mut app = workshop(pool);
+    let world = server(&mut app);
+    let content = world.resource::<Content>();
+    assert!(
+        known_recipes(content, &Default::default(), &Default::default())
+            .contains("defaria:refine_oil")
+    );
+    let tank = world
+        .resource::<BlockEntities>()
+        .get(IVec3::new(46, 86, 44))
+        .unwrap();
+    assert_eq!(world.get::<Tanks>(tank).unwrap().total("defaria:oil"), 1250);
+
+    run_more(&mut app, line);
+    let world = server(&mut app);
+    let generator = IVec3::new(48, 83, 44);
+    let refinery = generator + 2 * IVec3::Y;
+    let entities = world.resource::<BlockEntities>();
+    let intake = entities.get(refinery).unwrap();
+    let burner = entities.get(generator).unwrap();
+    assert_eq!(
+        world.get::<Tanks>(intake).unwrap().total("defaria:oil"),
+        250
+    );
+    check_delivery(world, refinery, "output", "defaria:oil_coke", 0);
+    check_delivery(world, generator, "fuel", "defaria:oil_coke", 1);
+
+    // The other piece is burning. Its remaining energy plus both buffers
+    // accounts for a stick and one coke less the cost of BOTH batches.
+    let fire = world.get::<Burning>(burner).unwrap();
+    assert_eq!(fire.total, 40 * TICKS_PER_SECOND);
+    let stored = |entity| world.get::<EnergyBuffer>(entity).unwrap().stored;
+    let remaining = u64::from(fire.left) * 1000 / u64::from(TICKS_PER_SECOND);
+    assert_eq!(
+        remaining + stored(burner) + stored(intake),
+        2500 + 40000 - 4000
+    );
+}
+
+#[test]
+fn a_partial_oil_batch_waits_then_fuels_a_metal_smelting_job() {
+    let mut app = workshop(
+        "camera 48 88 52 0 -18\nsettle\ntime set noon\nweather clear\n\
+         fill 48 85 44 48 85 44 seep_refinery\n\
+         fill 49 86 44 52 86 44 solar_panel\n\
+         fill 49 85 44 52 85 44 wire[on=up]\n\
+         fill 48 84 44 48 84 45 tube\n\
+         fill 48 84 46 48 84 46 furnace\nwait 10\n\
+         put 48 84 46 input 1 metal_chunk\nput 48 85 44 feed 0.25 oil\nwait 360",
+    );
+    let furnace = IVec3::new(48, 84, 46);
+    let world = server(&mut app);
+    let intake = world
+        .resource::<BlockEntities>()
+        .get(IVec3::new(48, 85, 44))
+        .unwrap();
+    assert_eq!(
+        world.get::<Tanks>(intake).unwrap().total("defaria:oil"),
+        250
+    );
+    run_more(&mut app, "put 48 85 44 feed 0.25 oil\nwait 1300");
+    let world = server(&mut app);
+    assert_eq!(world.get::<Tanks>(intake).unwrap().total("defaria:oil"), 0);
+    check_delivery(world, furnace, "output", "defaria:ingot", 1);
+}
+
+#[test]
 fn silven_makes_light_hulls_and_pumped_amber_fuels_the_ship() {
     let mut app = workshop(include_str!("../../../scenarios/seep-refinery.txt"));
     let world = server(&mut app);

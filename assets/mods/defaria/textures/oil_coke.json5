@@ -1,0 +1,6 @@
+// A fractured lump with the plum sheen of its source.
+{
+  layers: [
+    { image: "oil_coke", palette: ["#171322", "#282035", "#392c48", "#503c5d", "#6a537a", "#907498", "#c2a1bb", "#ffe0cc"] },
+  ],
+}

@@ -1,0 +1,40 @@
+# A finite pool supplies two batches with a quarter block left over.
+camera 48 88 52 0 -18
+settle
+time set noon
+weather clear
+fill 41 82 40 54 82 54 stone
+fill 41 83 40 54 95 54 air
+fill 42 86 43 45 87 45 stone
+fill 43 87 44 44 87 44 air
+pour 43 87 44 oil 1
+pour 44 87 44 oil 0.25
+fill 45 87 44 45 87 44 pump[facing=west]
+fill 46 87 44 46 87 44 pipe
+fill 46 86 44 46 86 44 tank
+wait 140
+inspect Tanks
+
+# Draw through the tank's bottom and feed the generator from above.
+fill 46 85 44 47 85 44 pipe
+fill 48 85 44 48 85 44 seep_refinery
+fill 48 84 44 48 84 44 tube
+fill 48 83 44 48 83 44 combustion_generator
+fill 49 83 43 49 85 43 stone
+fill 49 83 44 49 85 44 wire[on=north,metal=luma]
+wait 10
+put 48 83 44 fuel 1 stick
+camera 48.5 87 50 0 -15
+wait 240
+screenshot target/scenarios/oil-coke/line.png
+wait 1
+camera 48.5 84 48 0 -8
+wait 660
+hold MouseRight 1
+wait 15
+screenshot target/scenarios/oil-coke/generator.png
+network 49 83 44
+inspect Slots
+inspect Tanks
+inspect Burning
+inspect EnergyBuffer

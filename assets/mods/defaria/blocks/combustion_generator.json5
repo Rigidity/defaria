@@ -1,5 +1,5 @@
 // Burns fuel into electricity: anything with a `fuel` stat (logs,
-// planks, sticks, charcoal, Volcanite) in its fuel slot, 1 kW for the fuel's
+// planks, sticks, charcoal, Oil Coke, Volcanite) in its fuel slot, 1 kW for the fuel's
 // seconds, as the furnace burns it for heat. Its front faces you as you
 // place it. Wires join any side and tubes put fuel in through the top.
 // It glows while it burns, and waits (keeping what's burning) while its

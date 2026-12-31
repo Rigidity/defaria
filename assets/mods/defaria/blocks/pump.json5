@@ -5,6 +5,7 @@
 // it on every other side.
 {
   name: "Pump",
+  description: "Place from the pool looking at the bank. Pipe Oil from the back to a Seep Refinery for fuel.",
   properties: {
     // Whether it's moving fluid now: it hums while it is.
     running: ["false", "true"],

@@ -1,0 +1,9 @@
+{
+  name: "Oil Coke",
+  description: "Refine half a block of Oil in a Seep Refinery. Burns for 40 seconds in a generator or furnace. Hot enough for metal.",
+  texture: "oil_coke",
+  upright_in_hand: true,
+  weight: 0.2,
+  category: "materials",
+  stats: { fuel: 40, fuel_heat: 1 },
+}
