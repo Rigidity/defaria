@@ -189,6 +189,9 @@ pub fn durability_text(durability: Durability, part: Option<&str>) -> String {
 /// The number of its data that `stack`'s item shows a bar of, if it has
 /// one.
 pub fn slot_number(content: &Content, stack: &ItemStack) -> Option<f32> {
+    if let Some(cell) = defaria_core::portable::Cell::read(content, stack) {
+        return Some(cell.charge as f32);
+    }
     let bar = content.item_of(stack.item)?.bar.as_ref()?;
     let value = stack.data.table(content, stack.item)?.get(&bar.data)?;
     // A script can divide by zero.
@@ -455,7 +458,21 @@ fn show_slot_items(
             let part = (slot.item)
                 .and_then(|item| content.part_name(item, content.wearing_part(item)?))
                 .map(|name| name.to_lowercase());
-            text = format!("{text}\n{}", durability_text(durability, part.as_deref()));
+            let condition = slot
+                .item
+                .and_then(|item| {
+                    defaria_core::portable::Cell::at(
+                        &content,
+                        item,
+                        durability,
+                        slot.number.unwrap_or_default() as u32,
+                    )
+                })
+                .map_or_else(
+                    || durability_text(durability, part.as_deref()),
+                    |cell| cell.description(),
+                );
+            text = format!("{text}\n{condition}");
         }
         if let Some((bar, number)) = shown_number(&content, slot) {
             text = format!("{text}\n{}", bar_text(bar, number));

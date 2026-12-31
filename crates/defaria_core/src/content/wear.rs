@@ -13,8 +13,6 @@ use super::{
 /// What wearing an item does.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Wear {
-    /// Enables flight in survival while worn.
-    pub flight: bool,
     /// Fraction of direct contact damage prevented, from 0 to 1. Strongest wins.
     pub contact_protection: f32,
     /// Fraction of atmospheric breath loss prevented, from 0 to 1. Strongest wins.
@@ -54,9 +52,6 @@ impl Content {
             return None;
         }
         let mut does = Vec::new();
-        if wear.flight {
-            does.push("allows flight".to_owned());
-        }
         if wear.max_weight > 0.0 {
             does.push(format!("carry {} more", wear.max_weight));
         }
@@ -131,7 +126,6 @@ pub(super) fn bake_wear(id: &str, def: &WearDef, content: &mut Content) -> Resul
     }
     content.items[index].wear = Some(Wear {
         slots: def.slots.clone(),
-        flight: def.adds.flight,
         contact_protection: def.adds.contact_protection,
         breath_protection: def.adds.breath_protection,
         max_weight: def.adds.max_weight,

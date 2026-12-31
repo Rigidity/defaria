@@ -1,0 +1,6 @@
+{
+  tags: ["hand"],
+  inputs: [{ item: "ingot", when: { metal: "aurex" } }],
+  repair: { item: "power_cell", when: { cell: "high_density" }, share: 0.5 },
+  time: 2,
+}

@@ -61,6 +61,8 @@ pub struct Machine {
     pub front: Option<Direction>,
     /// What a scripted machine can mine into its slots.
     pub drill: Option<Drill>,
+    /// Slot group charged from this machine’s energy buffer.
+    pub charges: Option<usize>,
     /// It draws fluid from the world in front of it.
     pub pump: Option<Pump>,
     /// It pours fluid into the world in front of it.
@@ -384,6 +386,7 @@ pub(super) struct MachineMix {
     filters: Vec<ItemFilter>,
     emits: Option<Emits>,
     drill: Option<Drill>,
+    charges: Option<usize>,
     pump: Option<Pump>,
     outlet: Option<FluidMover>,
     gauge: Option<Gauge>,
@@ -636,6 +639,15 @@ impl MachineMix {
                 })
             })
             .transpose()?;
+        let charges = def
+            .charges
+            .as_deref()
+            .map(|group| {
+                let names: Vec<&str> = slots.iter().map(|g| g.name.as_str()).collect();
+                pick("slot group", "slots", Some(group), &names)
+                    .map_err(|e| format!("machine `charges` {e}"))
+            })
+            .transpose()?;
         let drill = def
             .drill
             .as_ref()
@@ -853,6 +865,7 @@ impl MachineMix {
             filters,
             emits,
             drill,
+            charges,
             pump,
             outlet,
             gauge,
@@ -951,6 +964,9 @@ impl MachineMix {
                 ));
             }
         }
+        if self.charges.is_some() && energy.as_ref().is_none_or(|energy| energy.max_in == 0) {
+            return Err("machine `charges` needs an energy buffer with positive max_in".into());
+        }
         if let (Some(drill), Some(energy)) = (&self.drill, &energy)
             && drill.energy > energy.capacity
         {
@@ -985,6 +1001,7 @@ impl MachineMix {
             emits: self.emits.clone(),
             front: facing,
             drill: self.drill.clone(),
+            charges: self.charges,
             pump: self.pump,
             outlet: self.outlet,
             gauge: self.gauge,

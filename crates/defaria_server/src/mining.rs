@@ -58,6 +58,7 @@ impl Plugin for MiningPlugin {
             .add_message::<BlockEffect>()
             .add_observer(give_the_player_mining)
             .add_plugins(ToolHeatPlugin)
+            .add_systems(Update, pay_for_hits.after(MiningSystems))
             .configure_sets(
                 Update,
                 (HitFilter, FellFilter).chain().in_set(MiningSystems),
@@ -154,6 +155,22 @@ fn give_the_player_mining(add: On<Add<Player>>, mut commands: Commands) {
         .insert_if_new(SwitchTools::default());
 }
 
+/// Only successful survival hits draw energy, including a tree cut.
+fn pay_for_hits(
+    content: Res<Content>,
+    mut hits: MessageReader<HitLanded>,
+    mut worn: Query<&mut defaria_core::worn::Worn>,
+) {
+    for hit in hits.read() {
+        let cost = defaria_core::portable::hit_cost(&content, hit.item, hit.seconds);
+        if cost > 0
+            && let Ok(mut pack) = worn.get_mut(hit.player)
+        {
+            defaria_core::portable::spend(&content, &mut pack, cost);
+        }
+    }
+}
+
 /// Aims a hit at the block under the crosshair of each player whose next
 /// one may land, first putting a tool that works in their hand if theirs
 /// doesn't. The server does that, not the client, so that hit is judged by
@@ -173,6 +190,7 @@ fn strike(
         Option<&ToolHeats>,
     )>,
     voxels: Voxels,
+    worn: Query<&defaria_core::worn::Worn>,
     mut hits: ResMut<IncomingHits>,
 ) {
     hits.0.clear();
@@ -225,6 +243,19 @@ fn strike(
                 let rule = match creative && content.is_mineable(state) {
                     true => Ok(f32::INFINITY),
                     false => hit_damage(&content, state, item, seconds),
+                };
+                let cost = defaria_core::portable::hit_cost(&content, item, seconds);
+                let rule = if !creative
+                    && cost > 0
+                    && worn
+                        .get(player)
+                        .ok()
+                        .and_then(|w| defaria_core::portable::supply(&content, w))
+                        .is_none_or(|(_, cell)| cell.charge < cost)
+                {
+                    Err(Blocked::NoPower)
+                } else {
+                    rule
                 };
                 IncomingHit {
                     player,

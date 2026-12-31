@@ -3,5 +3,7 @@
   texture: "thatch",
   weight: 2,
   category: "tools",
-  wear: { slots: ["back"], adds: { flight: true, contact_protection: 0.75, breath_protection: 0.5 } },
+  unique: true,
+  stats: { cell_capacity: 100000, tool_durability: 10000, lift_watts: 1000, lift_speed: 12, lift_acceleration: 80, landing_speed: 3 },
+  wear: { slots: ["back"], adds: { contact_protection: 0.75, breath_protection: 0.5 } },
 }

@@ -1711,7 +1711,14 @@ impl Content {
     pub fn durability(&self, item: ItemState) -> Option<u32> {
         let uses = self.item_state(item)?.stats.get(TOOL_DURABILITY)?;
         let own = self.item_of(item)?;
-        (own.tool.is_some() || own.wears).then(|| crate::durability::wear_units(*uses).max(1))
+        (own.tool.is_some()
+            || own.wears
+            || (own.unique
+                && self
+                    .item_state(item)?
+                    .stat(crate::portable::CAPACITY)
+                    .is_some()))
+        .then(|| crate::durability::wear_units(*uses).max(1))
     }
 
     /// Whether `item` wears ([`Content::durability`]).

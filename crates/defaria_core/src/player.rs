@@ -451,8 +451,12 @@ pub struct Player {
     /// `game_mode::ground_in_survival`). Without it, it stops flying and
     /// can't start.
     pub can_fly: bool,
-    /// Flight from worn equipment grants neither noclip nor fall immunity on foot.
-    pub worn_flight: bool,
+    /// Equipped thrust never grants creative flight or noclip.
+    pub lift: Option<crate::portable::Lift>,
+    /// Joules spent on this movement step.
+    pub lift_cost: u32,
+    /// A powered climb arms the emergency descent until landing.
+    pub lift_airborne: bool,
     /// Flying through blocks: only while flying, and so only where it may
     /// fly. The body moves with nothing in its way.
     pub noclip: bool,
@@ -480,7 +484,9 @@ impl Default for Player {
         Self {
             flying: false,
             can_fly: true,
-            worn_flight: false,
+            lift: None,
+            lift_cost: 0,
+            lift_airborne: false,
             noclip: false,
             sneaking: false,
             sprinting: false,
@@ -595,15 +601,18 @@ fn move_player(
     if dt == 0.0 {
         return;
     }
-    let allows_flight = player.can_fly || player.worn_flight;
+    player.lift_cost = 0;
+    if body.on_ground || player.can_fly || player.lift.is_none() {
+        player.lift_airborne = false;
+    }
     if controls.toggle_fly {
         controls.toggle_fly = false;
-        if allows_flight || player.flying {
+        if player.can_fly || player.flying {
             player.flying = !player.flying;
             body.velocity.y = 0.0;
         }
     }
-    if player.flying && !allows_flight {
+    if player.flying && !player.can_fly {
         player.flying = false;
     }
     if controls.toggle_noclip {
@@ -743,7 +752,24 @@ fn move_player(
             // The planet's changes how fast a fall gets faster, not the
             // speed it levels off at.
             let gravity = launch.gravity * fluids.content.gravity();
-            drift(velocity.y, -gravity, gravity / MOVE.terminal_speed, dt)
+            if let Some(lift) = player
+                .lift
+                .filter(|_| !player.can_fly && jump && !body.on_ground)
+                .filter(|l| l.powered)
+            {
+                player.lift_cost = lift.cost;
+                player.lift_airborne = true;
+                let next = (velocity.y + (lift.acceleration - gravity) * dt).min(lift.speed);
+                (next, (velocity.y + next) * 0.5 * dt)
+            } else if let Some(lift) = player
+                .lift
+                .filter(|l| player.lift_airborne && !l.powered && velocity.y <= 0.)
+            {
+                let next = (velocity.y - gravity * dt).max(-lift.descent);
+                (next, next * dt)
+            } else {
+                drift(velocity.y, -gravity, gravity / MOVE.terminal_speed, dt)
+            }
         };
     }
 
@@ -2018,27 +2044,41 @@ pub mod tests {
         run(&mut app, 0.5);
         assert!(!self::player(&app, other).flying);
         assert!(body(&app, other).position.y < 7.0, "it falls");
-        // Equipment allows flight but never noclip, even when requested together.
-        app.world_mut()
-            .get_mut::<Player>(other)
-            .unwrap()
-            .worn_flight = true;
+        let mut pilot = app.world_mut().get_mut::<Player>(other).unwrap();
+        pilot.lift = Some(crate::portable::Lift {
+            acceleration: 80.,
+            speed: 12.,
+            descent: 3.,
+            cost: 17,
+            powered: true,
+        });
         app.world_mut()
             .get_mut::<Body>(other)
             .unwrap()
             .teleport(DVec3::new(4.5, 7.0, 8.5));
         let mut controls = app.world_mut().get_mut::<Controls>(other).unwrap();
+        controls.jump = true;
         controls.toggle_fly = true;
         controls.toggle_noclip = true;
         run(&mut app, 0.1);
-        assert!(self::player(&app, other).flying);
-        assert!(!self::player(&app, other).noclip);
+        assert!(!self::player(&app, other).flying && !self::player(&app, other).noclip);
+        assert_eq!(self::player(&app, other).lift_cost, 17);
+        let rising = body(&app, other).velocity.y;
+        assert!(rising > 0.);
+        app.world_mut().get_mut::<Controls>(other).unwrap().jump = false;
+        run(&mut app, 0.1);
+        assert_eq!(self::player(&app, other).lift_cost, 0);
+        assert!(body(&app, other).velocity.y < rising);
         app.world_mut()
             .get_mut::<Player>(other)
             .unwrap()
-            .worn_flight = false;
-        run(&mut app, 0.1);
-        assert!(!self::player(&app, other).flying);
+            .lift
+            .as_mut()
+            .unwrap()
+            .powered = false;
+        run(&mut app, 0.3);
+        assert!((-3.0..0.).contains(&body(&app, other).velocity.y));
+        app.world_mut().get_mut::<Player>(other).unwrap().lift = None;
         // Asking to fly as it falls doesn't stop its fall either.
         app.world_mut()
             .get_mut::<Body>(other)

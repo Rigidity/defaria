@@ -1,12 +1,7 @@
 {
   tags: ["hand"],
-  inputs: [
-    { item: "silven_plate", count: 4 },
-    { item: "control_chip", count: 2 },
-    { item: "thruster" },
-    { item: "seal", count: 2 },
-    { item: "fuel_concentrate" },
-  ],
-  outputs: [{ item: "jetpack", count: 1 }],
-  time: 3,
+  materials: { cell: "#power_cells" },
+  inputs: [{ item: "jet_frame" }, { item: "power_cell", when: { cell: "{cell}" } }],
+  outputs: [{ item: "jetpack", properties: { cell: "{cell}" } }],
+  time: 1,
 }

@@ -362,7 +362,7 @@ same stats another mod's do, so its metals work in that mod's wires. A mod addin
 
 The base game's pickaxes use `mining_damage` and `tool_interval` together
 so that changing swing speed needn't also increase damage per second.
-A drill uses 0.3 times its bit material's mining damage and 0.4 times
+A drill uses 0.8 times its bit material's mining damage and 0.4 times
 its interval before heat speeds it up. Axes, shovels and chainsaws
 still use `tool_damage`.
 
@@ -2973,7 +2973,6 @@ wear: { slots: ["head"], light: [8, 12, 11] },
   every player needs it.
 - **`adds`** is what it adds to the rules its wearer plays by, on top of what
   everything else they wear adds. `max_weight` is how much more they carry.
-  `flight: true` allows double-tap flight while worn, without noclip.
   `contact_protection` and `breath_protection` prevent a fraction (0 to 1)
   of direct contact damage and negative atmospheric rates on breath stats
   respectively. The strongest equipped value wins for each. All default off.
@@ -5713,3 +5712,25 @@ restores 20 per second in air. The stat's `at_none` deals 2 damage
 per second. From full oxygen and health that gives 50 seconds of breath
 and about 50 seconds to surface after it runs out. The bar pulses for
 the last quarter of the reserve.
+
+## Portable power
+
+Give a unique item the stat `cell_capacity` in joules and `tool_durability`
+in kJ delivered over its life. The latter must allow at least one full
+discharge. The saved table key `stored_joules` holds charge. Each joule
+spent adds one unit of wear and usable capacity falls in proportion to
+remaining life. Repairs restore capacity without adding energy. For a
+swappable cell, use a part with `wears: true` and match the assembled
+item's capacity and durability to that part.
+
+On a machine with energy storage, set `charges` to a slot group name.
+The group accepts portable cells and transfers stored energy up to the
+buffer's `max_in` rate across all its slots. A tool with `work_watts`
+draws from the first worn cell by slot name for each successful survival
+hit, based on the hit interval.
+
+A wearable cell can also supply upward thrust. Set `lift_watts` (W),
+`lift_acceleration` (blocks/s² before gravity), `lift_speed` (maximum
+ascent in blocks/s) and `landing_speed` (descent limit on depletion
+after thrust, in blocks/s). Hold Jump in the air to thrust. Only creative
+mode allows toggling flight.

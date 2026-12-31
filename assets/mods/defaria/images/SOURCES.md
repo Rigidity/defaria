@@ -160,6 +160,10 @@ changes colour when running.
 | `cindral_ore` | `drafts/ores/ore-volcanic-hot-metal_1.png` | `f57c0bfe-3424-4f70-8c30-84877909fb2f` |
 | `prism_salt_ore` | `drafts/ores/ore-prismatic-pockets_2.png` | `5560a696-05b6-4189-b3bb-c8c8db1c0523` |
 | `prism_salt` | `drafts/ores/lump-rainbow-oxide_2.png` | `eb58f2ef-c602-40d5-8ad3-82d10eb361e5` |
+| `power_cell` | `drafts/materials/part-battery-pack_1.png` | `0d2e1c67-f645-4779-838f-e82d0a5d13ab` |
+| `battery_pack` | `drafts/gear/backpack_3.png` | `ed34b357-2e2c-49ea-b9c2-5d8d27bc8011` |
+| `pack_frame` | `drafts/gear/backpack_1.png` | `ed34b357-2e2c-49ea-b9c2-5d8d27bc8011` |
+| `jet_frame` | `drafts/gear/jet-pack_3.png` | `476114b2-dc12-433c-9a6f-112320c58a2b` |
 | `jetpack` | `drafts/gear/jet-pack_2.png` | `476114b2-dc12-433c-9a6f-112320c58a2b` |
 | `polymer` | `drafts/materials/resin-slab_2.png` | `1f48a484-6a96-4e8c-a87d-722cbd6609c2` |
 | `seal` | `drafts/materials/part-rubber-roll_2.png` | `31ed5ce8-af09-409c-b7df-42bd10902128` |

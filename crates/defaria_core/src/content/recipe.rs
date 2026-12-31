@@ -275,6 +275,11 @@ impl Content {
     /// group a machine burns fuel from only fuel; every other group takes
     /// anything.
     pub fn slot_group_takes(&self, machine: &Machine, group: usize, item: ItemState) -> bool {
+        if machine.charges == Some(group) {
+            return self
+                .item_state(item)
+                .is_some_and(|state| state.stat(crate::portable::CAPACITY).is_some());
+        }
         if let Some(burns) = machine.burns.as_ref().filter(|burns| burns.slots == group) {
             return self.burn_seconds(&burns.stat, item).is_some();
         }

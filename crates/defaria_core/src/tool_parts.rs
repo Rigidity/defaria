@@ -104,11 +104,17 @@ fn tool(
     Ok(stack.clone())
 }
 
-/// Whether `data` has nothing but wear, which goes with a part wherever it
-/// does.
-fn only_worn(data: &ItemData) -> bool {
+/// Only wear and stored energy may travel with a removed part.
+fn only_worn(content: &Content, stack: &ItemStack) -> bool {
+    let data = &stack.data;
     let worn = ItemData {
         wear: data.wear,
+        table: data
+            .table
+            .as_ref()
+            .filter(|_| crate::portable::Cell::read(content, stack).is_some())
+            .filter(|t| t.len() == 1 && t.contains_key(crate::portable::CHARGE))
+            .cloned(),
         ..ItemData::default()
     };
     *data == worn
@@ -126,18 +132,25 @@ fn swap(
     let entry = (inventory.entries().iter()).find(|stack| stack.is(with));
     let entry = entry.ok_or(Refused::Gone)?;
     let item = (content.with_part(before.item, part, entry.item)).ok_or(Refused::DoesntFit)?;
-    if !only_worn(&entry.data) {
+    if !only_worn(content, entry) {
         return Err(Refused::HasData);
     }
     let mut off = ItemStack::one(content.part(before.item, part).ok_or(Refused::DoesntFit)?);
     let wears = content.parts(before.item)[part].wears;
-    if item == before.item && (!wears || entry.data.wear == before.data.wear) {
+    if item == before.item && (!wears || entry.data == before.data) {
         return Err(Refused::Same);
     }
     let on = inventory.take(with, 1).ok_or(Refused::Gone)?;
     let after = inventory.copy_mut(copy).ok_or(Refused::Gone)?;
     after.item = item;
     if wears {
+        if crate::portable::Cell::read(content, &before).is_some() {
+            if !only_worn(content, &before) {
+                return Err(Refused::HasData);
+            }
+            off.data.table = after.data.table.take();
+            after.data.table = on.data.table;
+        }
         off.data.wear = after.data.wear;
         after.data.wear = on.data.wear;
     }
@@ -152,13 +165,14 @@ fn take_apart(
     copy: u64,
 ) -> Result<(), Refused> {
     let tool = tool(content, inventory, heats, copy)?;
-    if !only_worn(&tool.data) {
+    if !only_worn(content, &tool) {
         return Err(Refused::HasData);
     }
     let mut off = Vec::new();
     for (index, part) in content.parts(tool.item).iter().enumerate() {
         let mut stack = ItemStack::one(content.part(tool.item, index).ok_or(Refused::DoesntFit)?);
         if part.wears {
+            stack.data.table = tool.data.table.clone();
             stack.data.wear = tool.data.wear;
         }
         off.push(stack);
@@ -187,10 +201,11 @@ fn assemble(
     }
     let items: Vec<ItemState> = on.iter().map(|part| part.item).collect();
     let mut tool = ItemStack::one(content.assembled(item, &items).ok_or(Refused::DoesntFit)?);
-    if !on.iter().all(|part| only_worn(&part.data)) {
+    if !on.iter().all(|part| only_worn(content, part)) {
         return Err(Refused::HasData);
     }
     if let Some(wearing) = content.wearing_part(tool.item) {
+        tool.data.table = on[wearing].data.table.take();
         tool.data.wear = on[wearing].data.wear;
     }
     inventory.add(content, tool);

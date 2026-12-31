@@ -1,0 +1,26 @@
+mods mods
+camera 48.5 84.6 47.5 0 -20
+settle
+time set noon
+weather clear
+fill 40 80 39 58 82 55 stone
+fill 40 83 39 58 92 55 air
+fill 46 83 44 46 83 44 combustion_generator
+fill 47 83 44 47 83 44 wire[on=east]
+fill 48 83 44 48 83 44 battery
+wait 10
+put 46 83 44 fuel 2 log
+put 48 83 44 charging 1 jetpack[cell=high_density]
+wait 300
+network 47 83 44
+inspect Slots
+hold MouseLeft 1
+wait 3
+hold KeyC 1
+wait 10
+hold MouseRight 1
+wait 20
+cursor 842 175
+wait 20
+screenshot target/scenarios/portable-power/charging.png
+wait 2

@@ -1,0 +1,12 @@
+{
+  "source": "drafts/materials/part-battery-pack_1.png",
+  "layers": {
+    "items/power_cell": {
+      "key": "s",
+      "levels": [
+        0,
+        7
+      ]
+    }
+  }
+}

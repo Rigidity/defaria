@@ -90,7 +90,11 @@ pub enum Blocked {
     Full,
     /// It would be taken up with what it holds, and the player can't carry
     /// that: what it all weighs, and how much more they can carry.
-    TooHeavy { weight: f32, room: f32 },
+    TooHeavy {
+        weight: f32,
+        room: f32,
+    },
+    NoPower,
 }
 
 /// A player's hit on `state`, at `pos`, did nothing, and why: written by

@@ -8,8 +8,9 @@
     body: { materials: "#metal", default: "brindle" },
   },
   texture: { texture: "drill", materials: { bit: "{bit}", body: "{body}" } },
-  description: "For rock, metal and dirt. Faster hot, until it overheats.\n{bit.description}\nVeyrite ore needs a metal bit.",
+  description: "Needs a charged pack. For rock, metal and dirt. Faster hot, until it overheats.\n{bit.description}\nVeyrite ore needs a metal bit.",
   unique: true,
+  stats: { work_watts: 200 },
   hardness: { materials: { bit: 1, body: 2 } },
   // What it comes apart into, and is put together from. It weighs what they
   // do.
@@ -17,20 +18,19 @@
     bit: { item: "drill_bit", wears: true },
     body: { item: "drill_body" },
   },
-  // A cold bit takes 40% of its metal's pickaxe interval and does 30%
-  // of its damage per hit, for 75% of its sustained damage per second.
+  // A cold bit takes 40% of its metal's pickaxe interval and does 80%
+  // of its damage per hit, for 200% of its sustained damage per second.
   tool: {
     kind: ["pickaxe", "shovel"],
     interval: { base: 0.4, materials: { bit: 1 }, default: 0.25 },
     steady: true,
-    damage: { base: 0.3, stat: "mining_damage", materials: { bit: 1 } },
+    damage: { base: 0.8, stat: "mining_damage", materials: { bit: 1 } },
     level: { materials: { bit: 1 }, default: 0 },
     durability: { materials: { bit: 1 }, default: 300 },
     // A full hit costs 30% of a pickaxe swing.
     wear: 0.3,
     // The body says how quickly it heats and cools (its metal's
-    // `tool_heating` and `tool_cooling`). Hot, it does nearly half as much
-    // again as a pickaxe.
+    // `tool_heating` and `tool_cooling`). Heat further speeds up the bit.
     heat: {
       heating: { materials: { body: 1 }, default: 0.22 },
       cooling: { materials: { body: 1 }, default: 0.8 },

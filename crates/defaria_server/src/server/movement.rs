@@ -343,6 +343,7 @@ pub(super) fn move_by_inputs(
         Option<&mut Fall>,
         Option<&mut Exertion>,
         player::WalkingStats,
+        &mut defaria_core::worn::Worn,
     )>,
 ) {
     let falls = content.player_rules().fall.as_ref();
@@ -361,6 +362,7 @@ pub(super) fn move_by_inputs(
         mut fall,
         mut exertion,
         stats,
+        mut worn,
     ) in &mut players
     {
         let inputs = &mut *inputs;
@@ -396,6 +398,7 @@ pub(super) fn move_by_inputs(
             look.set_if_neq(input.look);
             *controls = input.controls;
             body.previous = body.position;
+            player.lift = defaria_core::portable::lift(&content, &worn);
             player::step(
                 dt,
                 &input.look,
@@ -406,6 +409,9 @@ pub(super) fn move_by_inputs(
                 &fluids,
                 stats,
             );
+            if player.lift_cost > 0 {
+                defaria_core::portable::spend(&content, &mut worn, player.lift_cost);
+            }
             if let Some(fall) = &mut fall {
                 fall.after_step(&body, &player, &shapes, &fluids, falls);
             }

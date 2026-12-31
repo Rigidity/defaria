@@ -1,0 +1,6 @@
+{
+  tags: ["hand"],
+  inputs: [{ item: "ingot", when: { metal: "aurex" }, count: 2 }, { item: "prism_salt", count: 3 }, { item: "polymer" }],
+  outputs: [{ item: "power_cell", properties: { cell: "high_density" } }],
+  time: 3,
+}

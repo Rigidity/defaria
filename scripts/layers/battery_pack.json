@@ -1,0 +1,12 @@
+{
+  "source": "drafts/gear/backpack_3.png",
+  "layers": {
+    "items/battery_pack": {
+      "key": "s",
+      "levels": [
+        0,
+        7
+      ]
+    }
+  }
+}

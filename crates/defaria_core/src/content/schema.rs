@@ -1167,6 +1167,10 @@ impl TryFrom<MatcherMap> for MatcherDef {
 #[derive(Deserialize, JsonSchema, Debug, Clone, Default)]
 #[serde(deny_unknown_fields)]
 pub struct MachineDef {
+    /// Slot group for rechargeable items. Shares the energy buffer's max_in
+    /// watts between cells in slot order.
+    #[serde(default)]
+    pub charges: Option<String>,
     /// Its faces that conduits join, each on a network kind with a role.
     #[serde(default)]
     pub ports: Vec<PortDef>,
@@ -4404,9 +4408,6 @@ pub struct WearDef {
 #[derive(Deserialize, JsonSchema, Debug, Clone, Copy, PartialEq, Default)]
 #[serde(deny_unknown_fields)]
 pub struct WearAddsDef {
-    /// Allow flight while equipped, without letting the wearer pass through blocks.
-    #[serde(default)]
-    pub flight: bool,
     /// Fraction of direct contact damage prevented, from 0 to 1. Strongest wins.
     #[serde(default)]
     pub contact_protection: f32,

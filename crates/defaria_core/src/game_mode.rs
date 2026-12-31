@@ -63,14 +63,12 @@ pub fn ground_in_survival(
     )>,
 ) {
     for (mode, mut player, worn) in &mut players {
-        let equipped = worn.zip(content.as_deref()).is_some_and(|(worn, content)| {
-            worn.0
-                .values()
-                .any(|stack| content.wear(stack.item).is_some_and(|wear| wear.flight))
-        });
-        if player.can_fly != mode.is_creative() || player.worn_flight != equipped {
+        let lift = worn
+            .zip(content.as_deref())
+            .and_then(|(w, c)| crate::portable::lift(c, w));
+        if player.can_fly != mode.is_creative() || player.lift != lift {
             player.can_fly = mode.is_creative();
-            player.worn_flight = equipped;
+            player.lift = lift;
         }
     }
 }
@@ -199,7 +197,7 @@ mod tests {
     use crate::player::Player;
 
     #[test]
-    fn flight_follows_worn_equipment() {
+    fn lift_follows_worn_equipment() {
         use crate::{inventory::ItemStack, worn::Worn};
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
@@ -214,10 +212,10 @@ mod tests {
             .id();
         app.update();
         let player = app.world().get::<Player>(id).unwrap();
-        assert!(player.worn_flight && !player.can_fly);
+        assert!(player.lift.is_some() && !player.can_fly);
         app.world_mut().entity_mut(id).remove::<Worn>();
         app.update();
-        assert!(!app.world().get::<Player>(id).unwrap().worn_flight);
+        assert!(app.world().get::<Player>(id).unwrap().lift.is_none());
     }
 
     /// A player may fly in creative and not in survival, from the moment

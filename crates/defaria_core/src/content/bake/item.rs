@@ -292,6 +292,13 @@ fn standalone_item(
                 placed_numbers(content.state(state))
             });
             let mut numbers = attributes.values(&fallback, &properties, &index, content);
+            if let Some(&capacity) = numbers.stats.get(crate::portable::CAPACITY) {
+                let life = numbers.stats.get(TOOL_DURABILITY).copied().unwrap_or_default();
+                if item_def.unique != Some(true) || !(1.0..=u32::MAX as f32).contains(&capacity)
+                    || !(capacity..=u32::MAX as f32).contains(&(life * crate::durability::WEAR_PER_USE as f32)) {
+                    return Err("cell_capacity needs a unique item and at least one full discharge of tool_durability (kJ)".into());
+                }
+            }
             if let Some(tool) = &item_def.tool {
                 let damage = numbers.stats[TOOL_DAMAGE];
                 if !(damage.is_finite() && damage > 0.0) {

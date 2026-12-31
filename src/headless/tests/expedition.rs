@@ -746,3 +746,136 @@ fn finstone_pipe_can_carry_lava() {
                 .unwrap()
     );
 }
+
+#[test]
+fn portable_charger_feeds_pack_and_thrust_costs_energy() {
+    use defaria_core::{portable::Cell, worn::Worn};
+    let scene = include_str!("../../../scenarios/portable-power.txt");
+    let mut app = test_game(Script::parse(scene.split("hold MouseLeft").next().unwrap()).unwrap());
+    run_more(&mut app, "wait 2");
+    let world = server(&mut app);
+    let machine = world
+        .resource::<BlockEntities>()
+        .get(IVec3::new(48, 83, 44))
+        .unwrap();
+    let pack = world.get_mut::<Slots>(machine).unwrap().0[0].slots[0]
+        .take()
+        .unwrap();
+    let initial = Cell::read(world.resource::<Content>(), &pack).unwrap();
+    assert_eq!(initial.capacity, 500_000);
+    assert!(initial.charge > 1000 && initial.charge <= 5000);
+    let mut worn = world.query::<&mut Worn>().single_mut(world).unwrap();
+    worn.0.insert("backpack".into(), pack);
+    run_more(
+        &mut app,
+        "hold MouseLeft 1\nwait 3\nhold KeyC 1\nwait 10\nhold Space 45\nwait 1",
+    );
+    let world = server(&mut app);
+    let (player, worn) = world.query::<(&Player, &Worn)>().single(world).unwrap();
+    assert!(!player.flying && player.lift_airborne);
+    let now = Cell::read(world.resource::<Content>(), &worn.0["backpack"]).unwrap();
+    assert!(now.charge < initial.charge);
+    assert_eq!(
+        initial.charge - now.charge,
+        initial.life.left - now.life.left
+    );
+}
+
+#[test]
+fn portable_swap_preserves_energy_and_repair_restores_capacity() {
+    use defaria_core::{
+        inventory::ItemStack,
+        portable::{self, Cell},
+        tool_parts::{self, PartsChange},
+        worn::Worn,
+    };
+    let c = Content::load(defaria_core::content::MODS_DIR);
+    let pack = c.default_item("defaria:battery_pack").unwrap();
+    let cell = c.default_item("defaria:power_cell").unwrap();
+    let mut worn = Worn::default();
+    worn.0.insert("backpack".into(), ItemStack::one(pack));
+    assert!(!portable::spend(&c, &mut worn, 1));
+    assert_eq!(
+        portable::charge(&c, worn.0.get_mut("backpack").unwrap(), u64::MAX),
+        100000
+    );
+    assert!(portable::spend(&c, &mut worn, 50000));
+    let before = portable::supply(&c, &worn).unwrap().1;
+    assert_eq!((before.charge, before.capacity), (50000, 99500));
+    let mut inv = Inventory::new();
+    inv.add(&c, worn.0.remove("backpack").unwrap());
+    inv.add(&c, ItemStack::one(cell));
+    let swap = PartsChange::Swap {
+        tool: inv.latest(pack).unwrap().data.copy.unwrap(),
+        part: c.wearing_part(pack).unwrap(),
+        with: inv.latest(cell).unwrap().clone(),
+    };
+    let mut next = tool_parts::change(&c, &inv, None, &swap).unwrap();
+    assert_eq!(
+        Cell::read(&c, next.latest(pack).unwrap()).unwrap().charge,
+        0
+    );
+    assert_eq!(Cell::read(&c, next.latest(cell).unwrap()).unwrap(), before);
+    assert_eq!(
+        defaria_core::durability::repair(&c, &mut next, &[cell], 0.5),
+        Some(cell)
+    );
+    let after = Cell::read(&c, next.latest(cell).unwrap()).unwrap();
+    assert_eq!((after.charge, after.capacity), (50000, 100000));
+}
+
+#[test]
+fn portable_drill_needs_power_and_draws_only_on_hits() {
+    use defaria_core::{
+        inventory::ItemStack,
+        portable::{self, Cell},
+        worn::Worn,
+    };
+    let mut app = workshop(
+        "camera 64.5 105 88.5 0 -90\nsettle\nfill 63 100 87 65 102 89 stone\ngive drill 1\nhotbar 1 drill\nwait 2\nhold MouseLeft 1\nwait 1\nhold KeyC 1\nwait 40\nhold MouseLeft 15\nwait 10",
+    );
+    let world = server(&mut app);
+    let c = world.resource::<Content>();
+    let drill = c.default_item("defaria:drill").unwrap();
+    let mut pack = ItemStack::one(c.default_item("defaria:battery_pack").unwrap());
+    assert_eq!(portable::charge(c, &mut pack, 5000), 5000);
+    assert_eq!(
+        world
+            .query::<&Inventory>()
+            .single(world)
+            .unwrap()
+            .latest(drill)
+            .unwrap()
+            .data
+            .wear,
+        0
+    );
+    world
+        .query::<&mut Worn>()
+        .single_mut(world)
+        .unwrap()
+        .0
+        .insert("backpack".into(), pack);
+    run_more(&mut app, "wait 30");
+    let charge = |world: &mut World| {
+        let pack = &world.query::<&Worn>().single(world).unwrap().0["backpack"];
+        Cell::read(world.resource::<Content>(), pack)
+            .unwrap()
+            .charge
+    };
+    assert_eq!(charge(server(&mut app)), 5000);
+    run_more(&mut app, "hold MouseLeft 15\nwait 10");
+    let world = server(&mut app);
+    assert!(charge(world) < 5000);
+    assert!(
+        world
+            .query::<&Inventory>()
+            .single(world)
+            .unwrap()
+            .latest(drill)
+            .unwrap()
+            .data
+            .wear
+            > 0
+    );
+}

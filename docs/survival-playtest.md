@@ -33,7 +33,8 @@ air, lighter ships and a solar outpost. No task unlocks a recipe.
 4. A metal pick head takes three ingots. Brindle lasts longer, while
    Luma breaks common rock in fewer hits. Either can mine Veyrite, which
    makes faster, longer-lasting tools. For mixed rock and soil try a
-   drill with a three-ingot bit and a five-ingot body. Stop briefly when
+   drill with a three-ingot bit and a five-ingot body. Wear a charged
+   Battery Pack to run it. Stop briefly when
    it runs hot. Later, press one motor and one Brindle ingot for the body.
 
 ## Leave something running
@@ -201,9 +202,17 @@ Press an Aurex ingot with a circuit for two control chips.
 
 Select gear in the inventory and choose **Wear**. The Prism Respirator
 quarters oxygen loss. The Cindral Heat Suit cuts lava damage by 90%.
-The Silven Jetpack uses the backpack slot. Double-tap Jump to toggle
-flight, hold Jump to rise or Sneak to descend. Land before taking it off.
-The concentrate goes into construction. Flying consumes no additional fuel.
+Wear either a Battery Pack or a Silven Jetpack in the backpack slot.
+Insert the pack or a loose cell into a powered Battery to recharge.
+Standard cells hold 100 kJ. Aurex, Prism Salt and polymer unlock 500 kJ
+High-Density cells. Check the tooltip for current charge and health.
+Unequip the pack and open Parts to swap cells. Repair a worn loose
+cell with Luma or Aurex to recover capacity.
+
+Both packs run drills and chainsaws. Only hits draw power. With the
+jetpack, hold Jump to thrust upward and release to fall under gravity.
+Brake before landing. If power runs out after thrust, the pack slows
+your descent until touchdown. Keep it on until you land.
 
 Upgrade a tank or crate to halve its empty weight. A High-Lift Thruster
 lifts 240 on Alderra and uses 25% less fuel per unit of weight than a
