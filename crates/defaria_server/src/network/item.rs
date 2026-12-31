@@ -293,7 +293,7 @@ fn move_items(
         // Room counts what's on its way.
         let mut rooms = groups.clone();
         for (key, room) in keys.iter().zip(&mut rooms) {
-            for stack in incoming.get(key).into_iter().flatten() {
+            for &stack in incoming.get(key).into_iter().flatten() {
                 room.insert(&content, stack.clone());
             }
         }

@@ -823,6 +823,33 @@ fn carried(app: &mut App) -> Vec<transit::Carried> {
         .collect()
 }
 
+#[test]
+fn equal_paths_use_coordinate_order_and_prefer_clear_tubes() {
+    let mut app = app();
+    let from = IVec3::new(0, 50, -5);
+    let to = from + IVec3::ONE;
+    for x in 0..=1 {
+        for y in 0..=1 {
+            for z in 0..=1 {
+                set(&mut app, from + IVec3::new(x, y, z), state("fixture:tube"));
+            }
+        }
+    }
+    let networks = app.world().resource::<Networks>();
+    let via_z = vec![from, from + IVec3::Z, to - IVec3::X, to];
+    assert_eq!(path(networks, from, to, |_| true).unwrap(), via_z);
+    assert_eq!(path(networks, from, to, |_| false).unwrap(), via_z);
+    assert_eq!(
+        path(networks, from, to, |pos| pos != from + IVec3::Z).unwrap(),
+        [from, from + IVec3::Y, to - IVec3::X, to]
+    );
+    assert_eq!(
+        path(networks, to, from, |_| true).unwrap(),
+        [to, to - IVec3::X, from + IVec3::Z, from]
+    );
+    assert_eq!(path(networks, from, from, |_| false).unwrap(), [from]);
+}
+
 /// Items go from crate to crate through each tube in turn, a tube holding
 /// no more than its capacity (one), at the tubes' speed: an iron tube a
 /// quarter of a second (four blocks a second), so across six tubes in a
