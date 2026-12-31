@@ -101,8 +101,6 @@ fn stat(app: &App, player: Entity, id: &str) -> f32 {
         .value
 }
 
-/// Health lost over two seconds by a player in survival and one in
-/// creative.
 #[test]
 fn worn_protection_reduces_contact_damage_and_breath_loss() {
     use defaria_core::{inventory::ItemStack, worn::Worn};
@@ -122,11 +120,16 @@ fn worn_protection_reduces_contact_damage_and_breath_loss() {
     }];
     let pack = content.default_item("fixture:flight_pack").unwrap();
     let mut app = app(content);
-    let (player, _) = spawn_player(&mut app, GameMode::Survival);
-    let (bare, _) = spawn_player(&mut app, GameMode::Survival);
+    // Spawning advances the app. Start exposure together so neither player
+    // accrues an unprotected breath tick while we're setting up.
+    let (player, _) = spawn_player(&mut app, GameMode::Creative);
+    let (bare, _) = spawn_player(&mut app, GameMode::Creative);
     let mut worn = Worn::default();
     worn.0.insert("back".into(), ItemStack::new(pack, 1));
-    app.world_mut().entity_mut(player).insert(worn);
+    app.world_mut()
+        .entity_mut(player)
+        .insert((GameMode::Survival, worn));
+    app.world_mut().entity_mut(bare).insert(GameMode::Survival);
     set(&mut app, &[(FEET, block("lava"))]);
     seconds(&mut app, 4.);
     let loss = |id, stat_id| 100. - stat(&app, id, stat_id);
