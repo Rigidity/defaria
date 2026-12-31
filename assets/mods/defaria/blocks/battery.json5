@@ -2,6 +2,7 @@
 // on any side (Luma sockets mark the plain ones).
 {
   name: "Battery",
+  description: "Connect to power. Insert a cell or pack to charge it from stored energy.",
   properties: {
     // Facing you: the opposite of the way you look. The first is what its
     // icon shows, and south is a side that icons show.
@@ -23,6 +24,8 @@
   weight: 4,
   category: "machines",
   machine: {
+    slots: { charging: { count: 1, label: "Charge cell or pack" } },
+    charges: "charging",
     facing: "facing",
     ports: [{ faces: ["front", "back", "left", "right", "up", "down"], network: "electric", role: "store" }],
     // Joules, and watts; see docs/decisions.md.

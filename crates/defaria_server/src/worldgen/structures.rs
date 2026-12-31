@@ -134,6 +134,15 @@ impl Settlements {
         let x = cx * cell + below(&mut rng, (cell - size.x + 1) as u64) as i32;
         let z = cz * cell + below(&mut rng, (cell - size.z + 1) as u64) as i32;
         let ground = top(x + size.x / 2, z + size.z / 2)?;
+        if let Some(tolerance) = feature.corner_tolerance {
+            for cx in [x, x + size.x - 1] {
+                for cz in [z, z + size.z - 1] {
+                    if top(cx, cz)?.abs_diff(ground) > tolerance {
+                        return None;
+                    }
+                }
+            }
+        }
         Some(Placed {
             min: IVec3::new(x, ground - feature.sink, z),
             size,

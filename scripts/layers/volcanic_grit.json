@@ -1,0 +1,12 @@
+{
+  "source": "drafts/terrain/volcanic-cinder-soil_1.png",
+  "layers": {
+    "volcanic_grit": {
+      "key": "s",
+      "levels": [
+        0,
+        7
+      ]
+    }
+  }
+}

@@ -1,0 +1,9 @@
+{
+  name: "Standard",
+  tags: ["power_cells"],
+  palette: ["#13252a", "#225351", "#368878", "#6ddebd", "#f0fff6"],
+  hardness: 1,
+  weight: 1,
+  // Capacity in joules, lifetime in kJ delivered.
+  stats: { cell_capacity: 100000, tool_durability: 10000 },
+}

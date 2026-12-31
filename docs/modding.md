@@ -362,7 +362,7 @@ same stats another mod's do, so its metals work in that mod's wires. A mod addin
 
 The base game's pickaxes use `mining_damage` and `tool_interval` together
 so that changing swing speed needn't also increase damage per second.
-A drill uses 0.3 times its bit material's mining damage and 0.4 times
+A drill uses 0.8 times its bit material's mining damage and 0.4 times
 its interval before heat speeds it up. Axes, shovels and chainsaws
 still use `tool_damage`.
 
@@ -372,14 +372,23 @@ still use `tool_damage`.
 | Greystone | 0.65 | 0.65 | 0.25 | 1 | 200 |
 | Duskrock | 0.6 | 0.6 | 0.25 | 1 | 350 |
 | Roskar | 0.9 | 0.9 | 0.25 | 1 | 140 |
+| Saltstone | 0.52 | 0.52 | 0.22 | 1 | 85 |
+| Finstone | 0.85 | 0.85 | 0.25 | 1 | 220 |
+| Basin Rock | 0.72 | 0.72 | 0.29 | 1 | 440 |
 | Brindle | 1 | 1.08 | 0.27 | 2 | 1000 |
 | Luma | 1.5 | 1.5 | 0.25 | 2 | 460 |
 | Veyrite | 2.4 | 2.208 | 0.23 | 3 | 1500 |
+| Aurex | 2.6 | 2.3 | 0.21 | 4 | 1100 |
+| Cindral | 3.5 | 3.2 | 0.25 | 4 | 2400 |
+| Silven | 2.7 | 2.4 | 0.18 | 4 | 1200 |
 
 And its drill and chainsaw bodies:
 
 | Body | `tool_heating` | `tool_cooling` | Works from cold to overheating |
 |---|---|---|---|
+| Aurex | 0.15 | 1.5 | 6.7 seconds |
+| Cindral | 0.12 | 1 | 8.3 seconds |
+| Silven | 0.2 | 1 | 5 seconds |
 | Brindle | 0.22 | 0.8 | 4.5 seconds |
 | Veyrite | 0.18 | 1 | 5.6 seconds |
 | Luma | 0.16 | 1.2 | 6.3 seconds |
@@ -1460,7 +1469,7 @@ properties: {
   rule, on any side. By a network, it's a conduit on the same network
   kind and in the same group (or both in none), on any side, or (once
   machines have them) a block with a port of that kind on that face. So
-  pipes join pipes (of any metal), and wires join wires, but not each
+  pipes join pipes (of any material), and wires join wires, but not each
   other. They're set as the block is placed, whenever a neighbour
   changes, and when a chunk loads beside it; a side facing a part of the
   world that isn't loaded keeps its value.
@@ -2963,7 +2972,10 @@ wear: { slots: ["head"], light: [8, 12, 11] },
   `players/` files name them. Each must be a slot some player has, but not
   every player needs it.
 - **`adds`** is what it adds to the rules its wearer plays by, on top of what
-  everything else they wear adds: `max_weight` is how much more they carry.
+  everything else they wear adds. `max_weight` is how much more they carry.
+  `contact_protection` and `breath_protection` prevent a fraction (0 to 1)
+  of direct contact damage and negative atmospheric rates on breath stats
+  respectively. The strongest equipped value wins for each. All default off.
 - **`extended_light`** inside `wear` extends only the worn glow, independently
   of the item's light in hand. See [block lighting](#blocks).
 - **`light`** is the light it gives off while it's worn, as an item's
@@ -3761,7 +3773,7 @@ is under [Hazards](#hazards), and its **`music`** under
   mending: { delay: 10, time: 60 }, // optional: how damaged blocks mend, in seconds
   grave: "gravestone",              // the block a dead player's things are left in
   gravity: 1,                       // optional: how hard it pulls, 1 being usual
-  name: "Home",                     // optional: what players see it called
+  name: "Alderra",                  // optional: what players see it called
   space: { orbit: 10, climb: 2, landing: [64, 21, 92], radius: 16, flight_seconds: 4 },   // optional: where it is for ships, below
   sky: { ... },                     // its days and colours, below
   weather: { ... },                 // optional: how it rains, below
@@ -4238,6 +4250,12 @@ alone; the rest fades in over the next `edge` blocks. A ring like this
 (`calm`, and `clearing` below) has a `radius` of 0 or more and an
 `edge` of more than 0.
 
+Optional `shape.shelves` sets local heights after terracing. For example,
+`[{ at: [64, 92], height: 21, area: { radius: 12, edge: 24 } }]`
+levels a circle about x 64, z 92, then blends back into the surrounding
+height and ruggedness over 24 blocks. Later entries apply to the result
+of earlier ones. Caves and features can still interrupt the surface.
+
 Where the land is rugged (its `erosion.ruggedness` times its
 `continents.mountains`, and none in the calm land), two more things
 can shape it, each optional and each as much as it's rugged:
@@ -4306,6 +4324,22 @@ nothing flows when they load. Underground, where no sky light reaches,
 the fog closes in to the chunks loaded around the player and darkens,
 so a cave that runs on past them fades into the dark. The base game's planet has them
 (`scenarios/caves.txt`).
+
+On a planet with land caves, optional `cave_cover` at the planet root
+places patches of growth in dry carved cells away from open shafts.
+Give a `floor` or `ceiling` block state or both. The floor takes priority
+where only one block fits. For example, Eshara uses
+
+```json5
+cave_cover: {
+  floor: { block: "bellows" }, ceiling: { block: "glass_threads" },
+  below: 6, scale: 15, threshold: 0.16, chance: 0.28,
+},
+```
+
+`below` is the minimum depth in blocks. Above the 3D noise `threshold`
+(−1 to 1, with `scale` in blocks), each eligible space has probability
+`chance` (0 to 1, rounded to thousandths) of growing a block.
 
 A 3D noise's `squash` is how much smaller its features are upwards than
 sideways, 1/64 to 64. `overhangs.depth` is 0 to 256, `cliffs.step` 1 to
@@ -4982,7 +5016,9 @@ least the widest structure, and at most 1024), picked evenly among
 `feature`'s and placed from the world's seed: the same seed puts the
 same structures in the same places. It stands on the ground at its
 middle column, `sink` layers into it, but only where the ground is the
-top: not on bare rock, the shore or under the sea. Its blocks replace
+top: not on bare rock, the shore or under the sea. With optional
+`corner_tolerance: 3`, the four corners must also be eligible and
+within three blocks of the centre in height. Its blocks replace
 whatever was there, the sea's water too. Turning it turns its blocks
 with it: an `axis` of `x` or `z` swaps, and any property whose value is
 a side (`north`, `east`, `south`, `west`: a `facing`, a vertical slab's
@@ -5517,10 +5553,10 @@ items, though they're kept for when it's back.
 The trials there are now:
 
 - `ship` adds a sample yard and Far World for testing flight range.
-  [Ships](#ships), fuel, Home and Near World are in the base game.
+  [Ships](#ships), fuel, Alderra and Eshara are in the base game.
   In a fresh trial world use
   `/planet ship:yard` to reach five sample ships. Use the controls
-  beside the westernmost pad, choose Near World and launch. Mine a
+  beside the westernmost pad, choose Eshara and launch. Mine a
   way out of the cabin after landing. Use `/planet defaria:home` to
   go home. See `scenarios/ship-pad.txt` for the checks and
   `scenarios/ship-flight.txt` for a trip from home.
@@ -5676,3 +5712,28 @@ restores 20 per second in air. The stat's `at_none` deals 2 damage
 per second. From full oxygen and health that gives 50 seconds of breath
 and about 50 seconds to surface after it runs out. The bar pulses for
 the last quarter of the reserve.
+
+## Portable power
+
+Give a unique item the stat `cell_capacity` in joules and `tool_durability`
+in kJ delivered over its life. The latter must allow at least one full
+discharge. The saved table key `stored_joules` holds charge. Each joule
+spent adds one unit of wear and usable capacity falls in proportion to
+remaining life. Repairs restore capacity without adding energy. For a
+swappable cell, use a part with `wears: true` and match the assembled
+item's capacity and durability to that part.
+
+On a machine with energy storage, set `charges` to a slot group name.
+The group accepts portable cells and transfers stored energy up to the
+buffer's `max_in` rate across all its slots. A tool with `work_watts`
+draws from the first worn cell by slot name for each successful survival
+hit, based on the hit interval.
+
+Set the optional `charge_warning` stat to the fraction of usable capacity
+at which to warn about low power.
+
+A wearable cell can also supply upward thrust. Set `lift_watts` (W),
+`lift_acceleration` (blocks/s² before gravity), `lift_speed` (maximum
+ascent in blocks/s) and `landing_speed` (descent limit on depletion
+after thrust, in blocks/s). Hold Jump in the air to thrust. Only creative
+mode allows toggling flight.

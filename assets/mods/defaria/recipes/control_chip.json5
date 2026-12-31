@@ -1,0 +1,10 @@
+{
+  tags: ["pressing"],
+  inputs: [
+    { item: "ingot", when: { metal: "aurex" } },
+    { item: "circuit" },
+    { energy: 2000 },
+  ],
+  outputs: [{ item: "control_chip", count: 2 }],
+  time: 3,
+}

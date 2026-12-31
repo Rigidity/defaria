@@ -243,6 +243,9 @@ pub struct Motion {
     pub velocity: DVec3,
     pub on_ground: bool,
     pub flying: bool,
+    pub lift_airborne: bool,
+    pub lift_credit: u32,
+    pub lift_available: Option<u32>,
     pub noclip: bool,
     pub sneaking: bool,
     pub sprinting: bool,
@@ -269,7 +272,8 @@ impl Motion {
     /// within the world, moving no faster than [`MAX_TELEPORT_SPEED`],
     /// with an eye height a player has.
     pub fn is_sane(&self) -> bool {
-        within_world(self.feet)
+        self.lift_credit < crate::physics::STEP_HZ as u32
+            && within_world(self.feet)
             && self.velocity.is_finite()
             && self.velocity.length() <= MAX_TELEPORT_SPEED
             && self.eye_height.is_finite()
@@ -289,6 +293,9 @@ impl Motion {
             velocity: body.velocity,
             on_ground: body.on_ground,
             flying: player.flying,
+            lift_airborne: player.lift_airborne,
+            lift_credit: player.lift_credit,
+            lift_available: player.lift.map(|lift| lift.available),
             noclip: player.noclip,
             sneaking: player.sneaking,
             sprinting: player.sprinting,
@@ -305,6 +312,11 @@ impl Motion {
         body.velocity = self.velocity;
         body.on_ground = self.on_ground;
         player.flying = self.flying;
+        player.lift_airborne = self.lift_airborne;
+        player.lift_credit = self.lift_credit;
+        if let (Some(lift), Some(available)) = (&mut player.lift, self.lift_available) {
+            lift.available = available;
+        }
         player.noclip = self.noclip;
         player.sneaking = self.sneaking;
         player.sprinting = self.sprinting;
@@ -322,6 +334,9 @@ impl Motion {
             && self.feet.floor() == other.feet.floor()
             && (self.feet.y + EYE_HEIGHT).floor() == (other.feet.y + EYE_HEIGHT).floor()
             && (self.feet.y + self.eye_height).floor() == (other.feet.y + other.eye_height).floor()
+            && self.lift_airborne == other.lift_airborne
+            && self.lift_credit == other.lift_credit
+            && self.lift_available == other.lift_available
             && self.velocity.distance(other.velocity) <= MOTION_TOLERANCE
             && (self.eye_height - other.eye_height).abs() <= MOTION_TOLERANCE
             && (
@@ -451,6 +466,14 @@ pub struct Player {
     /// `game_mode::ground_in_survival`). Without it, it stops flying and
     /// can't start.
     pub can_fly: bool,
+    /// Equipped thrust never grants creative flight or noclip.
+    pub lift: Option<crate::portable::Lift>,
+    /// Joules spent on this movement step.
+    pub lift_cost: u32,
+    /// Fractions of a joule already paid, in units of 1/STEP_HZ.
+    pub lift_credit: u32,
+    /// A powered climb arms the emergency descent until landing.
+    pub lift_airborne: bool,
     /// Flying through blocks: only while flying, and so only where it may
     /// fly. The body moves with nothing in its way.
     pub noclip: bool,
@@ -478,6 +501,10 @@ impl Default for Player {
         Self {
             flying: false,
             can_fly: true,
+            lift: None,
+            lift_cost: 0,
+            lift_credit: 0,
+            lift_airborne: false,
             noclip: false,
             sneaking: false,
             sprinting: false,
@@ -592,6 +619,10 @@ fn move_player(
     if dt == 0.0 {
         return;
     }
+    player.lift_cost = 0;
+    if body.on_ground || player.can_fly || player.lift.is_none() {
+        player.lift_airborne = false;
+    }
     if controls.toggle_fly {
         controls.toggle_fly = false;
         if player.can_fly || player.flying {
@@ -606,7 +637,7 @@ fn move_player(
         controls.toggle_noclip = false;
         player.noclip = !player.noclip && player.flying;
     }
-    if !player.flying {
+    if !player.flying || !player.can_fly {
         player.noclip = false;
     }
     let Controls {
@@ -739,7 +770,26 @@ fn move_player(
             // The planet's changes how fast a fall gets faster, not the
             // speed it levels off at.
             let gravity = launch.gravity * fluids.content.gravity();
-            drift(velocity.y, -gravity, gravity / MOVE.terminal_speed, dt)
+            if let Some(lift) = player.lift.as_mut()
+                && !player.can_fly
+                && jump
+                && !body.on_ground
+                && let Some((cost, credit)) = lift.payment(player.lift_credit)
+            {
+                lift.available -= cost;
+                player.lift_cost = cost;
+                player.lift_credit = credit;
+                player.lift_airborne = true;
+                let next = (velocity.y + (lift.acceleration - gravity) * dt).min(lift.speed);
+                (next, (velocity.y + next) * 0.5 * dt)
+            } else if let Some(lift) = player.lift.filter(|l| {
+                player.lift_airborne && l.payment(player.lift_credit).is_none() && velocity.y <= 0.
+            }) {
+                let next = (velocity.y - gravity * dt).max(-lift.descent);
+                (next, next * dt)
+            } else {
+                drift(velocity.y, -gravity, gravity / MOVE.terminal_speed, dt)
+            }
         };
     }
 
@@ -855,6 +905,19 @@ pub mod tests {
         testing::insert_chunk,
         world::{CHUNK_VOLUME, Chunk, ChunkCoord, ChunkMap, VoxelFluid},
     };
+
+    #[test]
+    fn correcting_motion_restores_emergency_descent() {
+        let mut body = Body::new(DVec3::ZERO, SIZE, STEP_HEIGHT);
+        let mut pilot = Player::default();
+        let original = Motion::of(&body, &pilot);
+        let mut server = original;
+        server.lift_airborne = true;
+        assert!(!server.matches(&original));
+        server.lift_credit = 20;
+        server.put(&mut body, &mut pilot);
+        assert_eq!(Motion::of(&body, &pilot), server);
+    }
 
     #[test]
     fn motion_tolerance_stops_at_eye_boundaries() {
@@ -2014,6 +2077,58 @@ pub mod tests {
         run(&mut app, 0.5);
         assert!(!self::player(&app, other).flying);
         assert!(body(&app, other).position.y < 7.0, "it falls");
+        let mut pilot = app.world_mut().get_mut::<Player>(other).unwrap();
+        pilot.lift = Some(crate::portable::Lift {
+            acceleration: 80.,
+            speed: 12.,
+            descent: 3.,
+            watts: 2000,
+            available: 2000,
+        });
+        app.world_mut()
+            .get_mut::<Body>(other)
+            .unwrap()
+            .teleport(DVec3::new(4.5, 7.0, 8.5));
+        let mut controls = app.world_mut().get_mut::<Controls>(other).unwrap();
+        controls.jump = true;
+        controls.toggle_fly = true;
+        controls.toggle_noclip = true;
+        // Two fixed steps in a single frame must not reuse the first
+        // step's rounding credit. Replaying the inputs must agree.
+        let before = Motion::of(&body(&app, other), &self::player(&app, other));
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(STEP * 2));
+        let two_steps = STEP.as_secs_f64() * 2.;
+        run(&mut app, two_steps);
+        let predicted = Motion::of(&body(&app, other), &self::player(&app, other));
+        assert_eq!(predicted.lift_credit, 20);
+        assert_eq!(self::player(&app, other).lift.unwrap().available, 1933);
+        let world = app.world_mut();
+        let (mut body_now, mut pilot) = world
+            .query::<(&mut Body, &mut Player)>()
+            .get_mut(world, other)
+            .unwrap();
+        before.put(&mut body_now, &mut pilot);
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(STEP));
+        run(&mut app, two_steps);
+        assert!(predicted.matches(&Motion::of(&body(&app, other), &self::player(&app, other))));
+        assert!(!self::player(&app, other).flying && !self::player(&app, other).noclip);
+        assert_eq!(self::player(&app, other).lift_cost, 33);
+        let rising = body(&app, other).velocity.y;
+        assert!(rising > 0.);
+        app.world_mut().get_mut::<Controls>(other).unwrap().jump = false;
+        run(&mut app, 0.1);
+        assert_eq!(self::player(&app, other).lift_cost, 0);
+        assert!(body(&app, other).velocity.y < rising);
+        app.world_mut()
+            .get_mut::<Player>(other)
+            .unwrap()
+            .lift
+            .as_mut()
+            .unwrap()
+            .available = 0;
+        run(&mut app, 0.3);
+        assert!((-3.0..0.).contains(&body(&app, other).velocity.y));
+        app.world_mut().get_mut::<Player>(other).unwrap().lift = None;
         // Asking to fly as it falls doesn't stop its fall either.
         app.world_mut()
             .get_mut::<Body>(other)

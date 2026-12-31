@@ -1,4 +1,4 @@
-// A metal pipe, on the fluid network: a square rod 6 pixels across
+// A pipe, on the fluid network: a square rod 6 pixels across
 // through the middle of the block, a cube in the middle with an arm out to
 // each side it's joined on, as thick as the cube. Its `connect` property
 // becomes six, `north` to `down`, which the engine sets to whether the
@@ -13,9 +13,9 @@
 // its faces are cut out.
 {
   name: "{metal} Pipe",
-  description: "Carries fluid. Use Brindle for lava.",
+  description: "Carries fluid. Use Brindle, Cindral or Finstone for lava.",
   properties: {
-    metal: { materials: "#metal", default: "brindle" },
+    metal: { materials: ["#metal", "finstone"], default: "brindle" },
     connect: { connections: true },
   },
   textures: {
@@ -134,13 +134,13 @@
   hardness: { base: 0.5, materials: { metal: 1 } },
   weight: { base: 0.1, materials: { metal: 1 } },
   category: "building",
-  // Half a block of fluid in each pipe, and the metal's throughput in
+  // Half a block of fluid in each pipe, and the material's throughput in
   // blocks a second.
   conduit: {
     network: "fluid",
     capacity: 0.5,
     throughput: { materials: { metal: 1 } },
-    // Its metal's melting point, in kelvin: it won't carry a fluid hotter
+    // Its temperature limit, in kelvin: it won't carry a fluid hotter
     // than that (Luma won't carry lava).
     max_temperature: { materials: { metal: 1 } },
   },

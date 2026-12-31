@@ -1,0 +1,16 @@
+{
+  name: "Black Basins",
+  climate: { inland: [-1, -0.34] },
+  land: { height: -2, hills: 0.55, rugged: 0.75, plateaus: 0.18 },
+  ground: {
+    top: { block: "soil", properties: { soil: "volcanic_grit", turf: "none" } },
+    soil: { block: "soil", properties: { soil: "volcanic_grit", turf: "none" } },
+    depth: 1,
+  },
+  features: [
+    { feature: "cindral_ore", placement: { type: "depth", depth: [20, 78], cell: 16, count: 8, contained: true } },
+    { feature: "broken_rim", placement: { type: "rocks", cell: 68, count: 1.25 } },
+    { feature: "basalt_shard", placement: { type: "rocks", cell: 55, count: 1.2 } },
+    { feature: "amber_pocket", placement: { type: "pools", depth: [9, 40], cell: 48, count: 2 } },
+  ],
+}

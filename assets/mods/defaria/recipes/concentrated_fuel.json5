@@ -1,0 +1,9 @@
+{
+  tags: ["fuel_mixing"],
+  inputs: [
+    { item: "fuel_concentrate" },
+    { energy: 2500 },
+  ],
+  outputs: [{ fluid: "rocket_fuel", amount: 4 }],
+  time: 3,
+}

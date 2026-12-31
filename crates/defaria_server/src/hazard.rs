@@ -197,6 +197,7 @@ fn apply_hazards(
             Option<&mut HazardChanges>,
             Option<&mut ContactHits>,
             Option<&GameMode>,
+            Option<&defaria_core::worn::Worn>,
         ),
         (Without<Dead>, Without<crate::respawn_point::CheckAir>),
     >,
@@ -215,7 +216,7 @@ fn apply_hazards(
     let seconds = HAZARD_TICK * ticks as f32;
     let planet = content.planet();
     let atmosphere = planet.map_or(&[][..], |planet| &planet.atmosphere[..]);
-    for (entity, body, player, there, hits, mode) in &mut players {
+    for (entity, body, player, there, hits, mode, worn) in &mut players {
         if mode.is_none_or(|mode| mode.is_creative()) {
             if let Some(mut there) = there {
                 there.set_if_neq(HazardChanges::default());
@@ -223,6 +224,16 @@ fn apply_hazards(
             continue;
         }
         let mut rates = HazardChanges::default();
+        let mut contact_scale = 1.0_f32;
+        let mut breath_scale = 1.0_f32;
+        for gear in worn
+            .into_iter()
+            .flat_map(|w| w.0.values())
+            .filter_map(|s| content.wear(s.item))
+        {
+            contact_scale = contact_scale.min(1.0 - gear.contact_protection);
+            breath_scale = breath_scale.min(1.0 - gear.breath_protection);
+        }
 
         let now = time.elapsed_secs_f64();
         let mut new_hits = ContactHits::default();
@@ -235,11 +246,14 @@ fn apply_hazards(
             if let Some(id) = &contact.empties {
                 rates.empties.push(id.clone());
             }
-            if contact.damage > 0.0 && !hits.0.iter().any(|(k, _)| *k == kind) {
+            if contact_scale > 0.0
+                && contact.damage > 0.0
+                && !hits.0.iter().any(|(k, _)| *k == kind)
+            {
                 hits.0.push((kind, now + f64::from(HAZARD_TICK)));
                 damage.write(Damage {
                     target: entity,
-                    amount: contact.damage * HAZARD_TICK,
+                    amount: contact.damage * contact_scale * HAZARD_TICK,
                     cause: DamageCause::Contact(contact.death.clone()),
                 });
             }
@@ -257,7 +271,14 @@ fn apply_hazards(
             let around = air.at(&fluids, body.position, player.eye_height);
             for effect in atmosphere {
                 if effect.when.holds(&around) {
-                    rates.add(&effect.stat, effect.rate * seconds);
+                    let scale = if effect.rate < 0.0
+                        && content.stat(&effect.stat).is_some_and(|s| s.breath)
+                    {
+                        breath_scale
+                    } else {
+                        1.0
+                    };
+                    rates.add(&effect.stat, effect.rate * scale * seconds);
                 }
             }
         }

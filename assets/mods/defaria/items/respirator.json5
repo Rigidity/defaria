@@ -1,0 +1,8 @@
+{
+  name: "Prism Respirator",
+  description: "Reduces oxygen loss by 75%. Bellows still refill your air at full speed.",
+  texture: "respirator",
+  category: "tools",
+  weight: 1,
+  wear: { slots: ["head"], adds: { breath_protection: 0.75 } },
+}

@@ -1,0 +1,10 @@
+{
+  line: "Eshara",
+  title: "Equipment for the interior",
+  text: "Find Prism Salt near the surface of the White Flats and Aurex deeper down. Dig deep below the Black Basins for Cindral. Press Glass Threads with Amber Binder for polymer, or an Aurex ingot with a circuit for flight controls. Choose Wear in your inventory. Charge the jetpack in a Battery. Hold Jump for upward thrust and release to fall.",
+  goals: [
+    { have: "respirator", text: "Make a Prism Respirator" },
+    { have: "heat_suit", text: "Make a Cindral Heat Suit" },
+    { have: "jetpack", text: "Make a Silven Jetpack" },
+  ],
+}

@@ -1,0 +1,7 @@
+{
+  name: "Flexible Seal",
+  description: "Seals breathing gear, tanks and insulated suits.",
+  texture: "seal",
+  category: "materials",
+  weight: 0.15,
+}

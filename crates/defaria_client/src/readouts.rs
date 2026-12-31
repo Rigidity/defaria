@@ -35,7 +35,10 @@ impl Plugin for ReadoutsPlugin {
             .init_resource::<FrameRate>()
             // Before `Startup`, when others add their lines.
             .add_systems(PreStartup, spawn_corner.after(ThemeSystems))
-            .add_systems(Update, (measure_frame_rate, show_readouts).chain());
+            .add_systems(
+                Update,
+                (measure_frame_rate, show_readouts, show_power).chain(),
+            );
     }
 }
 
@@ -158,10 +161,46 @@ fn spawn_corner(mut commands: Commands, theme: Res<UiTheme>) {
             Pickable::IGNORE,
         ))
         .with_children(|corner| {
+            corner.spawn((PowerLabel, corner_line(&theme, "")));
             for readout in Readout::ALL {
                 corner.spawn((readout, corner_line(&theme, "")));
             }
         });
+}
+
+#[derive(Component)]
+struct PowerLabel;
+
+fn show_power(
+    content: Option<Res<defaria_core::content::Content>>,
+    player: Query<&defaria_core::worn::Worn, With<LocalPlayer>>,
+    mut labels: Query<(&mut Node, &mut Text), With<PowerLabel>>,
+) {
+    let cell = content.as_deref().and_then(|c| {
+        let (stack, cell) = defaria_core::portable::supply(c, player.single().ok()?)?;
+        let warn = c.item_state(stack.item)?.stat("charge_warning");
+        Some((cell, warn))
+    });
+    for (mut node, mut text) in &mut labels {
+        show_line(&mut node, cell.is_some());
+        if let Some((cell, warn)) = cell {
+            let label = if cell.capacity == 0 {
+                "Broken cell"
+            } else if cell.charge == 0 {
+                "Cell empty"
+            } else if warn
+                .is_some_and(|fraction| cell.charge as f32 <= fraction * cell.capacity as f32)
+            {
+                "Low power"
+            } else {
+                "Power"
+            };
+            let next = format!("{label}  {}", crate::ui::slot::charge_text(cell));
+            if text.0 != next {
+                text.0 = next;
+            }
+        }
+    }
 }
 
 /// Counts every frame, shown or not, so it's right as soon as it's turned

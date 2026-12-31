@@ -25,7 +25,7 @@ use defaria_core::{
 
 /// The player file format this build reads and writes. A file of any other
 /// is left as it is, unread.
-pub const PLAYER_FORMAT: u32 = 22;
+pub const PLAYER_FORMAT: u32 = 23;
 /// The folder of players' files, in the world's folder.
 pub const PLAYERS_DIR: &str = "players";
 
@@ -102,6 +102,7 @@ pub struct PlayerFile {
 pub struct SavedPosition {
     pub feet: [f64; 3],
     pub flying: bool,
+    pub lift_airborne: bool,
     pub look: SavedLook,
 }
 
@@ -244,6 +245,7 @@ mod tests {
             position: Some(SavedPosition {
                 feet: [1.5, -2.0, 1e9],
                 flying: true,
+                lift_airborne: false,
                 look: SavedLook {
                     yaw: -2.5,
                     pitch: 0.75,

@@ -1,7 +1,7 @@
 // Orchid metal for solar cells. Fast, long-lasting tools.
 {
   name: "Veyrite",
-  description: "The fastest and most durable tool metal.",
+  description: "Long-lasting tools for mining Esharan ores.",
   tags: ["metal", "ore"],
   palette: ["#3e153f", "#5e205f", "#822e82", "#a2439e", "#c260bd", "#e58cd5", "#ffb4e6", "#ffe0f6"],
   images: { ore: "veyrite_ore" },

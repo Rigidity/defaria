@@ -1,0 +1,1 @@
+{ type: "rock", block: { block: "stone", properties: { rock: "basin_rock" } }, form: "boulder", size: [1, 4], height: [1, 4], rough: 0.46 }

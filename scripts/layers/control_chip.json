@@ -1,0 +1,12 @@
+{
+  "source": "drafts/materials/part-glowing-chip_3.png",
+  "layers": {
+    "items/control_chip": {
+      "key": "s",
+      "levels": [
+        1,
+        7
+      ]
+    }
+  }
+}

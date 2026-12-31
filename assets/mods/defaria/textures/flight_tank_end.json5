@@ -1,0 +1,7 @@
+// The end of a tank, with a Silven socket: a port onto the fluid network.
+{
+  layers: [
+    { image: "tank_end", material: "silven" },
+    { image: "port", material: "silven" },
+  ],
+}

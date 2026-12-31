@@ -1,6 +1,0 @@
-{
-  tags: ["seep_refining"],
-  inputs: [{ item: "damp_porous_metal" }, { energy: 400 }],
-  outputs: [{ item: "spent_porous_metal" }, { fluid: "amber_seep", amount: 1 }],
-  time: 2,
-}

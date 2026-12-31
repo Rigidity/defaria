@@ -1,0 +1,12 @@
+{
+  name: "Basin Rock",
+  description: "Heavy volcanic rock. Its edge lasts through long digs.",
+  tags: ["rock"],
+  palette: ["#1c1923", "#2a2932", "#3c3b44", "#504d54"],
+  images: { stone: "basin_rock", ore: "basin_rock", mossy_stone: "basin_rock" },
+  hardness: 1.9,
+  tool: { kind: "pickaxe" },
+  weight: 2.8,
+  stats: { tool_damage: 0.72, mining_damage: 0.72, tool_interval: 0.29, tool_level: 1, tool_durability: 440 },
+  sounds: { all: "stone", step: "stone_step" },
+}

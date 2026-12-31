@@ -79,6 +79,7 @@ pub const GRAVITY: (f32, f32) = (0.1, 4.0);
 /// A planet, baked.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Planet {
+    pub cave_cover: Option<CaveCover>,
     pub sites: Vec<(IVec3, Arc<Structure>)>,
     pub respawn_refuge: bool,
     pub id: String,
@@ -465,6 +466,8 @@ pub struct Masses {
 /// `x`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Land {
+    /// Local height constraints (centre, elevation, level radius and fade).
+    pub shelves: Vec<(Vec2, f32, Ring)>,
     /// The ground's height where all the noise is 0.
     pub height: f32,
     pub hills: Noise,
@@ -516,6 +519,17 @@ pub struct Plateaus {
     pub edge: f32,
     /// Over the shape's `height`: more than 0.
     pub height: f32,
+}
+
+/// Growth on the inside of a dry cave.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CaveCover {
+    pub floor: Option<BlockState>,
+    pub ceiling: Option<BlockState>,
+    pub below: i32,
+    pub scale: f32,
+    pub threshold: f32,
+    pub per_thousand: u64,
 }
 
 /// Caves under `land`'s surface.
@@ -874,6 +888,39 @@ pub fn bake_planet(
         .map(|d| bake_strata(d, ground.rock, namespace, content))
         .transpose()?;
     let shape = bake_shape(&def.shape)?;
+    let cave_cover = if let Some(c) = &def.cave_cover {
+        let caves = shape
+            .land()
+            .and_then(|land| land.caves)
+            .ok_or("cave_cover needs land with caves")?;
+        if c.floor.is_none() && c.ceiling.is_none() {
+            return Err("cave_cover needs a floor or ceiling block".into());
+        }
+        if c.below > caves.depth as u32
+            || !(1.0..=MAX_HEIGHT).contains(&c.scale)
+            || !(-1.0..=1.0).contains(&c.threshold)
+            || !(0.0..=1.0).contains(&c.chance)
+        {
+            return Err("cave_cover: check depth, scale, threshold and chance".into());
+        }
+        let growth = |def: &StateDef| {
+            let block = state("cave_cover", def)?;
+            if block.is_air() || content.state(block).fluid.is_some() {
+                return Err("cave_cover can't place air or a fluid".to_string());
+            }
+            Ok(block)
+        };
+        Some(CaveCover {
+            floor: c.floor.as_ref().map(growth).transpose()?,
+            ceiling: c.ceiling.as_ref().map(growth).transpose()?,
+            below: c.below as i32,
+            scale: c.scale,
+            threshold: c.threshold,
+            per_thousand: (c.chance * 1000.).round() as u64,
+        })
+    } else {
+        None
+    };
     let (
         Features {
             covers,
@@ -960,6 +1007,7 @@ pub fn bake_planet(
         })
         .collect::<Result<_, String>>()?;
     Ok(Planet {
+        cave_cover,
         sites,
         respawn_refuge: def.respawn_refuge,
         atmosphere,
@@ -1616,7 +1664,19 @@ fn bake_land(s: &LandDef) -> Result<Land, String> {
             })
         })
         .transpose()?;
+    let mut shelves = Vec::new();
+    for shelf in &s.shelves {
+        for axis in shelf.at {
+            level("shape.shelves.at", axis)?;
+        }
+        shelves.push((
+            IVec2::from_array(shelf.at).as_vec2(),
+            height("shape.shelves.height", shelf.height)?,
+            ring("shape.shelves.area", shelf.area)?,
+        ));
+    }
     Ok(Land {
+        shelves,
         height: height("shape.height", s.height)?,
         hills: noise("shape.hills", s.hills.scale, s.hills.octaves)?,
         hill_height: height("shape.hills.height", s.hills.height)?,

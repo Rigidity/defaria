@@ -147,6 +147,7 @@ pub(crate) fn place_player(
     }
     if let Some(mut player) = entity.get_mut::<Player>() {
         player.flying = flying;
+        player.lift_airborne = false;
         player.noclip &= flying;
         player.swimming = false;
         player.eye_height = EYE_HEIGHT;

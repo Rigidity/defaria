@@ -1,0 +1,30 @@
+// Holds 16 blocks of any one fluid tagged `tankable`, including
+// water, rocket fuel and amber seep. A fluid needs a material with its own id too, for its color in
+// the sight glass. Pipes join it on its top and bottom only: the Silven
+// sockets. The engine sets `level` to how full it is, in
+// quarters (rounded up), and `fluid` to what it holds, and its sight glass
+// shows them.
+{
+  name: "Silven Flight Tank",
+  properties: {
+    level: { values: ["0", "1", "2", "3", "4"], item: false },
+    fluid: { fluids: "#tankable", default: "water" },
+  },
+  model: "cube",
+  textures: { side: "flight_tank_side", end: "flight_tank_end" },
+  variants: [
+    {
+      when: { level: { not: "0" } },
+      textures: { side: { texture: "flight_tank_level_{level}", materials: { fluid: "{fluid}" } } },
+    },
+  ],
+  hardness: 2,
+  made_of: "silven",
+  weight: 2,
+  category: "machines",
+  machine: {
+    gauge: { level: "level", fluid: "fluid" },
+    ports: [{ faces: ["up", "down"], network: "fluid", role: "store" }],
+    tanks: { fluid: { capacity: 16, accepts: "#tankable" } },
+  },
+}

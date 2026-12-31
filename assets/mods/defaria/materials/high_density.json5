@@ -1,0 +1,9 @@
+{
+  name: "High-Density",
+  tags: ["power_cells"],
+  palette: ["#301752", "#704295", "#bf7dee", "#ffbe63", "#ffffb0"],
+  hardness: 1,
+  weight: 1,
+  // Capacity in joules, lifetime in kJ delivered.
+  stats: { cell_capacity: 500000, tool_durability: 150000 },
+}

@@ -33,7 +33,8 @@ air, lighter ships and a solar outpost. No task unlocks a recipe.
 4. A metal pick head takes three ingots. Brindle lasts longer, while
    Luma breaks common rock in fewer hits. Either can mine Veyrite, which
    makes faster, longer-lasting tools. For mixed rock and soil try a
-   drill with a three-ingot bit and a five-ingot body. Stop briefly when
+   drill with a three-ingot bit and a five-ingot body. Wear a charged
+   Battery Pack to run it. Stop briefly when
    it runs hot. Later, press one motor and one Brindle ingot for the body.
 
 ## Leave something running
@@ -67,6 +68,7 @@ back to the side of the press. Use one job at a time per press.
 | 3 Luma wires | 1 plate | — | 1 motor |
 | 3 Luma wires | 1 glass or 1 Glow Paste | ¼ | 1 circuit with glass, 2 with paste |
 | 1 Veyrite ingot | 1 glass | ¼ | 4 circuits |
+| 1 Silven Plate | 1 Amber Binder | — | 4 Light Hull panels |
 
 To automate motors, make plates in one press and place a second below it. Route the
 **first press's bottom to the second's back**. Run a crate of Luma wire
@@ -84,8 +86,8 @@ plates, one motor, one circuit and one casing by hand from five Brindle.
 One plate remains. Clear plants first. Mount wire against the side of the
 quarry and tube from its top to a crate lid outside the pit. Stand clear.
 A full 3×3 shaft takes 216 seconds and 108 kJ. It also removes placed
-rock. It skips obstructed columns, including water and blocks supporting
-a wire, and waits on full output. Move it after 24 layers.
+rock. It skips obstructed columns, including water, Esharan ores and
+blocks supporting a wire, and waits on full output. Move it after 24 layers.
 
 **Food.** A shovel needs two matching loose stones and a stick. Mix Dirt
 with Thatch from four Ribbon Grass or four Silverreed. Set the growing bed beside water at
@@ -136,7 +138,7 @@ TK.T        ####        #SL#        #..#        ####
    T is a thruster, K the full tank, S the seat, L life support, C the
    crate, G glass and # a plank. Leave the air above the seat clear.
 4. **Pack 16 more pad blocks and the other controller.** Take an axe,
-   pick, shovel, food and a light. Craft four Air Canisters from glass and
+   Veyrite pickaxe or drill bit, shovel, food and a light. Craft four Air Canisters from glass and
    Brindle. Pack some spare roof blocks. Seal the cabin, disconnect external
    pipes and use the controls. Inspect gaps, total weight and return
    fuel with your pack on. Two thrusters lift 300 at Alderra. At weight
@@ -149,32 +151,72 @@ TK.T        ####        #SL#        #..#        ####
    Clear touching terrain from the ship, close the cabin and check Alderra
    before loading more cargo.
 
-## Under the first fin
+## The landing wash
 
-Head north from the suggested landing toward the steps near x 64, z 82.
+Walk north under the red bank to x 64, z 69.
 Stand in Bellows to refill oxygen. Use a canister if the way back is long.
 Cover slows the drain, especially at midday. Look above pools for Glass
 Threads to upgrade a canister.
 
-1. Extend the roof over pale Porous Metal. Use the rock to check its shade.
-   Mine a darkened block and squeeze it by hand for Amber Binder and spent
-   metal. Use the binder in hand to record the refinery plan.
-2. Split dry or spent metal into two Porous Plates, or run it through a
-   Separator for four. A plate replaces a whole cabin block. Put a plate
-   and a binder in a powered Press for four Light Hull panels. Compare
-   the same ship with each roof at the controller. Replacing a 4×4 Sailwood
-   roof frees 8 weight with plates and 14 with panels. Unload the old roof
-   before comparing.
-3. On the next trip, roof a seam with Solar Panels. Wire four together
-   underneath to power a Seep Refinery in full sun. Face a Pump into an
-   amber pool and pipe it to one side. Or feed damp metal in from above
-   and run three pipes around a back corner to the side. One block of
-   seep makes four binders. A Quarry can feed the line as the seam darkens.
-4. Tube the refinery's base to the tops of a Separator and a Fuel Mixer.
-   The Separator recovers plates and the mixer makes one block of rocket
-   fuel per binder. Power both machines separately or expand the canopy.
-   Pipe the fuel into a tank. For hull production instead, send binder to
-   the back of a Press and plates to its top.
+1. Mine the silver-blue Silven ore by the hollow with a Veyrite or better
+   pickaxe or drill bit. Quarries leave it in place. Crack it by hand or
+   use a Separator. Smelt the chunk with charcoal or Volcanite, then
+   shape the ingot by hand into one Silven Plate.
+2. Bring a bucket of Amber Seep to a powered Seep Refinery or face a Pump
+   into the pool and pipe it to either side. Look for more pools underground,
+   especially in the Black Basins. Four Solar Panels in full sun can run the
+   refinery. A full block of seep makes four binders.
+3. Feed the refinery's output from below to a Fuel Mixer for one block of
+   rocket fuel per binder, or send it to the back of a powered Press.
+   Feed a Silven Plate through the top for four Light Hull panels.
+4. Compare the same ship at the controller with three different roofs.
+   Replacing a 4×4 Sailwood roof frees 8 weight with Silven Plates and
+   14 with Light Hull panels. Unload the old roof before comparing.
+
+Dig through Salt Dust in the White Flats, Rust Sand in the Fins, or
+Volcanic Grit in the Black Basins. Follow the exposed rock across the
+biome edges. Bring circuits and spare parts from Alderra. Brindle and
+Luma do not occur in Eshara’s rock.
+Try four matching loose stones for a tool head. Saltstone is light and
+brittle, Finstone cuts hard, and Basin Rock lasts longest. Hollow out
+a plain Finstone block by hand to make a pipe that carries lava.
+
+## Esharan equipment
+
+Bring a Veyrite pickaxe or a drill with a Veyrite bit for all four ores.
+The three local metals make tier 4 tools. Silven swings fastest, Aurex
+carries 6000 W per wire, and Cindral takes the most wear and carries lava.
+
+| Deposit | Where to dig | Depth in blocks |
+| --- | --- | --- |
+| Silven | All regions, extra shallow veins in the Fins | 3–38, 2–12 in the extra veins |
+| Prism Salt | White Flats | 3–18 |
+| Aurex | White Flats | 16–56 |
+| Cindral | Black Basins | 20–78 |
+
+Split Prism Salt by hand for one crystal or separate it for two. Mix a
+crystal with two Amber Binders by hand. One concentrate gives four blocks
+of rocket fuel in the mixer. In a dry Press put Glass Threads in the top
+and binder in the back for three polymers. Each makes two seals by hand.
+Press an Aurex ingot with a circuit for two control chips.
+
+Select gear in the inventory and choose **Wear**. The Prism Respirator
+quarters oxygen loss. The Cindral Heat Suit cuts lava damage by 90%.
+Wear either a Battery Pack or a Silven Jetpack in the backpack slot.
+Insert the pack or a loose cell into a powered Battery to recharge.
+Standard cells hold 100 kJ. Aurex, Prism Salt and polymer unlock 500 kJ
+High-Density cells. Check the tooltip for current charge and health.
+Unequip the pack and open Parts to swap cells. Repair a worn loose
+cell with Luma or Aurex to recover capacity.
+
+Both packs run drills and chainsaws. Only hits draw power. With the
+jetpack, hold Jump to thrust upward and release to fall under gravity.
+Brake before landing. If power runs out after thrust, the pack slows
+your descent until touchdown. Keep it on until you land.
+
+Upgrade a tank or crate to halve its empty weight. A High-Lift Thruster
+lifts 240 on Alderra and uses 25% less fuel per unit of weight than a
+standard thruster. Check the controller again after loading cargo.
 
 ## Jump to a milestone
 
@@ -190,7 +232,12 @@ name below. Screenshots go under `target/scenarios/`.
 | `quarry.txt` | Two layers disappear and the crate gets the rock and ore |
 | `field-notes.txt` | Open tasks, an analysed ingot and a running line |
 | `expedition.txt` | Both thruster routes, fuel transfer, launch and arrival |
-| `seep-refinery.txt` | Solar refining, spent metal recovery, fuel and hull panels |
+| `eshara.txt` | The landing wash, its pool and the exposed rock in all three biomes |
+| `eshara-materials.txt` | Three soils over their rocks, ores and bricks, with a Finstone pipe |
+| `eshara-walk.txt` | Walk in, refill oxygen, walk back to the landing |
+| `eshara-shade.txt` | Night, a solar roof and two portable air supplies |
+| `eshara-gear.txt` | Two control chips, three polymers and four blocks of fuel |
+| `seep-refinery.txt` | Solar refining, Silven separation and smelting, fuel and hull panels |
 
 To skip manufacturing and inspect example hulls, run
 `cargo play -- --mods trial-mods` in a separate fresh world. Use

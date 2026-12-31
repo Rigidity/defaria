@@ -49,10 +49,59 @@ use defaria_core::{
     machine::{EnergyBuffer, MachineActive},
 };
 
+/// Charge only from the energy actually delivered or already in storage.
+fn charge_cells(
+    content: Res<defaria_core::content::Content>,
+    clock: Res<NetworkClock>,
+    voxels: defaria_core::world::Voxels,
+    mut report: ResMut<EnergyReport>,
+    mut machines: Query<
+        (
+            &crate::block_entity::BlockEntity,
+            &mut EnergyBuffer,
+            &mut defaria_core::machine::Slots,
+        ),
+        Without<crate::simulation::Frozen>,
+    >,
+) {
+    for (block, mut buffer, mut slots) in &mut machines {
+        if buffer.stored == 0 {
+            continue;
+        }
+        let Some(group) = voxels
+            .get(block.pos)
+            .and_then(|s| content.machine(s)?.charges)
+        else {
+            continue;
+        };
+        let budget = clock.share(buffer.max_in).min(buffer.stored);
+        let mut left = budget;
+        let Some(group) = slots.bypass_change_detection().0.get_mut(group) else {
+            continue;
+        };
+        for stack in group.slots.iter_mut().flatten() {
+            left -= defaria_core::portable::charge(&content, stack, left);
+            if left == 0 {
+                break;
+            }
+        }
+        if left < budget {
+            slots.set_changed();
+            report.used += buffer.drain(budget - left);
+        }
+    }
+}
+
 pub struct EnergyPlugin;
 
 impl Plugin for EnergyPlugin {
     fn build(&self, app: &mut App) {
+        app.add_systems(
+            FixedUpdate,
+            charge_cells
+                .in_set(NetworkTick::Machines)
+                .run_if(on_network_tick),
+        );
         app.init_resource::<EnergyReport>()
             .register_type::<EnergyMoved>()
             .register_required_components::<EnergyBuffer, EnergyMoved>()

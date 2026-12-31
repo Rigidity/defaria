@@ -1,0 +1,10 @@
+{
+  tags: ["hand"],
+  inputs: [
+    { item: "ingot", when: { metal: "cindral" }, count: 4 },
+    { item: "polymer", count: 2 },
+    { item: "seal", count: 2 },
+  ],
+  outputs: [{ item: "heat_suit", count: 1 }],
+  time: 3,
+}

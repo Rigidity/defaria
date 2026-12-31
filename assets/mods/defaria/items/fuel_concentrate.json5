@@ -1,0 +1,7 @@
+{
+  name: "Amber Fuel Concentrate",
+  description: "One charge makes four blocks of rocket fuel in a Fuel Mixer.",
+  texture: "fuel_concentrate",
+  category: "materials",
+  weight: 0.6,
+}

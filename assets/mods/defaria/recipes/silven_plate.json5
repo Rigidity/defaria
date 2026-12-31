@@ -1,0 +1,6 @@
+{
+  tags: ["hand"],
+  inputs: [{ item: "ingot", when: { metal: "silven" } }],
+  outputs: [{ item: "silven_plate" }],
+  time: 1,
+}

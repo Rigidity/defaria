@@ -73,7 +73,12 @@ impl Fall {
             .is_some_and(|(_, depth)| depth >= rules.fluid);
         // A creative player isn't hurt by falls, and one that switches to
         // survival mid-air falls from there.
-        if player.flying || player.can_fly || in_fluid {
+        let braking = player.lift_airborne
+            && player.lift.is_some_and(|lift| {
+                lift.payment(player.lift_credit).is_none() && player.lift_cost == 0
+            })
+            || !body.on_ground && player.lift_cost > 0 && body.velocity.y >= 0.;
+        if player.flying || player.can_fly || in_fluid || braking {
             self.peak = Some(y);
             self.airborne = false;
             return;
@@ -514,6 +519,13 @@ mod tests {
             assert!(step(&mut app, ground + y, false, false).is_empty());
         }
         assert_eq!(step(&mut app, ground, true, false), vec![1.25]);
+
+        // Ground collision zeroes vertical speed. Spending energy on
+        // the impact tick does not mean the pilot arrested the fall.
+        step(&mut app, ground + 40.0, false, false);
+        app.world_mut().get_mut::<Player>(player).unwrap().lift_cost = 1;
+        assert_eq!(step(&mut app, ground, true, false), vec![40.0]);
+        app.world_mut().get_mut::<Player>(player).unwrap().lift_cost = 0;
 
         // Flying down from 20 up, then dropping the last 2.
         step(&mut app, ground + 20.0, false, true);

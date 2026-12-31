@@ -1,0 +1,8 @@
+{
+  type: "rock",
+  block: { block: "stone", properties: { rock: "basin_rock" } },
+  form: "outcrop",
+  size: [2, 3],
+  height: [3, 5],
+  rough: 0.42,
+}

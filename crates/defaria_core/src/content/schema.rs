@@ -1167,6 +1167,10 @@ impl TryFrom<MatcherMap> for MatcherDef {
 #[derive(Deserialize, JsonSchema, Debug, Clone, Default)]
 #[serde(deny_unknown_fields)]
 pub struct MachineDef {
+    /// Slot group for rechargeable items. Shares the energy buffer's max_in
+    /// watts between cells in slot order.
+    #[serde(default)]
+    pub charges: Option<String>,
     /// Its faces that conduits join, each on a network kind with a role.
     #[serde(default)]
     pub ports: Vec<PortDef>,
@@ -1957,12 +1961,35 @@ pub struct SiteDef {
     pub at: [i32; 3],
 }
 
+/// Patches on the inside of dry, carved caves.
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct CaveCoverDef {
+    /// State placed in air just above a cave floor.
+    #[serde(default)]
+    pub floor: Option<StateDef>,
+    /// State just below a cave ceiling. Floor wins in a one-block gap.
+    #[serde(default)]
+    pub ceiling: Option<StateDef>,
+    /// Minimum depth under the surface in blocks.
+    pub below: u32,
+    /// Scale of patches in blocks.
+    pub scale: f32,
+    /// Minimum noise value for a patch, from -1 to 1.
+    pub threshold: f32,
+    /// Chance in an eligible voxel, from 0 to 1.
+    pub chance: f32,
+}
+
 /// `planets/<name>.json5`: a world the terrain generator builds, and how
 /// it looks. A new world starts on the first one loaded, and keeps to it by
 /// id.
 #[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct PlanetDef {
+    /// Growth on the floors and ceilings of dry land caves.
+    #[serde(default)]
+    pub cave_cover: Option<CaveCoverDef>,
     /// Fixed structures. Each reserves its entire footprint against random structures.
     #[serde(default)]
     pub sites: Vec<SiteDef>,
@@ -2848,11 +2875,26 @@ pub enum ShapeDef {
     Masses(MassesDef),
 }
 
+/// A level patch joined smoothly to the surrounding relief.
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ShelfDef {
+    /// Centre [x, z] in world blocks.
+    pub at: [i32; 2],
+    /// Surface height at the centre, before caves and features.
+    pub height: f32,
+    /// Radius of the level centre and width of the transition, in blocks.
+    pub area: RingDef,
+}
+
 /// A `land` shape: the height of the ground in each column, from noise
 /// mapped through splines, and where it's rugged 3D noise around it.
 #[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct LandDef {
+    /// Local height constraints, applied in order after erosion and terracing.
+    #[serde(default)]
+    pub shelves: Vec<ShelfDef>,
     /// The ground's height where all the noise is 0.
     pub height: f32,
     /// Small rolling hills, everywhere.
@@ -3298,6 +3340,10 @@ pub struct StructureFeatureDef {
     /// How many of its layers go below the ground: 0 stands it on top.
     #[serde(default)]
     pub sink: u32,
+    /// Require buildable ground at all four corners, within this many blocks
+    /// vertically of the centre. Omit to check only the centre.
+    #[serde(default)]
+    pub corner_tolerance: Option<u32>,
     /// Whether it's turned a random number of quarter turns.
     #[serde(default = "yes")]
     pub turn: bool,
@@ -4362,6 +4408,12 @@ pub struct WearDef {
 #[derive(Deserialize, JsonSchema, Debug, Clone, Copy, PartialEq, Default)]
 #[serde(deny_unknown_fields)]
 pub struct WearAddsDef {
+    /// Fraction of direct contact damage prevented, from 0 to 1. Strongest wins.
+    #[serde(default)]
+    pub contact_protection: f32,
+    /// Fraction of atmospheric breath loss prevented, from 0 to 1. Strongest wins.
+    #[serde(default)]
+    pub breath_protection: f32,
     /// How much more they carry, on the scale of their `max_weight`. A
     /// player can't take off what they couldn't carry everything without.
     #[serde(default)]

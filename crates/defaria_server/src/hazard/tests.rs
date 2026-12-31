@@ -104,6 +104,39 @@ fn stat(app: &App, player: Entity, id: &str) -> f32 {
 /// Health lost over two seconds by a player in survival and one in
 /// creative.
 #[test]
+fn worn_protection_reduces_contact_damage_and_breath_loss() {
+    use defaria_core::{inventory::ItemStack, worn::Worn};
+    let mut content = defaria_core::testing::test_content(&[(
+        "stats/air.json5",
+        r##"{name:"Air",max:100,color:"#83d9e6",breath:true}"##,
+    )]);
+    content
+        .planets
+        .iter_mut()
+        .find(|p| p.id == "fixture:home")
+        .unwrap()
+        .atmosphere = vec![Atmosphere {
+        stat: "test:air".into(),
+        rate: -4.,
+        when: default(),
+    }];
+    let pack = content.default_item("fixture:flight_pack").unwrap();
+    let mut app = app(content);
+    let (player, _) = spawn_player(&mut app, GameMode::Survival);
+    let (bare, _) = spawn_player(&mut app, GameMode::Survival);
+    let mut worn = Worn::default();
+    worn.0.insert("back".into(), ItemStack::new(pack, 1));
+    app.world_mut().entity_mut(player).insert(worn);
+    set(&mut app, &[(FEET, block("lava"))]);
+    seconds(&mut app, 4.);
+    let loss = |id, stat_id| 100. - stat(&app, id, stat_id);
+    assert!(loss(bare, "health") > 0.);
+    assert_eq!(loss(player, "health") * 4., loss(bare, "health"));
+    assert!(loss(bare, "test:air") > 0.);
+    assert_eq!(loss(player, "test:air") * 2., loss(bare, "test:air"));
+}
+
+#[test]
 fn lava_burns_a_survival_player_in_it() {
     let mut app = app(fixture().clone());
     let (player, mut client) = spawn_player(&mut app, GameMode::Survival);

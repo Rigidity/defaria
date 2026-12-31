@@ -1,0 +1,12 @@
+{
+  "source": "drafts/ships/item-fuel-canister_2.png",
+  "layers": {
+    "items/fuel_concentrate": {
+      "key": "s",
+      "levels": [
+        1,
+        7
+      ]
+    }
+  }
+}

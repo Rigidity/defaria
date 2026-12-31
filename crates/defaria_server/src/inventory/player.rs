@@ -270,6 +270,9 @@ fn put_at(entity: &mut EntityWorldMut, position: SavedPosition) {
     }
     let look = position.look.look();
     put_player(entity, feet, position.flying, look);
+    if let Some(mut player) = entity.get_mut::<Player>() {
+        player.lift_airborne = position.lift_airborne;
+    }
 }
 
 /// The most copies of a unique item one saved entry may stand for: more is
@@ -495,6 +498,7 @@ pub(crate) fn saved_player(
             .map(|(body, player, look)| SavedPosition {
                 feet: body.position.to_array(),
                 flying: player.flying,
+                lift_airborne: player.lift_airborne,
                 look: (*look).into(),
             }),
         stats: stats.map(Stats::values).unwrap_or_default(),
@@ -821,6 +825,7 @@ mod tests {
             position: Some(SavedPosition {
                 feet: [7.0, 8.0, 9.0],
                 flying: false,
+                lift_airborne: false,
                 look: file::SavedLook {
                     yaw: 0.0,
                     pitch: 0.0,
@@ -957,7 +962,8 @@ mod tests {
                 .get_mut::<Body>(first)
                 .unwrap()
                 .teleport(DVec3::new(10.0, -20.0, 30.5));
-            world.get_mut::<Player>(first).unwrap().flying = true;
+            world.get_mut::<Player>(first).unwrap().flying = folder.is_none();
+            world.get_mut::<Player>(first).unwrap().lift_airborne = folder.is_some();
             // Put on the ground (or one still waiting for it would come
             // back to wait again, with no position saved).
             world.entity_mut(first).remove::<PlaceOnGround>();
@@ -995,7 +1001,11 @@ mod tests {
                 world.get::<Transform>(again).unwrap().translation,
                 Vec3::new(10.0, -20.0, 30.5)
             );
-            assert!(world.get::<Player>(again).unwrap().flying);
+            assert_eq!(world.get::<Player>(again).unwrap().flying, folder.is_none());
+            assert_eq!(
+                world.get::<Player>(again).unwrap().lift_airborne,
+                folder.is_some()
+            );
             assert_eq!(world.get::<Stats>(again).unwrap().health(), 37.0);
             assert_eq!(world.get::<ClueLog>(again), Some(&clues));
 

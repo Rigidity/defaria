@@ -39,6 +39,19 @@ const ENGINE_WORDS: &[(&str, &str)] = &[
         "soil",
         "the ground layer under a planet's surface in GroundDef",
     ),
+    (
+        "cell_capacity",
+        "portable storage in joules for a unique item",
+    ),
+    (
+        "charge_warning",
+        "remaining fraction at which to warn about portable power",
+    ),
+    ("work_watts", "power drawn during a successful tool hit"),
+    ("lift_watts", "power drawn by a wearable during thrust"),
+    ("lift_acceleration", "vertical acceleration before gravity"),
+    ("lift_speed", "maximum powered ascent speed"),
+    ("landing_speed", "maximum descent speed after depletion"),
     ("rock", "the deeper ground layer in GroundDef"),
     ("color", "a field of definitions, such as a sky's"),
     (

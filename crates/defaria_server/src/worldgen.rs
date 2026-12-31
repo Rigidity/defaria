@@ -108,7 +108,14 @@ impl TerrainBlocks {
                 .iter()
                 .flat_map(|f| &f.covers)
                 .flat_map(|c| &c.blocks)
-                .flat_map(|&state| {
+                .copied()
+                .chain(
+                    planet
+                        .cave_cover
+                        .into_iter()
+                        .flat_map(|cover| cover.floor.into_iter().chain(cover.ceiling)),
+                )
+                .flat_map(|state| {
                     std::iter::once(state).chain(planet.strata.iter().flat_map(move |s| {
                         s.materials
                             .iter()
@@ -194,6 +201,7 @@ pub struct Terrain {
     /// The planet's forests, then its biomes', each with the biome it's
     /// in (none for the planet's) and its first tree's kind.
     forests: Vec<(Forests, Option<u8>, usize)>,
+    cave_cover: Option<(content::CaveCover, defaria_core::perlin::Perlin)>,
     sites: Vec<Placed>,
     settlements: Vec<Settlements>,
     pub(crate) start: std::sync::OnceLock<crate::spawn::Start>,
@@ -245,6 +253,9 @@ impl Terrain {
         Self {
             seed,
             forests: forests(seed, planet.shape.height(), &features),
+            cave_cover: planet
+                .cave_cover
+                .map(|c| (c, defaria_core::perlin::Perlin::new(seed ^ 0xBED5_7E11))),
             sites: planet
                 .sites
                 .iter()
@@ -828,6 +839,24 @@ impl Terrain {
                 let state = if here && carved(y) {
                     if y < sea && wet {
                         blocks.sea.fluid
+                    } else if let Some((cover, patches)) = &self.cave_cover
+                        && !column.caves.is_some_and(|c| c.open)
+                        && y <= column.top - cover.below
+                        && hash(self.seed ^ y as u64, at.x, at.y) % 1000 < cover.per_thousand
+                        && patches.fbm3(
+                            at.x as f32 / cover.scale,
+                            y as f32 / cover.scale,
+                            at.y as f32 / cover.scale,
+                            2,
+                        ) >= cover.threshold
+                    {
+                        // Both samples are in the field's halo, including across chunk edges.
+                        let rock = |y| is_solid(y) && !carved(y);
+                        cover
+                            .floor
+                            .filter(|_| rock(y - 1))
+                            .or_else(|| cover.ceiling.filter(|_| rock(y + 1)))
+                            .unwrap_or(BlockState::AIR)
                     } else {
                         BlockState::AIR
                     }
@@ -1235,6 +1264,10 @@ impl Terrain {
                     if open {
                         chunk.set_at(at, section.at(kind.rim, next));
                         chunk.set_fluid_at(at, None, 0);
+                    } else if side.y != 0 && self.blocks.is_cover(chunk.at(at)) {
+                        // Excavating the pool removed the floor or ceiling
+                        // that could have supported this cave growth.
+                        chunk.set_at(at, BlockState::AIR);
                     }
                 }
             }
@@ -2038,6 +2071,64 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn local_shelves_feather_back_into_the_original_land() {
+        let mut planet = fixture()
+            .planets
+            .iter()
+            .find(|p| p.id == "fixture:pools")
+            .unwrap()
+            .clone();
+        for seed in [11, 23] {
+            let terrain = Terrain::new(seed, &planet);
+            let shelves = std::mem::take(&mut planet.shape.land_mut().unwrap().shelves);
+            let plain = Terrain::new(seed, &planet);
+            planet.shape.land_mut().unwrap().shelves = shelves;
+            assert_eq!(terrain.height(512, 512), 36);
+            assert_eq!(terrain.height(515, 513), 36);
+            assert_eq!(terrain.height(542, 512), plain.height(542, 512));
+        }
+    }
+
+    #[test]
+    fn cave_growth_uses_supported_faces_across_chunk_edges() {
+        let mut planet = caved();
+        let mut growth = fixture()
+            .planets
+            .iter()
+            .find(|p| p.id == "fixture:pools")
+            .unwrap()
+            .cave_cover
+            .unwrap();
+        growth.threshold = -1.;
+        growth.per_thousand = 1000;
+        growth.ceiling = Some(block("glass"));
+        planet.cave_cover = Some(growth);
+        let terrain = Terrain::new(TerrainSettings::default().seed, &planet);
+        let mushroom = block("mushroom");
+        let glass = block("glass");
+        let mut counts = [0; 2];
+        for coord in chunks_in(IVec3::new(-1, -3, -1), IVec3::new(1, 0, 1)) {
+            let chunk = terrain.chunk(coord);
+            for x in 0..CHUNK_SIZE as i32 {
+                for z in 0..CHUNK_SIZE as i32 {
+                    for (index, y, state, step) in
+                        [(0, 0, mushroom, -1), (1, CHUNK_SIZE as i32 - 1, glass, 1)]
+                    {
+                        let local = IVec3::new(x, y, z);
+                        if chunk.at(local) == state {
+                            let pos = coord.origin() + local;
+                            assert_eq!(terrain.ground_voxel(pos), state);
+                            assert!(!terrain.ground_voxel(pos + IVec3::Y * step).is_air());
+                            counts[index] += 1;
+                        }
+                    }
+                }
+            }
+        }
+        assert!(counts.iter().all(|n| *n > 0), "{counts:?}");
     }
 
     /// The fixture planet with the base game's caves.
@@ -3847,6 +3938,7 @@ mod tests {
             id: "test:feature".into(),
             structure: std::sync::Arc::new(structure),
             sink,
+            corner_tolerance: None,
             turn: true,
         };
         planet.structures = Some(Structures {

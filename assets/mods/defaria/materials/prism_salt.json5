@@ -1,0 +1,11 @@
+{
+  name: "Prism Salt",
+  description: "Crack the ore for respirator crystals.",
+  tags: ["ore"],
+  palette: ["#412568", "#6945aa", "#9767dc", "#c295fc", "#f4baff", "#88e3ff", "#bffff1", "#ffffff"],
+  images: { ore: "prism_salt_ore" },
+  hardness: 2,
+  tool: { kind: "pickaxe", level: 3 },
+  weight: 1.6,
+  sounds: { break: "metal_break", place: "metal", hit: "metal_hit", step: "stone_step" },
+}

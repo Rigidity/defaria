@@ -1,0 +1,42 @@
+planet defaria:near
+time set noon
+camera 64.5 22.56 91.5 0 3
+settle
+wait 175
+screenshot target/scenarios/eshara/north.png
+wait 1
+camera 72 51 139 12 -32
+settle
+wait 175
+screenshot target/scenarios/eshara/descent.png
+wait 1
+camera 164 48 -90 45 -34
+settle
+wait 175
+screenshot target/scenarios/eshara/flats.png
+wait 1
+camera -200 46 318 -55 -30
+settle
+wait 175
+screenshot target/scenarios/eshara/basin.png
+wait 1
+camera 64.5 22.56 91.5 -90 4
+settle
+wait 90
+screenshot target/scenarios/eshara/east.png
+wait 1
+camera 64.5 22.56 79.5 0 -9
+settle
+wait 15
+screenshot target/scenarios/eshara/seam.png
+wait 1
+camera 64.5 22.56 71 67 -12
+wait 10
+fluids 54 18 63 66 24 72
+screenshot target/scenarios/eshara/hollow.png
+wait 1
+camera 64.5 39 188.5 180 -12
+settle
+wait 60
+screenshot target/scenarios/eshara/fins.png
+wait 1

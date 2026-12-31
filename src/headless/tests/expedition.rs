@@ -399,11 +399,123 @@ fn stalled_quarries_restart_even_when_the_planet_clock_skips_ticks() {
 }
 
 #[test]
-fn seep_refinery_recovers_metal_and_fuels_a_tank_from_ore_and_a_pool() {
+fn esharan_gear_line_makes_chips_polymer_and_concentrated_fuel() {
+    let mut app = workshop(include_str!("../../../scenarios/eshara-gear.txt"));
+    let world = server(&mut app);
+    check_delivery(
+        world,
+        IVec3::new(44, 83, 44),
+        "output",
+        "defaria:control_chip",
+        2,
+    );
+    check_delivery(
+        world,
+        IVec3::new(48, 83, 44),
+        "output",
+        "defaria:polymer",
+        3,
+    );
+    let tank = world
+        .resource::<BlockEntities>()
+        .get(IVec3::new(50, 81, 44))
+        .unwrap();
+    assert_eq!(
+        world
+            .get::<Tanks>(tank)
+            .unwrap()
+            .total("defaria:rocket_fuel"),
+        4000
+    );
+}
+
+#[test]
+fn esharan_minerals_require_veyrite() {
+    use defaria_core::mining::{Blocked, hit_rule};
+
+    let content = Content::load(defaria_core::content::MODS_DIR);
+    let tool = |id: &str, part: &str, metal: &str| {
+        content.item(id).unwrap().state(&[(part, metal)]).unwrap()
+    };
+    let quarry = content
+        .machine(content.default_state("defaria:quarry").unwrap())
+        .unwrap();
+    let targets = &quarry.drill.as_ref().unwrap().targets;
+    assert!(
+        targets.contains_key(
+            &content
+                .block_state("defaria:stone", &[("ore", "defaria:veyrite")])
+                .unwrap()
+        )
+    );
+    for rock in [
+        "defaria:saltstone",
+        "defaria:finstone",
+        "defaria:basin_rock",
+    ] {
+        for mineral in [
+            "defaria:aurex",
+            "defaria:cindral",
+            "defaria:silven",
+            "defaria:prism_salt",
+        ] {
+            let ore = content
+                .block_state("defaria:stone", &[("rock", rock), ("ore", mineral)])
+                .unwrap();
+            assert!(!targets.contains_key(&ore));
+            for (id, part) in [("defaria:pickaxe", "head"), ("defaria:drill", "bit")] {
+                let hit = |metal| hit_rule(&content, ore, Some(tool(id, part, metal)));
+                for metal in ["defaria:brindle", "defaria:luma"] {
+                    assert_eq!(hit(metal), Err(Blocked::Level));
+                }
+                for metal in ["defaria:silven", "defaria:aurex", "defaria:cindral"] {
+                    assert!(hit(metal).unwrap() > hit("defaria:veyrite").unwrap());
+                }
+            }
+        }
+    }
+    let pick = |metal| {
+        content
+            .tool(tool("defaria:pickaxe", "head", metal))
+            .unwrap()
+    };
+    let (silven, veyrite) = (pick("defaria:silven"), pick("defaria:veyrite"));
+    assert_eq!(silven.level, 4.0);
+    assert!(silven.interval < veyrite.interval);
+    assert!(silven.durability.unwrap() < veyrite.durability.unwrap());
+}
+
+#[test]
+fn silven_makes_light_hulls_and_pumped_amber_fuels_the_ship() {
     let mut app = workshop(include_str!("../../../scenarios/seep-refinery.txt"));
     let world = server(&mut app);
-    for (x, item) in [(48, "defaria:porous_plate"), (54, "defaria:light_hull")] {
-        check_delivery(world, IVec3::new(x, 83, 44), "output", item, 4);
+    check_delivery(
+        world,
+        IVec3::new(54, 83, 44),
+        "output",
+        "defaria:light_hull",
+        4,
+    );
+    let content = world.resource::<Content>();
+    for (x, id) in [(48, "defaria:metal_chunk"), (44, "defaria:ingot")] {
+        let entity = world
+            .resource::<BlockEntities>()
+            .get(IVec3::new(x, 83, 44))
+            .unwrap();
+        let output = world.get::<Slots>(entity).unwrap().group("output").unwrap();
+        let expected = content
+            .item(id)
+            .unwrap()
+            .state(&[("metal", "defaria:silven")])
+            .unwrap();
+        assert!(
+            output
+                .slots
+                .iter()
+                .flatten()
+                .any(|s| s.item == expected && s.count == 1),
+            "{output:?}"
+        );
     }
     let tank = world
         .resource::<BlockEntities>()
@@ -414,13 +526,434 @@ fn seep_refinery_recovers_metal_and_fuels_a_tank_from_ore_and_a_pool() {
             .get::<Tanks>(tank)
             .unwrap()
             .total("defaria:rocket_fuel"),
-        8000
+        4000
     );
 
     // A 4×4 roof of the same area frees 8 or 14 weight for freight.
-    let content = world.resource::<Content>();
     let roof = |id| content.state(content.default_state(id).unwrap()).weight * 16.0;
     let planks = roof("defaria:planks");
-    assert_eq!(planks - roof("defaria:porous_plate"), 8.0);
+    assert_eq!(planks - roof("defaria:silven_plate"), 8.0);
     assert_eq!(planks - roof("defaria:light_hull"), 14.0);
+}
+
+/// The suggested flight must work even on a seed with a cave under the shelf.
+/// Check generated chunks, including the fluid layer, before the ship arrives.
+#[test]
+fn suggested_landing_has_a_clear_walk_into_the_seep() {
+    use defaria_core::{content::MODS_DIR, world::ChunkCoord};
+    use defaria_server::worldgen::{Terrain, TerrainSettings};
+
+    let mut content = Content::load(MODS_DIR);
+    content.set_planet("defaria:near").unwrap();
+    let planet = content.planet().unwrap();
+    let landing = planet.space.as_ref().unwrap().landing;
+    for seed in [TerrainSettings::default().seed, 1, 98] {
+        let terrain = Terrain::new(seed, planet);
+        let mut chunks = std::collections::HashMap::new();
+        let mut read = |at: IVec3| {
+            let (coord, local) = ChunkCoord::split(at);
+            let chunk = chunks.entry(coord).or_insert_with(|| terrain.chunk(coord));
+            (
+                content.block_of(chunk.at(local)).id.as_str(),
+                chunk.fluid_at(local),
+            )
+        };
+        for x in -8..8 {
+            for z in -8..8 {
+                let at = landing + IVec3::new(x, 0, z);
+                assert_ne!(read(at - IVec3::Y).0, "air");
+                for y in 0..16 {
+                    assert_eq!(read(at + IVec3::Y * y), ("air", None));
+                }
+            }
+        }
+        for north in 0..=23 {
+            let at = landing - IVec3::Z * north;
+            assert_ne!(read(at - IVec3::Y).0, "air");
+            assert_eq!(read(at + IVec3::Y), ("air", None));
+            let feet = if north >= 22 {
+                "defaria:bellows"
+            } else {
+                "air"
+            };
+            assert_eq!(read(at), (feet, None), "{at}");
+        }
+        for at in [IVec3::new(61, 20, 81), IVec3::new(62, 20, 77)] {
+            let (coord, local) = ChunkCoord::split(at);
+            let block = terrain.chunk(coord).at(local);
+            assert!(
+                content
+                    .state(block)
+                    .values
+                    .iter()
+                    .any(|(k, v)| k == "ore" && v == "defaria:silven")
+            );
+        }
+        let liquid = read(IVec3::new(59, 20, 68)).1.unwrap();
+        assert_eq!(content.block_of(liquid.kind).id, "defaria:amber_seep");
+        let sites = terrain.structures(IVec2::splat(-950), IVec2::splat(950));
+        assert_eq!(
+            sites
+                .iter()
+                .filter(|s| s.structure.id == "defaria:seep_hollow")
+                .count(),
+            1
+        );
+        assert!(sites.iter().all(|site| matches!(
+            site.structure.id.as_str(),
+            "defaria:landing_shelf" | "defaria:seep_hollow"
+        )));
+
+        // A walk across the old seabed should have long easy stretches
+        // between its scarps. Sample sixteen-block walks in both directions.
+        let mut walks = 0;
+        let mut gentle = 0;
+        for x in (-768..=768).step_by(32) {
+            for z in (-768..=768).step_by(32) {
+                let start = terrain.top(x, z);
+                for end in [terrain.top(x + 16, z), terrain.top(x, z + 16)] {
+                    walks += 1;
+                    gentle += usize::from(start.abs_diff(end) <= 2);
+                }
+            }
+        }
+        println!("Gentle stretches on {seed}: {gentle}/{walks}");
+        assert!(gentle * 4 >= walks * 3);
+
+        // Sample across both axes to catch a return to the flat start and
+        // to make sure all three landscapes still occur beyond it.
+        let mut regions = [0; 3];
+        let mut low = i32::MAX;
+        let mut high = i32::MIN;
+        for i in -32_i32..=32 {
+            for dir in [IVec2::X, IVec2::Y] {
+                let at = landing.xz() + dir * (i * 12);
+                let height = terrain.top(at.x, at.y);
+                let region = terrain.region(at) as usize;
+                regions[region] += 1;
+                if i.abs() <= 8 {
+                    low = low.min(height);
+                    high = high.max(height);
+                }
+            }
+        }
+        println!("Relief on {seed} from {low} to {high}, regions {regions:?}");
+        assert!(high - low >= 12);
+        assert!(regions.iter().all(|n| *n > 0));
+    }
+}
+
+#[test]
+fn eshara_has_local_soils_and_ore_bearing_rock() {
+    use defaria_core::{content::MODS_DIR, world::ChunkCoord};
+    use defaria_server::worldgen::{Terrain, TerrainSettings};
+
+    let mut content = Content::load(MODS_DIR);
+    content.set_planet("defaria:near").unwrap();
+    let terrain = Terrain::new(TerrainSettings::default().seed, content.planet().unwrap());
+    let mut found = std::collections::HashSet::new();
+    for x in [-420, -160, 60, 320, 550] {
+        for z in [-460, -210, 90, 300, 520] {
+            let top = terrain.top(x, z);
+            for y in [top - 1, top - 24, top - 48, top - 65] {
+                let chunk = terrain.chunk(ChunkCoord::split(IVec3::new(x, y, z)).0);
+                found.extend(chunk.voxels().iter().copied());
+            }
+        }
+    }
+    for soil in [
+        "defaria:salt_dust",
+        "defaria:rust_sand",
+        "defaria:volcanic_grit",
+    ] {
+        let state = content
+            .block_state("defaria:soil", &[("soil", soil)])
+            .unwrap();
+        assert!(found.contains(&state), "{soil}");
+    }
+    let rocks = [
+        "defaria:saltstone",
+        "defaria:finstone",
+        "defaria:basin_rock",
+    ];
+    for ore in [
+        "defaria:aurex",
+        "defaria:cindral",
+        "defaria:silven",
+        "defaria:prism_salt",
+    ] {
+        assert!(
+            rocks.iter().any(|rock| {
+                let state = content
+                    .block_state("defaria:stone", &[("rock", rock), ("ore", ore)])
+                    .unwrap();
+                found.contains(&state)
+            }),
+            "missing {ore}"
+        );
+    }
+    for rock in rocks {
+        for ore in [
+            "defaria:brindle",
+            "defaria:luma",
+            "defaria:veyrite",
+            "defaria:volcanite",
+        ] {
+            let state = content
+                .block_state("defaria:stone", &[("rock", rock), ("ore", ore)])
+                .unwrap();
+            assert!(!found.contains(&state), "{ore} in {rock}");
+        }
+    }
+    for state in found {
+        if matches!(
+            content.block_of(state).id.as_str(),
+            "defaria:stone" | "defaria:loose_stone"
+        ) {
+            assert!(
+                content
+                    .state(state)
+                    .values
+                    .iter()
+                    .any(|(key, value)| key == "rock" && rocks.contains(&value.as_str()))
+            );
+        }
+    }
+}
+
+#[test]
+fn finstone_pipe_can_carry_lava() {
+    let content = Content::load(defaria_core::content::MODS_DIR);
+    let pipe = content
+        .block_state("defaria:pipe", &[("metal", "defaria:finstone")])
+        .unwrap();
+    let lava = content.default_state("defaria:lava").unwrap();
+    let limit = content
+        .state(pipe)
+        .conduit
+        .as_ref()
+        .unwrap()
+        .max_temperature
+        .unwrap();
+    assert!(
+        limit
+            >= content
+                .state(lava)
+                .fluid
+                .as_ref()
+                .unwrap()
+                .temperature
+                .unwrap()
+    );
+}
+
+#[test]
+fn portable_charger_feeds_pack_and_thrust_costs_energy() {
+    use defaria_core::{portable::Cell, worn::Worn};
+    let scene = include_str!("../../../scenarios/portable-power.txt");
+    let mut app = test_game(Script::parse(scene.split("hold MouseLeft").next().unwrap()).unwrap());
+    run_more(&mut app, "wait 2");
+    let world = server(&mut app);
+    let machine = world
+        .resource::<BlockEntities>()
+        .get(IVec3::new(48, 83, 44))
+        .unwrap();
+    let pack = world.get_mut::<Slots>(machine).unwrap().0[0].slots[0]
+        .take()
+        .unwrap();
+    let initial = Cell::read(world.resource::<Content>(), &pack).unwrap();
+    // The generator delivers 50 J per network tick. Only the last tick
+    // may still be buffered when we remove the charged pack.
+    let buffer = world
+        .get::<defaria_core::machine::EnergyBuffer>(machine)
+        .unwrap();
+    assert!(buffer.stored <= 50);
+    let mut empty = defaria_core::inventory::ItemStack::one(pack.item);
+    defaria_core::portable::charge(world.resource::<Content>(), &mut empty, 33);
+    let low = Worn([("backpack".to_string(), empty)].into());
+    assert!(
+        defaria_core::portable::lift(world.resource::<Content>(), &low)
+            .unwrap()
+            .payment(0)
+            .is_none()
+    );
+    assert_eq!(initial.capacity, 500_000);
+    assert!(initial.charge > 1000 && initial.charge <= 5000);
+    let mut worn = world.query::<&mut Worn>().single_mut(world).unwrap();
+    worn.0.insert("backpack".into(), pack);
+    run_more(
+        &mut app,
+        "hold MouseLeft 1\nwait 3\nhold KeyC 1\nwait 10\nhold Space 45\nwait 1",
+    );
+    let world = server(&mut app);
+    let (player, worn) = world.query::<(&Player, &Worn)>().single(world).unwrap();
+    assert!(!player.flying && player.lift_airborne);
+    let now = Cell::read(world.resource::<Content>(), &worn.0["backpack"]).unwrap();
+    // 45 jump inputs include the unpowered jump from the ground.
+    assert_eq!(initial.charge - now.charge, (44_u32 * 2000).div_ceil(60));
+    assert_eq!(
+        initial.charge - now.charge,
+        initial.life.left - now.life.left
+    );
+}
+
+#[test]
+fn portable_swap_preserves_energy_and_repair_restores_capacity() {
+    use defaria_core::{
+        inventory::ItemStack,
+        portable::{self, Cell},
+        tool_parts::{self, PartsChange},
+        worn::Worn,
+    };
+    let c = Content::load(defaria_core::content::MODS_DIR);
+    let pack = c.default_item("defaria:battery_pack").unwrap();
+    let cell = c.default_item("defaria:power_cell").unwrap();
+    let mut worn = Worn::default();
+    worn.0.insert("backpack".into(), ItemStack::one(pack));
+    assert!(!portable::spend(&c, &mut worn, 1));
+    assert_eq!(
+        portable::charge(&c, worn.0.get_mut("backpack").unwrap(), u64::MAX),
+        100000
+    );
+    assert!(portable::spend(&c, &mut worn, 50000));
+    let before = portable::supply(&c, &worn).unwrap().1;
+    assert_eq!((before.charge, before.capacity), (50000, 99500));
+    let mut inv = Inventory::new();
+    inv.add(&c, worn.0.remove("backpack").unwrap());
+    inv.add(&c, ItemStack::one(cell));
+    let swap = PartsChange::Swap {
+        tool: inv.latest(pack).unwrap().data.copy.unwrap(),
+        part: c.wearing_part(pack).unwrap(),
+        with: inv.latest(cell).unwrap().clone(),
+    };
+    let mut next = tool_parts::change(&c, &inv, None, &swap).unwrap();
+    assert_eq!(
+        Cell::read(&c, next.latest(pack).unwrap()).unwrap().charge,
+        0
+    );
+    assert_eq!(Cell::read(&c, next.latest(cell).unwrap()).unwrap(), before);
+    assert_eq!(
+        defaria_core::durability::repair(&c, &mut next, &[cell], 0.5),
+        Some(cell)
+    );
+    let after = Cell::read(&c, next.latest(cell).unwrap()).unwrap();
+    assert_eq!((after.charge, after.capacity), (50000, 100000));
+}
+
+#[test]
+fn portable_drill_needs_power_and_draws_only_on_hits() {
+    use defaria_core::{
+        inventory::ItemStack,
+        portable::{self, Cell},
+        worn::Worn,
+    };
+    let mut app = workshop(
+        "camera 64.5 105 88.5 0 -90\nsettle\nfill 63 100 87 65 102 89 stone\ngive drill 1\nhotbar 1 drill\nwait 2\nhold MouseLeft 1\nwait 1\nhold KeyC 1\nwait 40\nhold MouseLeft 15\nwait 10",
+    );
+    let world = server(&mut app);
+    let c = world.resource::<Content>();
+    let drill = c.default_item("defaria:drill").unwrap();
+    let mut pack = ItemStack::one(c.default_item("defaria:battery_pack").unwrap());
+    assert_eq!(portable::charge(c, &mut pack, 5000), 5000);
+    assert_eq!(
+        world
+            .query::<&Inventory>()
+            .single(world)
+            .unwrap()
+            .latest(drill)
+            .unwrap()
+            .data
+            .wear,
+        0
+    );
+    world
+        .query::<&mut Worn>()
+        .single_mut(world)
+        .unwrap()
+        .0
+        .insert("backpack".into(), pack);
+    run_more(&mut app, "wait 30");
+    let charge = |world: &mut World| {
+        let pack = &world.query::<&Worn>().single(world).unwrap().0["backpack"];
+        Cell::read(world.resource::<Content>(), pack)
+            .unwrap()
+            .charge
+    };
+    assert_eq!(charge(server(&mut app)), 5000);
+    run_more(&mut app, "hold MouseLeft 15\nwait 10");
+    let world = server(&mut app);
+    assert!(charge(world) < 5000);
+    assert!(
+        world
+            .query::<&Inventory>()
+            .single(world)
+            .unwrap()
+            .latest(drill)
+            .unwrap()
+            .data
+            .wear
+            > 0
+    );
+}
+
+#[test]
+fn eshara_shelter_canisters_and_bellows_preserve_breath() {
+    use defaria_core::stats::Stats;
+    let script = include_str!("../../../scenarios/eshara-shade.txt");
+    let commands: Vec<_> = script
+        .lines()
+        .map(|line| line.split('#').next().unwrap().trim())
+        .collect();
+    let mut parts = commands.split(|line| *line == "stat oxygen");
+    let mut app = test_game(Script::parse(&parts.next().unwrap().join("\n")).unwrap());
+    let mut samples = Vec::new();
+    for step in parts {
+        run_more(&mut app, "wait 1");
+        let world = server(&mut app);
+        samples.push(
+            world
+                .query_filtered::<&Stats, With<Player>>()
+                .single(world)
+                .unwrap()
+                .get("defaria:oxygen")
+                .unwrap()
+                .value,
+        );
+        if !step.is_empty() {
+            run_more(&mut app, &step.join("\n"));
+        }
+    }
+    let [sun, shade, night, first, second, refilled] = samples[..] else {
+        panic!("{samples:?}")
+    };
+    assert!(
+        24. - sun > 1.5
+            && (0.2..1.).contains(&(sun - shade))
+            && (0.2..1.).contains(&(shade - night)),
+        "{samples:?}"
+    );
+    assert!(
+        (first - night - 25.).abs() < 1. && (second - first - 50.).abs() < 1.,
+        "{samples:?}"
+    );
+    assert_eq!(refilled, 100.);
+}
+
+#[test]
+fn portable_tools_require_the_whole_hit_cost() {
+    use defaria_core::{inventory::ItemStack, portable, worn::Worn};
+    let c = Content::load(defaria_core::content::MODS_DIR);
+    for (name, cost) in [("defaria:drill", 80), ("defaria:chainsaw", 60)] {
+        let item = c.default_item(name).unwrap();
+        assert_eq!(portable::hit_cost(&c, Some(item), 0.1), cost);
+        let mut worn = Worn::default();
+        let mut pack = ItemStack::one(c.default_item("defaria:battery_pack").unwrap());
+        portable::charge(&c, &mut pack, u64::from(cost - 1));
+        worn.0.insert("backpack".into(), pack);
+        assert!(!portable::spend(&c, &mut worn, cost));
+        assert_eq!(portable::supply(&c, &worn).unwrap().1.charge, cost - 1);
+        portable::charge(&c, worn.0.get_mut("backpack").unwrap(), 1);
+        assert!(portable::spend(&c, &mut worn, cost));
+        assert_eq!(portable::supply(&c, &worn).unwrap().1.charge, 0);
+    }
 }

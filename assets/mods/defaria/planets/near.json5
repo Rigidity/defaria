@@ -1,45 +1,111 @@
-// Low dunes one step beyond Home. The lighter gravity lets a ship
-// lift more on the return trip. Bring a launch site and supplies.
+// The inner neighbour of Alderra. The travel and save id stays "near".
 {
-  name: "Near World",
-  space: { orbit: 11, climb: 2, landing: [64, 21, 92], radius: 16, flight_seconds: 4 },
+  name: "Eshara",
+  space: { orbit: 9, climb: 2, landing: [64, 21, 92], radius: 16, flight_seconds: 4 },
   gravity: 0.6,
   player: "human",
   grave: "gravestone",
   cracks: "mining",
-  // As at home.
   mending: { delay: 10, time: 60 },
+  atmosphere: [
+    { stat: "oxygen", rate: -2, when: { submerged: true } },
+    // Twelve minutes in shade. The exposed part of the day cuts that to three.
+    { stat: "oxygen", rate: -0.139, when: { submerged: false } },
+    { stat: "oxygen", rate: -0.417, when: { submerged: false, sky_light: [15, 15], time: [0.3, 0.7] } },
+  ],
   sky: {
-    day: 1440,
+    day: 2400,
     start: 0.3,
     colors: [
-      { time: 0.2, color: "#070b1c", light: "#505a78" },
-      { time: 0.3, color: "#c9a27a", light: "#ffffff" },
-      { time: 0.7, color: "#c9a27a", light: "#ffffff" },
-      { time: 0.8, color: "#070b1c", light: "#505a78" },
+      { time: 0.2, color: "#100b20", light: "#615980" },
+      { time: 0.24, color: "#6f3748", light: "#a57175" },
+      { time: 0.26, color: "#d26742", light: "#e19468" },
+      { time: 0.3, color: "#e8a376", light: "#fff4e9" },
+      { time: 0.5, color: "#e0a481", light: "#fffbf5" },
+      { time: 0.7, color: "#e8a376", light: "#fff4e9" },
+      { time: 0.74, color: "#d26742", light: "#e19468" },
+      { time: 0.76, color: "#6f3748", light: "#a57175" },
+      { time: 0.8, color: "#100b20", light: "#615980" },
     ],
-    star: { color: "#fff1c2", size: 8 },
-    stars: { count: 900, color: "#e6ebff", size: 0.35 },
+    star: { color: "#ffface", size: 16 },
+    stars: { count: 1500, color: "#ece5ff", size: 0.35 },
   },
   ground: {
-    top: { block: "soil", properties: { soil: "sand", turf: "none" } },
-    soil: { block: "soil", properties: { soil: "sand", turf: "none" } },
-    depth: 3,
-    rock: { block: "stone" },
-    shore: { block: "soil", properties: { soil: "sand", turf: "none" } },
+    top: { block: "soil", properties: { soil: "salt_dust", turf: "none" } },
+    soil: { block: "soil", properties: { soil: "salt_dust", turf: "none" } },
+    depth: 2,
+    rock: { block: "stone", properties: { rock: "basin_rock" } },
+    shore: { block: "soil", properties: { soil: "salt_dust", turf: "none" } },
   },
-  sea: { fluid: { block: "water" }, level: -64, area: 16777216 },
-  // Low dunes.
+  // A dried sea. The shelf along the old high-water mark is salt,
+  // the collapsed centre basalt, the exposed scarps oxidised beds.
+  strata: {
+    property: "rock", blocks: ["loose_stone"],
+    region_scale: 260, depth: 96, scale: 58, octaves: 2, squash: 7,
+    deposit_weight: 0.58, intrusion_weight: 0.42,
+    materials: [
+      { material: "basin_rock", bias: 0.05, inland: -0.65, deep: 0.45 },
+      { material: "finstone", inland: 0.6, rugged: 0.45 },
+      { material: "saltstone", bias: 0.08, river: 0.55 },
+    ],
+  },
+  sea: { fluid: { block: "amber_seep" }, level: -192, area: 16777216 },
   shape: {
     type: "land",
-    height: 20,
-    hills: { scale: 200, octaves: 2, height: 14 },
-    continents: { scale: 900, octaves: 2, height: [[-1, 0, 0], [1, 0, 0]], mountains: [[-1, 0, 0], [1, 0, 0]] },
-    erosion: { scale: 500, octaves: 2, ruggedness: [[-1, 0, 0], [1, 0, 0]] },
-    peaks: { scale: 300, octaves: 2, height: [[0, 0, 0], [1, 0, 0]] },
-    rock_line: 200,
-    cliff: 4,
-    calm: { radius: 200, edge: 300 },
+    height: 21,
+    hills: { scale: 114, octaves: 2, height: 4 },
+    continents: {
+      scale: 370, octaves: 2,
+      height: [[-1,-12,0], [-0.6,-8,8], [-0.32,-2,10], [-0.1,0,0], [0.18,0,0], [0.34,4,18], [0.7,10,8], [1,15,0]],
+      mountains: [[-1,0.18,0], [-0.48,0.7,0], [-0.15,0.15,0], [0.22,0.8,1], [0.5,1,0]],
+    },
+    erosion: {
+      scale: 230, octaves: 2,
+      ruggedness: [[-1,1,0], [-0.28,0.9,0], [0.22,0.46,-1], [0.78,0.12,0]],
+    },
+    peaks: {
+      scale: 195, octaves: 2,
+      height: [[0,-2,0], [0.52,0,0], [0.78,2,16], [0.92,8,46], [1,12,16]],
+    },
+    rock_line: 65,
+    cliff: 0.85,
+    cliffs: { step: 4, ledge: 0.52, scale: 120 },
+    overhangs: { scale: 60, squash: 3, octaves: 2, depth: 3 },
+    // Dry washes cut both the shelf and the older mesas.
+    rivers: { scale: 335, octaves: 2, width: 0.035, banks: 0.21, bed: 17, reach: 8 },
+    plateaus: { scale: 340, octaves: 2, threshold: 0.46, edge: 0.32, height: 12 },
+    shelves: [
+      // High bank above the seep and a level patch just large enough for the hull.
+      { at: [54, 57], height: 32, area: { radius: 4, edge: 39 } },
+      { at: [76, 64], height: 25, area: { radius: 2, edge: 28 } },
+      { at: [64, 92], height: 21, area: { radius: 11.5, edge: 37 } },
+    ],
+    caves: {
+      depth: 108,
+      tunnels: { scale: 56, squash: 1.5, octaves: 2, width: 0.135 },
+      caverns: { scale: 67, squash: 2, octaves: 2, threshold: 0.47, below: 12 },
+    },
   },
-  features: [],
+  cave_cover: {
+    floor: { block: "bellows" }, ceiling: { block: "glass_threads" },
+    below: 6, scale: 15, threshold: 0.16, chance: 0.28,
+  },
+  sites: [
+    { structure: "landing_shelf", at: [52, 18, 82] },
+    { structure: "seep_hollow", at: [46, 17, 59] },
+  ],
+  features: [
+    { feature: "silven_ore", placement: { type: "depth", depth: [3, 38], cell: 16, count: 6, contained: true } },
+    { feature: "amber_pocket", placement: { type: "pools", depth: [12, 65], cell: 80, count: 1.5 } },
+    { feature: "loose_stone", placement: { type: "surface", chance: 0.009 } },
+  ],
+  biomes: {
+    // Use the same inland and erosion fields for relief and exposed material.
+    blend: 0.32,
+    list: ["white_flats", "fins", "black_basins"],
+  },
+  ambience: [
+    { sound: "wind", when: { above: 5, sky_light: [13, 15] } },
+    { sound: "cave", when: { below: 18, sky_light: [0, 2] } },
+  ],
 }

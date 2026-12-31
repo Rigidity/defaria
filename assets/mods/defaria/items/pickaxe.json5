@@ -6,7 +6,7 @@
     handle: { materials: "#wood", default: "sailwood" },
   },
   texture: { texture: "pickaxe", materials: { head: "{head}", handle: "{handle}" } },
-  description: "{head.description}\nVeyrite ore needs a Brindle, Luma or Veyrite head.",
+  description: "{head.description}\nVeyrite ore needs a metal head.",
   unique: true,
   // Mostly as hard as its head.
   hardness: { materials: { head: 3, handle: 1 } },

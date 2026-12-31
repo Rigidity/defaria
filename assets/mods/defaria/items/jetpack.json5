@@ -1,0 +1,21 @@
+{
+  name: "Silven Jetpack",
+  description: "Hold Jump in the air to thrust. Release to fall. Powers tools too. Charge in a Battery. Unequip to swap cells in Parts.",
+  properties: {
+    frame: { materials: ["silven"] },
+    cell: { materials: "#power_cells", default: "standard" },
+  },
+  texture: "jetpack",
+  category: "tools",
+  unique: true,
+  parts: {
+    frame: { item: "jet_frame" },
+    cell: { item: "power_cell", wears: true },
+  },
+  stats: {
+    charge_warning: 0.1,
+    cell_capacity: { materials: { cell: 1 } }, tool_durability: { materials: { cell: 1 } },
+    lift_watts: 2000, lift_acceleration: 54, lift_speed: 8, landing_speed: 4,
+  },
+  wear: { slots: ["backpack"] },
+}

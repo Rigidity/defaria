@@ -1,6 +1,6 @@
 {
   name: "Duskrock",
-  description: "Slow cutting, with the longest life of any rock.",
+  description: "Slow cutting, with the longest life of Alderra's rocks.",
   tags: ["rock"],
   palette: ["#161821", "#292b39", "#414553", "#646a7a"],
   images: { stone: "duskrock", ore: "duskrock", mossy_stone: "duskrock" },

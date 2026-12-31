@@ -1,0 +1,20 @@
+{
+  name: "Battery Pack",
+  description: "Wear to power drills and chainsaws. Charge in a Battery. Unequip to swap cells in Parts.",
+  properties: {
+    frame: { materials: ["brindle"] },
+    cell: { materials: "#power_cells", default: "standard" },
+  },
+  texture: "battery_pack",
+  category: "tools",
+  unique: true,
+  parts: {
+    frame: { item: "pack_frame" },
+    cell: { item: "power_cell", wears: true },
+  },
+  stats: {
+    charge_warning: 0.1,
+    cell_capacity: { materials: { cell: 1 } }, tool_durability: { materials: { cell: 1 } },
+  },
+  wear: { slots: ["backpack"] },
+}

@@ -1,6 +1,6 @@
 # Stocked workshop and compact ship in the base game. Check both
 # thruster recipes, controls and a real batch of fuel before inspecting
-# the completed pad. Fly to Near World with the spares in survival.
+# the completed pad. Fly to Eshara with the spares in survival.
 mods mods
 camera 63 75 96 0 -21
 settle

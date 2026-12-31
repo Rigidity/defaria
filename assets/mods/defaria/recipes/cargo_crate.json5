@@ -1,0 +1,10 @@
+{
+  tags: ["hand"],
+  inputs: [
+    { item: "crate" },
+    { item: "silven_plate", count: 2 },
+    { item: "polymer" },
+  ],
+  outputs: [{ item: "cargo_crate", count: 1 }],
+  time: 3,
+}

@@ -1,6 +1,0 @@
-{
-  tags: ["hand"],
-  inputs: [{ item: "spent_porous_metal" }],
-  outputs: [{ item: "porous_plate", count: 2 }],
-  time: 2,
-}

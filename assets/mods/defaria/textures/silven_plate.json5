@@ -1,0 +1,5 @@
+{
+  layers: [
+    { image: "silven_plate", palette: ["#243b64", "#6087af", "#a6d4ef", "#e4faff"] },
+  ],
+}

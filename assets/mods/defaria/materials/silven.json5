@@ -1,0 +1,12 @@
+{
+  name: "Silven",
+  description: "Fast, lightweight tools. Shape an ingot into a plate for a lighter ship.",
+  tags: ["metal", "ore"],
+  palette: ["#233969", "#375995", "#5480b8", "#709ed6", "#91bde8", "#b4dbf5", "#d8f4ff", "#f9ffff"],
+  images: { ore: "silven_ore" },
+  hardness: 1.6,
+  tool: { kind: "pickaxe", level: 3 },
+  weight: 2,
+  stats: { conductivity: 0.5, throughput: 1, max_temperature: 935, tool_damage: 2.7, mining_damage: 2.4, tool_interval: 0.18, tool_level: 4, tool_durability: 1200, tool_heating: 0.2, tool_cooling: 1 },
+  sounds: { break: "metal_break", place: "metal", hit: "metal_hit", step: "stone_step" },
+}

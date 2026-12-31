@@ -1,0 +1,6 @@
+{
+  type: "vein",
+  block: { block: "stone", properties: { ore: "prism_salt" } },
+  size: [5, 9],
+  replaces: { block: "stone", when: { ore: "none" } },
+}

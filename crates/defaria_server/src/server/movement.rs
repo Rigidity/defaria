@@ -343,6 +343,7 @@ pub(super) fn move_by_inputs(
         Option<&mut Fall>,
         Option<&mut Exertion>,
         player::WalkingStats,
+        &mut defaria_core::worn::Worn,
     )>,
 ) {
     let falls = content.player_rules().fall.as_ref();
@@ -361,6 +362,7 @@ pub(super) fn move_by_inputs(
         mut fall,
         mut exertion,
         stats,
+        mut worn,
     ) in &mut players
     {
         let inputs = &mut *inputs;
@@ -380,7 +382,10 @@ pub(super) fn move_by_inputs(
             // streaming and terrain generation: it's ignored, and the
             // client is put right.
             if let Some(teleport) = input.teleport.filter(Motion::is_sane) {
+                let credit = player.lift_credit;
                 teleport.put(&mut body, &mut player);
+                player.lift_airborne = false;
+                player.lift_credit = credit;
                 if let Some(fall) = &mut fall {
                     fall.reset();
                 }
@@ -396,6 +401,7 @@ pub(super) fn move_by_inputs(
             look.set_if_neq(input.look);
             *controls = input.controls;
             body.previous = body.position;
+            player.lift = defaria_core::portable::lift(&content, &worn);
             player::step(
                 dt,
                 &input.look,
@@ -406,6 +412,9 @@ pub(super) fn move_by_inputs(
                 &fluids,
                 stats,
             );
+            if player.lift_cost > 0 {
+                defaria_core::portable::spend(&content, &mut worn, player.lift_cost);
+            }
             if let Some(fall) = &mut fall {
                 fall.after_step(&body, &player, &shapes, &fluids, falls);
             }
@@ -738,6 +747,9 @@ mod tests {
                 velocity: bevy::math::DVec3::ZERO,
                 on_ground: false,
                 flying: true,
+                lift_airborne: false,
+                lift_credit: 0,
+                lift_available: None,
                 noclip: false,
                 sneaking: false,
                 sprinting: false,

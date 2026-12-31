@@ -1,0 +1,10 @@
+{
+  tags: ["separating"],
+  materials: { rock: "#rock" },
+  inputs: [{ item: "stone", when: { rock: "{rock}", ore: "prism_salt" } }, { energy: 1000 }],
+  outputs: [
+    { item: "prism_salt", count: 2 },
+    { item: "stone", properties: { rock: "{rock}" } },
+  ],
+  time: 2,
+}

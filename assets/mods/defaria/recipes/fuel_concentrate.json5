@@ -1,0 +1,9 @@
+{
+  tags: ["hand"],
+  inputs: [
+    { item: "amber_binder", count: 2 },
+    { item: "prism_salt" },
+  ],
+  outputs: [{ item: "fuel_concentrate", count: 1 }],
+  time: 3,
+}

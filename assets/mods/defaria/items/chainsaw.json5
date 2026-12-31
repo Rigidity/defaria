@@ -6,8 +6,9 @@
     body: { materials: "#metal", default: "brindle" },
   },
   texture: { texture: "chainsaw", materials: { chain: "{chain}", body: "{body}" } },
-  description: "For wood. Sneak to cut a single log. Faster hot, until it overheats.\n{chain.description}",
+  description: "Needs a charged pack. For wood. Sneak to cut a single log. Faster hot, until it overheats.\n{chain.description}",
   unique: true,
+  stats: { work_watts: 600 },
   hardness: { materials: { chain: 1, body: 2 } },
   // What it comes apart into, and is put together from. It weighs what they
   // do.
@@ -15,17 +16,17 @@
     chain: { item: "saw_chain", wears: true },
     body: { item: "chainsaw_body" },
   },
-  // Match an axe's damage per second cold. A hot chain also beats
+  // Twice an axe's damage per second cold. A hot chain also beats
   // the axe on short trunks where its first swing does half the work.
   tool: {
     kind: "axe",
     interval: 0.1,
     steady: true,
-    damage: { base: 0.4, materials: { chain: 1 } },
+    damage: { base: 0.8, materials: { chain: 1 } },
     level: { materials: { chain: 1 }, default: 0 },
     durability: { materials: { chain: 1 }, default: 300 },
-    // Three quarters of an axe's wear per point of damage.
-    wear: 0.45,
+    // A full hit costs 90% of an axe swing.
+    wear: 0.9,
     heat: {
       heating: { materials: { body: 1 }, default: 0.22 },
       cooling: { materials: { body: 1 }, default: 0.8 },

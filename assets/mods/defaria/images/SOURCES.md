@@ -142,23 +142,43 @@ in `scripts/layers/` convert each draft into its grayscale layers.
 ## Eshara
 
 Retro Diffusion Craft drafts in defaria-art. The Bellows and Amber Seep
-settings use strips in `work/` made from the drafts below. One seam keeps
-its pore pattern as it darkens and drains. Both canisters use the same
+settings use strips in `work/` made from the drafts below. Both canisters use the same
 cylinder with different casing and band colours. Only the refinery window
 changes colour when running.
 
 | Layer settings | Source | Request |
 | --- | --- | --- |
+| `volcanic_grit` | `drafts/terrain/volcanic-cinder-soil_1.png` | `dd04e755-c238-49f6-8462-f98656051129` |
+| `rust_sand` | `drafts/terrain/barren-red-dust_2.png` | `33a87cba-28a8-4e26-85c0-37003cffe43c` |
+| `salt_dust` | `drafts/terrain/barren-pebbled-dust_1.png` | `fccba391-1df8-4b1d-a951-5ac654d09af7` |
 | `white_crust` | `drafts/terrain/white-salt-plates_4.png` | `a26a2dbe-dd26-4ac6-be1d-9b09f9cf0111` |
 | `finstone` | `drafts/terrain/rust-fin-bands_4.png` | `08be6073-53c3-46b2-a471-c7bb1040f7dc` |
 | `basin_rock` | `drafts/terrain/basin-cinder_2.png` | `e45056f2-2592-414c-9a53-bde29f86ca25` |
-| `porous_metal` | `drafts/ores/honey-pore-seam_3.png` | `8a461abd-657f-4f6e-9d9e-17fbcdbfb217` |
+| `silven_plate` | `drafts/building/tread-plate_2.png` | `c6427b64-c5bd-474d-be74-2a9fa38ac63f` |
+| `silven_ore` | `drafts/ores/ore-bluewhite-foil_1.png` | `6fa6d4e5-e936-49e8-b8ac-61a63458fee6` |
+| `aurex_ore` | `drafts/ores/ore-barren-yellow-needles_2.png` | `262bc833-aae4-4241-81fc-84f1b0cb8d8a` |
+| `cindral_ore` | `drafts/ores/ore-volcanic-hot-metal_1.png` | `f57c0bfe-3424-4f70-8c30-84877909fb2f` |
+| `prism_salt_ore` | `drafts/ores/ore-prismatic-pockets_2.png` | `5560a696-05b6-4189-b3bb-c8c8db1c0523` |
+| `prism_salt` | `drafts/ores/lump-rainbow-oxide_2.png` | `eb58f2ef-c602-40d5-8ad3-82d10eb361e5` |
+| `power_cell` | `drafts/materials/part-battery-pack_1.png` | `0d2e1c67-f645-4779-838f-e82d0a5d13ab` |
+| `battery_pack` | `drafts/gear/backpack_3.png` | `ed34b357-2e2c-49ea-b9c2-5d8d27bc8011` |
+| `pack_frame` | `drafts/gear/backpack_1.png` | `ed34b357-2e2c-49ea-b9c2-5d8d27bc8011` |
+| `jet_frame` | `drafts/gear/jet-pack_3.png` | `476114b2-dc12-433c-9a6f-112320c58a2b` |
+| `jetpack` | `drafts/gear/jet-pack_2.png` | `476114b2-dc12-433c-9a6f-112320c58a2b` |
+| `polymer` | `drafts/materials/resin-slab_2.png` | `1f48a484-6a96-4e8c-a87d-722cbd6609c2` |
+| `seal` | `drafts/materials/part-rubber-roll_2.png` | `31ed5ce8-af09-409c-b7df-42bd10902128` |
+| `respirator` | `drafts/gear/breathing-mask_2.png` | `c808e9ec-a00f-4179-8f8f-8928b36c7d11` |
+| `control_chip` | `drafts/materials/part-glowing-chip_3.png` | `2c8f4d77-48af-4de4-8198-ae7253e235f0` |
+| `heat_suit` | `drafts/gear/suit-chest_2.png` | `f888e5c5-d4d0-483e-bf18-3f795a6b3ed1` |
+| `fuel_concentrate` | `drafts/ships/item-fuel-canister_2.png` | `ad8fdbd4-e4f9-46ca-81d0-c04e4802a8d6` |
+| `ion_nozzle` | `drafts/ships/thruster-blue_2_front.png` | `ffeaeb6d-a0d6-4a46-8530-fcb57b567744` |
+| `ion_shell` | `drafts/ships/thruster-blue_2_side.png` | `ffeaeb6d-a0d6-4a46-8530-fcb57b567744` |
+| `cargo_side` | `drafts/ships/cargo-container_2_front.png` | `7350b0a7-90c3-44bc-954e-921d5e25c6a1` |
+| `cargo_end` | `drafts/ships/cargo-container_2_top.png` | `7350b0a7-90c3-44bc-954e-921d5e25c6a1` |
 | `amber_seep` | `drafts/fluids/resin-ripples_3.png` | `0da55b2a-8816-4db0-9b02-05851851e0d5` |
 | `light_hull` | `drafts/ships/ribbed-hull-panel_1.png` | `fb567df0-df77-4773-af9f-30ec9a3cbb92` |
 | `amber_binder` | `drafts/materials/amber-resin-lump_4.png` | `5b79d3bc-b872-45f8-88be-c77709132323` |
-| `record_plate` | `drafts/story/glyph-terminal_3_front.png` | `ca504120-d112-457f-ba5d-d0346178ed75` |
 | `air_canister` | `drafts/gear/air-cylinder_1.png` | `38729302-1f90-43db-8163-1a1889f5bcb6` |
-| `porous_plate` | `drafts/building/perforated-alloy_1.png` | `fcf31489-f169-4dd3-93ba-a2d71ca04524` |
 | `seep_refinery_front` | `drafts/machines/retort-porthole_3_front.png` | `6a6d84de-26cf-4077-bc97-446d14faac24` |
 | `glass_threads` | `drafts/plants/hanging-glass-threads_2.png` | `1bbf6922-b1c9-41cb-8370-8ec0b6b63277` |
 | `bellows` | `drafts/plants/bellows-fronds_{1,2}.png` | `fd07866b-4c5d-4f13-9d1a-fd723c178174` |

@@ -1,0 +1,17 @@
+planet defaria:near
+camera 64.5 22.6 92.5 0 -8
+settle
+hold MouseLeft 1
+wait 2
+hold KeyC 1
+wait 30
+stat oxygen 20
+hold KeyW 300
+wait 290
+stat oxygen
+screenshot target/scenarios/eshara/refuge.png
+wait 1
+hold KeyS 300
+wait 10
+screenshot target/scenarios/eshara/return.png
+wait 1

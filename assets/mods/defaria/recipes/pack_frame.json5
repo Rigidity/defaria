@@ -1,0 +1,6 @@
+{
+  tags: ["hand"],
+  inputs: [{ item: "ribbon_pack" }, { item: "circuit" }, { item: "wire", when: { metal: "luma" }, count: 2 }],
+  outputs: [{ item: "pack_frame" }],
+  time: 3,
+}

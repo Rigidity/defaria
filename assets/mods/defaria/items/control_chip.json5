@@ -1,0 +1,7 @@
+{
+  name: "Aurex Control Chip",
+  description: "A compact flight controller for jetpacks and high-lift thrusters.",
+  texture: "control_chip",
+  category: "materials",
+  weight: 0.4,
+}

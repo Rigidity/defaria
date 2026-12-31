@@ -1,0 +1,10 @@
+{
+  tags: ["hand"],
+  materials: { rock: "#rock" },
+  inputs: [{ item: "stone", when: { rock: "{rock}", ore: "prism_salt" } }],
+  outputs: [
+    { item: "prism_salt", count: 1 },
+    { item: "stone", properties: { rock: "{rock}" } },
+  ],
+  time: 1,
+}

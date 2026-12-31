@@ -314,7 +314,7 @@ player and on any server.
 
 ```json5
 {
-  format: 22,         // this file's format
+  format: 23,         // this file's format
   name: "Player",     // what they were called, for people reading this
   // The planet they're on, by id: they join there, and `position` is on
   // it.
@@ -326,6 +326,7 @@ player and on any server.
   position: {
     feet: [64.5, 54.38, 92.5],
     flying: false,
+    lift_airborne: false, // emergency braking armed by thrust until landing
     look: { yaw: 0.52, pitch: -0.3 },
   },
   game_mode: "survival", // or "creative"; new players start in survival

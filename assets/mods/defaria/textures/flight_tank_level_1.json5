@@ -1,0 +1,9 @@
+// A tank's side, its sight glass 1/4 full of the fluid `$fluid`.
+{
+  layers: [
+    { image: "tank_side", material: "silven" },
+    { image: "tank_bands", material: "silven" },
+    { image: "tank_window", material: "silven" },
+    { image: "tank_fill_1", material: "$fluid" },
+  ],
+}

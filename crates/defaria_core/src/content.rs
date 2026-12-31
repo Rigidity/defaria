@@ -99,10 +99,10 @@ use palette::Palette;
 pub use particles::{BlockParticles, GivesOff, ParticleEffect, Puffs};
 pub use place::Placement;
 pub use planet::{
-    Biome, BiomeLand, Biomes, Caverns, Caves, Cliffs, Cover, CoverKind, Features, Ground, Grow,
-    Knot, LAND_CLIMATE, Land, MAX_CLIMATE, MAX_HEIGHT, Masses, Music, Noise, Noise3, Overhangs,
-    Planet, PlanetBiome, Plateaus, Pools, Regions, Ring, Rivers, Rocks, Sea, Shape, Space, Strata,
-    Structures, Track, Trees, Veins,
+    Biome, BiomeLand, Biomes, CaveCover, Caverns, Caves, Cliffs, Cover, CoverKind, Features,
+    Ground, Grow, Knot, LAND_CLIMATE, Land, MAX_CLIMATE, MAX_HEIGHT, Masses, Music, Noise, Noise3,
+    Overhangs, Planet, PlanetBiome, Plateaus, Pools, Regions, Ring, Rivers, Rocks, Sea, Shape,
+    Space, Strata, Structures, Track, Trees, Veins,
 };
 pub use player::{
     FallRules, HAND_ROOM, HandBox, HandLook, JumpRules, Launch, PickupRules, PlayerRules, WearSlot,
@@ -1711,7 +1711,14 @@ impl Content {
     pub fn durability(&self, item: ItemState) -> Option<u32> {
         let uses = self.item_state(item)?.stats.get(TOOL_DURABILITY)?;
         let own = self.item_of(item)?;
-        (own.tool.is_some() || own.wears).then(|| crate::durability::wear_units(*uses).max(1))
+        (own.tool.is_some()
+            || own.wears
+            || (own.unique
+                && self
+                    .item_state(item)?
+                    .stat(crate::portable::CAPACITY)
+                    .is_some()))
+        .then(|| crate::durability::wear_units(*uses).max(1))
     }
 
     /// Whether `item` wears ([`Content::durability`]).
@@ -2327,9 +2334,9 @@ mod tests {
 
         let close = |a: f32, b: f32| assert!((a - b).abs() < 1e-5, "{a} != {b}");
         for (metal, seconds, rate, life, swings, drilling) in [
-            ("defaria:brindle", 0.27, 4., 1000, 2, (5, 1389)),
-            ("defaria:luma", 0.25, 6., 460, 1, (4, 1000)),
-            ("defaria:veyrite", 0.23, 9.6, 1500, 1, (3, 679)),
+            ("defaria:brindle", 0.27, 4., 1000, 2, (2, 1042)),
+            ("defaria:luma", 0.25, 6., 460, 1, (2, 750)),
+            ("defaria:veyrite", 0.23, 9.6, 1500, 1, (1, 510)),
         ] {
             let item = pick.state(&[("head", metal)]).unwrap();
             let tool = content.tool(item).unwrap();
@@ -2346,7 +2353,7 @@ mod tests {
                 let item = drill.state(&[("bit", metal), ("body", body)]).unwrap();
                 let bit = content.tool(item).unwrap();
                 close(bit.interval, seconds * 0.4);
-                close(bit.damage / bit.interval, rate * 0.75);
+                close(bit.damage / bit.interval, rate * 2.0);
                 assert_eq!(mine(item), drilling);
                 assert_eq!(bit.durability, tool.durability);
                 let mut heats = ToolHeats::default();
@@ -2770,8 +2777,8 @@ mod tests {
         );
     }
 
-    /// The base game's drill does a pickaxe's and a shovel's work: slower
-    /// than its bit's pickaxe cold, faster hot, and lasting longer. Every
+    /// The base game's drill does a pickaxe's and a shovel's work: faster
+    /// than its bit's pickaxe cold, faster still hot, and lasting longer. Every
     /// pair of metals can be made.
     #[test]
     fn the_base_games_drill() {
@@ -2793,11 +2800,11 @@ mod tests {
                 let (state, drill) = item("defaria:drill", &[("bit", bit), ("body", body)]);
                 assert!(drill.is("pickaxe") && drill.is("shovel") && !drill.is("axe"));
                 assert_eq!(drill.level, pickaxe.level);
-                // Slower than its bit's pickaxe cold, faster hot.
+                // Powered drilling doubles its pickaxe's speed even when cold.
                 let heat = drill.heat.unwrap();
                 let speed = drill.damage / drill.interval / (pickaxe.damage / pickaxe.interval);
-                assert!((0.6..1.0).contains(&speed), "{bit}: {speed}");
-                assert!((1.2..1.8).contains(&(speed * heat.speed)), "{bit}: {speed}");
+                assert!((speed - 2.).abs() < 1e-5, "{bit}: {speed}");
+                assert!((speed * heat.speed - 3.8).abs() < 1e-5, "{bit}: {speed}");
                 // Seconds from cold to overheated.
                 let hot = 1.0 / heat.heating;
                 assert!((3.0..10.0).contains(&hot), "{body}: {hot}");

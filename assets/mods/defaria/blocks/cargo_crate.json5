@@ -1,0 +1,19 @@
+// Holds any number of any items, up to a weight. Tubes put items in through
+// its top and take them out of its bottom.
+{
+  name: "Silven Cargo Crate",
+  model: "cube",
+  textures: { side: "cargo_side", end: "cargo_end" },
+  hardness: 1.5,
+  made_of: "silven",
+  weight: 1.5,
+  category: "machines",
+  machine: {
+    ports: [
+      { faces: ["up"], network: "item", role: "input" },
+      { faces: ["down"], network: "item", role: "output" },
+    ],
+    // What nine slots of 100 held.
+    slots: { items: { max_weight: 900 } },
+  },
+}

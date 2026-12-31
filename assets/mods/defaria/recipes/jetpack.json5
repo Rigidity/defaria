@@ -1,0 +1,7 @@
+{
+  tags: ["hand"],
+  materials: { cell: "#power_cells" },
+  inputs: [{ item: "jet_frame" }, { item: "power_cell", when: { cell: "{cell}" } }],
+  outputs: [{ item: "jetpack", properties: { cell: "{cell}" } }],
+  time: 1,
+}

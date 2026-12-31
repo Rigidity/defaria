@@ -1,0 +1,6 @@
+{
+  tags: ["hand"],
+  inputs: [{ item: "stone", when: { rock: "finstone", ore: "none" } }],
+  outputs: [{ item: "pipe", properties: { metal: "finstone" } }],
+  time: 2,
+}

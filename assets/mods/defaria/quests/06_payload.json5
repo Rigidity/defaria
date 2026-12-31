@@ -1,9 +1,8 @@
 {
   line: "Eshara",
   title: "More room for cargo",
-  text: "Split dry or spent metal by hand for two Porous Plates, or get four in a Separator. Replace planks with plates to halve wall weight. For an even lighter cabin, feed plates into the top of a powered Press and Amber Binder into its back. Compare the weight at the Launch Controller.",
+  text: "Smelt a Silven Chunk and shape the ingot into a plate by hand. A plate weighs half as much as Sailwood planks. Compare the weight at your Launch Controller.",
   goals: [
-    { have: "porous_plate", text: "Collect a Porous Plate" },
-    { have: "light_hull", count: 4, text: "Collect Light Hull panels" },
+    { have: "silven_plate", text: "Collect a Silven Plate" },
   ],
 }

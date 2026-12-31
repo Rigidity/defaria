@@ -1,0 +1,42 @@
+# Dry presses, concentrated propellant and the three wearable upgrades.
+camera 49 85 51 0 -14
+settle
+time set noon
+weather clear
+fill 40 80 39 58 80 55 stone
+fill 40 81 39 58 92 55 air
+fill 44 83 44 44 83 44 press
+fill 45 83 44 45 83 44 wire[on=west]
+fill 46 83 44 46 83 44 combustion_generator
+fill 48 83 44 48 83 44 press
+fill 48 83 42 48 83 42 combustion_generator
+fill 48 83 43 48 83 43 wire[on=south]
+fill 50 83 44 50 83 44 fuel_mixer
+fill 50 82 44 50 82 44 pipe
+fill 50 81 44 50 81 44 flight_tank
+fill 52 83 44 52 83 44 combustion_generator
+fill 51 83 44 51 83 44 wire[on=west]
+wait 10
+put 46 83 44 fuel 2 log
+put 48 83 42 fuel 2 log
+put 52 83 44 fuel 2 log
+put 44 83 44 input 1 ingot[metal=aurex]
+put 44 83 44 feed 1 circuit
+put 48 83 44 input 1 glass_threads
+put 48 83 44 feed 1 amber_binder
+put 50 83 44 input 1 fuel_concentrate
+wait 900
+network 48 83 43
+inspect Slots
+inspect Tanks
+hotbar 1 jetpack
+hotbar 2 respirator
+hotbar 3 heat_suit
+hotbar 4 control_chip
+hotbar 5 seal
+hotbar 6 polymer
+hotbar 7 fuel_concentrate
+hotbar 8 prism_salt
+wait 20
+screenshot target/scenarios/eshara/gear.png
+wait 2

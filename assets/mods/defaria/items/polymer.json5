@@ -1,0 +1,7 @@
+{
+  name: "Amber Polymer",
+  description: "Pressed binder reinforced with Glass Threads. Shape into flexible seals.",
+  texture: "polymer",
+  category: "materials",
+  weight: 0.3,
+}

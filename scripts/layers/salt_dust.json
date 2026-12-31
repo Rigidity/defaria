@@ -1,0 +1,12 @@
+{
+  "source": "drafts/terrain/barren-pebbled-dust_1.png",
+  "layers": {
+    "salt_dust": {
+      "key": "s",
+      "levels": [
+        0,
+        7
+      ]
+    }
+  }
+}

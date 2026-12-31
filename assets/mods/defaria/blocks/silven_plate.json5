@@ -1,0 +1,11 @@
+{
+  name: "Silven Plate",
+  description: "Half the weight of Sailwood planks. Build with it now or press it with Amber Binder for lighter panels.",
+  model: "cube",
+  textures: { all: "silven_plate" },
+  made_of: "silven",
+  hardness: 1,
+  weight: 0.5,
+  category: "building",
+  sounds: { break: "metal_break", place: "metal", hit: "metal_hit", step: "stone_step" },
+}

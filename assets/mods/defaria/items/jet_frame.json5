@@ -1,0 +1,8 @@
+{
+  name: "Silven Jetpack Frame",
+  description: "Combine with a cell in Parts.",
+  properties: { frame: { materials: ["silven"] } },
+  texture: "jet_frame",
+  category: "tools",
+  weight: 4,
+}

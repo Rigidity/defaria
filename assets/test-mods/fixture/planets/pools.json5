@@ -56,7 +56,9 @@
   },
   // Plains, rolling hills everywhere, and away from the start, lowlands,
   // plateaus and mountains. Each curve's knots are [x, y, slope].
+  cave_cover: { floor: { block: "mushroom" }, below: 6, scale: 14, threshold: 0, chance: 0.3 },
   shape: {
+    shelves: [{ at: [512, 512], height: 36, area: { radius: 5, edge: 18 } }],
     type: "land",
     height: 22,
     hills: { scale: 80, octaves: 3, height: 36 },

@@ -6745,3 +6745,11 @@ full-resolution radius when distant land is enabled. Tile geometry
 cannot continue an excavated tunnel. A bit in the mesh tag shares the
 existing fade binding so this stays independent of the light at the eye.
 See scenarios/cave-edges.txt for a shaft and a long lit tunnel.
+
+## Portable power readouts
+
+The client formats joules, health, charge and the generic insufficient
+power message alongside its existing durability and mining labels. Move
+these together to a shared UI translation catalog when one is available.
+The mod sets the warning fraction and gives equipment-specific instructions
+in the item descriptions.

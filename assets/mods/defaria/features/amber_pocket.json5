@@ -1,0 +1,9 @@
+{
+  type: "pool",
+  fluid: { block: "amber_seep" },
+  size: [3, 6],
+  depth: [3, 5],
+  lobes: [2, 4],
+  gap: [1, 2],
+  rim: { block: "stone", properties: { rock: "basin_rock" } },
+}

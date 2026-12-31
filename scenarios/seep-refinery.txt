@@ -1,5 +1,5 @@
-# A solar roof powers the refinery. One block from the pump and one
-# from damp ore make eight binders. The spent ore shares their tube.
+# One block of pumped seep yields four binders for the Fuel Mixer.
+# The separate machines below demonstrate each step from ore to hull.
 camera 49 88 55 0 -17
 settle
 time set noon
@@ -11,14 +11,13 @@ fill 45 85 44 45 85 44 amber_seep
 fill 46 85 44 46 85 44 pump[facing=west]
 fill 47 85 44 47 85 44 pipe
 fill 48 85 44 48 85 44 seep_refinery[facing=south]
-# Return extracted seep to the same input as the pump.
-fill 47 85 43 48 85 43 pipe
 fill 49 86 44 52 86 44 solar_panel
 fill 49 85 44 52 85 44 wire[on=up]
 
-# The separator takes only spent metal and the mixer only binder.
+# The refinery feeds the mixer. The separator has a separate ore supply.
 fill 48 84 44 50 84 44 tube
 fill 48 83 44 48 83 44 separator
+fill 44 83 44 44 83 44 furnace
 fill 50 83 44 50 83 44 fuel_mixer
 fill 50 82 44 50 82 44 pipe
 fill 50 81 44 50 81 44 tank
@@ -30,12 +29,14 @@ fill 51 83 44 51 83 44 wire[on=west]
 fill 54 83 44 54 83 44 press
 fill 53 83 44 53 83 44 wire[on=east]
 fill 53 81 43 54 81 44 light_hull
-fill 55 81 43 56 81 44 porous_plate
+fill 55 81 43 56 81 44 silven_plate
 wait 10
 put 46 83 44 fuel 1 log
 put 52 83 44 fuel 2 log
-put 48 85 44 input 1 damp_porous_metal
-put 54 83 44 input 1 porous_plate
+put 48 83 44 input 1 stone[rock=finstone,ore=silven]
+put 44 83 44 input 1 metal_chunk[metal=silven]
+put 44 83 44 fuel 1 volcanite
+put 54 83 44 input 1 silven_plate
 put 54 83 44 feed 1 amber_binder
 wait 125
 network 49 85 44

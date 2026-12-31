@@ -1,0 +1,2 @@
+// A hut that needs all four corners on roughly level ground.
+{ type: "structure", structure: "hut", sink: 1, corner_tolerance: 1 }

@@ -1,0 +1,12 @@
+{
+  "source": "drafts/gear/jet-pack_2.png",
+  "layers": {
+    "items/jetpack": {
+      "key": "s",
+      "levels": [
+        1,
+        7
+      ]
+    }
+  }
+}

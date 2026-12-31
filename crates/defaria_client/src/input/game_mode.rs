@@ -30,7 +30,9 @@ impl Plugin for GameModeInputPlugin {
         // as the server does.
         .add_systems(
             PreUpdate,
-            ground_in_survival.after(crate::net::ReceiveSystems),
+            ground_in_survival
+                .after(crate::net::ReceiveSystems)
+                .before(crate::prediction::ReconcileSystems),
         );
     }
 }

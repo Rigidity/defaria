@@ -1,6 +1,0 @@
-{
-  layers: [
-    { image: "record_plate", palette: ["#0d101b", "#443438", "#79564a", "#b08064"] },
-    { image: "record_glyphs", palette: ["#148784", "#34edd0", "#bcfffc"] },
-  ],
-}

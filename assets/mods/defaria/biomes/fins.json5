@@ -1,0 +1,16 @@
+{
+  name: "The Fins",
+  climate: { inland: [0.23, 1], smooth: [-1, 0.25] },
+  ground: {
+    top: { block: "soil", properties: { soil: "rust_sand", turf: "none" } },
+    soil: { block: "soil", properties: { soil: "rust_sand", turf: "none" } },
+    depth: 1,
+  },
+  land: { hills: 1.1, rugged: 1.1, rivers: 1.1 },
+  features: [
+    { feature: "fin_blade", placement: { type: "rocks", cell: 96, count: 0.75 } },
+    { feature: "rust_fall", placement: { type: "rocks", cell: 48, count: 1.35 } },
+    { feature: "loose_stone", placement: { type: "surface", chance: 0.016 } },
+    { feature: "silven_ore", placement: { type: "depth", depth: [2, 12], cell: 16, count: 2.5, contained: true } },
+  ],
+}
