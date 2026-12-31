@@ -1264,6 +1264,10 @@ impl Terrain {
                     if open {
                         chunk.set_at(at, section.at(kind.rim, next));
                         chunk.set_fluid_at(at, None, 0);
+                    } else if side.y != 0 && self.blocks.is_cover(chunk.at(at)) {
+                        // Excavating the pool removed the floor or ceiling
+                        // that could have supported this cave growth.
+                        chunk.set_at(at, BlockState::AIR);
                     }
                 }
             }
