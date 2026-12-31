@@ -1,0 +1,54 @@
+# Run with cargo headless scenarios/crafting-ore-ways.txt at 1280x720.
+# Hover the title for the description. Both ways should be visible even
+# with the batch button. Make one, switch ways without scrolling once
+# the first ore runs out, then use up the second ore as well.
+wait 6
+hold MouseLeft 1
+wait 3
+hold KeyC 1
+wait 4
+give stone[rock=roskar,ore=brindle] 1
+give stone[rock=duskrock,ore=brindle] 1
+wait 20
+hold KeyE 1
+wait 6
+cursor 693 143
+wait 4
+hold MouseLeft 2
+wait 4
+type brindle chunk
+wait 6
+cursor 653 193
+wait 4
+hold MouseLeft 2
+wait 6
+cursor 740 403
+wait 35
+screenshot target/scenarios/crafting-ore-ways/hover.png
+wait 1
+cursor 1020 600
+wait 5
+screenshot target/scenarios/crafting-ore-ways/both.png
+wait 1
+cursor 670 540
+wait 4
+hold MouseLeft 2
+wait 12
+screenshot target/scenarios/crafting-ore-ways/queued.png
+wait 76
+cursor 1020 600
+wait 6
+screenshot target/scenarios/crafting-ore-ways/remaining.png
+wait 1
+cursor 935 463
+wait 4
+hold MouseLeft 2
+wait 6
+cursor 670 540
+wait 4
+hold MouseLeft 2
+wait 90
+cursor 1020 600
+wait 6
+screenshot target/scenarios/crafting-ore-ways/exhausted.png
+wait 3

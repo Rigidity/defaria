@@ -665,6 +665,7 @@ pub fn recipe_details(panel: &mut ChildSpawnerCommands, theme: &UiTheme) {
                     },
                 ));
                 list.spawn((
+                    Name::new("Ways to make it"),
                     WayRow::default(),
                     Node {
                         display: Display::None,
@@ -1086,9 +1087,7 @@ fn show_ways(
             .entity(entity)
             .despawn_related::<Children>()
             .with_children(|row| {
-                if !wanted.is_empty() {
-                    row.spawn(dim_label(&theme, "Ways to make it:"));
-                }
+                // Give the choices the full row, even with the batch button above.
                 for (id, name) in &wanted {
                     let mut way = row.spawn((WayButton(id.clone()), button(&theme, name.clone())));
                     way.insert(Node {
