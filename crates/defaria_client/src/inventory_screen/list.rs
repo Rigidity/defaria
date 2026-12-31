@@ -458,7 +458,7 @@ fn refresh_lists(
     let sort_changed = settings.is_some_and(|settings| settings.is_changed());
     for (list, item_list, filter, palette, hovered, mut held, children) in &mut lists {
         let fresh = item_list.is_added() || filter.is_changed();
-        let mut children: Vec<Entity> = children.map(|c| c.iter().collect()).unwrap_or_default();
+        let mut children: &[Entity] = children.map_or(&[], |c| &c[..]);
         let mut headings_wanted = true;
         let mut wanted = match item_list.source {
             ListSource::Catalog => {
@@ -474,7 +474,7 @@ fn refresh_lists(
                 if palette.is_changed() {
                     // Named entries and regular slots have different layouts.
                     commands.entity(list).despawn_related::<Children>();
-                    children.clear();
+                    children = &[];
                     let mut back = nodes.get_mut(palette.back).unwrap();
                     if let Some((key, _)) = palette.open {
                         back.display = Display::Flex;
@@ -485,7 +485,7 @@ fn refresh_lists(
                     }
                     back.display = Display::None;
                 }
-                for &child in &children {
+                for &child in children {
                     if groups.contains(child) {
                         commands.entity(child).despawn();
                     }

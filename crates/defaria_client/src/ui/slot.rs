@@ -484,6 +484,7 @@ fn show_slot_items(
                 .and_then(|item| content.item_tooltip(item))
                 .unwrap_or_default(),
         };
+        let item_text_len = text.len();
         if let Some(fluid) = slot.fluid.filter(|_| slot.item.is_some()) {
             text = format!("{text}\n{}", fluid.describe(&content));
         }
@@ -528,7 +529,14 @@ fn show_slot_items(
                 false => format!("{text}\n{note}"),
             };
         }
-        if named && !text.contains('\n') {
+        // The palette already includes the item's properties in its name.
+        // Keep the full tooltip for descriptions and extra slot details.
+        if named
+            && text.len() == item_text_len
+            && slot
+                .item
+                .is_some_and(|item| content.item_about(item).is_none())
+        {
             text.clear();
         }
         if !own && tooltip.0 != text {
@@ -859,6 +867,17 @@ mod tests {
         app.world_mut().get_mut::<ItemSlot>(slot).unwrap().note = Some("Heavy".to_owned());
         app.update();
         assert_eq!(app.world().get::<Tooltip>(slot).unwrap().0, "Stone\nHeavy");
+
+        // A handle alone adds nothing, but the pickaxe has a description too.
+        for (id, empty) in [("fixture:wrench", true), ("fixture:pickaxe", false)] {
+            let item = fixture().default_item(id).unwrap();
+            *app.world_mut().get_mut::<ItemSlot>(slot).unwrap() = ItemSlot::item(item);
+            app.update();
+            assert_eq!(
+                app.world().get::<Tooltip>(slot).unwrap().0.is_empty(),
+                empty
+            );
+        }
     }
 }
 

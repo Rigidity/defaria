@@ -276,6 +276,66 @@ fn back_to_catalog(app: &mut App) {
     run_more(app, &click("MouseLeft", at));
 }
 
+fn check_variant_labels(app: &mut App, variants: &[ItemState]) {
+    let mut labels = app.world_mut().query::<(&Text, &ChildOf)>();
+    for &variant in variants {
+        let name = app
+            .world()
+            .resource::<Content>()
+            .item_full_name(variant)
+            .unwrap();
+        assert!(
+            labels.iter(app.world()).any(|(label, parent)| {
+                label.0 == name
+                    && app
+                        .world()
+                        .get::<ListEntry>(parent.parent())
+                        .is_some_and(|entry| {
+                            entry.source == ListSource::Catalog && entry.stack.item == variant
+                        })
+            }),
+            "missing label for {name}"
+        );
+    }
+}
+
+#[test]
+fn creative_tool_names_distinguish_handles_and_editing_search_exits_the_palette() {
+    let mut app = open_inventory();
+    let search = search_boxes(&mut app)[1];
+    run_more(&mut app, &click("MouseLeft", search));
+    run_more(&mut app, "type pickaxe\nwait 3");
+    let kind = app
+        .world()
+        .resource::<Content>()
+        .item("fixture:pickaxe")
+        .unwrap();
+    let variants = ["fixture:oak", "fixture:birch"].map(|wood| {
+        kind.state(&[("head", "fixture:iron"), ("handle", wood)])
+            .unwrap()
+    });
+    let at = group_at(&mut app, variants[0]);
+    run_more(&mut app, &click("MouseLeft", at));
+    check_variant_labels(&mut app, &variants);
+
+    run_more(&mut app, &click("MouseLeft", search));
+    run_more(&mut app, &"hold Backspace 1\nwait 1\n".repeat(7));
+    run_more(&mut app, "type mossy stone\nwait 3");
+    let moss = item(&app, "fixture:mossy_stone");
+    assert_eq!(entries_of(&mut app, ListSource::Catalog), vec![moss]);
+    let mut labels = app.world_mut().query::<(&Text, &ChildOf)>();
+    let back = labels
+        .iter(app.world())
+        .find(|(text, _)| text.0 == "Back to catalog")
+        .unwrap()
+        .1
+        .parent();
+    assert_eq!(
+        app.world().get::<Node>(back).unwrap().display,
+        Display::None
+    );
+}
+
 #[test]
 fn creative_groups_show_only_named_variants_without_taking_an_item() {
     let mut app = open_inventory();
@@ -293,21 +353,7 @@ fn creative_groups_show_only_named_variants_without_taking_an_item() {
     let visible = entries_of(&mut app, catalog);
     assert_eq!(visible.len(), variants.len());
     assert!(variants.iter().all(|v| visible.contains(v)));
-    let mut labels = app.world_mut().query::<(&Text, &ChildOf)>();
-    for variant in &variants {
-        let name = app
-            .world()
-            .resource::<Content>()
-            .item_full_name(*variant)
-            .unwrap();
-        assert!(labels.iter(app.world()).any(|(label, parent)| {
-            label.0 == name
-                && app
-                    .world()
-                    .get::<ListEntry>(parent.parent())
-                    .is_some_and(|entry| entry.source == catalog && entry.stack.item == *variant)
-        }));
-    }
+    check_variant_labels(&mut app, &variants);
     assert_eq!(inventory(&mut app).entries(), before.entries());
 
     // The name itself is a hotbar target.
