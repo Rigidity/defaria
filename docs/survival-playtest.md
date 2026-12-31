@@ -12,8 +12,9 @@ you've discovered by carrying materials. Use an ingot, a pressed component
 or charcoal in hand away from machines, then open **L** for your notes.
 Gathering, First Tools and Timber all track from the start. Gathering
 counts your largest stack of matching loose stones. Crafting the tools
-and mining the blocks count as they happen. The Eshara tasks cover return supplies,
-air, lighter ships and a solar outpost. No task unlocks a recipe.
+and mining the blocks count as they happen. The remaining tasks cover
+Volcanite, torches, a bedroll and smelting your first Brindle ingot.
+No task unlocks a recipe.
 
 ## Start with empty hands
 
@@ -41,9 +42,9 @@ air, lighter ships and a solar outpost. No task unlocks a recipe.
 
 **Before electricity** try this vertical stack. Build from the floor up.
 Sneak to place against a machine. Face the furnace toward you. Three
-Brindle ingots, ten planks and one glass cover two crates and three
-tubes. Add a third crate for automatic fuel. For the cheapest test, use
-just a feed crate and one tube, then collect directly from the furnace.
+Brindle ingots, two sets of five matching planks and one glass cover
+two crates and three tubes. Add a third crate for automatic fuel. For the cheapest
+test, use
 
 ```text
                   chunk crate

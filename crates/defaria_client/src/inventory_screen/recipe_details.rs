@@ -54,6 +54,7 @@ impl Plugin for RecipeDetailsPlugin {
             .init_resource::<LastWorn>()
             .register_type::<RecipeDetails>()
             .register_type::<MakeButton>()
+            .register_type::<MakeVariants>()
             .register_type::<WayButton>()
             .register_type::<VariantButton>()
             .add_observer(make)
@@ -466,7 +467,8 @@ fn variant_row(panel: &mut ChildSpawnerCommands, theme: &UiTheme, row: &VariantR
 
 /// One request per ingredient state keeps each recipe's own by-products
 /// and random rolls. Only combine direct conversions within one template.
-#[derive(Component, Debug, Clone, PartialEq)]
+#[derive(Component, Reflect, Debug, Clone, PartialEq)]
+#[reflect(Component)]
 struct MakeVariants(Vec<(String, u32)>);
 
 fn single_input(recipe: &Recipe) -> Option<ItemState> {
@@ -846,8 +848,11 @@ fn show_details(
     mut bodies: Query<(Entity, &mut DetailsBody)>,
     mut scroll: Query<&mut ScrollPosition, With<DetailsScroll>>,
     pressed: Query<
-        (Entity, Has<VariantButton>),
-        (With<Pressed>, Or<(With<VariantButton>, With<WayButton>)>),
+        (Entity, Has<WayButton>),
+        (
+            With<Pressed>,
+            Or<(With<VariantButton>, With<WayButton>, With<MakeVariants>)>,
+        ),
     >,
     pointers: Option<Res<PointerState>>,
     mut pending: Local<bool>,
@@ -862,14 +867,15 @@ fn show_details(
     // Scrolling a choice away without moving the pointer can leave its
     // Pressed marker behind. The pointer itself always ends the press.
     let mut held = false;
-    for (entity, variant) in &pressed {
+    for (entity, way) in &pressed {
         if pointers.as_ref().is_some_and(|state| {
             state
                 .pointer_buttons
                 .values()
                 .any(|button| button.pressing.contains_key(&entity))
         }) {
-            held |= variant;
+            // Ways live outside the details body.
+            held |= !way;
         } else {
             commands.entity(entity).remove::<Pressed>();
         }
@@ -1220,6 +1226,7 @@ mod tests {
             .single(world)
             .unwrap();
         world.trigger(Activate { entity });
+        assert_eq!(world.resource::<Messages<ToServer>>().len(), 2);
         let sent: BTreeMap<_, _> = world
             .resource_mut::<Messages<ToServer>>()
             .drain()
@@ -1231,6 +1238,11 @@ mod tests {
             })
             .collect();
         assert_eq!(sent, [(id("oak"), 2), (id("birch"), 3)].into());
+
+        let plenty = have.keys().map(|&item| (item, MAX_REQUEST - 1)).collect();
+        let batch = batch_variants(&content, &plenty, recipe, Known::Only(&known)).unwrap();
+        assert_eq!(batch.0.len(), 2);
+        assert_eq!(batch.0.iter().map(|(_, n)| n).sum::<u32>(), MAX_REQUEST);
     }
 
     #[test]
@@ -1608,6 +1620,7 @@ mod tests {
         let choice = variants.iter(world).next().unwrap();
         world.entity_mut(choice).insert(Pressed);
         let way = world.spawn((WayButton(PICKAXE.into()), Pressed)).id();
+        let batch = world.spawn((MakeVariants(vec![]), Pressed)).id();
         let mut scroll = world.query_filtered::<&mut ScrollPosition, With<DetailsScroll>>();
         scroll.single_mut(world).unwrap().0.y = 32.0;
         world.resource_mut::<PickedRecipe>().current = None;
@@ -1615,6 +1628,7 @@ mod tests {
         assert_eq!(row(&mut app), Visibility::Hidden);
         assert_eq!(scroll.single(app.world()).unwrap().0.y, 0.0);
         assert!(app.world().get::<Pressed>(way).is_none());
+        assert!(app.world().get::<Pressed>(batch).is_none());
     }
 
     /// The screen can close in the frame the pick or what's carried

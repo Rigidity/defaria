@@ -1,0 +1,17 @@
+# A burning furnace flanked by four different woods, from above and in front.
+camera 48.5 83.4 48.6 0 -23
+settle
+fill 40 80 40 56 80 56 stone
+fill 40 81 40 56 87 56 air
+fill 45 81 43 51 84 43 smooth_stone
+fill 48 81 44 48 81 44 furnace[facing=south]
+fill 47 81 44 47 81 44 crate[wood=sailwood]
+fill 49 81 44 49 81 44 crate[wood=wickwood]
+fill 50 81 44 50 81 44 crate[wood=hushwood]
+fill 46 81 44 46 81 44 crate[wood=paperthorn]
+wait 5
+put 48 81 44 input 4 soil[soil=sand]
+put 48 81 44 fuel 1 log
+wait 45
+screenshot target/scenarios/wooden-crates/workshop.png
+wait 1

@@ -2367,6 +2367,24 @@ mod tests {
     }
 
     #[test]
+    fn a_cold_chainsaw_outcuts_an_axe_of_the_same_metal() {
+        let content = Content::load(MODS_DIR);
+        let axe = content.item("defaria:axe").unwrap();
+        let saw = content.item("defaria:chainsaw").unwrap();
+        for metal in ["defaria:brindle", "defaria:luma", "defaria:veyrite"] {
+            let head = content
+                .tool(axe.state(&[("head", metal)]).unwrap())
+                .unwrap();
+            let chain = content
+                .tool(saw.state(&[("chain", metal)]).unwrap())
+                .unwrap();
+            let ratio = (chain.damage / chain.interval) / (head.damage / head.interval);
+            assert!((ratio - 3.2).abs() < 1e-5, "{metal}: {ratio}");
+            assert_eq!((head.wear, chain.wear), (600, 360));
+        }
+    }
+
+    #[test]
     fn veyrite_needs_a_metal_pick_in_every_host_rock() {
         use crate::mining::{Blocked, hit_rule};
         let content = Content::load(MODS_DIR);
