@@ -1,0 +1,7 @@
+{
+  id: "prospect",
+  name: "Prospecting (trial)",
+  version: "0.1.0",
+  description: "Compare ore signals beneath the ground with a stone fork.",
+  dependencies: ["defaria"],
+}

@@ -5552,6 +5552,12 @@ items, though they're kept for when it's back.
 
 The trials there are now:
 
+- `prospect` adds a Prospecting Fork. Craft it by hand with any loose
+  stone and a stick. Use it on the ground and compare readings a few
+  steps apart. Each band starts from the targeted block, counting that
+  block as zero. Stronger means closer horizontally, even for a lone
+  block. A blank stretch says nothing about deeper rock. Sample again
+  on the way down. See [the survival walk](prospecting.md).
 - `ship` adds a sample yard and Far World for testing flight range.
   [Ships](#ships), fuel, Alderra and Eshara are in the base game.
   In a fresh trial world use

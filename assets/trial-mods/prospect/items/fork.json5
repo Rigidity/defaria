@@ -1,0 +1,9 @@
+{
+  name: "Prospecting Fork",
+  description: "Use on ground. Move and compare.\nStronger means closer sideways.",
+  // The wrench's open jaws make a fork, here knapped from stone.
+  texture: { texture: "defaria:wrench", materials: { head: "defaria:greystone", handle: "defaria:wickwood" } },
+  weight: 0.5,
+  category: "defaria:tools",
+  script: "fork",
+}

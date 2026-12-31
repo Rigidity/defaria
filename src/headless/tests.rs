@@ -39,6 +39,7 @@ mod player_save;
 mod portable;
 mod prediction;
 mod profiler;
+mod prospect;
 mod quarry;
 mod quests;
 mod recipe_book;

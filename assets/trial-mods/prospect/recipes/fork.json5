@@ -1,0 +1,6 @@
+{
+  tags: ["hand"],
+  inputs: [{ item: "defaria:loose_stone" }, { item: "defaria:stick" }],
+  outputs: [{ item: "fork" }],
+  time: 0.5,
+}
