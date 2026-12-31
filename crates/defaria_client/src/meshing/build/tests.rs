@@ -217,6 +217,82 @@ fn gather_copies_the_edges_of_the_chunks_around() {
     assert_eq!(n.light(IVec3::new(16, 16, 16)), OPEN_SKY.into());
 }
 
+/// Check every sample against a direct world lookup, including both
+/// padded layers, partial fluid, colored light and a missing corner.
+#[test]
+fn gathered_rows_match_individual_voxel_lookups() {
+    use crate::lighting::placed::Tints;
+
+    let mut chunks = HashMap::new();
+    let water = block("water");
+    let stone = block("stone");
+    for coord in ChunkCoord(IVec3::ZERO).around(1) {
+        if coord.0 == IVec3::ONE {
+            continue;
+        }
+        let mut chunk = Chunk::default();
+        let mut light = ChunkLight::default();
+        for (x, y, z) in Chunk::positions() {
+            let local = IVec3::new(x as i32, y as i32, z as i32);
+            let world = coord.origin() + local;
+            let seed = (world.x + 37 * world.y + 1369 * world.z).unsigned_abs();
+            light.set_at(local, Light(seed as u16));
+            if coord.0 == IVec3::NEG_Y {
+                chunk.fill_fluid_at(local, water);
+            } else if seed.is_multiple_of(7) {
+                chunk.set(x, y, z, stone);
+            } else if coord.0.x >= 0 && seed.is_multiple_of(3) {
+                let amount = 1 + seed as u16 % FULL_FLUID;
+                chunk.set_fluid_at(local, VoxelFluid::of(water, amount), FULL_FLUID);
+            }
+        }
+        if coord.0 == IVec3::NEG_Y {
+            chunk.compact();
+            assert!(
+                matches!(chunk.fluid_layer(), ChunkArray::Uniform((kind, _)) if *kind == water)
+            );
+        }
+        chunks.insert(coord, (chunk, light));
+    }
+    let center = ChunkCoord(IVec3::ZERO);
+    chunks
+        .get_mut(&center)
+        .unwrap()
+        .0
+        .put(IVec3::ZERO, block("red_lamp"));
+    let mut tints = Tints::default();
+    tints.refresh(
+        fixture(),
+        true,
+        [center].into_iter().collect(),
+        |coord| chunks.get(&coord).map(|(chunk, _)| chunk),
+        &mut default(),
+    );
+    assert!(tints.get(center).is_some());
+    let gathered = Neighborhood::gather_tinted(
+        |offset| {
+            chunks
+                .get(&ChunkCoord(offset))
+                .map(|(chunk, light)| (chunk, light))
+        },
+        |offset| tints.get(ChunkCoord(offset)),
+    );
+    let expected = Neighborhood::with_steps(|pos| {
+        let (coord, local) = ChunkCoord::split(pos);
+        let Some((chunk, light)) = chunks.get(&coord) else {
+            return (BlockState::AIR, Sample::from(OPEN_SKY), (None, 0));
+        };
+        (
+            chunk.at(local),
+            Sample::at(light.at(local), tints.get(coord), local),
+            (chunk.fluid_at(local), chunk.fluid_step_at(local)),
+        )
+    });
+    assert_eq!(gathered.blocks, expected.blocks);
+    assert_eq!(gathered.light, expected.light);
+    assert_eq!(gathered.fluids, expected.fluids);
+}
+
 /// The neighbourhood a chunk is meshed from copies its voxels' halves,
 /// so they're drawn; a neighbouring chunk's voxel of two halves is a full
 /// block to the faces against it.
