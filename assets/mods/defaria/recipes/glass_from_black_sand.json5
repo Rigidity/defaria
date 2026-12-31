@@ -1,0 +1,7 @@
+// Ancient Valleys shores and sand dyed black give the same Black Sand.
+{
+  tags: ["smelting"],
+  inputs: [{ item: "colored_sand", when: { color: "black" } }, { energy: 1500 }],
+  outputs: [{ item: "glass" }],
+  time: 3,
+}

@@ -1,0 +1,23 @@
+# In survival, carrying Black Sand alone reveals how to make glass.
+camera 48.5 82.5 47.5 0 -15
+settle
+hold MouseLeft 1
+wait 2
+hold KeyC 1
+wait 10
+give colored_sand[color=black] 1
+wait 10
+hold KeyR 1
+wait 8
+cursor 400 142
+wait 2
+hold MouseLeft 1
+wait 2
+type glass
+wait 8
+cursor 400 220
+wait 2
+hold MouseLeft 1
+wait 6
+screenshot target/scenarios/black-sand/book.png
+wait 2
