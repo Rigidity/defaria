@@ -578,13 +578,19 @@ mod tests {
                 && state.target.is_empty()
         );
         assert!(base.roll_drops(trace, &mut 0).is_empty());
-        for settings in ["fluid_room: 1", "fluid_room: 0.5, support: { solid: true }"] {
+        for settings in [
+            "item: false, fluid_room: 1",
+            "item: false, fluid_room: 0.5, support: { solid: true }",
+            "fluid_room: 1, support: { solid: true }",
+            r#"item: false, fluid_room: 1, support: { solid: true }, drops: [{ item: "token" }]"#,
+        ] {
             let block = format!(
-                r#"{{ model: "detail", surface_detail: true, item: false, replaceable: true, {settings} }}"#
+                r#"{{ model: "detail", surface_detail: true, replaceable: true, {settings} }}"#
             );
             let bad = content(&[
                 ("models/detail.json5", "{ collision: [], faces: [] }"),
                 ("blocks/detail.json5", &block),
+                ("items/token.json5", r#"{ texture: "a" }"#),
             ]);
             assert!(
                 errors(&bad).contains("`surface_detail: true`"),

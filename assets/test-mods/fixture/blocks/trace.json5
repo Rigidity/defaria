@@ -3,6 +3,8 @@
   textures: { all: "moss" },
   render: "cutout",
   support: { solid: true },
+  hardness: 0.05,
+  weight: 0.05,
   item: false,
   replaceable: true,
   surface_detail: true,
