@@ -1394,7 +1394,8 @@ replaceable: true,
   to the block so the crosshair picks the ground through it. This requires
   `support`, `replaceable: true`, `item: false` and `fluid_room: 1`. Its model
   must have no collision, target boxes, occlusion or `next` parts. A detail
-  occupies a voxel but ships can land over it and drills can cut its support.
+  occupies a voxel. Ships can land over a dry detail and a drill can cut
+  the ground directly beneath it.
   It can't have drops, a block entity, a script, contact effects, a fluid
   definition, a ship function or a respawn point. Other blocks can't rest
   on a detail, and no item may place one.
@@ -2425,8 +2426,9 @@ Every field is optional; `machine: {}` is a machine with nothing.
   - Each column needs clear air above its target. Fluid, two halves in
     one voxel, missing content, obstructing blocks and frozen or unloaded
     chunks stop that column. A drill leaves supports in place under
-    anything resting on them and waits for missing neighbours. Only
-    `surface_detail` marks are ignored in both checks. It never
+    anything resting on them and waits for missing neighbours. It skips
+    dry `surface_detail` marks in its column, including a mark directly
+    atop the target. Marks on the sides still protect their support. It never
     spends power on a blocked cut or cuts when the output has no room.
 - **`emits`**, for creative and test machines: `{ item, slots }` keeps
   the slot group `slots` (left out, the only one) full of `item`, in its
