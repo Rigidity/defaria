@@ -1,0 +1,17 @@
+# The editor uses a temporary copy. Leave out the opt-in, then put it back.
+wait 3
+open defaria/blocks/shell_wash.json5
+remove .targetable
+save
+errors 0
+set .targetable true
+save
+expect .targetable true
+set .targetable false
+set .replaceable false
+errors some
+undo
+errors 0
+save
+expect .targetable false
+unsaved 0

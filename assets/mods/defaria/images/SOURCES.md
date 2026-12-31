@@ -128,6 +128,22 @@ settings for each are in `scripts/layers/`.
 | `volcanite_ore.png` | Draft `ores/ore-black-red-ember-seeds_4` in the art repo (Retro Diffusion `rd_craft__texture`, request `ef120c40-8078-4e57-894f-2fe240fe0099`), its rock left out and the ore converted to gray levels by `scripts/split-layers.py volcanite_ore`. An agent's pick, for the designer to look at | 2026-12-28 |
 | `ore.png` | `ore_overlay.png` from new-defaria (its `textures/ore.json5` laid it over the rock in the ore's palette): its three shades (113, 131 and 157) mapped to levels 4–6, transparent around the flecks. An ore that has no image of its own | 2026-12-01 |
 
+## Alderra shorelines
+
+Unused Retro Diffusion drafts in defaria-art, converted with
+`scripts/split-layers.py`. The terrain splits isolate existing chips or
+fissures by colour so the local ground shows between them.
+
+| Layer settings | Source | Request |
+| --- | --- | --- |
+| `shell_print` | `drafts/terrain/barren-spiral-fossil-stone_2.png` | `61be31b6-7ee9-4092-9647-2d07367cffb0` |
+| `tide_shell` | `drafts/creature-items/spiral-shell_1.png` | `952be792-db5b-4d5d-8210-6c826a49ea1f` |
+| `worn_shell` | `drafts/creature-items/spiral-shell_3.png` | `952be792-db5b-4d5d-8210-6c826a49ea1f` |
+| `slate_flakes` | `drafts/terrain/home-river-pebbles_1.png` | `6ec552a2-7d41-479f-9065-7e2390b00dbd` |
+| `shell_grit` | `drafts/terrain/home-shell-clay_2.png` | `f003f69c-c92d-4c7f-a065-96a5199bebe4` |
+| `silt_cracks` | `drafts/terrain/barren-cracked-ground_2.png` | `1b092664-79c6-421d-8b9d-95720bdfcbba` |
+| `silt_forks` | `drafts/terrain/barren-cracked-ground_1.png` | `1b092664-79c6-421d-8b9d-95720bdfcbba` |
+
 ## Stillwater Marsh
 
 New 16×16 Retro Diffusion Craft drafts under `stillwater/` (revised plants under `stillwater-v2/`). The two

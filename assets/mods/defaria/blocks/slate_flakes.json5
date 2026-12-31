@@ -1,0 +1,16 @@
+{
+  properties: { facing: ["north", "south", "east", "west"] },
+  model: "surface_trace",
+  textures: { all: "slate_flakes" },
+  variants: [
+    { when: { facing: "south" }, rotate: [0, 180, 0] },
+    { when: { facing: "west" }, rotate: [0, 90, 0] },
+    { when: { facing: "east" }, rotate: [0, 270, 0] },
+  ],
+  item: false,
+  render: "cutout",
+  fluid_room: 1,
+  replaceable: true,
+  targetable: false,
+  support: { block: "shore_slate" },
+}

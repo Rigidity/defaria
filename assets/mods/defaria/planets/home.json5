@@ -236,6 +236,12 @@
     { feature: "loose_stone", placement: { type: "surface", chance: 0.01 } },
     { feature: "rattlebrush", placement: { type: "surface", chance: 0.004 } },
     { feature: "wild_cinderbloom", placement: { type: "surface", chance: 0.001, since_generator: 9 } },
+    // Last, on the exposed shore only. The tide leaves different traces
+    // on sand, broken slate and mud. Nothing displaces plants or finds.
+    { feature: "shell_wash", placement: { type: "surface", chance: 0.1, since_generator: 9 } },
+    { feature: "slate_flakes", placement: { type: "surface", chance: 0.085, since_generator: 9 } },
+    { feature: "silt_cracks", placement: { type: "surface", chance: 0.145, since_generator: 9 } },
+    { feature: "shell_print", placement: { type: "surface", chance: 0.045, since_generator: 9 } },
   ],
   // Broad regions with a preference for low marshes and rugged valleys.
   biomes: {

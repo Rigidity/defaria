@@ -1,0 +1,24 @@
+# New Alderra, default seed. Each view is from eye height at the waterline.
+# The crosshair should pick the ground through any detail on it.
+time set noon
+weather clear 900
+camera 205.35 13.6 77.45 16 -32
+settle
+wait 52
+screenshot target/scenarios/alderra-shores/shells.png
+wait 1
+camera -107.5 13.6 123.65 7 -30
+settle
+wait 52
+screenshot target/scenarios/alderra-shores/slate.png
+wait 1
+camera -81.55 13.6 -300.65 155 -33
+settle
+wait 52
+screenshot target/scenarios/alderra-shores/fossil.png
+wait 1
+camera 306.95 13.6 -26.65 -26 -34
+settle
+wait 52
+screenshot target/scenarios/alderra-shores/silt.png
+wait 1
