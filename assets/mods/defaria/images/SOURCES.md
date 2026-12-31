@@ -138,7 +138,6 @@ fissures by colour so the local ground shows between them.
 | Layer settings | Source | Request |
 | --- | --- | --- |
 | `shell_print` | `drafts/terrain/barren-spiral-fossil-stone_2.png` | `61be31b6-7ee9-4092-9647-2d07367cffb0` |
-| `tide_shell` | `drafts/creature-items/spiral-shell_1.png` | `952be792-db5b-4d5d-8210-6c826a49ea1f` |
 | `worn_shell` | `drafts/creature-items/spiral-shell_3.png` | `952be792-db5b-4d5d-8210-6c826a49ea1f` |
 | `slate_flakes` | `drafts/terrain/home-river-pebbles_1.png` | `6ec552a2-7d41-479f-9065-7e2390b00dbd` |
 | `shell_grit` | `drafts/terrain/home-shell-clay_2.png` | `f003f69c-c92d-4c7f-a065-96a5199bebe4` |
