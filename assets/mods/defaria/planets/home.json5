@@ -144,7 +144,7 @@
     overhangs: { scale: 40, squash: 4, octaves: 3, depth: 12 },
     // ... and steps of a flat ledge and a sheer cliff, 12 blocks tall.
     cliffs: { step: 12, ledge: 0.75, scale: 160 },
-    // Mostly winding tunnels, down to 96 blocks under the surface, and
+    // Generator 8 only. Mostly winding tunnels, down to 96 blocks under the surface, and
     // now and then a large cavern from 40 blocks down. Dry above the
     // sea's level; below it, flooded only under the sea.
     caves: {
@@ -157,6 +157,38 @@
     rivers: { scale: 700, octaves: 3, width: 0.016, banks: 0.044, bed: 8, reach: 40 },
     // Now and then a flat-topped plateau, 34 blocks over the plains.
     plateaus: { scale: 850, octaves: 1, threshold: 0.77, edge: 0.19, height: 34 },
+  },
+  // Three overlapping underground habitats, independent of the surface.
+  // The bounded caves in shape are retained for generator 8 saves.
+  galleries: {
+    spacing: 80, drop: 32, descent: 0.38, start: 24, entrances: 0.68, clearing: 28,
+    scale: 172, squash: 1.85, depth: 420,
+    habitats: [
+      // Broad, low grottoes. The dense velvet on the dirt gives away water.
+      {
+        bias: 0.12, deep: -0.12, width: 4.5, radius: 16, height: 9,
+        floor: { block: "soil", properties: { soil: "dirt" } },
+        fluid: { block: "water" }, pool_chance: 0.94, below: 0,
+        fringe_chance: 0.42, fringe: { block: "velvet_moss" }, plant: { block: "ringcap" }, chance: 0.034,
+        richness: 0,
+      },
+      // Narrow passages open into tall fluted chambers. Find fuel here.
+      {
+        bias: 0.02, deep: 0, width: 3.4, radius: 11, height: 16,
+        floor: { block: "shore_slate" },
+        fringe_chance: 0, hanging: { block: "lamproot" }, chance: 0.026,
+        pool_chance: 0, below: 96,
+        deposit: { block: "stone", properties: { ore: "volcanite" } }, richness: 0.34,
+      },
+      // Deep, wide vaults. Cross the dry shelves for exposed Brindle.
+      {
+        bias: -0.16, deep: 0.24, width: 5.2, radius: 20, height: 14,
+        floor: { block: "colored_sand", properties: { color: "black" } },
+        fluid: { block: "lava" }, pool_chance: 0.82, below: 124,
+        fringe_chance: 0, hanging: { block: "lamproot" }, chance: 0.012,
+        deposit: { block: "stone", properties: { ore: "brindle" } }, richness: 0.58,
+      },
+    ],
   },
   // What's placed on the land: ore in the rock, pools of lava and oil,
   // rock formations, tufts of grass and loose stones on its top, and trees.

@@ -76,9 +76,12 @@ pub const MAX_SQUASH: f32 = 64.0;
 /// goes a quarter as high with the most.
 pub const GRAVITY: (f32, f32) = (0.1, 4.0);
 
+pub type Galleries = super::schema::GalleriesDef<BlockState>;
+
 /// A planet, baked.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Planet {
+    pub galleries: Option<Galleries>,
     pub cave_cover: Option<CaveCover>,
     pub sites: Vec<(IVec3, Arc<Structure>)>,
     pub respawn_refuge: bool,
@@ -823,6 +826,115 @@ fn bake_strata(
     })
 }
 
+/// Resolve all states once. Reject bad dimensions before using them for
+/// spatial indexing, and porous floors before entrusting pools to them.
+fn bake_galleries(
+    def: &super::schema::GalleriesDef,
+    content: &Content,
+    namespace: &str,
+    ground: Ground,
+) -> Result<Galleries, String> {
+    use super::schema::{GalleriesDef, HabitatDef};
+    let chance = |n: f32| (0.0..=1.0).contains(&n);
+    if !(64..=160).contains(&def.spacing)
+        || !(28..=def.spacing / 2).contains(&def.drop)
+        || !(20..=64).contains(&def.start)
+        || !chance(def.entrances)
+        || !chance(def.descent)
+        || def.clearing > MAX_HEIGHT as u32
+        || !(1.0..=MAX_HEIGHT).contains(&def.depth)
+        || !(1..=16).contains(&def.habitats.len())
+    {
+        return Err(
+            "galleries: check spacing, drop, start, entrances, clearing, depth and habitat count"
+                .into(),
+        );
+    }
+    noise3("galleries", def.scale, def.squash, 2)?;
+    let mut habitats = Vec::new();
+    for (i, h) in def.habitats.iter().enumerate() {
+        let at = format!("galleries.habitats[{}]", i);
+        if !(-1.0..=1.0).contains(&h.bias)
+            || !(-1.0..=1.0).contains(&h.deep)
+            || !(3.0..=7.0).contains(&h.width)
+            || !(9.0..=20.0).contains(&h.radius)
+            || !(5.0..=16.0).contains(&h.height)
+            || !chance(h.chance)
+            || !chance(h.pool_chance)
+            || !chance(h.fringe_chance)
+            || !chance(h.richness)
+            || h.below > MAX_HEIGHT as u32
+        {
+            return Err(format!(
+                "{at}: invalid bias, dimensions, chance, richness or depth"
+            ));
+        }
+        let resolve = |s: &StateDef| {
+            block_state(&s.block, &s.properties, namespace, content)
+                .map_err(|e| format!("{at}: {e}"))
+        };
+        let floor = resolve(&h.floor)?;
+        let fluid = h.fluid.as_ref().map(resolve).transpose()?;
+        let deposit = h.deposit.as_ref().map(resolve).transpose()?;
+        if fluid.is_some_and(|s| content.state(s).fluid.is_none()) {
+            return Err(format!("{at}.fluid must be a fluid"));
+        }
+        for s in [ground.rock, floor].into_iter().chain(deposit) {
+            if content.state(s).fluid_room != 0 || content.state(s).collision.is_empty() {
+                return Err(format!(
+                    "{at}: rock, floor and deposit must hold fluid and be solid"
+                ));
+            }
+        }
+        let plant = |s: &StateDef| {
+            let block = resolve(s)?;
+            if block.is_air()
+                || content.state(block).fluid.is_some()
+                || !content.state(block).collision.is_empty()
+            {
+                return Err(format!(
+                    "{at}: growth must be a passable block, neither air nor fluid"
+                ));
+            }
+            Ok(block)
+        };
+        let fringe = h.fringe.as_ref().map(plant).transpose()?;
+        if fringe.is_some_and(|block| !content.supports(block, floor)) {
+            return Err(format!("{at}.floor must support its fringe"));
+        }
+        habitats.push(HabitatDef {
+            width: h.width,
+            height: h.height,
+            radius: h.radius,
+            bias: h.bias,
+            deep: h.deep,
+            floor,
+            fluid,
+            deposit,
+            fringe,
+            fringe_chance: h.fringe_chance,
+            plant: h.plant.as_ref().map(plant).transpose()?,
+            hanging: h.hanging.as_ref().map(plant).transpose()?,
+            chance: h.chance,
+            pool_chance: h.pool_chance,
+            richness: h.richness,
+            below: h.below,
+        });
+    }
+    Ok(GalleriesDef {
+        spacing: def.spacing,
+        drop: def.drop,
+        start: def.start,
+        entrances: def.entrances,
+        descent: def.descent,
+        clearing: def.clearing,
+        scale: def.scale,
+        squash: def.squash,
+        depth: def.depth,
+        habitats,
+    })
+}
+
 /// Bakes planet `id`, from mod `namespace`.
 pub fn bake_planet(
     id: &str,
@@ -890,6 +1002,14 @@ pub fn bake_planet(
         .map(|d| bake_strata(d, ground.rock, namespace, content))
         .transpose()?;
     let shape = bake_shape(&def.shape)?;
+    if def.galleries.is_some() && (shape.land().is_none() || def.cave_cover.is_some()) {
+        return Err("galleries needs land without cave_cover".into());
+    }
+    let galleries = def
+        .galleries
+        .as_ref()
+        .map(|g| bake_galleries(g, content, namespace, ground))
+        .transpose()?;
     let cave_cover = if let Some(c) = &def.cave_cover {
         let caves = shape
             .land()
@@ -1010,6 +1130,7 @@ pub fn bake_planet(
         .collect::<Result<_, String>>()?;
     Ok(Planet {
         cave_cover,
+        galleries,
         sites,
         respawn_refuge: def.respawn_refuge,
         atmosphere,

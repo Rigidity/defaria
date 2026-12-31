@@ -1,0 +1,234 @@
+use super::super::tests::generated;
+use super::*;
+use defaria_core::content::{Content, MODS_DIR, fixture};
+
+#[test]
+fn prior_worlds_and_other_planets_keep_their_caves() {
+    let base = Content::load(MODS_DIR);
+    assert!(base.errors.is_empty(), "{:?}", base.errors);
+    for planet in &base.planets {
+        let legacy = Terrain::for_generator(17, planet, 8);
+        let mut original = planet.clone();
+        original.galleries = None;
+        original.covers.retain(|c| c.since_generator <= 8);
+        let before = Terrain::new(17, &original);
+        let now = Terrain::new(17, planet);
+        assert_eq!(now.galleries.is_some(), planet.id == "defaria:home");
+        for c in [
+            IVec3::new(-3, -3, 5),
+            IVec3::new(2, 1, 2),
+            IVec3::new(6, -9001, 1),
+        ] {
+            let old = legacy.chunk(ChunkCoord(c));
+            assert_eq!(before.chunk(ChunkCoord(c)), old);
+            if planet.galleries.is_none() {
+                assert_eq!(now.chunk(ChunkCoord(c)), old)
+            }
+        }
+    }
+}
+
+#[test]
+fn caves_keep_varying_and_pools_are_closed_even_on_seams() {
+    let base = Content::load(MODS_DIR);
+    let mut regions = [0; 3];
+    let mut pools = [0; 3];
+    let mut yields = [0; 3];
+    let mut seams = 0;
+    for seed in [TerrainSettings::default().seed, 1, 17] {
+        let terrain = Terrain::new(seed, base.planet().unwrap());
+        let mut at = generated(&terrain);
+        let net = terrain.galleries.as_ref().unwrap();
+        for layer in [0, 1, 3, 4, 6, 10, 30, 310, 30_000, 300_000] {
+            for x in -1..=1 {
+                for z in -1..=1 {
+                    let j = net.junction(IVec3::new(x, layer, z));
+                    let region = net.region(j.pos);
+                    if layer > 10 {
+                        regions[region] += 1;
+                    }
+                    let h = &net.def.habitats[region];
+                    let p = j.pos;
+                    if seed == TerrainSettings::default().seed && (0..=6).contains(&layer) {
+                        eprintln!(
+                            "cell {x} {layer} {z} {:?} type {} pool roll {:.2}",
+                            p,
+                            region,
+                            roll(j.key.rotate_left(43))
+                        );
+                    }
+                    let mut water = 0;
+                    let mut moss = 0;
+                    let mut ore = 0;
+                    for dx in -8..=8 {
+                        for dz in -8..=8 {
+                            let pos = p + IVec3::new(dx, -1, dz);
+                            let block = at(pos);
+                            if base.state(block).fluid.is_some() {
+                                if Some(block) != h.fluid {
+                                    continue;
+                                }
+                                water += 1;
+                                seams += usize::from(
+                                    pos.x.rem_euclid(SIZE) == 0 || pos.z.rem_euclid(SIZE) == 0,
+                                );
+                                for side in
+                                    [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z, IVec3::NEG_Y]
+                                {
+                                    let neighbor = at(pos + side);
+                                    assert!(
+                                        neighbor == block || base.state(neighbor).fluid_room == 0,
+                                        "leak on seed {seed} at {pos} toward {side} {:?}",
+                                        base.state(neighbor).name
+                                    );
+                                }
+                            }
+                            if Some(at(pos + IVec3::Y)) == h.fringe {
+                                assert!(base.supports(h.fringe.unwrap(), block));
+                                moss += 1;
+                            }
+                            if base
+                                .state(block)
+                                .values
+                                .iter()
+                                .any(|(k, v)| k == "ore" && v != "none")
+                            {
+                                ore += 1;
+                            }
+                        }
+                    }
+                    if water > 0 {
+                        pools[region] += 1
+                    }
+                    if moss > 0 {
+                        assert!(water > 0, "false trail on {seed} at {p}")
+                    }
+                    if layer >= 6 {
+                        yields[region] += ore
+                    }
+                }
+            }
+        }
+    }
+    eprintln!("deep habitats {regions:?}, basins {pools:?}, deep ore {yields:?}, seams {seams}");
+    assert!(regions.into_iter().all(|n| n > 5));
+    assert!(seams > 50 && pools[0] > 10 && pools[2] > 10);
+    assert!(yields[0] == 0 && yields[1] > 0 && yields[2] > 0);
+}
+
+#[test]
+fn neighboring_chunks_agree_in_both_orders() {
+    let planet = fixture()
+        .planets
+        .iter()
+        .find(|p| p.id == "fixture:underground")
+        .unwrap();
+    let first = Terrain::new(13, planet);
+    let second = Terrain::new(13, planet);
+    let net = first.galleries.as_ref().unwrap();
+    for layer in [2, 260_000] {
+        let p = net.junction(IVec3::new(-1, layer, 0)).pos;
+        let center = ChunkCoord::split(p).0.0;
+        let mut coords = Vec::new();
+        let mut chunks = Vec::new();
+        for y in -1..=1 {
+            for x in -1..=1 {
+                for z in -1..=1 {
+                    let coord = ChunkCoord(center + IVec3::new(x, y, z));
+                    coords.push(coord);
+                    chunks.push(first.chunk(coord));
+                }
+            }
+        }
+        for (coord, chunk) in coords.into_iter().zip(chunks).rev() {
+            assert_eq!(chunk, second.chunk(coord), "{coord:?}");
+        }
+        let mut at = generated(&first);
+        assert_eq!(at(p - IVec3::Y), planet.sea.fluid);
+        assert!(at(p).is_air());
+    }
+}
+
+/// Find a route using only reversible steps. No relying on a two-block
+/// leap, swimming, mining or a one-way drop. Require headroom on both
+/// sides of a step. Trace every tenth foothold for replay in a scenario.
+#[test]
+fn walk_from_daylight_past_the_old_limit_and_back() {
+    let content = Content::load(MODS_DIR);
+    let terrain = Terrain::new(TerrainSettings::default().seed, content.planet().unwrap());
+    let spawn = crate::spawn::Start::on(&terrain)
+        .feet
+        .floor()
+        .as_ivec3()
+        .xz();
+    let mut at = generated(&terrain);
+    let solid = |b| !content.state(b).collision.is_empty();
+    let clear = |b| !solid(b) && content.state(b).fluid.is_none();
+    let mut mouths = Vec::new();
+    for dx in -144..=144 {
+        for dz in -144..=144 {
+            let p = spawn + IVec2::new(dx, dz);
+            let col = terrain.column_at(p.x, p.y);
+            if !col.caves.unwrap().open {
+                continue;
+            }
+            assert!((p - spawn).as_vec2().length() >= 28.);
+            let feet = IVec3::new(p.x, col.top - 1, p.y);
+            if solid(at(feet - IVec3::Y)) && clear(at(feet)) && clear(at(feet + IVec3::Y)) {
+                mouths.push(feet);
+            }
+        }
+    }
+    mouths.sort_by_key(|p| (p.xz() - spawn).length_squared());
+    eprintln!(
+        "{} mouths {:?}",
+        mouths.len(),
+        mouths.iter().step_by(4).take(15).collect::<Vec<_>>()
+    );
+    let mut previous = HashMap::new();
+    let mut queue = VecDeque::new();
+    for p in mouths {
+        previous.insert(p, p);
+        queue.push_back(p);
+    }
+    let mut deepest = IVec3::Y * 100;
+    while let Some(p) = queue.pop_front() {
+        if p.y < deepest.y {
+            deepest = p;
+        }
+        if p.y <= -134 || previous.len() > 180_000 {
+            break;
+        }
+        for dir in [IVec3::X, IVec3::Z, IVec3::NEG_X, IVec3::NEG_Z] {
+            for dy in [0, 1, -1] {
+                let q = p + dir + IVec3::Y * dy;
+                if previous.contains_key(&q) || q.y >= terrain.top(q.x, q.z) {
+                    continue;
+                }
+                if solid(at(q - IVec3::Y))
+                    && clear(at(q))
+                    && clear(at(q + IVec3::Y))
+                    && (dy == 0 || clear(at(if dy > 0 { p } else { q } + IVec3::Y * 2)))
+                {
+                    previous.insert(q, p);
+                    queue.push_back(q);
+                }
+            }
+        }
+    }
+    let mut path = vec![deepest];
+    while let Some(&p) = path.last() {
+        if previous[&p] == p {
+            break;
+        }
+        path.push(previous[&p]);
+    }
+    path.reverse();
+    eprintln!(
+        "{} steps, {} reachable: {:?}",
+        path.len(),
+        previous.len(),
+        path.iter().step_by(10).collect::<Vec<_>>()
+    );
+    assert!(deepest.y <= -134, "{deepest}");
+}

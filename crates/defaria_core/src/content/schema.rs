@@ -1961,6 +1961,71 @@ pub struct SiteDef {
     pub at: [i32; 3],
 }
 
+/// Winding paths linking chambers in three dimensions, down without a limit.
+/// On land in generator 9, replaces shape.caves.
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct GalleriesDef<S = StateDef> {
+    /// Typical separation of forks horizontally, 64 to 160 blocks.
+    pub spacing: i32,
+    /// Typical drop on a descending branch, 28 to half the spacing.
+    pub drop: i32,
+    /// Depth of the highest junctions below sea level, 20 to 64.
+    pub start: i32,
+    /// Chance of a ramp to the surface from a top junction.
+    pub entrances: f32,
+    /// Chance that a branch connects to the next level down.
+    pub descent: f32,
+    /// Radius free of entrances around the starting coordinates.
+    pub clearing: u32,
+    /// Horizontal size of habitat patches in blocks.
+    pub scale: f32,
+    /// How much shorter habitat patches are vertically.
+    pub squash: f32,
+    /// Depth below sea level where habitat preference reaches its limit.
+    pub depth: f32,
+    /// Independent overlapping distributions. At least one, at most 16.
+    pub habitats: Vec<HabitatDef<S>>,
+}
+
+/// One underground habitat. Shape blends between junctions.
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct HabitatDef<S = StateDef> {
+    /// Added to this habitat's 3D noise everywhere, -1 to 1.
+    pub bias: f32,
+    /// Extra bias at depth, -1 to 1.
+    pub deep: f32,
+    /// Typical passage half width, 3 to 7 blocks.
+    pub width: f32,
+    /// Typical chamber radius, 9 to 20 blocks.
+    pub radius: f32,
+    /// Typical vaulted ceiling height, 5 to 16 blocks.
+    pub height: f32,
+    /// Exposed chamber floor.
+    pub floor: S,
+    /// Growth near the waterline or around a dry chamber's center.
+    pub fringe: Option<S>,
+    /// Chance of growth at each eligible bank position.
+    pub fringe_chance: f32,
+    /// Growth along passage floors and on shelves.
+    pub plant: Option<S>,
+    /// Growth hanging above paths.
+    pub hanging: Option<S>,
+    /// Share of eligible floor and ceiling positions with growth.
+    pub chance: f32,
+    /// Optional shallow, closed basin.
+    pub fluid: Option<S>,
+    /// Chance of a basin per chamber.
+    pub pool_chance: f32,
+    /// Optional patches in the floor. Inherit the local host rock.
+    pub deposit: Option<S>,
+    /// Share of eligible floor blocks in a patch, increasing at depth.
+    pub richness: f32,
+    /// Minimum distance under sea level for pools and deposits.
+    pub below: u32,
+}
+
 /// Patches on the inside of dry, carved caves.
 #[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -1987,6 +2052,9 @@ pub struct CaveCoverDef {
 #[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct PlanetDef {
+    /// An unbounded network of walkable caves on land planets.
+    #[serde(default)]
+    pub galleries: Option<GalleriesDef>,
     /// Growth on the floors and ceilings of dry land caves.
     #[serde(default)]
     pub cave_cover: Option<CaveCoverDef>,

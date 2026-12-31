@@ -1,0 +1,461 @@
+//! Each cell owns a jittered junction and its east and south connections.
+//! Edges can stay near level or end a storey lower. Their reverse is the
+//! way back up. A top junction can also send a ramp up to daylight.
+//!
+//! Rasterize only the parts of those curves and vaults over this chunk.
+//! Work in integer world positions and small relative floats (including
+//! on very deep visits). No walks from the surface, or neighboring chunks.
+
+use super::*;
+use defaria_core::{
+    content::{Galleries, Noise3},
+    perlin::Perlin,
+};
+
+const SIZE: i32 = CHUNK_SIZE as i32;
+
+pub(super) struct Network {
+    seed: u64,
+    def: Galleries,
+    sea: i32,
+    regions: Vec<density::Field>,
+    rough: Perlin,
+    spawn: IVec2,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Junction {
+    pos: IVec3,
+    key: u64,
+}
+
+/// A vertical half-open run of air, before combining intersections.
+#[derive(Clone, Copy)]
+struct Cut {
+    floor: i32,
+    roof: i32,
+    region: usize,
+    room: Option<Junction>,
+}
+
+fn roll(key: u64) -> f32 {
+    (key >> 40) as f32 / 16_777_216.
+}
+
+impl Network {
+    pub(super) fn new(seed: u64, def: &Galleries, sea: i32) -> Self {
+        let mut salt = seed ^ 0xB017_1E55;
+        let regions = def
+            .habitats
+            .iter()
+            .map(|_| {
+                density::Field::new(
+                    splitmix64(&mut salt),
+                    Noise3 {
+                        scale: def.scale,
+                        squash: def.squash,
+                        octaves: 2,
+                    },
+                )
+            })
+            .collect();
+        Self {
+            seed,
+            def: def.clone(),
+            sea,
+            regions,
+            spawn: crate::spawn::Start::default().feet.floor().as_ivec3().xz(),
+            rough: Perlin::new(seed ^ 0x3A95_0501),
+        }
+    }
+
+    fn depth(&self, y: i32) -> f32 {
+        ((self.sea - y) as f32 / self.def.depth).clamp(0., 1.)
+    }
+
+    fn region(&self, p: IVec3) -> usize {
+        let depth = self.depth(p.y);
+        let mut best = f32::NEG_INFINITY;
+        let mut region = 0;
+        for (i, (field, h)) in self.regions.iter().zip(&self.def.habitats).enumerate() {
+            let score = field.at(p) + h.bias + h.deep * depth;
+            if score > best {
+                best = score;
+                region = i;
+            }
+        }
+        region
+    }
+
+    fn junction(&self, cell: IVec3) -> Junction {
+        let spacing = self.def.spacing;
+        let mut key = hash(self.seed ^ splitmix64(&mut (cell.y as u64)), cell.x, cell.z);
+        let mut shift = || spacing / 2 + (splitmix64(&mut key) % 21) as i32 - 10;
+        let x = cell.x * spacing + shift();
+        let z = cell.z * spacing + shift();
+        let y = self.sea - self.def.start - cell.y * self.def.drop
+            + (splitmix64(&mut key) % 9) as i32
+            - 4;
+        let pos = IVec3::new(x, y, z);
+        Junction { pos, key }
+    }
+
+    /// Bound the search by one edge plus its sideways excursion. The
+    /// widest chamber and jitter can reach into the adjacent cell.
+    fn visit(
+        &self,
+        min: IVec2,
+        max: IVec2,
+        low: i32,
+        high: i32,
+        mouths_only: bool,
+        mut emit: impl FnMut(IVec2, Cut),
+    ) {
+        let d = &self.def;
+        let top = self.sea - d.start;
+        let first = ((top - high - 8).div_euclid(d.drop) - 1).max(0);
+        let last = if mouths_only {
+            0
+        } else {
+            (top - low + 28).div_euclid(d.drop).max(0)
+        };
+        let s = IVec2::splat(d.spacing);
+        let a = min.div_euclid(s) - 1;
+        let b = max.div_euclid(s) + 1;
+        for y in first..=last {
+            for x in a.x..=b.x {
+                for z in a.y..=b.y {
+                    let cell = IVec3::new(x, y, z);
+                    let start = self.junction(cell);
+                    let mut key = start.key;
+                    if y == 0 && roll(splitmix64(&mut key)) < d.entrances {
+                        let dir =
+                            [IVec3::X, IVec3::Z, IVec3::NEG_X, IVec3::NEG_Z][(key % 4) as usize];
+                        let mut end = start;
+                        end.pos += dir * d.spacing;
+                        end.pos.y = self.sea + 24;
+                        self.path(start, end, key, min, max, &mut emit);
+                    }
+                    if mouths_only || low > top + 28 {
+                        continue;
+                    }
+                    if start.pos.y <= high && start.pos.y + 24 >= low {
+                        self.room(start, min, max, &mut emit);
+                    }
+                    for dir in [IVec3::X, IVec3::Z] {
+                        let descends = roll(splitmix64(&mut key)) < d.descent;
+                        let end = self.junction(cell + dir + IVec3::Y * i32::from(descends));
+                        if start.pos.y.min(end.pos.y) <= high
+                            && start.pos.y.max(end.pos.y) + 20 >= low
+                        {
+                            self.path(start, end, key, min, max, &mut emit);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn noise(&self, at: IVec2, y: i32) -> f32 {
+        self.rough
+            .get3(at.x as f32 * 0.123, y as f32 * 0.097, at.y as f32 * 0.123)
+    }
+
+    fn room(&self, j: Junction, min: IVec2, max: IVec2, emit: &mut impl FnMut(IVec2, Cut)) {
+        let center = j.pos.xz();
+        if (center.clamp(min, max) - center).abs().max_element() > 40 {
+            return;
+        }
+        let region = self.region(j.pos);
+        let h = &self.def.habitats[region];
+        let radius = h.radius * (0.84 + 0.36 * roll(j.key));
+        let stretch = 0.72 + 0.52 * roll(j.key.rotate_left(19));
+        let reach = (radius * 1.65).ceil() as i32;
+        let a = min.max(center - reach);
+        let b = max.min(center + reach);
+        for x in a.x..=b.x {
+            for z in a.y..=b.y {
+                let at = IVec2::new(x, z);
+                let delta = (at - center).as_vec2();
+                let rough = self.noise(at, j.pos.y);
+                let r = (delta * Vec2::new(stretch, 1.)).length() / radius + rough * 0.29;
+                if r >= 1. && delta.length_squared() > 49. {
+                    continue;
+                }
+                let rise = ((r - 0.48) * 6.).clamp(0., 3.).round() as i32;
+                let vault = (1. - r * r).max(0.).sqrt();
+                let height = (h.height * (vault + rough * 0.36)).round() as i32;
+                let floor = j.pos.y
+                    + if delta.length_squared() <= 49. {
+                        0
+                    } else {
+                        rise
+                    };
+                emit(
+                    at,
+                    Cut {
+                        floor,
+                        roof: (j.pos.y + height).max(floor + 3),
+                        region,
+                        room: Some(j),
+                    },
+                );
+            }
+        }
+    }
+
+    /// Slice along the major axis. A smooth double bend gives the passage
+    /// its turns without creating vertical shafts or breaks at bends.
+    fn path(
+        &self,
+        a: Junction,
+        b: Junction,
+        key: u64,
+        min: IVec2,
+        max: IVec2,
+        emit: &mut impl FnMut(IVec2, Cut),
+    ) {
+        let delta = b.pos - a.pos;
+        let swap = delta.z.abs() > delta.x.abs();
+        let axes = |v: IVec2| if swap { v.yx() } else { v };
+        let (p, q) = (axes(a.pos.xz()), axes(b.pos.xz()));
+        let (min, max) = (axes(min), axes(max));
+        if max.x < p.x.min(q.x)
+            || min.x > p.x.max(q.x)
+            || min.y > p.y.max(q.y) + 31
+            || max.y < p.y.min(q.y) - 31
+        {
+            return;
+        }
+        let (from, to) = (self.region(a.pos), self.region(b.pos));
+        let (ha, hb) = (&self.def.habitats[from], &self.def.habitats[to]);
+        let bend = 22. * roll(key.rotate_left(17)) - 11.;
+        let wave = 20. * roll(key.rotate_left(37)) - 10.;
+        for x in min.x.max(p.x.min(q.x))..=max.x.min(p.x.max(q.x)) {
+            let t = (x - p.x) as f32 / (q.x - p.x) as f32;
+            let turn = (t * std::f32::consts::PI).sin();
+            let cross =
+                (q.y - p.y) as f32 * t + turn * bend + (t * std::f32::consts::TAU).sin() * wave;
+            let center = p.y + cross.round() as i32;
+            // Leave a landing around each junction, especially the banks.
+            let grade = if b.pos.y > self.sea {
+                // A daylight ramp needs only the lower landing. Avoid
+                // cutting the outer ledges out from under the ascent.
+                ((t - 0.20) / 0.80).clamp(0., 1.)
+            } else {
+                ((t - 0.13) / 0.74).clamp(0., 1.)
+            };
+            let base = a.pos.y + (delta.y as f32 * grade).round() as i32;
+            let width = ha.width.lerp(hb.width, t);
+            let height = ha.height.lerp(hb.height, t);
+            for z in min.y.max(center - 10)..=max.y.min(center + 10) {
+                let at = axes(IVec2::new(x, z));
+                let n = self.noise(at, base);
+                let edge = ((z - p.y) as f32 - cross).abs() / width + n * 0.43;
+                if edge >= 1. {
+                    continue;
+                }
+                let floor = base + i32::from(edge > 0.76);
+                let roof = base
+                    + (height * (0.55 - 0.31 * edge * edge + n * 0.2))
+                        .round()
+                        .max(4.) as i32;
+                emit(
+                    at,
+                    Cut {
+                        floor,
+                        roof,
+                        region: if t < 0.5 { from } else { to },
+                        room: None,
+                    },
+                );
+            }
+        }
+    }
+}
+
+impl Network {
+    /// Only ramps reach daylight. Let trees and stones see their mouths
+    /// before deciding where to grow.
+    pub(super) fn mouths(&self, origin: IVec2, columns: &mut [Column]) {
+        self.visit(
+            origin,
+            origin + SIZE - 1,
+            self.sea,
+            self.sea + 48,
+            true,
+            |at, cut| {
+                let local = at - origin;
+                let column = &mut columns[(local.x + local.y * SIZE) as usize];
+                let y = column.top - 1;
+                if let Some(c) = &mut column.caves {
+                    c.open |= cut.floor <= y && y < cut.roof.min(c.gallery_roof);
+                }
+            },
+        );
+    }
+
+    pub(super) fn carve(
+        &self,
+        chunk: &mut Chunk,
+        plan: &Plan,
+        origin: IVec3,
+        section: &geology::Section<'_>,
+    ) {
+        if origin.y > self.sea + 48 {
+            return;
+        }
+        let mut columns: [Vec<Cut>; CHUNK_SIZE * CHUNK_SIZE] = std::array::from_fn(|_| Vec::new());
+        // Include a block above and below for growth on shared faces.
+        self.visit(
+            origin.xz(),
+            origin.xz() + SIZE - 1,
+            origin.y - 2,
+            origin.y + SIZE + 2,
+            false,
+            |at, mut cut| {
+                let p = at - origin.xz();
+                let i = (p.x + p.y * SIZE) as usize;
+                let column = &plan.ground.columns[i];
+                let c = column.caves.unwrap();
+                cut.roof = cut.roof.min(c.gallery_roof).min(column.top + 1);
+                if cut.floor < column.top
+                    && cut.floor < cut.roof
+                    && cut.roof >= origin.y - 1
+                    && cut.floor <= origin.y + SIZE + 2
+                {
+                    columns[i].push(cut);
+                }
+            },
+        );
+        for (i, cuts) in columns.iter_mut().enumerate() {
+            if cuts.is_empty() {
+                continue;
+            }
+            let at = origin.xz() + IVec2::new(i as i32 % SIZE, i as i32 / SIZE);
+            let column = plan.ground.columns[i];
+            let world = |y| IVec3::new(at.x, y, at.y);
+            let local =
+                |y: i32| ((origin.y..origin.y + SIZE).contains(&y)).then(|| world(y) - origin);
+            // Paths through a vault can't plant inside one another. The
+            // chamber owns shared floors, irrespective of traversal order.
+            cuts.sort_by_key(|c| c.room.is_some());
+            // Seal the basin even when the vault below rises into the
+            // bank or a different branch would pass under the water.
+            if let Some(j) = cuts.iter().filter_map(|c| c.room).find(|j| {
+                (j.pos.xz() - at).length_squared() <= 25
+                    && (origin.y - 1..=origin.y + SIZE + 2).contains(&j.pos.y)
+            }) {
+                for c in cuts.iter_mut() {
+                    if c.floor < j.pos.y {
+                        c.roof = c.roof.min(j.pos.y - 2);
+                    }
+                }
+                cuts.retain(|c| c.roof > c.floor);
+            }
+            let open = |y| cuts.iter().any(|c| (c.floor..c.roof).contains(&y));
+            for cut in cuts.iter() {
+                for y in cut.floor.max(origin.y)..cut.roof.min(origin.y + SIZE) {
+                    chunk.set_at(world(y) - origin, BlockState::AIR);
+                }
+            }
+            for cut in cuts.iter() {
+                let h = &self.def.habitats[cut.region];
+                let mut rng = hash(self.seed ^ cut.floor as u64, at.x, at.y);
+                if let Some(pos) = local(cut.roof - 1)
+                    && cut.roof <= column.band.floor()
+                    && !open(cut.roof)
+                    && let Some(block) = h.hanging
+                    && roll(rng) < h.chance
+                {
+                    chunk.set_at(pos, block);
+                }
+                if cut.floor > column.band.floor() || open(cut.floor - 1) {
+                    continue;
+                }
+                let mut growth = h.plant.filter(|_| roll(splitmix64(&mut rng)) < h.chance);
+                if let Some(j) = cut.room {
+                    let distance = (at - j.pos.xz()).as_vec2().length();
+                    let depth = self.sea - j.pos.y;
+                    let n = self.noise(at, j.pos.y);
+                    let bank = distance + n * 2.;
+                    let basin = h.fluid.filter(|_| {
+                        depth >= h.below as i32
+                            && roll(j.key.rotate_left(43)) < h.pool_chance
+                            && distance <= 7.
+                            && !occupied(plan, j.pos)
+                    });
+                    let wet = basin.filter(|_| distance <= 4. && bank < 3.6);
+                    let mut floor = h.floor;
+                    if let Some(ore) = h.deposit
+                        && depth >= h.below as i32
+                        && (3.5..8.5).contains(&bank)
+                        && n > 0.12
+                        && roll(splitmix64(&mut rng))
+                            < h.richness * (0.45 + 0.55 * self.depth(j.pos.y))
+                    {
+                        floor = ore;
+                    }
+                    if let Some(pos) = local(cut.floor - 1) {
+                        if let Some(fluid) = wet {
+                            chunk.set_at(pos, BlockState::AIR);
+                            chunk.fill_fluid_at(pos, fluid);
+                        } else {
+                            let block = if floor == h.floor {
+                                floor
+                            } else {
+                                section.at(floor, world(cut.floor - 1))
+                            };
+                            chunk.set_at(pos, block);
+                        }
+                    }
+                    if wet.is_some() {
+                        growth = None;
+                    } else if (basin.is_some() || h.fluid.is_none())
+                        && floor == h.floor
+                        && bank < 6.8
+                        && let Some(fringe) = h.fringe
+                        && roll(splitmix64(&mut rng)) < h.fringe_chance
+                    {
+                        growth = Some(fringe);
+                    }
+                }
+                if let Some(pos) = local(cut.floor) {
+                    chunk.set_at(pos, growth.unwrap_or(BlockState::AIR));
+                }
+            }
+        }
+    }
+}
+
+/// A plan sees the entire basin and its rim. An older pool in the way
+/// wins, even when it's across the chunk boundary.
+fn occupied(plan: &Plan, center: IVec3) -> bool {
+    plan.pools.iter().any(|pool| {
+        pool.fluid.iter().chain(&pool.air).any(|p| {
+            let d = (*p - center).abs();
+            d.y <= 3 && d.x.max(d.z) <= 5
+        })
+    })
+}
+
+impl Network {
+    pub(super) fn growth(&self) -> impl Iterator<Item = BlockState> + '_ {
+        self.def
+            .habitats
+            .iter()
+            .flat_map(|h| [h.plant, h.hanging, h.fringe])
+            .flatten()
+    }
+
+    pub(super) fn roof(&self, at: IVec2, lowest: i32) -> i32 {
+        if lowest < self.sea || (at - self.spawn).as_vec2().length() < self.def.clearing as f32 {
+            lowest - 2
+        } else {
+            i32::MAX
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

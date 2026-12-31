@@ -4322,8 +4322,7 @@ sea where it or a column next to it is less than 3 blocks deep, so the
 sea never meets a dry cave, no flooded pit opens in a beach, and
 nothing flows when they load. Underground, where no sky light reaches,
 the fog closes in to the chunks loaded around the player and darkens,
-so a cave that runs on past them fades into the dark. The base game's planet has them
-(`scenarios/caves.txt`).
+so a cave that runs on past them fades into the dark. See `scenarios/caves.txt` on the fixture planet.
 
 On a planet with land caves, optional `cave_cover` at the planet root
 places patches of growth in dry carved cells away from open shafts.
@@ -4340,6 +4339,53 @@ cave_cover: {
 `below` is the minimum depth in blocks. Above the 3D noise `threshold`
 (−1 to 1, with `scale` in blocks), each eligible space has probability
 `chance` (0 to 1, rounded to thousandths) of growing a block.
+
+### Connected underground habitats
+
+For land, optional `galleries` at the planet root takes over from
+`shape.caves` in generator 9 worlds. Generator 8 worlds still use
+`shape.caves`. Leave out `cave_cover` when using galleries. An example
+from the test mods, simplified to one habitat, is
+
+```json5
+galleries: {
+  spacing: 80, drop: 32, descent: 0.38, start: 24, entrances: 0.7, clearing: 20,
+  scale: 160, squash: 2, depth: 200,
+  habitats: [{
+    bias: 0, deep: 0, width: 4, radius: 15, height: 10,
+    floor: { block: "stone" }, fluid: { block: "water" }, pool_chance: 1,
+    fringe_chance: 0.42, fringe: { block: "mushroom" },
+    plant: { block: "mushroom" }, chance: 0.05,
+    deposit: { block: "stone", properties: { ore: "iron" } }, richness: 0.35, below: 0,
+  }],
+},
+```
+
+Each junction connects east and south, with chance `descent` of dropping
+one level on each path. Its neighbors can connect back. `spacing` (64–160)
+and `drop` (28 to half the spacing) are typical distances in blocks.
+The top junctions are `start` blocks below sea level (20–64). Each can
+grow a ramp toward daylight with probability `entrances`. High ground
+can cover a ramp. The sea and the `clearing` radius around the starting
+coordinates keep solid roofs.
+
+Give 1–16 habitats. Each scores its own 3D noise at a junction, plus
+`bias` and a share of `deep` (both −1 to 1). The share rises from zero
+at sea level to one at `depth` blocks below it, then stays there.
+`scale` sets the noise size in blocks, `squash` its vertical compression.
+The highest score chooses the room. Passage half width (3–7) and vault
+height (5–16) blend along the path. Room `radius` (9–20) varies locally.
+
+Use a solid watertight `floor`. Optional passable `plant` and `hanging`
+grow on floors and ceilings at `chance`. From `below` blocks under sea
+level, a room can have a one-block-deep pool of `fluid` at `pool_chance`
+and patches of solid `deposit`, colored by local strata, around its
+center. `richness` sets the chance per eligible voxel at full depth, with
+45% of it at sea level. Pools start with counted fluid and never refill
+themselves. Optional `fringe` grows on the bank at `fringe_chance` or
+around the center if no fluid is configured. Probabilities are 0–1.
+
+### Terrain noise
 
 A 3D noise's `squash` is how much smaller its features are upwards than
 sideways, 1/64 to 64. `overhangs.depth` is 0 to 256, `cliffs.step` 1 to

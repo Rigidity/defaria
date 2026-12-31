@@ -37,6 +37,7 @@ mod biome;
 mod caves;
 mod density;
 mod far;
+mod galleries;
 mod geology;
 pub mod pools;
 #[cfg(test)]
@@ -196,6 +197,7 @@ pub struct Terrain {
     strata: Option<geology::Geology>,
     /// The caves, if the planet has them.
     carver: Option<Carver>,
+    galleries: Option<galleries::Network>,
     /// Ground whose top is at this height or higher is bare rock.
     rock_line: i32,
     /// The biomes of a `masses` planet in its climate, if it has them. A
@@ -233,7 +235,13 @@ impl Terrain {
     }
 
     pub(crate) fn for_generator(seed: u64, planet: &Planet, generator: u32) -> Self {
+        let galleries = planet
+            .galleries
+            .as_ref()
+            .filter(|_| generator >= 9)
+            .map(|g| galleries::Network::new(seed, g, planet.sea.level));
         let carver = (planet.shape.land())
+            .filter(|_| galleries.is_none())
             .and_then(|land| land.caves)
             .map(|caves| Carver::new(seed, caves));
         let biomes = planet.biomes.as_ref();
@@ -258,6 +266,9 @@ impl Terrain {
             Shape::Masses(masses) => (Density::masses(seed, masses), i32::MAX),
         };
         let mut blocks = TerrainBlocks::new(planet, biomes, &features);
+        if let Some(network) = &galleries {
+            blocks.cover_states.extend(network.growth());
+        }
         blocks
             .covers
             .retain(|(cover, _)| cover.since_generator <= generator);
@@ -310,6 +321,7 @@ impl Terrain {
                 .as_ref()
                 .map(|s| geology::Geology::new(seed, s, planet.sea.level)),
             carver,
+            galleries,
             rock_line,
             climate: matches!(planet.shape, Shape::Masses(_))
                 .then(climate)
@@ -649,26 +661,39 @@ impl Terrain {
                     .map(|i| {
                         let (x, z) = (origin.x + i % size, origin.y + i / size);
                         let here = sample(x, z);
-                        let height = here.surface.round() as i32;
-                        let caves = self.carver.as_ref().map(|_| ColumnCaves {
-                            surface: height,
-                            wet: wet(x, z),
-                            deep: deep(x, z),
-                            open: false,
+                        let level = here.surface.round() as i32;
+                        let band = |x, z| Band::Land {
+                            height: height(x, z),
+                            amount: self.density.amount(sample(x, z).rugged),
+                        };
+                        let gallery_roof = self.galleries.as_ref().map_or(i32::MAX, |network| {
+                            // Leave rock beside possible sea voxels across chunk edges too.
+                            let lowest = NEIGHBOURS
+                                .iter()
+                                .map(|&(dx, dz)| band(x + dx, z + dz).floor())
+                                .fold(band(x, z).floor(), i32::min);
+                            network.roof(IVec2::new(x, z), lowest)
                         });
+                        let caves =
+                            (self.carver.is_some() || self.galleries.is_some()).then(|| {
+                                ColumnCaves {
+                                    gallery_roof,
+                                    surface: level,
+                                    wet: wet(x, z),
+                                    deep: deep(x, z),
+                                    open: false,
+                                }
+                            });
                         Column {
                             caves,
-                            band: Band::Land {
-                                height,
-                                amount: self.density.amount(here.rugged),
-                            },
+                            band: band(x, z),
                             steep: shape.is_steep(
                                 NEIGHBOURS.map(|(dx, dz)| sample(x + dx, z + dz).surface),
                             ),
                             biome: here.biome,
                             surface_biome: here.surface_biome,
                             cover: Covers::default(),
-                            top: height,
+                            top: level,
                         }
                     })
                     .collect()
@@ -733,6 +758,9 @@ impl Terrain {
                     caves.open = carved;
                 }
             }
+        }
+        if let Some(network) = &self.galleries {
+            network.mouths(origin, &mut columns);
         }
         Ground { origin, columns }
     }
@@ -932,7 +960,12 @@ impl Terrain {
             // The pools any tree reaching in might stand in too, and those
             // whose rims, a block outside them, reach in.
             let reach = IVec2::splat(defaria_core::content::MAX_TREE_REACH.max(1));
-            let pools = self.pools_reaching(min - reach, max + reach);
+            let margin = if self.galleries.is_some() {
+                reach.max(IVec2::splat(12))
+            } else {
+                reach
+            };
+            let pools = self.pools_reaching(min - margin, max + margin);
             // And the rock formations, which no tree grows out of.
             let rocks = self.rocks_reaching(min - reach, max + reach);
             let mut trees = self.reaching(min, max);
@@ -1059,9 +1092,13 @@ impl Terrain {
     /// [`Self::span`] of a chunk column's plan.
     fn span_of(&self, plan: &Plan) -> Span {
         let surface_below = plan.surface_below(&self.blocks);
-        let full_below = self.carver.as_ref().map_or(surface_below, |carver| {
-            surface_below.min(plan.caves_below(carver))
-        });
+        let full_below = if self.galleries.is_some() {
+            i32::MIN
+        } else {
+            self.carver.as_ref().map_or(surface_below, |carver| {
+                surface_below.min(plan.caves_below(carver))
+            })
+        };
         Span {
             full_below,
             surface_below,
@@ -1083,9 +1120,20 @@ impl Terrain {
             return Chunk::default();
         }
         let section = self.section(origin);
-        if section.uniform() && origin.y + size <= self.span_of(&plan).full_below {
+        // Galleries carve after the initial fill, so even at great depths
+        // we can start with compressed solid rock.
+        let span = self.span_of(&plan);
+        let solid_below = if self.galleries.is_some() {
+            span.surface_below
+        } else {
+            span.full_below
+        };
+        if section.uniform() && origin.y + size <= solid_below {
             let mut chunk = Chunk::filled(section.at(self.blocks.ground.rock, origin));
             self.put_veins(&mut chunk, &plan.ground, origin, &section);
+            if let Some(network) = &self.galleries {
+                network.carve(&mut chunk, &plan, origin, &section);
+            }
             self.put_pools(&mut chunk, &plan, origin, &section);
             self.put_rocks(&mut chunk, &plan, origin, &section);
             return chunk;
@@ -1116,6 +1164,9 @@ impl Terrain {
         // Veins in what they replace, before the trees, which never go
         // into the ground anyway.
         self.put_veins(&mut chunk, &plan.ground, origin, &section);
+        if let Some(network) = &self.galleries {
+            network.carve(&mut chunk, &plan, origin, &section);
+        }
         // Pools in the ground and its veins, before the trees, which
         // stand clear of them.
         self.put_pools(&mut chunk, &plan, origin, &section);
@@ -1514,6 +1565,8 @@ struct Covers {
 /// Where caves may be carved in a column.
 #[derive(Debug, Clone, Copy)]
 struct ColumnCaves {
+    /// First height kept intact against water and the spawn clearing.
+    gallery_roof: i32,
     /// Its surface's height, which caves go by depth under.
     surface: i32,
     /// Under the sea: its caves below the sea's level are flooded.
@@ -2635,7 +2688,14 @@ mod tests {
         for seed in [TerrainSettings::default().seed, 1, 17, 91] {
             let terrain = Terrain::new(seed, planet);
             let legacy = Terrain::for_generator(seed, planet, 8);
-            assert_eq!(terrain.blocks.covers.len(), legacy.blocks.covers.len() + 1);
+            let bloom_rolls = |t: &Terrain| {
+                t.blocks
+                    .covers
+                    .iter()
+                    .filter(|(c, _)| base.block_of(c.blocks[0]).id == "defaria:cinderbloom")
+                    .count()
+            };
+            assert_eq!(bloom_rolls(&terrain), bloom_rolls(&legacy) + 1);
             let mut at = generated(&terrain);
             let mut count = 0;
             // Check real columns, including losses to trees, slope and earlier cover.
