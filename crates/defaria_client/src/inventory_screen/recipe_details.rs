@@ -57,6 +57,7 @@ impl Plugin for RecipeDetailsPlugin {
             .register_type::<WayButton>()
             .register_type::<VariantButton>()
             .add_observer(make)
+            .add_observer(make_variants)
             .add_observer(pick_way)
             .add_systems(OnEnter(GameState::Playing), forget_pick)
             // After the screen spawns, so it opens showing the pick.
@@ -463,6 +464,74 @@ fn variant_row(panel: &mut ChildSpawnerCommands, theme: &UiTheme, row: &VariantR
         });
 }
 
+/// One request per ingredient state keeps each recipe's own by-products
+/// and random rolls. Only combine direct conversions within one template.
+#[derive(Component, Debug, Clone, PartialEq)]
+struct MakeVariants(Vec<(String, u32)>);
+
+fn single_input(recipe: &Recipe) -> Option<ItemState> {
+    let [
+        RecipeInput::Item {
+            items,
+            count: 1,
+            keep: false,
+        },
+    ] = recipe.inputs.as_slice()
+    else {
+        return None;
+    };
+    let [item] = items.as_slice() else {
+        return None;
+    };
+    Some(*item)
+}
+
+fn batch_variants(
+    content: &Content,
+    have: &BTreeMap<ItemState, u32>,
+    recipe: &Recipe,
+    known: Known,
+) -> Option<MakeVariants> {
+    if unique_output(content, recipe) || !known.allows(&recipe.id) {
+        return None;
+    }
+    let kind = content.item_state(single_input(recipe)?)?.item;
+    let mut remaining = MAX_REQUEST;
+    let mut batch = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    for way in hand_ways(content, recipe, known) {
+        if way.file != recipe.file {
+            continue;
+        }
+        let input = single_input(way)?;
+        if content.item_state(input)?.item != kind || !seen.insert(input) {
+            return None;
+        }
+        let count = have.get(&input).copied().unwrap_or(0).min(remaining);
+        if count > 0 {
+            batch.push((way.id.clone(), count));
+            remaining -= count;
+        }
+    }
+    (batch.len() > 1).then_some(MakeVariants(batch))
+}
+
+fn make_variants(
+    pressed: On<Activate>,
+    buttons: Query<&MakeVariants>,
+    mut to_server: MessageWriter<ToServer>,
+) {
+    let Ok(batch) = buttons.get(pressed.entity) else {
+        return;
+    };
+    for (recipe, count) in &batch.0 {
+        to_server.write(ToServer(ClientMessage::Craft {
+            recipe: recipe.clone(),
+            count: *count,
+        }));
+    }
+}
+
 /// What the details say of a recipe.
 #[derive(Debug, Clone, PartialEq)]
 struct Details {
@@ -473,6 +542,7 @@ struct Details {
     weight: Option<String>,
     variants: Vec<VariantRow>,
     needs: Vec<Needed>,
+    batch: Option<MakeVariants>,
     most: u32,
     unique: bool,
     repair: bool,
@@ -498,6 +568,7 @@ impl Details {
             time: seconds(recipe.ticks),
             weight: weight_text(content, recipe, icon),
             variants: variants(content, &have, recipe, known),
+            batch: batch_variants(content, &have, recipe, known),
             needs: needs(content, &have, recipe, most > 0),
             most,
             unique: unique_output(content, recipe),
@@ -703,6 +774,14 @@ fn body(panel: &mut ChildSpawnerCommands, theme: &UiTheme, details: &Details) {
                     20.0
                 };
                 list.spawn(needed_row(theme, needed, size));
+            }
+            if let Some(batch) = &details.batch {
+                let total: u32 = batch.0.iter().map(|(_, count)| count).sum();
+                list.spawn((
+                    batch.clone(),
+                    button(theme, format!("Make all variants ({total} crafts)")),
+                    Tooltip("Use the different ingredients you carry for this same result. Each variant queues separately.".to_owned()),
+                )).insert(Node { align_self: AlignSelf::FlexStart, ..low_button(theme) });
             }
         });
 }
@@ -1084,6 +1163,74 @@ mod tests {
         let recipe = content.recipe(PICKAXE).unwrap();
         let icon = crafting::shown_item(content, inventory, recipe);
         Details::of(content, inventory, recipe, icon, Known::All)
+    }
+
+    #[test]
+    fn make_variants_queues_each_known_stack_with_its_own_byproduct() {
+        let content = defaria_core::testing::test_content(&[
+            (
+                "recipes/split.json5",
+                r##"{
+                tags:"hand", materials:{ wood:"#wood" },
+                inputs:[{item:"fixture:log", when:{wood:"{wood}"}}],
+                outputs:[{item:"fixture:glass", count:[1,2]},
+                         {item:"fixture:planks", properties:{wood:"{wood}"}}], time:1
+            }"##,
+            ),
+            (
+                "recipes/other.json5",
+                r#"{tags:"hand", inputs:[{item:"fixture:stone"}],
+                outputs:[{item:"fixture:glass"}], time:1}"#,
+            ),
+        ]);
+        let mut inventory = Inventory::new();
+        let id = |wood: &str| format!("test:split[wood=fixture:{wood}]");
+        let recipe = content.recipe(&id("oak")).unwrap();
+        for (wood, count) in [("oak", 2), ("birch", 3), ("spruce", 4)] {
+            let item = single_input(content.recipe(&id(wood)).unwrap()).unwrap();
+            inventory.add(&content, ItemStack::new(item, count));
+        }
+        inventory.add(
+            &content,
+            ItemStack::new(content.default_item("fixture:stone").unwrap(), 7),
+        );
+        let have = craftable_items(&inventory);
+        let one = [id("oak")].into();
+        assert!(batch_variants(&content, &have, recipe, Known::Only(&one)).is_none());
+        let known = [id("oak"), id("birch"), "test:other".to_owned()].into();
+        let details = Details::of(
+            &content,
+            &inventory,
+            recipe,
+            recipe.makes(),
+            Known::Only(&known),
+        );
+        assert_eq!(details.most, 2);
+        let mut app = App::new();
+        app.add_message::<ToServer>().add_observer(make_variants);
+        let theme = UiTheme::default();
+        app.world_mut()
+            .commands()
+            .spawn(Node::default())
+            .with_children(|panel| body(panel, &theme, &details));
+        app.world_mut().flush();
+        let world = app.world_mut();
+        let entity = world
+            .query_filtered::<Entity, With<MakeVariants>>()
+            .single(world)
+            .unwrap();
+        world.trigger(Activate { entity });
+        let sent: BTreeMap<_, _> = world
+            .resource_mut::<Messages<ToServer>>()
+            .drain()
+            .map(|ToServer(msg)| {
+                let ClientMessage::Craft { recipe, count } = msg else {
+                    panic!()
+                };
+                (recipe, count)
+            })
+            .collect();
+        assert_eq!(sent, [(id("oak"), 2), (id("birch"), 3)].into());
     }
 
     #[test]
