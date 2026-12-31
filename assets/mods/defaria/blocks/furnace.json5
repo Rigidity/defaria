@@ -20,7 +20,7 @@
   // The cube's north face is the front; it turns to face `facing`.
   textures: { side: "furnace_side", end: "item_port", north: "furnace_front", south: "item_port" },
   variants: [
-    { when: { lit: "true" }, textures: { north: "furnace_front_lit" }, light: [6, 4, 2], glows: { north: 10 } },
+    { when: { lit: "true" }, textures: { north: "furnace_front_lit" }, light: [13, 10, 6], glows: { north: 10 } },
     { when: { facing: "south" }, rotate: [0, 180, 0] },
     { when: { facing: "east" }, rotate: [0, 270, 0] },
     { when: { facing: "west" }, rotate: [0, 90, 0] },

@@ -23,7 +23,7 @@
     north: "electric_furnace_front",
   },
   variants: [
-    { when: { lit: "true" }, textures: { north: "electric_furnace_front_lit" }, light: [2, 5, 6], glows: { north: 10 } },
+    { when: { lit: "true" }, textures: { north: "electric_furnace_front_lit" }, light: [6, 11, 13], glows: { north: 10 } },
     { when: { facing: "south" }, rotate: [0, 180, 0] },
     { when: { facing: "east" }, rotate: [0, 270, 0] },
     { when: { facing: "west" }, rotate: [0, 90, 0] },

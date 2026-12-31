@@ -19,6 +19,7 @@ use defaria_core::{
     block_entity::BlockEntityPart,
     content::{BlockState, ItemState},
     inventory::ItemStack,
+    light::ChunkLight,
     recipe::RecipeStatus,
     testing::{chunk_app, insert_chunk, test_content},
     world::Chunk,
@@ -38,6 +39,7 @@ fn content() -> &'static Content {
                     properties: { lit: ["false", "true"] },
                     model: "fixture:cube",
                     textures: { all: "fixture:machine_side" },
+                    variants: [{ when: { lit: "true" }, light: [12, 9, 5] }],
                     machine: {
                         slots: { input: 1, fuel: 2, output: 1 },
                         energy: { capacity: 100 },
@@ -425,8 +427,13 @@ fn app() -> App {
         EnergyPlugin,
         RecipePlugin,
         BurnerPlugin,
+        crate::light::LightPlugin,
     ));
-    insert_chunk(&mut app, IVec3::ZERO, Chunk::default());
+    insert_chunk(
+        &mut app,
+        IVec3::ZERO,
+        (Chunk::default(), ChunkLight::default()),
+    );
     app.update();
     app
 }
@@ -438,6 +445,74 @@ fn ticks(app: &mut App, n: u64) {
         app.update();
     }
     app.update();
+}
+
+/// A full-rate burner spends its last payment finishing each item.
+#[test]
+fn consecutive_smelts_keep_lighting_the_neighbouring_voxel() {
+    for (input, fuel, ticks_per_item) in [
+        (ore(), kindling(), 80),
+        (
+            content().default_item("test:coke").unwrap(),
+            content().default_item("test:coke").unwrap(),
+            40,
+        ),
+    ] {
+        let mut app = app();
+        let pos = IVec3::splat(6);
+        app.world_mut()
+            .run_system_once(move |mut voxels: Voxels| {
+                assert!(voxels.set(pos, state("hearth")));
+            })
+            .unwrap();
+        ticks(&mut app, 2);
+        let entity = app.world().resource::<BlockEntities>().get(pos).unwrap();
+        let mut slots = app.world_mut().get_mut::<Slots>(entity).unwrap();
+        for (group, item, count) in [("input", input, 2), ("fuel", fuel, 8)] {
+            assert!(
+                slots
+                    .group_mut(group)
+                    .unwrap()
+                    .insert(content(), ItemStack::new(item, count))
+                    .is_none()
+            );
+        }
+        let mut lights = app.world_mut().query::<&ChunkLight>();
+        let mut running = false;
+        for _ in 0..2 * ticks_per_item + 5 {
+            ticks(&mut app, 1);
+            let made = app
+                .world()
+                .get::<Slots>(entity)
+                .unwrap()
+                .group("output")
+                .unwrap()
+                .total();
+            let active = app.world().get::<MachineActive>(entity).unwrap().0;
+            running |= active;
+            let light = lights
+                .single(app.world())
+                .unwrap()
+                .at(pos + IVec3::X)
+                .block();
+            if running && made < 2 {
+                assert!(active, "went dark after {made} outputs");
+                assert_eq!(light, [11, 8, 4]);
+            } else {
+                assert!(!active);
+                assert_eq!(light, [0; 3]);
+            }
+        }
+        assert_eq!(
+            app.world()
+                .get::<Slots>(entity)
+                .unwrap()
+                .group("output")
+                .unwrap()
+                .total(),
+            2
+        );
+    }
 }
 
 /// In the world, a hearth lights up while it smelts on burning fuel, and
