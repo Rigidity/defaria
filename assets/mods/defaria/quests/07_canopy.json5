@@ -1,0 +1,10 @@
+{
+  line: "Eshara",
+  title: "A roof that pays",
+  text: "Build a Solar Panel roof over a seam and wire it to a Seep Refinery. Feed damp metal above. Loop a pipe from the back to either side or pump Amber Seep from a pool into the side. Tube the bottom to a Separator for spent metal and a Fuel Mixer for binder. Pipe rocket fuel into a tank.",
+  goals: [
+    { place: "solar_panel", text: "Set up solar power" },
+    { place: "seep_refinery", text: "Install a Seep Refinery" },
+    { place: "pump", text: "Face a Pump into a pool" },
+  ],
+}

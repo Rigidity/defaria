@@ -1,6 +1,6 @@
 {
   name: "Separator",
-  description: "Recovers the rock and either metal chunks or Volcanite from ore",
+  description: "Splits ore from rock. Doubles the plate yield of dry or spent Porous Metal.",
   properties: {
     lit: ["false", "true"],
     // Face the player on placement. South shows the front in the icon.

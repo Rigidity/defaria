@@ -397,3 +397,30 @@ fn stalled_quarries_restart_even_when_the_planet_clock_skips_ticks() {
         before = after;
     }
 }
+
+#[test]
+fn seep_refinery_recovers_metal_and_fuels_a_tank_from_ore_and_a_pool() {
+    let mut app = workshop(include_str!("../../../scenarios/seep-refinery.txt"));
+    let world = server(&mut app);
+    for (x, item) in [(48, "defaria:porous_plate"), (54, "defaria:light_hull")] {
+        check_delivery(world, IVec3::new(x, 83, 44), "output", item, 4);
+    }
+    let tank = world
+        .resource::<BlockEntities>()
+        .get(IVec3::new(50, 81, 44))
+        .unwrap();
+    assert_eq!(
+        world
+            .get::<Tanks>(tank)
+            .unwrap()
+            .total("defaria:rocket_fuel"),
+        8000
+    );
+
+    // A 4×4 roof of the same area frees 8 or 14 weight for freight.
+    let content = world.resource::<Content>();
+    let roof = |id| content.state(content.default_state(id).unwrap()).weight * 16.0;
+    let planks = roof("defaria:planks");
+    assert_eq!(planks - roof("defaria:porous_plate"), 8.0);
+    assert_eq!(planks - roof("defaria:light_hull"), 14.0);
+}

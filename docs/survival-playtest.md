@@ -1,10 +1,10 @@
 # From loose stones to a return ticket
 
 Playtest proposal for [#819](https://github.com/Rigidity/defaria/issues/819).
-Start a **fresh survival world on Home** with `cargo play`. The base game
-includes the ship parts and a short flight to Near World. Bring everything
-you need for the trip back. There are only dunes and rock at the landing
-site. Ships in older trial saves use different block and fuel IDs.
+Start a **fresh survival world on Alderra** with `cargo play`. The base game
+includes the ship parts and a short flight to Eshara. Bring everything
+you need for the trip back. The air on Eshara is thin, and its surface
+has no wood or food. Ships in older trial saves use different block and fuel IDs.
 
 With the default controls, **J** opens the tasks. Pick any one and choose
 **Track**. **E** opens inventory and hand crafting. **R** shows the recipes
@@ -12,8 +12,8 @@ you've discovered by carrying materials. Use an ingot, a pressed component
 or charcoal in hand away from machines, then open **L** for your notes.
 Gathering, First Tools and Timber all track from the start. Gathering
 counts your largest stack of matching loose stones. Crafting the tools
-and mining the blocks count as they happen. The rest of this guide is
-self-directed. No task unlocks a recipe.
+and mining the blocks count as they happen. The Eshara tasks cover return supplies,
+air, lighter ships and a solar outpost. No task unlocks a recipe.
 
 ## Start with empty hands
 
@@ -136,17 +136,45 @@ TK.T        ####        #SL#        #..#        ####
    T is a thruster, K the full tank, S the seat, L life support, C the
    crate, G glass and # a plank. Leave the air above the seat clear.
 4. **Pack 16 more pad blocks and the other controller.** Take an axe,
-   pick, shovel, food and a light. Seal the cabin, disconnect external
+   pick, shovel, food and a light. Craft four Air Canisters from glass and
+   Brindle. Pack some spare roof blocks. Seal the cabin, disconnect external
    pipes and use the controls. Inspect gaps, total weight and return
-   fuel with your pack on. Two thrusters lift 300 at Home. At weight
-   200, Near World takes 6 fuel and the return at the same weight takes
+   fuel with your pack on. Two thrusters lift 300 at Alderra. At weight
+   200, Eshara takes 6 fuel and the return at the same weight takes
    4.4. Added cargo changes that.
-5. Check the destination says **Near World**, leave the landing point
+5. Check the destination says **Eshara**, leave the landing point
    blank and **Launch**. Break through the
    planks to get out. Dig out one layer under the engine row and its
    footprint, fit the second pad there and put the controller beside it.
-   Clear touching terrain from the ship, close the cabin and check Home
+   Clear touching terrain from the ship, close the cabin and check Alderra
    before loading more cargo.
+
+## Under the first fin
+
+Head north from the suggested landing toward the steps near x 64, z 82.
+Stand in Bellows to refill oxygen. Use a canister if the way back is long.
+Cover slows the drain, especially at midday. Look above pools for Glass
+Threads to upgrade a canister.
+
+1. Extend the roof over pale Porous Metal. Use the rock to check its shade.
+   Mine a darkened block and squeeze it by hand for Amber Binder and spent
+   metal. Use the binder in hand to record the refinery plan.
+2. Split dry or spent metal into two Porous Plates, or run it through a
+   Separator for four. A plate replaces a whole cabin block. Put a plate
+   and a binder in a powered Press for four Light Hull panels. Compare
+   the same ship with each roof at the controller. Replacing a 4×4 Sailwood
+   roof frees 8 weight with plates and 14 with panels. Unload the old roof
+   before comparing.
+3. On the next trip, roof a seam with Solar Panels. Wire four together
+   underneath to power a Seep Refinery in full sun. Face a Pump into an
+   amber pool and pipe it to one side. Or feed damp metal in from above
+   and run three pipes around a back corner to the side. One block of
+   seep makes four binders. A Quarry can feed the line as the seam darkens.
+4. Tube the refinery's base to the tops of a Separator and a Fuel Mixer.
+   The Separator recovers plates and the mixer makes one block of rocket
+   fuel per binder. Power both machines separately or expand the canopy.
+   Pipe the fuel into a tank. For hull production instead, send binder to
+   the back of a Press and plates to its top.
 
 ## Jump to a milestone
 
@@ -162,11 +190,12 @@ name below. Screenshots go under `target/scenarios/`.
 | `quarry.txt` | Two layers disappear and the crate gets the rock and ore |
 | `field-notes.txt` | Open tasks, an analysed ingot and a running line |
 | `expedition.txt` | Both thruster routes, fuel transfer, launch and arrival |
+| `seep-refinery.txt` | Solar refining, spent metal recovery, fuel and hull panels |
 
 To skip manufacturing and inspect example hulls, run
 `cargo play -- --mods trial-mods` in a separate fresh world. Use
 `/planet ship:yard` and the westernmost sample. Choose **Next planet**
-until the controls show Near World.
+until the controls show Eshara.
 
 ## Feedback
 
