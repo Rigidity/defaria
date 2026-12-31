@@ -24,6 +24,14 @@ undo
 set .galleries.habitats[1].richness[1] 2
 errors some
 undo
+# At spacing 90 the shortest ramp has 70 blocks after jitter.
+# Its graded part allows a 43-block drop plus 8 of vertical jitter.
+set .galleries.drop 43
+errors 0
+set .galleries.drop 44
+errors some
+undo
+undo
 set .galleries.drop 0
 errors some
 undo

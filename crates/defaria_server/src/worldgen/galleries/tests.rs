@@ -311,10 +311,12 @@ fn deposit_and_basin_begin_at_the_habitats_minimum_depth() {
         .junction(IVec3::ZERO)
         .pos;
     let depth = (planet.sea.level - center.y) as u32;
-    let mut sample = |below| {
-        let habitat = &mut planet.galleries.as_mut().unwrap().habitats[0];
+    let mut sample = |below, limit, richness| {
+        let galleries = planet.galleries.as_mut().unwrap();
+        galleries.depth = limit;
+        let habitat = &mut galleries.habitats[0];
         habitat.below = below;
-        habitat.richness = [1., 1.];
+        habitat.richness = richness;
         let ore = habitat.deposit.unwrap();
         let terrain = Terrain::new(seed, &planet);
         let mut at = generated(&terrain);
@@ -326,8 +328,13 @@ fn deposit_and_basin_begin_at_the_habitats_minimum_depth() {
         }
         (at(center - IVec3::Y), deposits)
     };
-    let (water, deposits) = sample(depth);
-    let (dry, none) = sample(depth + 1);
+    let (water, deposits) = sample(depth, depth as f32, [1., 1.]);
+    let (dry, none) = sample(depth + 1, depth as f32, [1., 1.]);
+    // The deep endpoint applies both at the limit and beyond it.
+    for limit in [depth as f32, depth as f32 / 2.] {
+        assert_eq!(sample(depth, limit, [0., 1.]).1, deposits);
+        assert_eq!(sample(depth, limit, [1., 0.]).1, 0);
+    }
     assert_eq!(water, planet.sea.fluid);
     assert_ne!(dry, water);
     assert!(deposits > 0);
