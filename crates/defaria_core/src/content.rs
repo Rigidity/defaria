@@ -2329,20 +2329,20 @@ mod tests {
         let pick = content.item("defaria:pickaxe").unwrap();
         let drill = content.item("defaria:drill").unwrap();
         let starter = content.default_item("defaria:pickaxe").unwrap();
-        assert_eq!(mine(starter), (3, 3000));
-        assert_eq!(content.tool(starter).unwrap().interval, 0.25);
+        assert_eq!(mine(starter), (7, 2800));
+        assert_eq!(content.tool(starter).unwrap().interval, 0.225);
 
         let close = |a: f32, b: f32| assert!((a - b).abs() < 1e-5, "{a} != {b}");
-        for (metal, seconds, rate, life, swings, drilling) in [
-            ("defaria:brindle", 0.27, 4., 1000, 2, (2, 1042)),
-            ("defaria:luma", 0.25, 6., 460, 1, (2, 750)),
-            ("defaria:veyrite", 0.23, 9.6, 1500, 1, (1, 510)),
+        for (metal, seconds, damage, life, swings, drilling) in [
+            ("defaria:brindle", 0.243, 0.38, 1000, 4, (5, 1184)),
+            ("defaria:luma", 0.225, 0.5, 460, 3, (4, 900)),
+            ("defaria:veyrite", 0.207, 0.62, 1500, 3, (4, 726)),
         ] {
             let item = pick.state(&[("head", metal)]).unwrap();
             let tool = content.tool(item).unwrap();
             close(tool.interval, seconds);
-            close(tool.damage / seconds, rate);
-            assert_eq!(mine(item), (swings, u32::from(swings) * 1000));
+            close(tool.damage, damage);
+            assert_eq!(mine(item), (swings, u32::from(swings) * 400));
             assert_eq!(tool.durability, Some(life * 1000));
 
             for (body, heating) in [
@@ -2353,7 +2353,7 @@ mod tests {
                 let item = drill.state(&[("bit", metal), ("body", body)]).unwrap();
                 let bit = content.tool(item).unwrap();
                 close(bit.interval, seconds * 0.4);
-                close(bit.damage / bit.interval, rate * 2.0);
+                close(bit.damage / bit.interval, damage / seconds * 2.0);
                 assert_eq!(mine(item), drilling);
                 assert_eq!(bit.durability, tool.durability);
                 let mut heats = ToolHeats::default();
@@ -2617,7 +2617,7 @@ mod tests {
     }
 
     #[test]
-    fn the_starter_shovel_takes_two_hits_on_dirt() {
+    fn shovel_upgrades_reduce_hits_on_dirt_and_turf() {
         use crate::mining::{FULL_DAMAGE, damage_share, hit_rule};
 
         let content = Content::load(MODS_DIR);
@@ -2637,9 +2637,9 @@ mod tests {
                 let damage = hit_rule(&content, dirt, Some(item)).unwrap();
                 FULL_DAMAGE.div_ceil(damage_share(damage, content.state(dirt).hardness))
             };
-            assert_eq!(hits("defaria:greystone"), 2, "{turf}");
-            assert_eq!(hits("defaria:luma"), 1, "{turf}");
-            assert_eq!(hits("defaria:brindle"), 1, "{turf}");
+            assert_eq!(hits("defaria:greystone"), 4, "{turf}");
+            assert_eq!(hits("defaria:luma"), 2, "{turf}");
+            assert_eq!(hits("defaria:brindle"), 3, "{turf}");
         }
     }
 
