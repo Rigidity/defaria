@@ -1780,12 +1780,14 @@ mod tests {
         eventually("dropped", || connection.close_reason().is_some());
         // Quinn can report the close before the reader forwards the final
         // frame. Only the reader dropping its sender means we're done.
-        eventually("finished reading control messages", || loop {
-            match messages.try_recv() {
-                Ok(ServerMessage::Dropped(why)) => told = Some(why),
-                Ok(_) => (),
-                Err(mpsc::TryRecvError::Empty) => return false,
-                Err(mpsc::TryRecvError::Disconnected) => return true,
+        eventually("finished reading control messages", || {
+            loop {
+                match messages.try_recv() {
+                    Ok(ServerMessage::Dropped(why)) => told = Some(why),
+                    Ok(_) => (),
+                    Err(mpsc::TryRecvError::Empty) => return false,
+                    Err(mpsc::TryRecvError::Disconnected) => return true,
+                }
             }
         });
         told
