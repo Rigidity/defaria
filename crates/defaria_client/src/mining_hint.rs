@@ -115,7 +115,7 @@ pub fn hint_text(blocked: Blocked, kind: &str) -> String {
         Blocked::Kind => format!("Needs {}", tool_words(kind, false)),
         Blocked::Level => format!("Needs {}", tool_words(kind, true)),
         Blocked::Broken => format!("Your {} is broken: mend it", kind.replace('_', " ")),
-        Blocked::NoPower => "Wear a pack with a charged cell".into(),
+        Blocked::NoPower => "Insufficient power".into(),
         Blocked::Never => "Can't be broken".into(),
         Blocked::Full => "Too heavy to carry".into(),
         Blocked::TooHeavy { weight, room } => {

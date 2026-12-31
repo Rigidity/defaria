@@ -336,6 +336,8 @@ mod tests {
             velocity: DVec3::ZERO,
             on_ground: false,
             flying: true,
+            lift_airborne: false,
+            lift_credit: 0,
             noclip: false,
             sneaking: false,
             sprinting: false,

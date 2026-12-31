@@ -333,7 +333,7 @@ fn name(content: &Content, stack: &ItemStack) -> String {
 /// How worn `part` is, if it wears.
 fn condition(content: &Content, part: &ItemStack) -> String {
     if let Some(cell) = defaria_core::portable::Cell::read(content, part) {
-        return cell.description();
+        return crate::ui::slot::cell_description(cell);
     }
     durability::durability(content, part).map_or_else(String::new, |durability| {
         if durability.is_broken() {
@@ -356,7 +356,7 @@ fn broken_until(content: &Content, tool: &ItemStack) -> Option<String> {
 /// How `after`, a tool with another part, differs from it `before`.
 fn difference(content: &Content, before: &ItemStack, after: &ItemStack) -> String {
     if let Some(cell) = defaria_core::portable::Cell::read(content, after) {
-        return cell.description();
+        return crate::ui::slot::cell_description(cell);
     }
     let mut says = Vec::new();
     let worn = durability::durability(content, after);

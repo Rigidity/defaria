@@ -43,6 +43,10 @@ const ENGINE_WORDS: &[(&str, &str)] = &[
         "cell_capacity",
         "portable storage in joules for a unique item",
     ),
+    (
+        "charge_warning",
+        "remaining fraction at which to warn about portable power",
+    ),
     ("work_watts", "power drawn during a successful tool hit"),
     ("lift_watts", "power drawn by a wearable during thrust"),
     ("lift_acceleration", "vertical acceleration before gravity"),

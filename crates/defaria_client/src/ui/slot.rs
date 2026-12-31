@@ -186,6 +186,30 @@ pub fn durability_text(durability: Durability, part: Option<&str>) -> String {
     format!("Durability: {left} of {most}")
 }
 
+pub fn charge_text(cell: defaria_core::portable::Cell) -> String {
+    let capacity = f64::from(cell.capacity) / 1000.;
+    if cell.charge < 100 {
+        format!("{} J / {capacity:.1} kJ", cell.charge)
+    } else {
+        format!("{:.1} / {capacity:.1} kJ", f64::from(cell.charge) / 1000.)
+    }
+}
+
+pub fn cell_description(cell: defaria_core::portable::Cell) -> String {
+    let state = if cell.life.is_broken() {
+        "Broken"
+    } else if cell.charge == 0 {
+        "Empty"
+    } else {
+        "Charge"
+    };
+    format!(
+        "{state} · {} · {:.1}% health",
+        charge_text(cell),
+        cell.life.fraction() * 100.
+    )
+}
+
 /// The number of its data that `stack`'s item shows a bar of, if it has
 /// one.
 pub fn slot_number(content: &Content, stack: &ItemStack) -> Option<f32> {
@@ -470,7 +494,7 @@ fn show_slot_items(
                 })
                 .map_or_else(
                     || durability_text(durability, part.as_deref()),
-                    |cell| cell.description(),
+                    cell_description,
                 );
             text = format!("{text}\n{condition}");
         }

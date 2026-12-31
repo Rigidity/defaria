@@ -13,6 +13,7 @@
     cell: { item: "power_cell", wears: true },
   },
   stats: {
+    charge_warning: 0.1,
     cell_capacity: { materials: { cell: 1 } }, tool_durability: { materials: { cell: 1 } },
     lift_watts: 2000, lift_acceleration: 54, lift_speed: 8, landing_speed: 4,
   },

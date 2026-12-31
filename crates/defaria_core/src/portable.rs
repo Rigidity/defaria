@@ -43,22 +43,6 @@ impl Cell {
             life,
         })
     }
-
-    pub fn description(self) -> String {
-        let state = if self.life.is_broken() {
-            "Broken"
-        } else if self.charge == 0 {
-            "Empty"
-        } else {
-            "Charge"
-        };
-        format!(
-            "{state} · {:.1}/{:.1} kJ · {:.1}% health",
-            self.charge as f64 / 1000.,
-            self.capacity as f64 / 1000.,
-            self.life.fraction() * 100.
-        )
-    }
 }
 
 fn store(stack: &mut ItemStack, joules: u32) {
@@ -118,19 +102,44 @@ pub struct Lift {
     pub speed: f64,
     pub descent: f64,
     pub cost: u32,
+    pub credit: u32,
     pub powered: bool,
 }
 
-pub fn lift(content: &Content, worn: &Worn) -> Option<Lift> {
+// Prepay the first partial joule. Even a series of single-tick
+// presses pays the same total as sustained thrust.
+fn debit(watts: u32, credit: u32) -> (u32, u32) {
+    let hz = crate::physics::STEP_HZ;
+    let needed = i64::from(watts) - i64::from(credit);
+    let cost = (needed.max(0) as u64).div_ceil(hz);
+    (cost as u32, ((cost * hz) as i64 - needed) as u32)
+}
+
+#[test]
+fn thrust_pays_the_exact_watts_over_a_second() {
+    for watts in [1, 59, 60, 2000, u32::MAX] {
+        let (mut credit, mut total) = (0, 0);
+        for _ in 0..crate::physics::STEP_HZ {
+            let (cost, next) = debit(watts, credit);
+            total += cost;
+            credit = next;
+        }
+        assert_eq!((total, credit), (watts, 0));
+    }
+}
+
+pub fn lift(content: &Content, worn: &Worn, credit: u32) -> Option<Lift> {
     let (stack, cell) = supply(content, worn)?;
     let state = content.item_state(stack.item)?;
-    let cost = (state.stat("lift_watts")? as u32).div_ceil(crate::physics::STEP_HZ as u32);
+    let watts = state.stat("lift_watts")? as u32;
+    let (cost, credit) = debit(watts, credit);
     let lift = Lift {
         acceleration: state.stat("lift_acceleration")?.into(),
         speed: state.stat("lift_speed")?.into(),
         descent: state.stat("landing_speed")?.into(),
         cost,
+        credit,
         powered: cell.charge >= cost,
     };
-    (cost > 0 && lift.acceleration > 0. && lift.speed > 0. && lift.descent > 0.).then_some(lift)
+    (watts > 0 && lift.acceleration > 0. && lift.speed > 0. && lift.descent > 0.).then_some(lift)
 }

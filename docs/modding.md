@@ -5729,6 +5729,9 @@ buffer's `max_in` rate across all its slots. A tool with `work_watts`
 draws from the first worn cell by slot name for each successful survival
 hit, based on the hit interval.
 
+Set the optional `charge_warning` stat to the fraction of usable capacity
+at which to warn about low power.
+
 A wearable cell can also supply upward thrust. Set `lift_watts` (W),
 `lift_acceleration` (blocks/s² before gravity), `lift_speed` (maximum
 ascent in blocks/s) and `landing_speed` (descent limit on depletion

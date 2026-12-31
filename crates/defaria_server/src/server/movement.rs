@@ -382,7 +382,10 @@ pub(super) fn move_by_inputs(
             // streaming and terrain generation: it's ignored, and the
             // client is put right.
             if let Some(teleport) = input.teleport.filter(Motion::is_sane) {
+                let credit = player.lift_credit;
                 teleport.put(&mut body, &mut player);
+                player.lift_airborne = false;
+                player.lift_credit = credit;
                 if let Some(fall) = &mut fall {
                     fall.reset();
                 }
@@ -398,7 +401,7 @@ pub(super) fn move_by_inputs(
             look.set_if_neq(input.look);
             *controls = input.controls;
             body.previous = body.position;
-            player.lift = defaria_core::portable::lift(&content, &worn);
+            player.lift = defaria_core::portable::lift(&content, &worn, player.lift_credit);
             player::step(
                 dt,
                 &input.look,
@@ -744,6 +747,8 @@ mod tests {
                 velocity: bevy::math::DVec3::ZERO,
                 on_ground: false,
                 flying: true,
+                lift_airborne: false,
+                lift_credit: 0,
                 noclip: false,
                 sneaking: false,
                 sprinting: false,

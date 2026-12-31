@@ -762,6 +762,20 @@ fn portable_charger_feeds_pack_and_thrust_costs_energy() {
         .take()
         .unwrap();
     let initial = Cell::read(world.resource::<Content>(), &pack).unwrap();
+    // The generator delivers 50 J per network tick. Only the last tick
+    // may still be buffered when we remove the charged pack.
+    let buffer = world
+        .get::<defaria_core::machine::EnergyBuffer>(machine)
+        .unwrap();
+    assert!(buffer.stored <= 50);
+    let mut empty = defaria_core::inventory::ItemStack::one(pack.item);
+    defaria_core::portable::charge(world.resource::<Content>(), &mut empty, 33);
+    let low = Worn([("backpack".to_string(), empty)].into());
+    assert!(
+        !defaria_core::portable::lift(world.resource::<Content>(), &low, 0)
+            .unwrap()
+            .powered
+    );
     assert_eq!(initial.capacity, 500_000);
     assert!(initial.charge > 1000 && initial.charge <= 5000);
     let mut worn = world.query::<&mut Worn>().single_mut(world).unwrap();
@@ -774,7 +788,8 @@ fn portable_charger_feeds_pack_and_thrust_costs_energy() {
     let (player, worn) = world.query::<(&Player, &Worn)>().single(world).unwrap();
     assert!(!player.flying && player.lift_airborne);
     let now = Cell::read(world.resource::<Content>(), &worn.0["backpack"]).unwrap();
-    assert!(now.charge < initial.charge);
+    // 45 jump inputs include the unpowered jump from the ground.
+    assert_eq!(initial.charge - now.charge, (44_u32 * 2000).div_ceil(60));
     assert_eq!(
         initial.charge - now.charge,
         initial.life.left - now.life.left
@@ -878,4 +893,66 @@ fn portable_drill_needs_power_and_draws_only_on_hits() {
             .wear
             > 0
     );
+}
+
+#[test]
+fn eshara_shelter_canisters_and_bellows_preserve_breath() {
+    use defaria_core::stats::Stats;
+    let script = include_str!("../../../scenarios/eshara-shade.txt");
+    let commands: Vec<_> = script
+        .lines()
+        .map(|line| line.split('#').next().unwrap().trim())
+        .collect();
+    let mut parts = commands.split(|line| *line == "stat oxygen");
+    let mut app = test_game(Script::parse(&parts.next().unwrap().join("\n")).unwrap());
+    let mut samples = Vec::new();
+    for step in parts {
+        run_more(&mut app, "wait 1");
+        let world = server(&mut app);
+        samples.push(
+            world
+                .query_filtered::<&Stats, With<Player>>()
+                .single(world)
+                .unwrap()
+                .get("defaria:oxygen")
+                .unwrap()
+                .value,
+        );
+        if !step.is_empty() {
+            run_more(&mut app, &step.join("\n"));
+        }
+    }
+    let [sun, shade, night, first, second, refilled] = samples[..] else {
+        panic!("{samples:?}")
+    };
+    assert!(
+        24. - sun > 1.5
+            && (0.2..1.).contains(&(sun - shade))
+            && (0.2..1.).contains(&(shade - night)),
+        "{samples:?}"
+    );
+    assert!(
+        (first - night - 25.).abs() < 1. && (second - first - 50.).abs() < 1.,
+        "{samples:?}"
+    );
+    assert_eq!(refilled, 100.);
+}
+
+#[test]
+fn portable_tools_require_the_whole_hit_cost() {
+    use defaria_core::{inventory::ItemStack, portable, worn::Worn};
+    let c = Content::load(defaria_core::content::MODS_DIR);
+    for (name, cost) in [("defaria:drill", 80), ("defaria:chainsaw", 60)] {
+        let item = c.default_item(name).unwrap();
+        assert_eq!(portable::hit_cost(&c, Some(item), 0.1), cost);
+        let mut worn = Worn::default();
+        let mut pack = ItemStack::one(c.default_item("defaria:battery_pack").unwrap());
+        portable::charge(&c, &mut pack, u64::from(cost - 1));
+        worn.0.insert("backpack".into(), pack);
+        assert!(!portable::spend(&c, &mut worn, cost));
+        assert_eq!(portable::supply(&c, &worn).unwrap().1.charge, cost - 1);
+        portable::charge(&c, worn.0.get_mut("backpack").unwrap(), 1);
+        assert!(portable::spend(&c, &mut worn, cost));
+        assert_eq!(portable::supply(&c, &worn).unwrap().1.charge, 0);
+    }
 }

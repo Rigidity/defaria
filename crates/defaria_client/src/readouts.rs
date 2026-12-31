@@ -176,27 +176,26 @@ fn show_power(
     player: Query<&defaria_core::worn::Worn, With<LocalPlayer>>,
     mut labels: Query<(&mut Node, &mut Text), With<PowerLabel>>,
 ) {
-    let cell = content
-        .as_deref()
-        .and_then(|c| defaria_core::portable::supply(c, player.single().ok()?))
-        .map(|(_, cell)| cell);
+    let cell = content.as_deref().and_then(|c| {
+        let (stack, cell) = defaria_core::portable::supply(c, player.single().ok()?)?;
+        let warn = c.item_state(stack.item)?.stat("charge_warning");
+        Some((cell, warn))
+    });
     for (mut node, mut text) in &mut labels {
         show_line(&mut node, cell.is_some());
-        if let Some(cell) = cell {
+        if let Some((cell, warn)) = cell {
             let label = if cell.capacity == 0 {
                 "Broken cell"
             } else if cell.charge == 0 {
                 "Cell empty"
-            } else if cell.charge <= cell.capacity / 10 {
+            } else if warn
+                .is_some_and(|fraction| cell.charge as f32 <= fraction * cell.capacity as f32)
+            {
                 "Low power"
             } else {
                 "Power"
             };
-            let next = format!(
-                "{label}  {:.1} / {:.1} kJ",
-                cell.charge as f64 / 1000.,
-                cell.capacity as f64 / 1000.
-            );
+            let next = format!("{label}  {}", crate::ui::slot::charge_text(cell));
             if text.0 != next {
                 text.0 = next;
             }

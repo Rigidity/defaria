@@ -243,6 +243,8 @@ pub struct Motion {
     pub velocity: DVec3,
     pub on_ground: bool,
     pub flying: bool,
+    pub lift_airborne: bool,
+    pub lift_credit: u32,
     pub noclip: bool,
     pub sneaking: bool,
     pub sprinting: bool,
@@ -269,7 +271,8 @@ impl Motion {
     /// within the world, moving no faster than [`MAX_TELEPORT_SPEED`],
     /// with an eye height a player has.
     pub fn is_sane(&self) -> bool {
-        within_world(self.feet)
+        self.lift_credit < crate::physics::STEP_HZ as u32
+            && within_world(self.feet)
             && self.velocity.is_finite()
             && self.velocity.length() <= MAX_TELEPORT_SPEED
             && self.eye_height.is_finite()
@@ -289,6 +292,8 @@ impl Motion {
             velocity: body.velocity,
             on_ground: body.on_ground,
             flying: player.flying,
+            lift_airborne: player.lift_airborne,
+            lift_credit: player.lift_credit,
             noclip: player.noclip,
             sneaking: player.sneaking,
             sprinting: player.sprinting,
@@ -305,6 +310,8 @@ impl Motion {
         body.velocity = self.velocity;
         body.on_ground = self.on_ground;
         player.flying = self.flying;
+        player.lift_airborne = self.lift_airborne;
+        player.lift_credit = self.lift_credit;
         player.noclip = self.noclip;
         player.sneaking = self.sneaking;
         player.sprinting = self.sprinting;
@@ -322,6 +329,8 @@ impl Motion {
             && self.feet.floor() == other.feet.floor()
             && (self.feet.y + EYE_HEIGHT).floor() == (other.feet.y + EYE_HEIGHT).floor()
             && (self.feet.y + self.eye_height).floor() == (other.feet.y + other.eye_height).floor()
+            && self.lift_airborne == other.lift_airborne
+            && self.lift_credit == other.lift_credit
             && self.velocity.distance(other.velocity) <= MOTION_TOLERANCE
             && (self.eye_height - other.eye_height).abs() <= MOTION_TOLERANCE
             && (
@@ -455,6 +464,8 @@ pub struct Player {
     pub lift: Option<crate::portable::Lift>,
     /// Joules spent on this movement step.
     pub lift_cost: u32,
+    /// Fractions of a joule already paid, in units of 1/STEP_HZ.
+    pub lift_credit: u32,
     /// A powered climb arms the emergency descent until landing.
     pub lift_airborne: bool,
     /// Flying through blocks: only while flying, and so only where it may
@@ -486,6 +497,7 @@ impl Default for Player {
             can_fly: true,
             lift: None,
             lift_cost: 0,
+            lift_credit: 0,
             lift_airborne: false,
             noclip: false,
             sneaking: false,
@@ -758,6 +770,7 @@ fn move_player(
                 .filter(|l| l.powered)
             {
                 player.lift_cost = lift.cost;
+                player.lift_credit = lift.credit;
                 player.lift_airborne = true;
                 let next = (velocity.y + (lift.acceleration - gravity) * dt).min(lift.speed);
                 (next, (velocity.y + next) * 0.5 * dt)
@@ -885,6 +898,19 @@ pub mod tests {
         testing::insert_chunk,
         world::{CHUNK_VOLUME, Chunk, ChunkCoord, ChunkMap, VoxelFluid},
     };
+
+    #[test]
+    fn correcting_motion_restores_emergency_descent() {
+        let mut body = Body::new(DVec3::ZERO, SIZE, STEP_HEIGHT);
+        let mut pilot = Player::default();
+        let original = Motion::of(&body, &pilot);
+        let mut server = original;
+        server.lift_airborne = true;
+        assert!(!server.matches(&original));
+        server.lift_credit = 20;
+        server.put(&mut body, &mut pilot);
+        assert_eq!(Motion::of(&body, &pilot), server);
+    }
 
     #[test]
     fn motion_tolerance_stops_at_eye_boundaries() {
@@ -2050,6 +2076,7 @@ pub mod tests {
             speed: 12.,
             descent: 3.,
             cost: 17,
+            credit: 0,
             powered: true,
         });
         app.world_mut()
