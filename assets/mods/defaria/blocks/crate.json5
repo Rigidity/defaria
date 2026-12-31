@@ -1,5 +1,5 @@
 // Holds any number of any items, up to a weight. Tubes put items in through
-// its top and take them out of its bottom: the Veyrite sockets.
+// its top and take them out of its bottom.
 {
   name: "Crate",
   model: "cube",

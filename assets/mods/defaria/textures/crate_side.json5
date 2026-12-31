@@ -1,7 +1,5 @@
-// A crate's side, with its latch.
 {
   layers: [
-    { image: "crate_side", material: "brindle" },
-    { image: "crate_latch", material: "brindle" },
+    { image: "crate_side", palette: ["#30201c", "#543327", "#77452b", "#935a36", "#ae7343", "#c78c55", "#dcab70", "#f0c689"] },
   ],
 }
