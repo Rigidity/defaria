@@ -679,6 +679,9 @@ fn wake_loaded_chunks(
     // A plan for each fluid, shared by all its cells this frame, so each
     // stack is worked out once.
     let mut plans: std::collections::HashMap<BlockState, flow::Plan> = default();
+    // The world is read-only for this pass. Discard all cached cells
+    // before another system can edit, unload or thaw a chunk.
+    let cache = WakeCache::default();
     let mut looked = 0;
     while looked < settings.wake_looks_per_frame
         && let Some(coord) = waiting.0.pop()
@@ -690,7 +693,7 @@ fn wake_loaded_chunks(
         {
             continue;
         }
-        let near = NearChunks::around(&cells, coord);
+        let near = NearChunks::around(&cells, coord, &cache);
         let Some(chunk) = near.chunk(coord) else {
             // Unloaded again.
             continue;
@@ -797,11 +800,36 @@ fn sea_at_rest(
             .all(|side| wall(pos + side) || is_surface(pos + side))
 }
 
+/// Nearby stacks and their side checks repeatedly read the same cells.
+/// Keep one per slot, checking the full position so collisions only
+/// cost a miss. This sits inside `Counted`: even a hit uses one look
+/// from the wake budget, so chunks wake in the same order and frame.
+type WakeSlot = std::cell::Cell<Option<(IVec3, Option<Cell>)>>;
+struct WakeCache([WakeSlot; 256]);
+
+impl Default for WakeCache {
+    fn default() -> Self {
+        Self([const { std::cell::Cell::new(None) }; 256])
+    }
+}
+
+impl WakeCache {
+    fn slot(&self, pos: IVec3) -> &WakeSlot {
+        // One chunk layer fits. Offset each successive layer by an odd
+        // stride so a vertical stack doesn't keep evicting itself.
+        let index = (pos.x as u8)
+            .wrapping_add((pos.z as u8) << 4)
+            .wrapping_add((pos.y as u8).wrapping_mul(73));
+        &self.0[index as usize]
+    }
+}
+
 /// The world's cells as flow sees them, read straight from the 27 chunks
 /// around one (it and every chunk touching it, found once), so reading a
 /// cell near it costs no lookup by position; anywhere further is read
 /// through a [`FluidReader`](defaria_core::fluid::FluidReader).
 struct NearChunks<'a, 'w, 's> {
+    cache: &'a WakeCache,
     view: &'a FluidView<'w, 's>,
     /// Further away: a chunk at a time, as runs of voxels go.
     far: defaria_core::fluid::FluidReader<'a, 'w, 's>,
@@ -810,7 +838,7 @@ struct NearChunks<'a, 'w, 's> {
 }
 
 impl<'a, 'w, 's> NearChunks<'a, 'w, 's> {
-    fn around(view: &'a FluidView<'w, 's>, center: ChunkCoord) -> Self {
+    fn around(view: &'a FluidView<'w, 's>, center: ChunkCoord, cache: &'a WakeCache) -> Self {
         let mut chunks = [None; 27];
         for (index, chunk) in chunks.iter_mut().enumerate() {
             let coord = ChunkCoord(center.0 + Self::offset_of(index));
@@ -818,6 +846,7 @@ impl<'a, 'w, 's> NearChunks<'a, 'w, 's> {
         }
         Self {
             view,
+            cache,
             far: view.reader(),
             center,
             chunks,
@@ -845,18 +874,20 @@ impl<'a, 'w, 's> NearChunks<'a, 'w, 's> {
 
 impl CellView for NearChunks<'_, '_, '_> {
     fn cell(&self, pos: IVec3) -> Option<Cell> {
-        let (coord, local) = ChunkCoord::split(pos);
-        match Self::index_of(coord.0 - self.center.0) {
-            Some(index) => {
-                let chunk = self.chunks[index]?;
-                Some(cell_of(
-                    &self.view.content,
-                    chunk.at(local),
-                    chunk.fluid_at(local),
-                ))
-            }
-            None => self.far.cell(pos),
+        let slot = self.cache.slot(pos);
+        if let Some((at, cell)) = slot.get()
+            && at == pos
+        {
+            return cell;
         }
+        let (coord, local) = ChunkCoord::split(pos);
+        let cell = match Self::index_of(coord.0 - self.center.0) {
+            Some(index) => self.chunks[index]
+                .map(|chunk| cell_of(&self.view.content, chunk.at(local), chunk.fluid_at(local))),
+            None => self.far.cell(pos),
+        };
+        slot.set(Some((pos, cell)));
+        cell
     }
 
     fn reaction(&self, a: BlockState, b: BlockState) -> Option<flow::Reaction> {
@@ -2458,8 +2489,18 @@ mod tests {
         }
         app.world_mut()
             .run_system_once(|cells: FluidView| {
-                let near = NearChunks::around(&cells, ChunkCoord(IVec3::ZERO));
+                let cache = WakeCache::default();
+                let near = NearChunks::around(&cells, ChunkCoord(IVec3::ZERO), &cache);
+                let counted = flow::stack::Counted::new(&near);
                 let size = CHUNK_SIZE as i32;
+                // Same slot, different positions. Alternate a loaded
+                // voxel with an unloaded one and repeat each read.
+                for pos in [IVec3::ZERO, IVec3::NEG_Z * size, IVec3::ZERO] {
+                    for _ in 0..2 {
+                        assert_eq!(counted.cell(pos), cells.cell(pos));
+                    }
+                }
+                assert_eq!(counted.looked.get(), 6);
                 for x in -size - 2..3 * size + 2 {
                     for y in -size - 2..2 * size + 2 {
                         for z in [-size - 1, -3, 0, 5, size - 1, size, 2 * size + 1] {
