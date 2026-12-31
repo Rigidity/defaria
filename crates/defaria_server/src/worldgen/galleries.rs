@@ -13,6 +13,11 @@ use defaria_core::{
 };
 
 const SIZE: i32 = CHUNK_SIZE as i32;
+const MAX_PATH_HEIGHT: i32 = 20;
+const BANK_RADIUS: i32 = 7;
+const SEAL_RADIUS: i32 = 5;
+// The outermost bank column needs to see anything touching the seal.
+pub(super) const BASIN_REACH: i32 = BANK_RADIUS + SEAL_RADIUS;
 
 pub(super) struct Network {
     seed: u64,
@@ -149,7 +154,7 @@ impl Network {
                             [IVec3::X, IVec3::Z, IVec3::NEG_X, IVec3::NEG_Z][(key % 4) as usize];
                         let mut end = start;
                         end.pos += dir * d.spacing;
-                        end.pos.y = self.sea + Galleries::EXIT_HEIGHT;
+                        end.pos.y = self.sea + d.exit_height;
                         self.path(start, end, key, min, max, &mut emit);
                     }
                     if mouths_only || low > top + 28 {
@@ -162,7 +167,7 @@ impl Network {
                         let descends = roll(splitmix64(&mut key)) < d.descent;
                         let end = self.junction(cell + dir + IVec3::Y * i32::from(descends));
                         if start.pos.y.min(end.pos.y) <= high
-                            && start.pos.y.max(end.pos.y) + 20 >= low
+                            && start.pos.y.max(end.pos.y) + MAX_PATH_HEIGHT >= low
                         {
                             self.path(start, end, key, min, max, &mut emit);
                         }
@@ -199,14 +204,14 @@ impl Network {
                 let ribs = self.noise(at + IVec2::new(37, -29), j.pos.y + 7);
                 let r =
                     (delta * Vec2::new(stretch, 1.)).length() / radius + rough * 0.39 + ribs * 0.14;
-                if r >= 1. && delta.length_squared() > 49. {
+                if r >= 1. && delta.length_squared() > BANK_RADIUS.pow(2) as f32 {
                     continue;
                 }
                 let rise = ((r - 0.48) * 5. + ribs * 4.).clamp(0., 4.).round() as i32;
                 let vault = (1. - r * r).max(0.).sqrt();
                 let height = (h.height * (vault + rough * 0.32 - ribs * 0.26)).round() as i32;
                 let floor = j.pos.y
-                    + if delta.length_squared() <= 49. {
+                    + if delta.length_squared() <= BANK_RADIUS.pow(2) as f32 {
                         0
                     } else {
                         rise
@@ -293,7 +298,9 @@ impl Network {
                 let bank = shoulder * (0.62 + erosion * 1.3) + n * shoulder.min(1.);
                 let floor = base + bank.clamp(0., 4.).round() as i32;
                 let arch = 0.65 + flare * 0.65 - 0.43 * edge * edge - erosion * 0.32;
-                let roof = (base + (height * arch).round().clamp(4., 20.) as i32).max(floor + 3);
+                let roof = (base
+                    + (height * arch).round().clamp(4., MAX_PATH_HEIGHT as f32) as i32)
+                    .max(floor + 3);
                 emit(
                     at,
                     Cut {
@@ -309,6 +316,10 @@ impl Network {
 }
 
 impl Network {
+    fn mouth_ceiling(&self) -> i32 {
+        self.sea + self.def.exit_height + MAX_PATH_HEIGHT
+    }
+
     /// Only ramps reach daylight. Let trees and stones see their mouths
     /// before deciding where to grow.
     pub(super) fn mouths(&self, origin: IVec2, columns: &mut [Column]) {
@@ -316,7 +327,7 @@ impl Network {
             origin,
             origin + SIZE - 1,
             self.sea,
-            self.sea + 48,
+            self.mouth_ceiling(),
             true,
             |at, cut| {
                 let local = at - origin;
@@ -332,13 +343,18 @@ impl Network {
     /// Distant land samples one point in each coarse cell. Like its
     /// surface, sample this column alone, without building a chunk plan.
     pub(super) fn far_mouth(&self, at: IVec3, floor: i32) -> bool {
-        if !(self.sea..self.sea + 48).contains(&at.y) || at.y >= self.roof(at.xz(), floor) {
+        if !(self.sea..self.mouth_ceiling()).contains(&at.y) || at.y >= self.roof(at.xz(), floor) {
             return false;
         }
         let mut open = false;
-        self.visit(at.xz(), at.xz(), self.sea, self.sea + 48, true, |_, cut| {
-            open |= (cut.floor..cut.roof).contains(&at.y)
-        });
+        self.visit(
+            at.xz(),
+            at.xz(),
+            self.sea,
+            self.mouth_ceiling(),
+            true,
+            |_, cut| open |= (cut.floor..cut.roof).contains(&at.y),
+        );
         open
     }
 
@@ -350,7 +366,7 @@ impl Network {
         origin: IVec3,
         section: &geology::Section<'_>,
     ) {
-        if origin.y > self.sea + 48 {
+        if origin.y > self.mouth_ceiling() {
             return;
         }
         let mut columns: [Vec<Cut>; CHUNK_SIZE * CHUNK_SIZE] = std::array::from_fn(|_| Vec::new());
@@ -394,7 +410,7 @@ impl Network {
             // Seal the basin even when the vault below rises into the
             // bank or a different branch would pass under the water.
             if let Some(j) = cuts.iter().filter_map(|c| c.room).find(|j| {
-                (j.pos.xz() - at).length_squared() <= 25
+                (j.pos.xz() - at).length_squared() <= SEAL_RADIUS.pow(2)
                     && (origin.y - 1..=origin.y + SIZE + 2).contains(&j.pos.y)
             }) {
                 for c in cuts.iter_mut() {
@@ -433,7 +449,7 @@ impl Network {
                     let basin = h.fluid.filter(|_| {
                         depth >= h.below as i32
                             && roll(j.key.rotate_left(43)) < h.pool_chance
-                            && distance <= 7.
+                            && distance <= BANK_RADIUS as f32
                             && *basins
                                 .entry(j.pos)
                                 .or_insert_with(|| room_for_basin(terrain, plan, j.pos))
@@ -451,7 +467,7 @@ impl Network {
                     {
                         floor = ore;
                     }
-                    let mantle = distance <= 7. || floor != h.floor || n > -0.08;
+                    let mantle = distance <= BANK_RADIUS as f32 || floor != h.floor || n > -0.08;
                     if let Some(pos) = local(cut.floor - 1) {
                         if let Some(fluid) = wet {
                             chunk.set_at(pos, BlockState::AIR);
@@ -499,7 +515,7 @@ fn room_for_basin(terrain: &Terrain, plan: &Plan, center: IVec3) -> bool {
         return false;
     }
     if terrain
-        .settled(center.xz() - 5, center.xz() + 5)
+        .settled(center.xz() - SEAL_RADIUS, center.xz() + SEAL_RADIUS)
         .iter()
         .any(|site| site.min.y <= center.y + 1 && site.min.y + site.size.y > center.y - 2)
     {
@@ -508,7 +524,7 @@ fn room_for_basin(terrain: &Terrain, plan: &Plan, center: IVec3) -> bool {
     !plan.pools.iter().any(|pool| {
         pool.fluid.iter().chain(&pool.air).any(|p| {
             let d = (*p - center).abs();
-            d.y <= 3 && d.x.max(d.z) <= 5
+            d.y <= 3 && d.x.max(d.z) <= SEAL_RADIUS
         })
     })
 }

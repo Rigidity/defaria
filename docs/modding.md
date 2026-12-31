@@ -4349,7 +4349,7 @@ from the test mods, simplified to one habitat, is
 
 ```json5
 galleries: {
-  spacing: 80, drop: 32, descent: 0.38, start: 24, entrances: 0.7, clearing: 20,
+  spacing: 80, drop: 32, descent: 0.38, start: 24, exit_height: 24, entrances: 0.7, clearing: 20,
   scale: 160, squash: 2, depth: 200,
   habitats: [{
     bias: 0, deep: 0, width: 4, radius: 15, height: 10,
@@ -4365,10 +4365,12 @@ Each junction connects east and south, with chance `descent` of dropping
 one level on each path. Its neighbors can connect back. `spacing` (72–160)
 and `drop` (28 to half the spacing) are typical distances in blocks.
 The top junctions are `start` blocks below sea level (20–64). Each can
-grow a ramp toward daylight with probability `entrances`. For one-block
+grow a ramp toward daylight with probability `entrances`. The ramp aims
+for `exit_height` blocks above sea level (at least 1). For one-block
 steps even at maximum jitter, `drop + 8` must fit within 74% of
-`spacing - 20`, and `start + 28` within 80% of `spacing`. High ground
-can cover a ramp. The sea and the `clearing` radius around the starting
+`spacing - 20`, and `start + exit_height + 4` within 80% of
+`spacing`. High ground can cover a ramp. Raise the exit and increase
+spacing on planets with high plateaus. The sea and the `clearing` radius around the starting
 coordinates keep solid roofs.
 
 Give 1–16 habitats. Each scores its own 3D noise at a junction, plus

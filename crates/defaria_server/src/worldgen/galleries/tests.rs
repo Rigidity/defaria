@@ -49,7 +49,7 @@ fn mouths_have_broken_banks_and_a_continuous_low_route() {
         let a = net.junction(IVec3::ZERO);
         let mut b = a;
         b.pos.x += net.def.spacing;
-        b.pos.y = net.sea + Galleries::EXIT_HEIGHT;
+        b.pos.y = net.sea + net.def.exit_height;
         let mut slices = vec![Vec::new(); net.def.spacing as usize + 1];
         net.path(
             a,
@@ -73,14 +73,68 @@ fn mouths_have_broken_banks_and_a_continuous_low_route() {
                 .map(|&(z, _)| z)
                 .collect();
             assert!((0..=1).contains(&(y - last)));
-            assert!(low.iter().any(|z| previous.contains(z)));
+            let reachable: Vec<_> = low
+                .chunk_by(|a, b| *b == *a + 1)
+                .filter(|run| run.iter().any(|z| previous.contains(z)))
+                .flatten()
+                .copied()
+                .collect();
+            assert!(!reachable.is_empty());
             banks += usize::from(slice.iter().any(|&(_, h)| h >= y + 2));
-            previous = low;
+            previous = reachable;
             last = y;
         }
+        assert!(previous.contains(&b.pos.z));
         assert_eq!(last, b.pos.y);
         assert!(banks > 10, "flat cross-sections on seed {seed}");
     }
+}
+
+#[test]
+fn raised_exits_reach_high_plateaus_in_chunks_and_distant_land() {
+    let mut planet = fixture()
+        .planets
+        .iter()
+        .find(|p| p.id == "fixture:underground")
+        .unwrap()
+        .clone();
+    let sea = planet.sea.level;
+    let land = planet.shape.land_mut().unwrap();
+    land.height = (sea + 60) as f32;
+    land.hill_height = 0.;
+    for knot in land
+        .continental_height
+        .iter_mut()
+        .chain(&mut land.peak_height)
+    {
+        knot.y = 0.;
+        knot.slope = 0.;
+    }
+    let def = planet.galleries.as_mut().unwrap();
+    def.spacing = 160;
+    def.entrances = 1.;
+    def.exit_height = 60;
+    def.clearing = 0;
+    let terrain = Terrain::new(17, &planet);
+    let net = terrain.galleries.as_ref().unwrap();
+    let start = net.junction(IVec3::ZERO);
+    let mut at = generated(&terrain);
+    let mut openings = 0;
+    for dir in [IVec2::X, IVec2::Y, IVec2::NEG_X, IVec2::NEG_Y] {
+        let end = start.pos.xz() + dir * net.def.spacing;
+        for x in end.x - 10..=end.x + 10 {
+            for z in end.y - 10..=end.y + 10 {
+                let col = terrain.column_at(x, z);
+                let p = IVec3::new(x, col.top - 1, z);
+                assert!(p.y > sea + 48);
+                let open = col.caves.unwrap().open;
+                assert_eq!(open, net.far_mouth(p, col.band.floor()));
+                assert_eq!(open, fixture().state(at(p)).collision.is_empty());
+                openings += usize::from(open);
+            }
+        }
+    }
+    assert!(openings > 0);
 }
 
 #[test]

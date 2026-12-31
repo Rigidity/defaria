@@ -985,7 +985,7 @@ impl Terrain {
             // whose rims, a block outside them, reach in.
             let reach = IVec2::splat(defaria_core::content::MAX_TREE_REACH.max(1));
             let margin = if self.galleries.is_some() {
-                reach.max(IVec2::splat(12))
+                reach.max(IVec2::splat(galleries::BASIN_REACH))
             } else {
                 reach
             };

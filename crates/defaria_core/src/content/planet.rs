@@ -83,7 +83,6 @@ pub type Galleries = super::schema::GalleriesDef<BlockState>;
 impl Galleries {
     pub const HORIZONTAL_JITTER: i32 = 10;
     pub const VERTICAL_JITTER: i32 = 4;
-    pub const EXIT_HEIGHT: i32 = 24;
     pub const EXIT_LANDING: f32 = 0.20;
     pub const EXIT_GRADE: f32 = 1. - Self::EXIT_LANDING;
     pub const PATH_LANDING: f32 = 0.13;
@@ -862,9 +861,14 @@ fn bake_galleries(
     let max_drop = (spacing / 2.)
         .min(shortest * Galleries::PATH_GRADE - 2. * jitter)
         .floor();
-    let max_start = (spacing * Galleries::EXIT_GRADE - Galleries::EXIT_HEIGHT as f32 - jitter)
-        .min(64.)
-        .floor();
+    let rise = (spacing * Galleries::EXIT_GRADE - jitter).floor();
+    check(
+        "galleries.exit_height",
+        def.exit_height as f32,
+        1.,
+        rise - 20.,
+    )?;
+    let max_start = (rise - def.exit_height as f32).min(64.);
     check("galleries.drop", def.drop as f32, 28., max_drop)?;
     check("galleries.start", def.start as f32, 20., max_start)?;
     check("galleries.entrances", def.entrances, 0., 1.)?;
@@ -983,6 +987,7 @@ fn bake_galleries(
         spacing: def.spacing,
         drop: def.drop,
         start: def.start,
+        exit_height: def.exit_height,
         entrances: def.entrances,
         descent: def.descent,
         clearing: def.clearing,

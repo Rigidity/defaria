@@ -1972,6 +1972,9 @@ pub struct GalleriesDef<S = StateDef> {
     pub drop: i32,
     /// Depth of the highest junctions below sea level, 20 to 64, limited by the available ramp length.
     pub start: i32,
+    /// Height above sea level to aim for. Together with start and 4 blocks of
+    /// jitter this must fit into 80% of the spacing. At least 1.
+    pub exit_height: i32,
     /// Chance of a ramp to the surface from a top junction.
     pub entrances: f32,
     /// Chance that a branch connects to the next level down.

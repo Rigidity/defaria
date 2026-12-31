@@ -161,7 +161,7 @@
   // Three overlapping underground habitats, independent of the surface.
   // The bounded caves in shape are retained for generator 8 saves.
   galleries: {
-    spacing: 80, drop: 32, descent: 0.38, start: 24, entrances: 0.68, clearing: 28,
+    spacing: 80, drop: 32, descent: 0.38, start: 24, exit_height: 24, entrances: 0.68, clearing: 28,
     scale: 172, squash: 1.85, depth: 420,
     habitats: [
       // Broad, low grottoes. The dense velvet on the dirt gives away water.

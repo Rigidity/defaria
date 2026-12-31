@@ -42,7 +42,7 @@
     cliff: 4.5,
   },
   galleries: {
-    spacing: 80, drop: 32, descent: 0.38, start: 24, entrances: 0.7, clearing: 20,
+    spacing: 80, drop: 32, descent: 0.38, start: 24, exit_height: 24, entrances: 0.7, clearing: 20,
     scale: 160, squash: 2, depth: 200,
     habitats: [{
       bias: 0, deep: 0, width: 4, radius: 15, height: 10,
