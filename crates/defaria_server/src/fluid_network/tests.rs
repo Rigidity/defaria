@@ -1183,38 +1183,66 @@ fn water_on(app: &App, pos: IVec3) -> u64 {
         .map_or(0, |net| net.amount(WATER))
 }
 
-/// The pipes' fluid comes through an autosave that falls on the frame
-/// their chunk unloads, whichever frame that is.
+/// An autosave on the frame some or all of a network's pipes unload
+/// keeps its pool exactly once, both on return and on reopening the save.
 #[test]
 fn pipes_keep_their_fluid_when_an_autosave_falls_on_an_unload() {
-    for offset in 0..4 {
-        let folder = temp_folder("fluid-autosave-unload");
-        let line = |x: i32| IVec3::new(x, Y, 24);
-        let mut app = app(Some(&folder));
-        fill(&mut app, line(10), line(21), block("fixture:pipe"));
-        let id = app.world().resource::<Networks>().at(line(10)).unwrap();
-        app.world_mut()
-            .resource_mut::<NetworkMap<FluidNet>>()
-            .get_mut(id)
-            .add(WATER, 5999);
-        // Autosaves every frame, while walking away and back.
-        app.world_mut()
-            .resource_mut::<StreamingSettings>()
-            .autosave_seconds = 0.0;
-        for _ in 0..offset {
-            std::thread::sleep(Duration::from_millis(30));
+    use crate::streaming::{ChunksSaving, save_failure};
+    use defaria_core::world::ChunkCoord;
+
+    let line = |x: i32| IVec3::new(x, Y, 24);
+    let root = temp_folder("fluid-autosave-unload");
+    // Never reuse a region path between worlds: settle waits for streaming,
+    // but a background region write can still finish after the app drops.
+    for (name, away, both) in [
+        ("east", HOME - Vec3::X * 16.0, false),
+        ("both", HOME - Vec3::Z * 200.0, true),
+    ] {
+        let folder = root.join(name);
+        {
+            let mut app = app(Some(&folder));
+            fill(&mut app, line(10), line(21), block("fixture:pipe"));
+            assert_eq!(water_on(&app, line(10)), 0);
+            let id = app.world().resource::<Networks>().at(line(10)).unwrap();
+            app.world_mut()
+                .resource_mut::<NetworkMap<FluidNet>>()
+                .get_mut(id)
+                .add(WATER, 5999);
+
+            // The loader's new transform reaches the plan next frame.
+            walk_to(&mut app, away);
             app.update();
+            {
+                let mut settings = app.world_mut().resource_mut::<StreamingSettings>();
+                settings.unload_frames = 1;
+                settings.autosave_seconds = 0.0;
+            }
+            // SaveOnExit clears the plan after Last.
+            app.add_systems(
+                Last,
+                (move |saving: Res<ChunksSaving>| {
+                    assert!(saving.loaded);
+                    let unloading = |x| saving.unloading.contains(&ChunkCoord::split(line(x)).0.0);
+                    assert!(unloading(21));
+                    assert_eq!(unloading(10), both);
+                })
+                .run_if(run_once),
+            );
+            app.update();
+            app.world_mut()
+                .resource_mut::<StreamingSettings>()
+                .autosave_seconds = 1000.0;
+            settle(&mut app);
+            crate::testing::finish_saving(&mut app);
+            assert!(save_failure(app.world()).is_none());
+            walk_to(&mut app, HOME);
+            settle(&mut app);
+            run(&mut app, 0.2);
+            assert_eq!(water_on(&app, line(10)), 5999, "return, {name}");
         }
-        std::thread::sleep(Duration::from_millis(30));
-        walk_to(&mut app, HOME - Vec3::new(0.0, 0.0, 200.0));
-        settle(&mut app);
-        app.world_mut()
-            .resource_mut::<StreamingSettings>()
-            .autosave_seconds = 1000.0;
-        walk_to(&mut app, HOME);
-        settle(&mut app);
-        run(&mut app, 0.2);
-        assert_eq!(water_on(&app, line(10)), 5999, "offset {offset}");
+        let mut reopened = app(Some(&folder));
+        run(&mut reopened, 0.2);
+        assert_eq!(water_on(&reopened, line(10)), 5999, "restart, {name}");
     }
 }
 
