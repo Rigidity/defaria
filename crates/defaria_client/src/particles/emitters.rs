@@ -15,7 +15,7 @@ use crate::voxel_material::BlockTiles;
 use defaria_core::{
     content::{BlockState, Content, Direction, GivesOff, ParticleEffect},
     player::{Eyes, LocalPlayer},
-    world::{CHUNK_SIZE, Chunk, ChunkCoord, ChunkMap},
+    world::{CHUNK_SIZE, Chunk, ChunkCoord, ChunkMap, ChunkReader},
 };
 
 /// The most blocks giving off particles at once: the nearest.
@@ -83,8 +83,22 @@ fn in_chunk(content: &Content, coord: ChunkCoord, chunk: &Chunk) -> Vec<(IVec3, 
         return Vec::new();
     }
     (chunk.voxels().iter().enumerate())
-        .filter(|&(_, &state)| gives_off(state))
-        .map(|(index, &state)| (coord.origin() + Chunk::position_of(index), state))
+        .filter_map(|(index, &state)| {
+            let source = content.state(state).gives_off?;
+            let local = Chunk::position_of(index);
+            // Cull the interior of a canopy once per chunk change.
+            // Leave cross-chunk neighbours to the live check below.
+            if source.air_only {
+                let start = local + source.at.floor().as_ivec3();
+                if start.min_element() >= 0
+                    && start.max_element() < CHUNK_SIZE as i32
+                    && !chunk.at(start).is_air()
+                {
+                    return None;
+                }
+            }
+            Some((coord.origin() + local, state))
+        })
         .collect()
 }
 
@@ -95,6 +109,22 @@ fn covered(pos: IVec3, at: Vec3, opaque: impl Fn(IVec3) -> bool) -> bool {
     let from = pos + at.floor().as_ivec3();
     let sides = || Direction::ALL.map(|side| pos + side.normal());
     opaque(from) && (from != pos || sides().into_iter().all(opaque))
+}
+
+/// Checked both when choosing sources and when a burst is due: the
+/// source or the space in front of it can change between selections.
+fn exposed(content: &Content, reader: &ChunkReader, pos: IVec3, source: GivesOff) -> bool {
+    if source.air_only {
+        return matches!(
+            reader.get_with_fluid(pos + source.at.floor().as_ivec3()),
+            Some((BlockState::AIR, None))
+        );
+    }
+    !covered(pos, source.at, |at| {
+        reader
+            .get(at)
+            .is_some_and(|state| content.state(state).is_opaque())
+    })
 }
 
 /// The most particles a block giving off `effect` once `every` so many
@@ -109,7 +139,7 @@ pub(super) fn choose(
     time: Res<Time>,
     content: Res<Content>,
     map: Res<ChunkMap>,
-    chunks: Query<&Chunk>,
+    chunks: Query<&'static Chunk>,
     players: Query<Eyes, With<LocalPlayer>>,
     mut emitters: ResMut<Emitters>,
     mut since: Local<f32>,
@@ -130,23 +160,26 @@ pub(super) fn choose(
         })
         .filter(|&(distance, _)| distance <= EMITTER_RANGE * EMITTER_RANGE)
         .collect();
-    // By where they are too, so those as near as each other don't take
-    // turns.
-    near.sort_by(|(a, (at, _)), (b, (other, _))| {
-        (a.total_cmp(b)).then_with(|| at.to_array().cmp(&other.to_array()))
+    let reader = ChunkReader::new(&map, &chunks);
+    near.retain(|&(_, (pos, state))| {
+        content
+            .state(state)
+            .gives_off
+            .is_some_and(|source| exposed(&content, &reader, pos, source))
     });
-    let opaque = |pos: IVec3| {
-        let (coord, local) = ChunkCoord::split(pos);
-        (map.get(coord).and_then(|chunk| chunks.get(chunk).ok()))
-            .is_some_and(|chunk| content.state(chunk.at(local)).is_opaque())
+    // Break ties by position and only sort the few we can use.
+    let order = |(a, (at, _)): &(f32, (IVec3, BlockState)),
+                 (b, (other, _)): &(f32, (IVec3, BlockState))| {
+        a.total_cmp(b)
+            .then_with(|| at.to_array().cmp(&other.to_array()))
     };
+    if near.len() > MAX_EMITTERS {
+        near.select_nth_unstable_by(MAX_EMITTERS, order);
+        near.truncate(MAX_EMITTERS);
+    }
+    near.sort_unstable_by(order);
     let mut alive = 0;
     emitters.nearest = (near.into_iter().map(|(_, emitter)| emitter))
-        .filter(|&(pos, state)| {
-            let gives_off = content.state(state).gives_off;
-            gives_off.is_some_and(|gives_off| !covered(pos, gives_off.at, opaque))
-        })
-        .take(MAX_EMITTERS)
         // Those that fit, but for the first, however many it gives off.
         .take_while(|&(_, state)| {
             let first = alive == 0;
@@ -172,7 +205,11 @@ pub(super) fn give_off(
     time: Res<Time>,
     content: Res<Content>,
     tiles: Res<BlockTiles>,
+    materials: Option<Res<Assets<StandardMaterial>>>,
     emitters: Res<Emitters>,
+    map: Res<ChunkMap>,
+    chunks: Query<&'static Chunk>,
+    players: Query<Eyes, With<LocalPlayer>>,
     particles: Query<(), With<Particle>>,
     mut bursts: MessageWriter<Burst>,
     mut rng: Local<Dice>,
@@ -180,6 +217,11 @@ pub(super) fn give_off(
     if emitters.nearest.is_empty() {
         return;
     }
+    let Some(eyes) = players.iter().next() else {
+        return;
+    };
+    let eyes = eyes.transform().translation;
+    let reader = ChunkReader::new(&map, &chunks);
     let (now, last) = (time.elapsed_secs_f64(), time.delta_secs_f64());
     let mut room = (MAX_PARTICLES / 2).saturating_sub(particles.iter().count());
     for &(pos, state) in &emitters.nearest {
@@ -189,12 +231,23 @@ pub(super) fn give_off(
         if !due(pos, gives_off.puffs.every, now - last, now) {
             continue;
         }
+        if (pos.as_dvec3() + 0.5).distance_squared(eyes) > f64::from(EMITTER_RANGE * EMITTER_RANGE)
+            || reader.get(pos) != Some(state)
+            || !exposed(&content, &reader, pos, gives_off)
+        {
+            continue;
+        }
         let Some(left) = room.checked_sub(effect.count) else {
             continue;
         };
-        room = left;
         let at = (pos - origin.offset()).as_vec3() + gives_off.at;
         let burst = block_effect_burst(&content, &tiles.0, effect, state, at, &mut rng);
+        // A rendered client waiting for tiles would otherwise keep white
+        // flecks for their full lifetime. Headless logic tests have no tiles.
+        if materials.is_some() && tiles.0.is_empty() && burst.colors.is_empty() {
+            continue;
+        }
+        room = left;
         bursts.write(Burst {
             kept_in: true,
             ..burst
@@ -225,7 +278,7 @@ mod tests {
     use defaria_core::{
         content::{block, block_with, fixture},
         player::tests::local_player_at,
-        testing::{chunk_app, insert_chunk},
+        testing::{chunk_app, insert_chunk, unload_chunk},
         world::Voxels,
     };
 
@@ -453,6 +506,95 @@ mod tests {
         let world = app.world_mut();
         let alive = world.query::<&Particle>().iter(world).count();
         assert!((900..=MAX_PARTICLES / 2).contains(&alive), "{alive}");
+    }
+
+    #[test]
+    fn air_only_checks_across_chunks_and_rechecks_before_emitting() {
+        let mut content = fixture().clone();
+        let leaf = block("leaves");
+        let source = content.states[leaf.0 as usize].gives_off.as_mut().unwrap();
+        source.puffs.every = 0.05;
+        let mut app = app(content);
+        let pos = IVec3::new(8, 16, 8);
+        insert_chunk(&mut app, IVec3::Y, Chunk::default());
+        set(&mut app, pos, leaf);
+        set(&mut app, pos - IVec3::Y, block("glass"));
+        assert!(bursts(&mut app, 10).is_empty());
+        set(&mut app, pos - IVec3::Y, BlockState::AIR);
+        let seen = bursts(&mut app, 8);
+        assert!(!seen.is_empty());
+        assert!(
+            seen.iter()
+                .all(|b| b.flutter == Some(1.65) && b.at.y < 16.0)
+        );
+        set(&mut app, pos - IVec3::Y, block("glass"));
+        assert!(bursts(&mut app, 1).is_empty(), "covered before reselection");
+        set(&mut app, pos - IVec3::Y, BlockState::AIR);
+        bursts(&mut app, 3);
+        set(&mut app, pos, BlockState::AIR);
+        assert!(bursts(&mut app, 1).is_empty(), "removed before reselection");
+        assert_eq!(app.world().resource::<Emitters>().nearest, [(pos, leaf)]);
+
+        set(&mut app, pos, leaf);
+        let mut below = unload_chunk(&mut app, IVec3::ZERO);
+        assert!(bursts(&mut app, 6).is_empty(), "unloaded");
+        below.fill_fluid_at(pos - IVec3::Y, block("water"));
+        insert_chunk(&mut app, IVec3::ZERO, below);
+        assert!(bursts(&mut app, 6).is_empty(), "water");
+        unload_chunk(&mut app, IVec3::ZERO);
+        insert_chunk(&mut app, IVec3::ZERO, Chunk::default());
+        assert!(!bursts(&mut app, 8).is_empty(), "open again");
+    }
+
+    #[test]
+    fn distance_and_placement_are_checked_before_the_next_selection() {
+        use defaria_core::player::tests::{local, put_eyes};
+        use defaria_core::use_action::UseStep;
+        let mut content = fixture().clone();
+        let leaf = block("leaves");
+        content.states[leaf.0 as usize]
+            .gives_off
+            .as_mut()
+            .unwrap()
+            .puffs
+            .every = 0.05;
+        let mut app = app(content);
+        let pos = IVec3::splat(8);
+        set(&mut app, pos, leaf);
+        assert!(!bursts(&mut app, 6).is_empty());
+        let player = local(&mut app);
+        put_eyes(app.world_mut(), player, Transform::from_xyz(41.0, 8.0, 8.0));
+        assert!(bursts(&mut app, 1).is_empty(), "outside the range");
+        put_eyes(app.world_mut(), player, Transform::from_xyz(8.0, 8.0, 8.0));
+        assert_eq!(bursts(&mut app, 1).len(), 1);
+        app.add_systems(
+            Update,
+            (move |mut voxels: Voxels| {
+                voxels.set(pos - IVec3::Y, block("glass"));
+            })
+            .in_set(UseStep::Place),
+        );
+        assert!(bursts(&mut app, 1).is_empty(), "covered this frame");
+        assert_eq!(app.world().resource::<Emitters>().nearest, [(pos, leaf)]);
+    }
+
+    #[test]
+    fn rendered_texture_particles_wait_for_their_colours() {
+        let mut content = fixture().clone();
+        let leaf = block("leaves");
+        let state = &mut content.states[leaf.0 as usize];
+        state.gives_off.as_mut().unwrap().puffs.every = 0.05;
+        let layer = state.faces[0].layer as usize;
+        let mut app = app(content);
+        app.init_resource::<Assets<StandardMaterial>>();
+        set(&mut app, IVec3::splat(8), leaf);
+        assert!(bursts(&mut app, 8).is_empty());
+        let mut tiles = vec![vec![]; layer + 1];
+        tiles[layer] = vec![34, 112, 43, 255];
+        app.insert_resource(BlockTiles(tiles));
+        let seen = bursts(&mut app, 4);
+        assert!(!seen.is_empty());
+        assert_eq!(seen[0].colors[0], Color::srgb_u8(34, 112, 43));
     }
 
     /// Blocks in a row take turns, each as often as it should.

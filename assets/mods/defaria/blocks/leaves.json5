@@ -8,6 +8,7 @@
   },
   model: "cube",
   render: "cutout",
+  gives_off: { particles: "falling_leaf", every: 28, at: [0.5, -0.12, 0.5], air_only: true },
   // Light loses a level more a block in them: the shade under a tree.
   light_filter: 1,
   textures: { all: { texture: "leaves", materials: { wood: "{wood}" } } },

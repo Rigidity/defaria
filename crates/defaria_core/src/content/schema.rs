@@ -321,6 +321,9 @@ pub struct GivesOffDef {
     /// the middle.
     #[serde(default = "middle")]
     pub at: [f32; 3],
+    /// Emit only if the burst centre is in empty air (no block or fluid).
+    #[serde(default)]
+    pub air_only: bool,
 }
 
 fn middle() -> [f32; 3] {
@@ -404,6 +407,21 @@ pub struct AnimationDef {
     /// second.
     #[serde(default)]
     pub scroll: f32,
+    /// Pulse the brightness of the top rows of the texture on a block.
+    #[serde(default)]
+    pub flicker: Option<FlickerDef>,
+}
+
+/// Animated emission from a band of texels. Does not change world lighting.
+#[derive(Deserialize, JsonSchema, Debug, Clone, Copy, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct FlickerDef {
+    /// How many rows of pixels glow, counting from the top of the tile (1 to 16).
+    pub rows: u32,
+    /// Maximum added brightness as a multiple of the texture, 0 to 4.
+    pub glow: f32,
+    /// Main oscillations per second, above 0 and up to 10.
+    pub rate: f32,
 }
 
 /// One grayscale image and what colors it: a material, or a palette given
@@ -1816,6 +1834,13 @@ pub struct ParticlesDef {
     /// off, or white if it's no block they come off.
     #[serde(default)]
     pub colors: Vec<String>,
+    /// Show at full brightness. On a luminous block with no colours listed,
+    /// use the block's light colour.
+    #[serde(default)]
+    pub unlit: bool,
+    /// Seconds per sideways swing and tumble, 0.25 to 10. Omit for straight flight.
+    #[serde(default)]
+    pub flutter: Option<f32>,
     /// How far from the middle they start, each way, in blocks.
     #[serde(default)]
     pub spread: f32,

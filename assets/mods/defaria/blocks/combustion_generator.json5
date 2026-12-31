@@ -19,7 +19,8 @@
   // The cube's north face is the front.
   textures: { side: "machine_fins", end: "machine_side", north: "combustion_generator_front" },
   variants: [
-    { when: { lit: "true" }, textures: { north: "combustion_generator_front_lit" }, light: [6, 4, 2], glows: { north: 10 } },
+    { when: { lit: "true" }, textures: { north: "combustion_generator_front_lit" }, light: [6, 4, 2], glows: { north: 10 },
+      gives_off: { particles: "fire_spark", every: 1.15, at: [0.5, 0.37, -0.105], air_only: true } },
     { when: { facing: "south" }, rotate: [0, 180, 0] },
     { when: { facing: "east" }, rotate: [0, 270, 0] },
     { when: { facing: "west" }, rotate: [0, 90, 0] },

@@ -505,6 +505,20 @@ The game's clock restarts every hour, so a loop (frames times
 `frame_time`) and a scroll that fit a whole number of times into an hour
 never jump.
 
+A texture can pulse with light even with a single image. For example,
+the flame in `textures/torch.json5` occupies the top five rows of the tile.
+
+```json5
+animation: { flicker: { rows: 5, glow: 2.8, rate: 1.5 } },
+```
+
+`rows` counts pixels from the top of the texture (1 to 16). The glow
+brightens the existing colours by up to `glow` times their brightness
+(0 to 4). `rate` controls the main rhythm in cycles per second (above 0,
+at most 10). The pulse travels up the rows with a phase set by the
+voxel lighting each face. The model, texture coordinates and light cast
+stay fixed. Fluid faces ignore this setting.
+
 ### Connected textures
 
 A texture with `connect` joins its neighbours: where a face showing it
@@ -1859,6 +1873,10 @@ variants: [
   block's low corner as in its model, each -1 to 2. It turns with the
   block's `rotate`. The default is the block's middle, `[0.5, 0.5, 0.5]`:
   inside a full block, where they're hidden until they fly out.
+- **`air_only`** requires the burst centre to be in a loaded voxel with
+  no block or fluid. For example, `at: [0.5, -0.12, 0.5], air_only: true`
+  sheds leaves only under exposed branches. Leave it off for effects that
+  start in the block itself.
 
 It's only for show, so each player sees their own: only the 64 nearest
 blocks within 32 blocks of a player give any off, and fewer if theirs
@@ -3663,6 +3681,14 @@ its life. Players see a burst when it happens in their range.
 `colors`, they're picked from the texture of the block they come off (its
 `particles` or `gives_off`), so one effect does for many blocks; anywhere
 else they're white.
+
+- `unlit: true` keeps sparks bright even in the dark. With no `colors`
+  on a light source, unlit particles take its light colour at full
+  brightness instead of sampling the texture. They cast no light.
+- `flutter` makes each particle swing sideways and tumble. Give the
+  period in seconds (0.25 to 10). `speed` sets the maximum sideways
+  speed, with vertical motion from `lift` and `gravity` alone. Leave it
+  out for the usual outward flight.
 
 ## Sounds
 

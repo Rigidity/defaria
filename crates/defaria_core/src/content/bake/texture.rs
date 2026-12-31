@@ -174,10 +174,19 @@ fn animation(def: AnimationDef) -> Result<Animation, String> {
             def.scroll
         ));
     }
+    if let Some(f) = def.flicker
+        && !((1..=16).contains(&f.rows)
+            && (0.0..=4.0).contains(&f.glow)
+            && 0.0 < f.rate
+            && f.rate <= 10.0)
+    {
+        return Err("invalid `flicker`: need rows 1 to 16, glow 0 to 4 and 0 < rate <= 10".into());
+    }
     Ok(Animation {
         frame_time: def.frame_time,
         blend: def.blend,
         scroll: def.scroll,
+        flicker: def.flicker,
     })
 }
 

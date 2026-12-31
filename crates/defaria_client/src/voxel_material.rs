@@ -700,6 +700,9 @@ mod tests {
                 "scroll: f32,",
                 "blend: u32,",
                 "pieces: u32,",
+                "rows: u32,",
+                "glow: f32,",
+                "rate: f32,",
             ]
         );
         assert_eq!(fields.len(), block_texture::ANIMATION_WORDS);
@@ -1010,6 +1013,20 @@ mod tests {
         let at = tile * per_layer as usize;
         let data = texture.data.as_ref().unwrap();
         assert_eq!(data[at..at + 4], darkest.to_u8_array());
+    }
+
+    #[test]
+    fn flicker_reaches_the_shader_on_a_single_frame_tile() {
+        let mut app = app();
+        built_texture(&mut app);
+        let index = fixture_texture("fern") as usize;
+        let start = index * block_texture::ANIMATION_WORDS;
+        let words = table(&app);
+        assert_eq!(words[start], 1);
+        assert_eq!(
+            &words[start + 6..start + block_texture::ANIMATION_WORDS],
+            &[7, 0.1_f32.to_bits(), 0.5_f32.to_bits()]
+        );
     }
 
     /// Hot reloading an animated image with a different number of frames

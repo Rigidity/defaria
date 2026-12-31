@@ -89,6 +89,10 @@ struct Animation {
     // A connected texture's first other piece's array layer, the rest
     // following it; 0 if it doesn't connect.
     pieces: u32,
+    // The top rows can glow, independently of the frame sequence.
+    rows: u32,
+    glow: f32,
+    rate: f32,
 };
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(3) var<storage, read> animations: array<Animation>;
@@ -669,6 +673,19 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let ao = mix(OCCLUDED, 1.0, occlusion / 3.0);
     var alpha = cut_out(texel.a);
     var color = texel.rgb * light * ao;
+    if animation.rows > 0u && (in.face.y & WRAPS) == 0u {
+        let row = floor(in.uv.y * size.y);
+        if row < f32(animation.rows) {
+            // The origin shifts in multiples of 32. Keep the same phase
+            // across a shift, with a small delay up the rows of the tile.
+            let cell = vec3<f32>(in.lit_voxel & vec3<i32>(31));
+            let seed = fract(dot(cell, vec3<f32>(0.618034, 0.414214, 0.732051)));
+            let t = time * animation.rate + row * 0.045;
+            let waves = sin(6.2831853 * (t * vec3<f32>(1.0, 1.73, 0.47) + seed * vec3<f32>(1.0, 3.0, 5.0)));
+            let pulse = dot(waves, vec3<f32>(0.48, 0.22, 0.30));
+            color += texel.rgb * animation.glow * smoothstep(-0.75, 0.85, pulse);
+        }
+    }
     let reach = lighting.sky.w;
     if (in.face.y & (FAR | WRAPS)) == (FAR | WRAPS) && reach > 0.0 {
         // Far water: deep water's colour, the surface over the dark under

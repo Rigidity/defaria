@@ -602,6 +602,10 @@ fn textures_load_their_animation() {
             r#"{ layers: [{ image: "a", material: "grey" }], animation: { frame_time: Infinity } }"#,
         ),
         (
+            "textures/invalid_rows.json5",
+            r#"{ layers: [{ image: "a", material: "grey" }], animation: { flicker: { rows: 17, glow: 1, rate: 2 } } }"#,
+        ),
+        (
             "textures/unknown.json5",
             r#"{ layers: [{ image: "a", material: "grey" }], animation: { scroll: NaN } }"#,
         ),
@@ -612,7 +616,8 @@ fn textures_load_their_animation() {
         Some(Animation {
             frame_time: Some(0.25),
             blend: true,
-            scroll: 2.0
+            scroll: 2.0,
+            flicker: None,
         })
     );
     assert_eq!(
@@ -620,7 +625,8 @@ fn textures_load_their_animation() {
         Some(Animation {
             frame_time: None,
             blend: false,
-            scroll: 1.0
+            scroll: 1.0,
+            flicker: None,
         })
     );
     assert_eq!(texture("test:a").unwrap().animation, None);
@@ -629,6 +635,7 @@ fn textures_load_their_animation() {
         ("backwards", "scroll"),
         ("endless", "frame_time"),
         ("unknown", "scroll"),
+        ("invalid_rows", "flicker"),
     ] {
         assert!(texture(&format!("test:{id}")).is_none(), "{id}");
         assert!(

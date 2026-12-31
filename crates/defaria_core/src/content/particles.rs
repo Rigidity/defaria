@@ -20,6 +20,8 @@ pub struct ParticleEffect {
     pub count: usize,
     /// None: those of the block it comes off.
     pub colors: Vec<Color>,
+    pub unlit: bool,
+    pub flutter: Option<f32>,
     pub spread: f32,
     pub speed: f32,
     pub lift: f32,
@@ -59,6 +61,11 @@ pub fn bake_particles(id: &str, def: &ParticlesDef) -> Result<ParticleEffect, St
         id: id.into(),
         count: def.count,
         colors,
+        unlit: def.unlit,
+        flutter: def
+            .flutter
+            .map(|period| check("flutter", period, 0.25..=10.0))
+            .transpose()?,
         spread: check("spread", def.spread, 0.0..=4.0)?,
         speed: check("speed", def.speed, 0.0..=20.0)?,
         lift: check("lift", def.lift, -20.0..=20.0)?,
@@ -156,6 +163,7 @@ pub struct GivesOff {
     pub puffs: Puffs,
     /// Where they come off, from the block's low corner, as it's turned.
     pub at: Vec3,
+    pub air_only: bool,
 }
 
 /// How far from the block's low corner, each way, [`GivesOff::at`] may be.
@@ -179,6 +187,7 @@ pub fn bake_gives_off(
     let middle = Vec3::splat(0.5);
     Ok(GivesOff {
         puffs,
+        air_only: def.air_only,
         at: rotation(rotate)? * (Vec3::from(def.at) - middle) + middle,
     })
 }
@@ -191,6 +200,8 @@ mod tests {
     fn def() -> ParticlesDef {
         ParticlesDef {
             count: 8,
+            unlit: false,
+            flutter: None,
             colors: vec!["#ffffff".into(), "#808080".into()],
             spread: 0.3,
             speed: 0.5,
@@ -214,6 +225,10 @@ mod tests {
         let plain = bake_particles("test:bits", &ParticlesDef { colors, ..def() }).unwrap();
         assert!(plain.colors.is_empty());
         for bad in [
+            ParticlesDef {
+                flutter: Some(0.0),
+                ..def()
+            },
             ParticlesDef { count: 0, ..def() },
             ParticlesDef {
                 count: MAX_COUNT + 1,
