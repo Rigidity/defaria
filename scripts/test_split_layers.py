@@ -100,7 +100,8 @@ class Split(unittest.TestCase):
         for down in [15, 1]:
             with self.assertRaises(Problem):
                 split_layers.lower(split_layers.lower(rows, 15), down)
-        for wrong in [-1, 16, True, "1"]:
+        self.assertEqual(split_layers.lower(moved, -2), rows)
+        for wrong in [-16, -1, 16, True, "1"]:
             with self.assertRaises(Problem):
                 split_layers.lower(rows, wrong)
         with self.assertRaises(Problem):

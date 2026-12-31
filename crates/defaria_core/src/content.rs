@@ -2655,7 +2655,7 @@ mod tests {
             "leaves ribbon_grass rattlebrush loose_stone loose_stick foldleaf duskbell pinlight \
              cinderbloom honeybell marshcap silverreed stillbloom raftleaf milkcap sapling glass \
              stained_glass thatch torch bedroll lamp powered_lamp wool \
-             wick_tip velvet_moss wick_lantern light_tile laid_item bellows glass_threads",
+             wick_tip velvet_moss wick_lantern light_tile laid_item bellows glass_threads ringcap lamproot",
         );
         let mut seen = 0;
         for block in &content.blocks {

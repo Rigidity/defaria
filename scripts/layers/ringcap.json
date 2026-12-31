@@ -1,0 +1,8 @@
+{
+  "source": "drafts/plants/home-ringed-cave-mushrooms_1.png",
+  "down": 2,
+  "layers": {
+    "ringcap": { "key": "c", "colors": ["#00053e", "#2747cb", "#01f4f2", "#82ffda", "#fefffe"], "levels": [0, 7] },
+    "ringcap_stem": { "key": "s", "colors": ["#5f9189", "#82bbac", "#b3ead0"], "levels": [0, 7] }
+  }
+}

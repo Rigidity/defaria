@@ -34,7 +34,7 @@ Settings:
   the folder in $DEFARIA_ART). 16 pixels wide, and 16 tall or a strip of
   16x16 frames.
 - `down`: optional, how many pixels to move the image down, so that a plant
-  drawn above the bottom edge stands on the ground. What it moves off must
+  drawn above the bottom edge stands on the ground. Negative moves up for hanging plants. What it moves off must
   be clear. `split` and `shades` are of the image once it's moved.
 - `layers`: each image to write, named as textures name it, under
   assets/mods/defaria/images. A pixel goes to the layer with the color
@@ -310,12 +310,16 @@ def layer_images(rows, settings):
 
 def lower(rows, down):
     """The image moved down, over the clear pixels under it."""
-    if type(down) is not int or not 0 <= down < SIZE:
-        raise Problem(f"`down` needs a whole number from 0 to {SIZE - 1}")
+    if type(down) is not int or not -SIZE < down < SIZE:
+        raise Problem(f"`down` needs a whole number from {1 - SIZE} to {SIZE - 1}")
     if down == 0:
         return rows
     if len(rows) != SIZE:
         raise Problem("`down` doesn't work on a strip of frames")
+    if down < 0:
+        if any(pixel[3] for row in rows[:-down] for pixel in row):
+            raise Problem(f"`down` would move pixels off the image's top {-down} rows")
+        return rows[-down:] + [[CLEAR] * len(rows[0]) for _ in range(-down)]
     if any(pixel[3] for row in rows[-down:] for pixel in row):
         raise Problem(f"`down` would move pixels off the image's bottom {down} rows")
     return [[CLEAR] * len(rows[0]) for _ in range(down)] + rows[:-down]
