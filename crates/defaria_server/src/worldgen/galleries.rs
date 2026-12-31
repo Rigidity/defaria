@@ -419,10 +419,11 @@ impl Network {
                         && (3.5..8.5).contains(&bank)
                         && n > 0.12
                         && roll(splitmix64(&mut rng))
-                            < h.richness * (0.45 + 0.55 * self.depth(j.pos.y))
+                            < h.richness[0].lerp(h.richness[1], self.depth(j.pos.y))
                     {
                         floor = ore;
                     }
+                    let mantle = distance <= 7. || floor != h.floor || n > -0.08;
                     if let Some(pos) = local(cut.floor - 1) {
                         if let Some(fluid) = wet {
                             chunk.set_at(pos, BlockState::AIR);
@@ -431,7 +432,7 @@ impl Network {
                                 VoxelFluid::of(fluid, terrain.blocks.sea.fill),
                                 FULL_FLUID,
                             );
-                        } else if distance <= 7. || floor != h.floor || n > -0.08 {
+                        } else if mantle {
                             // Thin the mantle into patches on the outer
                             // ledges, leaving some of the host rock visible.
                             let block = if floor == h.floor {
@@ -445,6 +446,7 @@ impl Network {
                     if wet.is_some() {
                         growth = None;
                     } else if (basin.is_some() || h.fluid.is_none())
+                        && mantle
                         && floor == h.floor
                         && bank < 6.8
                         && let Some(fringe) = h.fringe

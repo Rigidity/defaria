@@ -170,7 +170,7 @@
         floor: { block: "soil", properties: { soil: "dirt" } },
         fluid: { block: "water" }, pool_chance: 0.94, below: 0,
         fringe_chance: 0.42, fringe: { block: "velvet_moss" }, plant: { block: "ringcap" }, chance: 0.034,
-        richness: 0,
+        richness: [0, 0],
       },
       // Narrow passages open into tall fluted chambers. Find fuel here.
       {
@@ -178,7 +178,7 @@
         floor: { block: "shore_slate" },
         fringe_chance: 0, hanging: { block: "lamproot" }, chance: 0.026,
         pool_chance: 0, below: 96,
-        deposit: { block: "stone", properties: { ore: "volcanite" } }, richness: 0.34,
+        deposit: { block: "stone", properties: { ore: "volcanite" } }, richness: [0.153, 0.34],
       },
       // Deep, wide vaults. Cross the dry shelves for exposed Brindle.
       {
@@ -186,7 +186,7 @@
         floor: { block: "colored_sand", properties: { color: "black" } },
         fluid: { block: "lava" }, pool_chance: 0.82, below: 124,
         fringe_chance: 0, hanging: { block: "lamproot" }, chance: 0.018,
-        deposit: { block: "stone", properties: { ore: "brindle" } }, richness: 0.58,
+        deposit: { block: "stone", properties: { ore: "brindle" } }, richness: [0.261, 0.58],
       },
     ],
   },

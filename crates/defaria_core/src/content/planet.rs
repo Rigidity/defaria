@@ -835,39 +835,48 @@ fn bake_galleries(
     ground: Ground,
 ) -> Result<Galleries, String> {
     use super::schema::{GalleriesDef, HabitatDef};
-    let chance = |n: f32| (0.0..=1.0).contains(&n);
-    if !(64..=160).contains(&def.spacing)
-        || !(28..=def.spacing / 2).contains(&def.drop)
-        || !(20..=64).contains(&def.start)
-        || !chance(def.entrances)
-        || !chance(def.descent)
-        || def.clearing > MAX_HEIGHT as u32
-        || !(1.0..=MAX_HEIGHT).contains(&def.depth)
-        || !(1..=16).contains(&def.habitats.len())
-    {
-        return Err(
-            "galleries: check spacing, drop, start, entrances, clearing, depth and habitat count"
-                .into(),
-        );
+    fn check(field: &str, n: f32, min: f32, max: f32) -> Result<(), String> {
+        if !(min..=max).contains(&n) {
+            return Err(format!("`{field}` of {n}: it's {min} to {max}"));
+        }
+        Ok(())
     }
+    let spacing = def.spacing as f32;
+    check("galleries.spacing", spacing, 72., 160.)?;
+    // Worst case after junction jitter and the level landings on
+    // each curve. Keep even the shortest route to one block per step.
+    let max_drop = (spacing / 2.).min((spacing - 20.) * 0.74 - 8.).floor();
+    let max_start = (spacing * 0.8 - 24. - 4.).min(64.).floor();
+    check("galleries.drop", def.drop as f32, 28., max_drop)?;
+    check("galleries.start", def.start as f32, 20., max_start)?;
+    check("galleries.entrances", def.entrances, 0., 1.)?;
+    check("galleries.descent", def.descent, 0., 1.)?;
+    check("galleries.clearing", def.clearing as f32, 0., MAX_HEIGHT)?;
+    check("galleries.depth", def.depth, 1., MAX_HEIGHT)?;
+    check(
+        "galleries.habitats count",
+        def.habitats.len() as f32,
+        1.,
+        16.,
+    )?;
     noise3("galleries", def.scale, def.squash, 2)?;
     let mut habitats = Vec::new();
     for (i, h) in def.habitats.iter().enumerate() {
-        let at = format!("galleries.habitats[{}]", i);
-        if !(-1.0..=1.0).contains(&h.bias)
-            || !(-1.0..=1.0).contains(&h.deep)
-            || !(3.0..=7.0).contains(&h.width)
-            || !(9.0..=20.0).contains(&h.radius)
-            || !(5.0..=16.0).contains(&h.height)
-            || !chance(h.chance)
-            || !chance(h.pool_chance)
-            || !chance(h.fringe_chance)
-            || !chance(h.richness)
-            || h.below > MAX_HEIGHT as u32
-        {
-            return Err(format!(
-                "{at}: invalid bias, dimensions, chance, richness or depth"
-            ));
+        let at = format!("galleries.habitats[{i}]");
+        for (field, value, min, max) in [
+            ("bias", h.bias, -1., 1.),
+            ("deep", h.deep, -1., 1.),
+            ("width", h.width, 3., 7.),
+            ("radius", h.radius, 9., 20.),
+            ("height", h.height, 5., 16.),
+            ("chance", h.chance, 0., 1.),
+            ("pool_chance", h.pool_chance, 0., 1.),
+            ("fringe_chance", h.fringe_chance, 0., 1.),
+            ("richness[0]", h.richness[0], 0., 1.),
+            ("richness[1]", h.richness[1], 0., 1.),
+            ("below", h.below as f32, 0., MAX_HEIGHT),
+        ] {
+            check(&format!("{at}.{field}"), value, min, max)?;
         }
         let resolve = |s: &StateDef| {
             block_state(&s.block, &s.properties, namespace, content)

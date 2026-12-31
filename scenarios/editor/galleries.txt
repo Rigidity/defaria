@@ -15,6 +15,15 @@ undo
 set .galleries.habitats[0].plant.block "lamproot"
 errors some
 undo
+set .galleries.start 64
+errors some
+undo
+set .galleries.descent 1.1
+errors some
+undo
+set .galleries.habitats[1].richness[1] 2
+errors some
+undo
 set .galleries.drop 0
 errors some
 undo

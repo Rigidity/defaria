@@ -385,7 +385,7 @@ mod tests {
         std::fs::write(
             folder.join(WORLD_FILE),
             format!(
-                r#"{{ format: {WORLD_FORMAT}, seed: 3, generator: 8, planet: "fixture:home" }}"#
+                r#"{{ format: {WORLD_FORMAT}, seed: 233808922, generator: 8, planet: "fixture:underground" }}"#
             ),
         )
         .unwrap();
@@ -393,6 +393,20 @@ mod tests {
             .plugins(DayPlugin)
             .folder(Some(&folder))
             .build();
+        // A new chunk in the world we actually opened, where a
+        // generator 9 world would have the first underground pool.
+        use crate::worldgen::Terrain;
+        let content = app.world().resource::<Content>();
+        let planet = content.planet().unwrap();
+        assert_eq!(planet.id, "fixture:underground");
+        let coord = defaria_core::world::ChunkCoord(IVec3::new(2, -1, 2));
+        let source = app.world().resource::<WorldSource>();
+        let generated = source.terrain.as_ref().unwrap().chunk(coord);
+        assert_eq!(
+            generated,
+            Terrain::for_generator(233808922, planet, 8).chunk(coord)
+        );
+        assert_ne!(generated, Terrain::new(233808922, planet).chunk(coord));
         app.world_mut().write_message(AppExit::Success);
         app.update();
         let info = read_world(&folder).unwrap().unwrap();

@@ -1966,11 +1966,11 @@ pub struct SiteDef {
 #[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct GalleriesDef<S = StateDef> {
-    /// Typical separation of forks horizontally, 64 to 160 blocks.
+    /// Typical separation of forks horizontally, 72 to 160 blocks.
     pub spacing: i32,
-    /// Typical drop on a descending branch, 28 to half the spacing.
+    /// Typical drop on a descending branch, 28 to half the spacing, limited to a one-block grade.
     pub drop: i32,
-    /// Depth of the highest junctions below sea level, 20 to 64.
+    /// Depth of the highest junctions below sea level, 20 to 64, limited by the available ramp length.
     pub start: i32,
     /// Chance of a ramp to the surface from a top junction.
     pub entrances: f32,
@@ -2020,8 +2020,8 @@ pub struct HabitatDef<S = StateDef> {
     pub pool_chance: f32,
     /// Optional patches in the floor. Inherit the local host rock.
     pub deposit: Option<S>,
-    /// Share of eligible floor blocks in a patch, increasing at depth.
-    pub richness: f32,
+    /// Share of eligible floor blocks in a patch at sea level and full depth.
+    pub richness: [f32; 2],
     /// Minimum distance under sea level for pools and deposits.
     pub below: u32,
 }

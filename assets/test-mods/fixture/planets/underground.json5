@@ -47,8 +47,8 @@
     habitats: [{
       bias: 0, deep: 0, width: 4, radius: 15, height: 10,
       floor: { block: "stone" }, fluid: { block: "water" }, pool_chance: 1,
-      fringe_chance: 0.42, fringe: { block: "mushroom" }, plant: { block: "mushroom" }, chance: 0.05,
-      deposit: { block: "stone", properties: { ore: "iron" } }, richness: 0.35, below: 0,
+      fringe_chance: 0.42, fringe: { block: "mushroom" }, plant: { block: "mushroom" }, hanging: { block: "hanging_mushroom" }, chance: 0.05,
+      deposit: { block: "stone", properties: { ore: "iron" } }, richness: [0.16, 0.35], below: 0,
     }],
   },
 }

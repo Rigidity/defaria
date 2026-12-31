@@ -4355,17 +4355,19 @@ galleries: {
     bias: 0, deep: 0, width: 4, radius: 15, height: 10,
     floor: { block: "stone" }, fluid: { block: "water" }, pool_chance: 1,
     fringe_chance: 0.42, fringe: { block: "mushroom" },
-    plant: { block: "mushroom" }, chance: 0.05,
-    deposit: { block: "stone", properties: { ore: "iron" } }, richness: 0.35, below: 0,
+    plant: { block: "mushroom" }, hanging: { block: "hanging_mushroom" }, chance: 0.05,
+    deposit: { block: "stone", properties: { ore: "iron" } }, richness: [0.16, 0.35], below: 0,
   }],
 },
 ```
 
 Each junction connects east and south, with chance `descent` of dropping
-one level on each path. Its neighbors can connect back. `spacing` (64–160)
+one level on each path. Its neighbors can connect back. `spacing` (72–160)
 and `drop` (28 to half the spacing) are typical distances in blocks.
 The top junctions are `start` blocks below sea level (20–64). Each can
-grow a ramp toward daylight with probability `entrances`. High ground
+grow a ramp toward daylight with probability `entrances`. For one-block
+steps even at maximum jitter, `drop + 8` must fit within 74% of
+`spacing - 20`, and `start + 28` within 80% of `spacing`. High ground
 can cover a ramp. The sea and the `clearing` radius around the starting
 coordinates keep solid roofs.
 
@@ -4380,8 +4382,8 @@ Use a solid watertight `floor`. Optional passable `plant` and `hanging`
 grow on floors and ceilings at `chance`. From `below` blocks under sea
 level, a room can have a one-block-deep pool of `fluid` at `pool_chance`
 and patches of solid `deposit`, colored by local strata, around its
-center. `richness` sets the chance per eligible voxel at full depth, with
-45% of it at sea level. Pools use the planet’s `sea.fill` for their initial level and never refill
+center. `richness` gives the chance per eligible voxel at sea level
+and at `depth`. Between the two it varies linearly. Pools use the planet’s `sea.fill` for their initial level and never refill
 themselves. Optional `fringe` grows on the bank at `fringe_chance` or
 around the center if no fluid is configured. Probabilities are 0–1.
 

@@ -35,6 +35,9 @@ fn caves_keep_varying_and_pools_are_closed_even_on_seams() {
     let mut pools = [0; 3];
     let mut yields = [0; 3];
     let mut seams = 0;
+    let mut marked = 0;
+    let mut lights = [0; 2];
+    let mut growth_seams = [0; 2];
     for seed in [TerrainSettings::default().seed, 1, 17] {
         let terrain = Terrain::new(seed, base.planet().unwrap());
         let mut at = generated(&terrain);
@@ -75,6 +78,26 @@ fn caves_keep_varying_and_pools_are_closed_even_on_seams() {
                                     );
                                 }
                             }
+                            for dy in 1..=22 {
+                                let here = pos + IVec3::Y * dy;
+                                let growth = at(here);
+                                let (kind, side) = if Some(growth) == h.plant {
+                                    (0, IVec3::NEG_Y)
+                                } else if Some(growth) == h.hanging {
+                                    (1, IVec3::Y)
+                                } else {
+                                    continue;
+                                };
+                                let support = here + side;
+                                assert!(
+                                    base.supports(growth, at(support)),
+                                    "unsupported on {seed} at {here}"
+                                );
+                                lights[kind] += 1;
+                                growth_seams[kind] += usize::from(
+                                    here.y.div_euclid(SIZE) != support.y.div_euclid(SIZE),
+                                );
+                            }
                             if Some(at(pos + IVec3::Y)) == h.fringe {
                                 assert!(base.supports(h.fringe.unwrap(), block));
                                 moss += 1;
@@ -93,6 +116,7 @@ fn caves_keep_varying_and_pools_are_closed_even_on_seams() {
                         pools[region] += 1
                     }
                     if moss > 0 {
+                        marked += 1;
                         assert!(water > 0, "false trail on {seed} at {p}")
                     }
                     if layer >= 6 {
@@ -103,6 +127,9 @@ fn caves_keep_varying_and_pools_are_closed_even_on_seams() {
         }
     }
     eprintln!("deep habitats {regions:?}, basins {pools:?}, deep ore {yields:?}, seams {seams}");
+    eprintln!("lights {lights:?}, vertical seams {growth_seams:?}, marked pools {marked}");
+    assert!(growth_seams.into_iter().all(|n| n > 0));
+    assert!(marked * 10 >= pools[0] * 9);
     assert!(regions.into_iter().all(|n| n > 5));
     assert!(seams > 50 && pools[0] > 10 && pools[2] > 10);
     assert!(yields[0] == 0 && yields[1] > 0 && yields[2] > 0);
@@ -265,4 +292,81 @@ fn relocated_spawn_and_shorelines_keep_their_roof() {
         }
     }
     assert!(wet > 0);
+}
+
+#[test]
+fn deposit_and_basin_begin_at_the_habitats_minimum_depth() {
+    let mut planet = fixture()
+        .planets
+        .iter()
+        .find(|p| p.id == "fixture:underground")
+        .unwrap()
+        .clone();
+    let seed = TerrainSettings::default().seed;
+    let terrain = Terrain::new(seed, &planet);
+    let center = terrain
+        .galleries
+        .as_ref()
+        .unwrap()
+        .junction(IVec3::ZERO)
+        .pos;
+    let depth = (planet.sea.level - center.y) as u32;
+    let mut sample = |below| {
+        let habitat = &mut planet.galleries.as_mut().unwrap().habitats[0];
+        habitat.below = below;
+        habitat.richness = [1., 1.];
+        let ore = habitat.deposit.unwrap();
+        let terrain = Terrain::new(seed, &planet);
+        let mut at = generated(&terrain);
+        let mut deposits = 0;
+        for x in -8..=8 {
+            for z in -8..=8 {
+                deposits += usize::from(at(center + IVec3::new(x, -1, z)) == ore);
+            }
+        }
+        (at(center - IVec3::Y), deposits)
+    };
+    let (water, deposits) = sample(depth);
+    let (dry, none) = sample(depth + 1);
+    assert_eq!(water, planet.sea.fluid);
+    assert_ne!(dry, water);
+    assert!(deposits > 0);
+    assert_eq!(none, 0);
+}
+
+#[test]
+fn dry_fringe_only_grows_on_the_configured_floor() {
+    let mut planet = fixture()
+        .planets
+        .iter()
+        .find(|p| p.id == "fixture:underground")
+        .unwrap()
+        .clone();
+    let h = &mut planet.galleries.as_mut().unwrap().habitats[0];
+    h.fluid = None;
+    h.floor = planet.ground.soil;
+    let tuft = fixture().default_state("fixture:tuft").unwrap();
+    h.fringe = Some(tuft);
+    h.fringe_chance = 1.;
+    let terrain = Terrain::new(TerrainSettings::default().seed, &planet);
+    let center = terrain
+        .galleries
+        .as_ref()
+        .unwrap()
+        .junction(IVec3::ZERO)
+        .pos;
+    let mut at = generated(&terrain);
+    let mut fringe = 0;
+    for x in -9..=9 {
+        for z in -9..=9 {
+            for y in 0..=3 {
+                let pos = center + IVec3::new(x, y, z);
+                if at(pos) == tuft {
+                    assert_eq!(at(pos - IVec3::Y), planet.ground.soil, "{pos}");
+                    fringe += 1;
+                }
+            }
+        }
+    }
+    assert!(fringe > 20);
 }

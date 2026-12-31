@@ -1,0 +1,14 @@
+// The fixture mushroom texture reused to test ceiling support.
+{
+  name: "Hanging Mushroom",
+  model: "cross",
+  render: "cutout",
+  hardness: 0.05,
+  weight: 0.05,
+  category: "natural",
+  textures: { all: "mushroom" },
+  support: { side: "up", solid: true },
+  replaceable: true,
+  fluid_room: 1,
+  item: false,
+}
