@@ -3,6 +3,87 @@ use super::*;
 use defaria_core::content::{Content, MODS_DIR, fixture};
 
 #[test]
+fn shelves_break_up_the_climb_without_adding_two_block_steps() {
+    for (span, landing, grade, rise) in [
+        (80, Galleries::EXIT_LANDING, Galleries::EXIT_GRADE, 48),
+        (72, Galleries::EXIT_LANDING, Galleries::EXIT_GRADE, 57),
+        (52, Galleries::PATH_LANDING, Galleries::PATH_GRADE, -38),
+        (80, Galleries::PATH_LANDING, Galleries::PATH_GRADE, -32),
+    ] {
+        let mut seed = 0;
+        for _ in 0..64 {
+            let key = splitmix64(&mut seed);
+            let mut previous = 0;
+            let mut flat = 0;
+            let mut longest = 0;
+            for i in 0..=span {
+                let t = ((i as f32 / span as f32 - landing) / grade).clamp(0., 1.);
+                let y = climb(t, span as f32 * grade, rise, key);
+                assert!((0..=1).contains(&((y - previous) * rise.signum())));
+                flat = if y == previous && y != 0 && y != rise {
+                    flat + 1
+                } else {
+                    0
+                };
+                longest = longest.max(flat);
+                previous = y;
+            }
+            assert_eq!(previous, rise);
+            if span == 80 {
+                assert!(longest >= 2);
+            }
+        }
+    }
+}
+
+#[test]
+fn mouths_have_broken_banks_and_a_continuous_low_route() {
+    let planet = fixture()
+        .planets
+        .iter()
+        .find(|p| p.id == "fixture:underground")
+        .unwrap();
+    for seed in [1, 17, 91] {
+        let terrain = Terrain::new(seed, planet);
+        let net = terrain.galleries.as_ref().unwrap();
+        let a = net.junction(IVec3::ZERO);
+        let mut b = a;
+        b.pos.x += net.def.spacing;
+        b.pos.y = net.sea + Galleries::EXIT_HEIGHT;
+        let mut slices = vec![Vec::new(); net.def.spacing as usize + 1];
+        net.path(
+            a,
+            b,
+            a.key,
+            a.pos.xz() - 48,
+            b.pos.xz() + 48,
+            &mut |at, cut| {
+                assert!(cut.roof - cut.floor >= 3);
+                slices[(at.x - a.pos.x) as usize].push((at.y, cut.floor));
+            },
+        );
+        let mut previous = vec![a.pos.z];
+        let mut last = a.pos.y;
+        let mut banks = 0;
+        for slice in slices {
+            let y = slice.iter().map(|&(_, y)| y).min().unwrap();
+            let low: Vec<_> = slice
+                .iter()
+                .filter(|&&(_, h)| h == y)
+                .map(|&(z, _)| z)
+                .collect();
+            assert!((0..=1).contains(&(y - last)));
+            assert!(low.iter().any(|z| previous.contains(z)));
+            banks += usize::from(slice.iter().any(|&(_, h)| h >= y + 2));
+            previous = low;
+            last = y;
+        }
+        assert_eq!(last, b.pos.y);
+        assert!(banks > 10, "flat cross-sections on seed {seed}");
+    }
+}
+
+#[test]
 fn prior_worlds_and_other_planets_keep_their_caves() {
     let base = Content::load(MODS_DIR);
     assert!(base.errors.is_empty(), "{:?}", base.errors);

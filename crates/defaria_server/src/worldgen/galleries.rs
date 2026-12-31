@@ -42,6 +42,20 @@ fn roll(key: u64) -> f32 {
     (key >> 40) as f32 / 16_777_216.
 }
 
+/// Spend some of the horizontal run on two uneven shelves. Removing
+/// their length from both progress and run leaves at least one block
+/// of travel per block of rise, even between the closest junctions.
+fn climb(t: f32, run: f32, rise: i32, key: u64) -> i32 {
+    let spare = (run - rise.abs() as f32).max(0.);
+    let shelf = |start: f32, width: f32| (t * run - start * run).clamp(0., width);
+    let first = spare * (0.14 + 0.16 * roll(key));
+    let second = spare * (0.16 + 0.14 * roll(key.rotate_left(28)));
+    let travel = t * run
+        - shelf(0.08 + 0.14 * roll(key.rotate_left(12)), first)
+        - shelf(0.54 + 0.14 * roll(key.rotate_left(46)), second);
+    (rise as f32 * (travel / (run - first - second))).round() as i32
+}
+
 impl Network {
     pub(super) fn new(seed: u64, def: &Galleries, sea: i32) -> Self {
         let mut salt = seed ^ 0xB017_1E55;
@@ -180,13 +194,17 @@ impl Network {
                 let at = IVec2::new(x, z);
                 let delta = (at - center).as_vec2();
                 let rough = self.noise(at, j.pos.y);
-                let r = (delta * Vec2::new(stretch, 1.)).length() / radius + rough * 0.29;
+                // Offset lobes and ribs break up concentric walls and
+                // raised rings. The sheltered, level pool rim stays intact.
+                let ribs = self.noise(at + IVec2::new(37, -29), j.pos.y + 7);
+                let r =
+                    (delta * Vec2::new(stretch, 1.)).length() / radius + rough * 0.39 + ribs * 0.14;
                 if r >= 1. && delta.length_squared() > 49. {
                     continue;
                 }
-                let rise = ((r - 0.48) * 6.).clamp(0., 3.).round() as i32;
+                let rise = ((r - 0.48) * 5. + ribs * 4.).clamp(0., 4.).round() as i32;
                 let vault = (1. - r * r).max(0.).sqrt();
-                let height = (h.height * (vault + rough * 0.36)).round() as i32;
+                let height = (h.height * (vault + rough * 0.32 - ribs * 0.26)).round() as i32;
                 let floor = j.pos.y
                     + if delta.length_squared() <= 49. {
                         0
@@ -197,7 +215,7 @@ impl Network {
                     at,
                     Cut {
                         floor,
-                        roof: (j.pos.y + height).max(floor + 3).min(self.sea - 2),
+                        roof: (j.pos.y + height.min(24)).max(floor + 3).min(self.sea - 2),
                         region,
                         room: Some(j),
                     },
@@ -233,6 +251,13 @@ impl Network {
         let (ha, hb) = (&self.def.habitats[from], &self.def.habitats[to]);
         let bend = 22. * roll(key.rotate_left(17)) - 11.;
         let wave = 20. * roll(key.rotate_left(37)) - 10.;
+        let daylight = b.pos.y > self.sea;
+        let (landing, slope) = if daylight {
+            (Galleries::EXIT_LANDING, Galleries::EXIT_GRADE)
+        } else {
+            (Galleries::PATH_LANDING, Galleries::PATH_GRADE)
+        };
+        let run = (q.x - p.x).abs() as f32 * slope;
         for x in min.x.max(p.x.min(q.x))..=max.x.min(p.x.max(q.x)) {
             let t = (x - p.x) as f32 / (q.x - p.x) as f32;
             let turn = (t * std::f32::consts::PI).sin();
@@ -241,34 +266,34 @@ impl Network {
             // Fan the ramp away from the arm underneath it before they
             // diverge vertically. Otherwise their shared landing can
             // become a one-way drop where their roofs separate.
-            if b.pos.y > self.sea && t < 0.5 {
+            if daylight && t < 0.5 {
                 let fan = (t * std::f32::consts::TAU).sin();
                 cross += (bend + wave).signum() * 13. * fan * fan;
             }
             let center = p.y + cross.round() as i32;
-            // Leave a landing around each junction, especially the banks.
-            let grade = if b.pos.y > self.sea {
-                // A daylight ramp needs only the lower landing. Avoid
-                // cutting the outer ledges out from under the ascent.
-                ((t - Galleries::EXIT_LANDING) / Galleries::EXIT_GRADE).clamp(0., 1.)
-            } else {
-                ((t - Galleries::PATH_LANDING) / Galleries::PATH_GRADE).clamp(0., 1.)
-            };
-            let base = a.pos.y + (delta.y as f32 * grade).round() as i32;
-            let width = ha.width.lerp(hb.width, t);
+            let grade = ((t - landing) / slope).clamp(0., 1.);
+            let base = a.pos.y + climb(grade, run, delta.y, key);
+            let outcrop = self.noise(axes(IVec2::new(x, center)), a.pos.y);
+            let flare = if daylight { (t - 0.5).max(0.) } else { 0. };
+            let width = ha.width.lerp(hb.width, t) * (1. + flare + outcrop * 0.55);
             let height = ha.height.lerp(hb.height, t);
             for z in min.y.max(center - 10)..=max.y.min(center + 10) {
                 let at = axes(IVec2::new(x, z));
                 let n = self.noise(at, base);
-                let edge = ((z - p.y) as f32 - cross).abs() / width + n * 0.43;
-                if edge >= 1. {
+                let across = (z - p.y) as f32 - cross;
+                let edge = across.abs() / width + n * 0.52;
+                // Keep a winding strip clear. Raise broken shoulders
+                // independently on either side so steps taper into the
+                // walls instead of cutting straight across the passage.
+                let shoulder = (across.abs() - 1.65).max(0.);
+                if edge >= 1. && shoulder > 0. {
                     continue;
                 }
-                let floor = base + i32::from(edge > 0.76);
-                let roof = base
-                    + (height * (0.55 - 0.31 * edge * edge + n * 0.2))
-                        .round()
-                        .max(4.) as i32;
+                let erosion = self.noise(at + IVec2::new(-13, 41), a.pos.y);
+                let bank = shoulder * (0.62 + erosion * 1.3) + n * shoulder.min(1.);
+                let floor = base + bank.clamp(0., 4.).round() as i32;
+                let arch = 0.65 + flare * 0.65 - 0.43 * edge * edge - erosion * 0.32;
+                let roof = (base + (height * arch).round().clamp(4., 20.) as i32).max(floor + 3);
                 emit(
                     at,
                     Cut {
