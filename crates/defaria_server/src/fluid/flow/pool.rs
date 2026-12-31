@@ -1627,8 +1627,8 @@ mod tests {
         assert_eq!(highest, Some(5 + 4), "{writes:?}");
     }
 
-    /// Starting in one of two gaps, the sea is the middle group found.
-    /// It levels first, then both gaps in discovery order, each on its own.
+    /// Whether first or second to be found, the sea levels first,
+    /// then both gaps in discovery order, each on its own.
     #[test]
     fn sea_levels_before_the_gaps_on_either_side() {
         let mut grid = Grid::default();
@@ -1637,47 +1637,49 @@ mod tests {
             let amount = if x % 2 == 0 { 500 } else { 600 };
             grid.set(IVec3::new(x, 0, z), Cell::Fluid(WATER, amount, FULL_FLUID));
         }
-        let mut found = find(
-            &grid,
-            WATER,
-            IVec3::ZERO,
-            &HashSet::new(),
-            &mut Plan::default(),
-            REACH,
-        )
-        .unwrap();
-        found.frontier.push(column(6, 500));
-        let sea = SeaLevel {
-            fluid: WATER,
-            base: 500,
-            surface: 500,
-        };
-        let moved = level_found(
-            &found,
-            WATER,
-            1.0,
-            0,
-            Some(sea),
-            |_, _, _, _| false,
-            |_, _| false,
-        );
-        let order: Vec<_> = moved
-            .iter()
-            .map(|m| (m.column.floor.x, m.column.floor.z, m.head))
-            .collect();
-        assert_eq!(
-            order,
-            [
-                (2, 0, 500),
-                (3, 0, 500),
-                (2, 1, 500),
-                (3, 1, 500),
-                (0, 0, 550),
-                (1, 0, 550),
-                (4, 0, 550),
-                (5, 0, 550),
-            ]
-        );
+        for (start, [a, b]) in [(IVec3::ZERO, [0, 1]), (IVec3::X * 2, [1, 0])] {
+            let mut found = find(
+                &grid,
+                WATER,
+                start,
+                &HashSet::new(),
+                &mut Plan::default(),
+                REACH,
+            )
+            .unwrap();
+            found.frontier.push(column(6, 500));
+            let sea = SeaLevel {
+                fluid: WATER,
+                base: 500,
+                surface: 500,
+            };
+            let moved = level_found(
+                &found,
+                WATER,
+                1.0,
+                0,
+                Some(sea),
+                |_, _, _, _| false,
+                |_, _| false,
+            );
+            let order: Vec<_> = moved
+                .iter()
+                .map(|m| (m.column.floor.x, m.column.floor.z, m.head))
+                .collect();
+            assert_eq!(
+                order,
+                [
+                    (2, 0, 500),
+                    (3, 0, 500),
+                    (2, 1, 500),
+                    (3, 1, 500),
+                    (a, 0, 550),
+                    (b, 0, 550),
+                    (4, 0, 550),
+                    (5, 0, 550),
+                ]
+            );
+        }
     }
 
     /// A basin reached from a sea only through a gap one wide is a body of
