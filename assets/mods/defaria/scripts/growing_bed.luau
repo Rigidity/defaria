@@ -51,7 +51,7 @@ local function water(bed, soil, sun, temperature, rain)
 	return tank.amount
 end
 
-local function conditions(crop, soil, kind, moisture, brightness, temperature, season, tired)
+local function conditions(crop, soil, kind, moisture, brightness, temperature, season, tired, lamp)
 	if moisture == 0 then return 0, "Dry • water the roots" end
 	if brightness < 2 then return 0, "Dark • add a lamp" end
 	local rate = soil.fertility
@@ -66,11 +66,11 @@ local function conditions(crop, soil, kind, moisture, brightness, temperature, s
 	if moisture < crop.wet[1] then factor(0.62, "Thirsty • add water") end
 	if moisture > crop.wet[2] then factor(0.65, "Wet • let it drain") end
 	if brightness < crop.light[1] then factor(0.55, "Dim • add a lamp") end
-	if brightness > crop.light[2] then factor(0.7, "Bright • give shade") end
+	if brightness > crop.light[2] then factor(0.7, if brightness == lamp then "Bright • move lamp back" else "Bright • give shade") end
 	local delta = temperature - crop.temp
 	if math.abs(delta) > 6 then
 		factor(math.max(0.45, 1 - (math.abs(delta) - 6) / 22),
-			if delta < 0 then "Cold • add a lamp" else "Hot • give shade")
+			if delta < 0 then "Cold • add a lamp" elseif lamp > 8 then "Hot • move lamp back" else "Hot • give shade")
 	end
 	if hint == "Healthy" and rate >= 1.2 then hint = "Thriving" end
 	return rate, hint
@@ -100,6 +100,17 @@ function on_use(bed, player)
 	local soil = soils[bed.state.kind]
 	player:tell(string.format("%s • %d%% fertility • %d%% wet. Sneak to plant.",
 		soil.hint, math.round(soil.fertility * 100), bed.tanks.moisture.amount))
+end
+
+-- Show the pour on the next hook. Leave the next growth sample and
+-- evaporation unchanged even if the player keeps clicking.
+function on_watered(bed)
+	if bed.tanks.moisture.amount == 0 then return end
+	if bed.state.damp ~= "wet" then bed:set_state({ damp = "wet" }) end
+	local plant = bed:neighbour("up")
+	if plant and plant.id ~= "air" and (plant.state.stage == "ripe" or plant.state.stage == "prime") then return end
+	bed:set_status(string.format("Watered • %d%% wet", bed.tanks.moisture.amount))
+	world.show_particles("defaria:spray", bed.pos + vector.create(0.5, 1, 0.5))
 end
 
 function on_placed(bed)
@@ -139,7 +150,7 @@ function on_scheduled(bed)
 		bed:set_status(if stage == "prime" then "Ready • empty hand to pick 4" else "Ready • empty hand to pick 2")
 		return
 	end
-	local rate, hint = conditions(crop, soil, kind, moisture, brightness, temperature, now.season, data.last == name)
+	local rate, hint = conditions(crop, soil, kind, moisture, brightness, temperature, now.season, data.last == name, lamp)
 	if not data.growth then reset(data) end
 	data.growth += step * rate / crop.seconds
 	if rate > 0 then

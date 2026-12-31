@@ -358,6 +358,7 @@ export type on_fell = (tree: FelledTree, player: Player) -> (Felling | boolean)?
 -- A tree's form's, run apart from the rest (see docs/scripting.md):
 export type on_shape = (tree: ShapedTree) -> ()
 -- Machines':
+export type on_watered = (m: Machine) -> ()
 export type on_tick = (m: Machine, dt: number) -> ()
 export type on_recipe_finished = (m: Machine, recipe: Recipe) -> ()
 export type on_catch_up = (m: Machine, seconds: number) -> ()

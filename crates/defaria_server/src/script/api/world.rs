@@ -256,7 +256,13 @@ impl<'w, 's> ScriptWorld<'w, 's> {
     /// Whether the voxel at `pos` has its block entity yet. One placed
     /// this tick gets it when the frame's commands are applied.
     pub fn has_block_entity(&self, pos: IVec3) -> bool {
-        !self.voxels.retiring(pos) && self.block_entities.get(pos).is_some()
+        self.live_entity(pos).is_some()
+    }
+
+    pub(in crate::script) fn live_entity(&self, pos: IVec3) -> Option<Entity> {
+        self.block_entities
+            .get(pos)
+            .filter(|_| !self.voxels.retiring(pos))
     }
 }
 

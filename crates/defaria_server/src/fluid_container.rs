@@ -60,11 +60,20 @@ use defaria_core::{
     world::Voxels,
 };
 
+/// A can filled this soil tank. A script can update the plot immediately
+/// without advancing or rescheduling its growth simulation.
+#[derive(Message, Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Watered {
+    pub pos: IVec3,
+    pub entity: Entity,
+}
+
 pub struct FluidContainerPlugin;
 
 impl Plugin for FluidContainerPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Update, use_container.in_set(UseStep::Container));
+        app.add_message::<Watered>()
+            .add_systems(Update, use_container.in_set(UseStep::Container));
     }
 }
 
@@ -373,6 +382,7 @@ fn use_container(
     mut voxels: Voxels,
     index: Res<BlockEntities>,
     mut tanks: Query<&mut Tanks>,
+    mut watered: MessageWriter<Watered>,
 ) {
     for (mut action, hotbar, active, mut inventory) in &mut players {
         let Some(using) = action.pending() else {
@@ -394,20 +404,24 @@ fn use_container(
         {
             action.claim();
             if !voxels.retiring(pos)
-                && let Some(mut tanks) = index.get(pos).and_then(|e| tanks.get_mut(e).ok())
+                && let Some(entity) = index.get(pos)
+                && let Ok(mut tanks) = tanks.get_mut(entity)
                 && let Some(tank) = tanks.0.first()
                 && tank.amount < level
                 && tank.room() > 0
                 && let Some(kind) = pourer(inventory, item, |held| tank.takes(&held.fluid))
             {
                 let want = level - tank.amount;
-                with_container(&content, inventory, &kind, capacity, |can| {
+                let moved = with_container(&content, inventory, &kind, capacity, |can| {
                     let Some(fluid) = can.fluid.as_deref() else {
                         return 0;
                     };
                     let given = tanks.0[0].fill(fluid, want.min(can.amount));
                     can.drain(given)
                 });
+                if moved > 0 {
+                    watered.write(Watered { pos, entity });
+                }
             }
             continue;
         }

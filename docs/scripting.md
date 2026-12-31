@@ -108,6 +108,7 @@ A block's script (`script` in its file) can define:
 
 | Hook | When |
 |---|---|
+| `on_watered(m)` | A watering can transferred fluid into this soil tank. The machine sees the new amount. Does not change a scheduled tick. A full plot, rain and sprinklers do not trigger it. |
 | `on_use(block, player)` | A player used the block: right click on it. Using a block whose script defines this doesn't place a block against it; sneaking with something in hand does. On a machine it takes the click from the machine's screen, and with a wrench in hand the wrench takes it. `player` may be nil for uses that aren't a player's. |
 | `on_placed(block)` | The block was put in its voxel, by anyone: a player, a script, a scenario. One placed with [something in it](modding.md#taking-blocks-up-with-what-they-hold) has it back by then, its `data` too, so set only what isn't there yet (`block.data.count = block.data.count or 0`). The ticks it had asked for aren't kept with it: ask again here. |
 | `on_broken(block, old)` | It was replaced by another block (air, when broken). `block` is the voxel as it is now, and `old` what was there: `{ id, name, state }`. Its block entity, and with it its `data`, is already gone (a machine's too: it gets a block handle, not its machine handle). |

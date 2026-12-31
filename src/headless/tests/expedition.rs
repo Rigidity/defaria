@@ -349,13 +349,16 @@ fn farming_survival_from_hand_crafting_to_second_harvest() {
     // automatic binding before selecting the same unique hoe in slot 1.
     run_more(&mut app, "wait 135\nhotbar 5 none\nwait 3");
     let (_, steps) = rest.split_once("# Till").unwrap();
-    let (steps, _) = steps.split_once("# Mature").unwrap();
+    let (steps, _) = steps.split_once("inspect Inventory").unwrap();
     run_more(&mut app, steps);
     let bed = IVec3::new(48, 80, 45);
     let plant = bed + IVec3::Y;
     let world = server(&mut app);
     let soil = farm_state(world, bed);
-    assert!(soil.contains("kind=loam"), "{soil}");
+    assert!(
+        soil.contains("kind=loam") && soil.contains("damp=wet"),
+        "{soil}"
+    );
     let seed = farm_state(world, plant);
     assert!(
         seed.contains("crop_honeybell") && seed.contains("sprout"),
@@ -376,6 +379,7 @@ fn farming_survival_from_hand_crafting_to_second_harvest() {
         .unwrap();
     assert_eq!(pond, 580);
     assert!((69..=70).contains(&farm_water(world, bed)));
+    run_more(&mut app, "wait 131");
     grow(&mut app, 8);
     let world = server(&mut app);
     assert!(farm_state(world, plant).contains("young"));
@@ -537,6 +541,11 @@ wait 6",
     // ready to pick by the time it would just bud in colder weather.
     grow(&mut app, 11);
     assert!(farm_state(server(&mut app), bed + IVec3::Y).contains("young"));
+    let status = &server(&mut app)
+        .get::<defaria_core::machine::MachineStatus>(entity)
+        .unwrap()
+        .0;
+    assert!(!status.contains("shade"), "{status}");
 }
 
 /// Identical soil, planting stock, irrigation and noon sky on the first
