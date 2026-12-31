@@ -6739,3 +6739,9 @@ of 1,793 chunks. The outer layer counts toward settling but doesn't pull
 in horizontal fog. Very fast movement can still outrun generation. If
 that becomes limiting, improve the throughput for uniform chunks and
 measure with scenarios/cave-flight.txt before changing coverage.
+
+Only the meshes under the surface use the finite vertical edge and the
+full-resolution radius when distant land is enabled. Tile geometry
+cannot continue an excavated tunnel. A bit in the mesh tag shares the
+existing fade binding so this stays independent of the light at the eye.
+See scenarios/cave-edges.txt for a shaft and a long lit tunnel.

@@ -275,7 +275,7 @@ fn noclip_keeps_the_full_view_through_rock_and_back() {
     let mut app = test_game(Script::parse("wait 1\n").unwrap());
     let settings = StreamingSettings {
         far: 0,
-        ..StreamingSettings::out_to(9)
+        ..StreamingSettings::out_to(10)
     };
     app.insert_resource(settings.clone());
     run_more(
@@ -295,7 +295,7 @@ hold KeyN 1
     let entity = app.world().resource::<ChunkMap>().get(far).unwrap();
     let mut player = app
         .world_mut()
-        .query_filtered::<&Player, With<LocalPlayer>>();
+        .query_filtered::<(&Player, &defaria_core::physics::Body), With<LocalPlayer>>();
     for (script, dark) in [
         ("wait 1", false),
         ("hold KeyW 68", true),
@@ -304,10 +304,13 @@ hold KeyN 1
     ] {
         let scales = run_keeping_up(&mut app, &format!("{script}\n"));
         assert_stays_open(&scales);
-        assert!(player.single(app.world()).unwrap().noclip);
+        assert!(player.single(app.world()).unwrap().0.noclip);
         assert_eq!(players_reach(&mut app), settings.reach());
         let fog = app.world().resource::<ChunkFog>();
         assert_eq!(fog.shape, FogShape::new(&settings));
+        let (_, body) = player.single(app.world()).unwrap();
+        let distance = body.position.xz().distance(IVec2::new(8, -90).as_dvec2());
+        assert!(distance < f64::from(fog.shape.sideways * fog.scale));
         assert_eq!(fog.under > 0.5, dark, "{script}: {fog:?}");
         assert!(app.world().entity(entity).contains::<Meshed>());
         assert_ne!(

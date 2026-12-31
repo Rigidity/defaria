@@ -712,30 +712,31 @@ mod tests {
             .world_mut()
             .spawn(local_player(DVec3::ZERO, Look::default()))
             .id();
-        let mut entities = Vec::new();
-        for x in 0..5 {
+        for x in [0, 1, 3, 4] {
             let block = if (1..4).contains(&x) {
                 block("stone")
             } else {
                 BlockState::AIR
             };
-            entities.push(insert_chunk(
+            insert_chunk(
                 &mut app,
                 IVec3::new(x, 0, 0),
                 (Chunk::filled(block), Visibility::default()),
-            ));
+            );
         }
         app.update();
-        let hidden = |app: &App| {
-            entities
-                .iter()
-                .filter(|&&e| *app.world().get::<Visibility>(e).unwrap() == Visibility::Hidden)
-                .count()
-        };
+        let hidden = |app: &App| app.world().resource::<CullingStats>().hidden;
+        assert_eq!(hidden(&app), 0, "the eye chunk has not arrived");
+        let rock = insert_chunk(
+            &mut app,
+            IVec3::X * 2,
+            (Chunk::filled(block("stone")), Visibility::default()),
+        );
+        app.update();
         assert_eq!(hidden(&app), 0, "the rendered eye is in rock");
         // In the same chunk but now standing in a pocket of air.
         app.world_mut()
-            .get_mut::<Chunk>(entities[2])
+            .get_mut::<Chunk>(rock)
             .unwrap()
             .set_at(IVec3::splat(8), BlockState::AIR);
         app.update();

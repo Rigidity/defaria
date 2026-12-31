@@ -41,7 +41,7 @@ use bevy::{pbr::FogFalloff, prelude::*};
 use crate::{
     far::{FarLevels, FarPieces, FarTile},
     fly_camera::EyeView,
-    meshing::Meshed,
+    meshing::{ChunkParts, Meshed},
     net::{FromServer, PlanetVisit, UnderTheLand},
 };
 use defaria_core::{
@@ -78,7 +78,7 @@ impl Plugin for FogPlugin {
         // On the camera from the start, so its first frame is fogged and its
         // pipelines are only built with fog.
         app.register_required_components_with::<EyeView, DistanceFog>(|| DistanceFog {
-            falloff: falloff(&ChunkFog::default()),
+            falloff: falloff(&ChunkFog::default(), &StreamingSettings::default(), None),
             ..default()
         })
         .init_resource::<ChunkFog>()
@@ -105,6 +105,7 @@ impl Plugin for FogPlugin {
                 .in_set(FogSystems)
                 .after(TransformSystems::Propagate),
         )
+        .add_systems(PostUpdate, tag_cave_meshes)
         .add_systems(PostUpdate, fog_inside_fluid.after(FogSystems))
         // Each world starts with the fog closed and over ground.
         .add_systems(
@@ -114,6 +115,35 @@ impl Plugin for FogPlugin {
                 *loaded = default();
             },
         );
+    }
+}
+
+/// Mesh tag bit above the nine used for distant land transitions.
+/// Only terrain below the surface needs the cylinder's finite edges.
+/// The sky, mountains and distant tiles keep the full surface horizon.
+pub(crate) const CAVE: u32 = 1 << 9;
+
+/// The server can identify rock after the mesh arrives, or before.
+fn tag_cave_meshes(
+    mut commands: Commands,
+    chunks: Query<
+        (Entity, Option<&ChunkParts>),
+        (
+            With<UnderTheLand>,
+            With<Meshed>,
+            Or<(Added<UnderTheLand>, Added<Meshed>, Added<ChunkParts>)>,
+        ),
+    >,
+    tags: Query<&bevy::mesh::MeshTag>,
+) {
+    for (entity, parts) in &chunks {
+        let parts = parts.into_iter().flat_map(|p| [p.cutout, p.translucent]);
+        for mesh in std::iter::once(entity).chain(parts) {
+            let fade = tags.get(mesh).map_or(0, |tag| tag.value);
+            commands
+                .entity(mesh)
+                .insert(bevy::mesh::MeshTag::new(fade | CAVE));
+        }
     }
 }
 
@@ -258,6 +288,8 @@ pub struct LoadedLand {
     /// says something of it: what it says of another till then was said
     /// before it heard, and its distant land may be going.
     awaited: Option<i32>,
+    /// A dedicated server can have a shorter full-resolution range.
+    server_surface: Option<i32>,
 }
 
 /// The server has sent the surface and cylinder interior in every
@@ -430,6 +462,7 @@ fn hear_what_is_loaded(
             let most = settings.as_ref().map_or(f32::INFINITY, |settings| {
                 settings.view_radius() as f32 + 1.0
             });
+            loaded.server_surface = (surface > 0).then_some(surface);
             let far = loaded.trusts_far(surface) && far;
             loaded.hear(around, radius.min(most), far);
         }
@@ -535,26 +568,30 @@ fn follow_the_drawn_world(
 }
 
 /// The [`DistanceFog`] falloff that carries `fog` to the shader.
-pub fn falloff(fog: &ChunkFog) -> FogFalloff {
+pub fn falloff(
+    fog: &ChunkFog,
+    settings: &StreamingSettings,
+    server_surface: Option<i32>,
+) -> FogFalloff {
     let FogShape { sideways, up, down } = fog.shape;
-    cylinder_falloff(Vec3::new(sideways, up, down) * fog.scale, FOG_START)
+    // Below the surface, the outermost fully surrounded chunks fade
+    // at the cylinder edge. This is independent of the camera's light.
+    let size = CHUNK_SIZE as f32;
+    let full = settings.view_radius();
+    let radius = (server_surface.unwrap_or(full).min(full) as f32 - 1.0 - SQRT_2).max(1.0) * size;
+    let height = (settings.above.min(settings.below) - 1).max(1) as f32 * size;
+    FogFalloff::Atmospheric {
+        extinction: Vec3::new(sideways, up, down) * fog.scale,
+        inscattering: Vec3::new(FOG_START, radius, height),
+    }
 }
 
 /// The [`DistanceFog`] falloff for fog that's clear up to `start` blocks
 /// from the camera and thick from `end`, in every direction.
 pub fn falloff_between(start: f32, end: f32) -> FogFalloff {
-    cylinder_falloff(Vec3::splat(end), start / end)
-}
-
-/// The falloff for fog ending at a cylinder `end` blocks out sideways, up
-/// and down, and starting `start` of the way there. Bevy passes the
-/// atmospheric falloff's two vectors to the shader unchanged, where they're
-/// read as `be` and `bi` (see `assets/shaders/voxel.wesl`): this is that
-/// encoding, not Bevy's atmospheric fog.
-fn cylinder_falloff(end: Vec3, start: f32) -> FogFalloff {
     FogFalloff::Atmospheric {
-        extinction: end,
-        inscattering: Vec3::new(start, 0.0, 0.0),
+        extinction: Vec3::splat(end),
+        inscattering: Vec3::new(start / end, 0.0, 0.0),
     }
 }
 
@@ -562,6 +599,8 @@ fn cylinder_falloff(end: Vec3, start: f32) -> FogFalloff {
 fn apply_fog(
     fog: Res<ChunkFog>,
     sky: Res<ClearColor>,
+    settings: Res<StreamingSettings>,
+    loaded: Res<LoadedLand>,
     mut views: Query<(&mut DistanceFog, Option<&mut Camera>), With<EyeView>>,
 ) {
     // Darkened underground.
@@ -587,7 +626,7 @@ fn apply_fog(
                 };
             }
         }
-        view.falloff = falloff(&fog);
+        view.falloff = falloff(&fog, &settings, loaded.server_surface);
     }
 }
 
@@ -870,7 +909,7 @@ mod tests {
             assert_eq!(fog.under, 0.0, "the eyes see a little of the sky");
             assert!(fog.scale < 1.0, "{fog:?}");
         }
-        // Nor the land.
+        // A server-side gap also limits the view.
         let mut neither = LoadedLand::default();
         neither.hear(IVec3::ZERO, 1.0, true);
         assert!(!opens(true, neither, 15));
@@ -921,6 +960,30 @@ mod tests {
     }
 
     #[test]
+    fn only_cave_meshes_get_the_finite_edges_even_when_identified_late() {
+        use bevy::mesh::MeshTag;
+        let mut app = App::new();
+        app.add_systems(PostUpdate, tag_cave_meshes);
+        let root = app.world_mut().spawn((Meshed, MeshTag::new(13))).id();
+        app.update();
+        let tag = |app: &App, entity| app.world().get::<MeshTag>(entity).unwrap().value;
+        assert_eq!(tag(&app, root), 13);
+        app.world_mut().entity_mut(root).insert(UnderTheLand);
+        app.update();
+        assert_eq!(tag(&app, root), CAVE | 13);
+        let cutout = app.world_mut().spawn_empty().id();
+        let translucent = app.world_mut().spawn_empty().id();
+        app.world_mut().entity_mut(root).insert(ChunkParts {
+            cutout,
+            translucent,
+        });
+        app.update();
+        for part in [cutout, translucent] {
+            assert_eq!(tag(&app, part), CAVE);
+        }
+    }
+
+    #[test]
     fn distant_land_stays_in_view_in_the_dark() {
         let settings = StreamingSettings {
             far: defaria_core::far::MAX_LEVELS,
@@ -941,6 +1004,20 @@ mod tests {
         assert_eq!(fog.under, 1.0);
         assert_eq!(fog.scale, 1.0);
         assert_eq!(fog.shape, FogShape::new(&settings));
+        let FogFalloff::Atmospheric {
+            extinction,
+            inscattering,
+        } = falloff(fog, &settings, None)
+        else {
+            unreachable!()
+        };
+        assert_eq!(extinction.x, fog.shape.sideways);
+        assert_eq!(inscattering.y, (24.0 - 1.0 - SQRT_2) * 16.0);
+        assert_eq!(inscattering.z, 48.0);
+        let FogFalloff::Atmospheric { inscattering, .. } = falloff(fog, &settings, Some(8)) else {
+            unreachable!()
+        };
+        assert_eq!(inscattering.y, (8.0 - 1.0 - SQRT_2) * 16.0);
     }
 
     /// Deep in the sea, which dims the sky light, the eyes are still under
@@ -1445,6 +1522,10 @@ mod tests {
         show(&mut app, 32);
         say(&mut app, 24);
         assert_eq!(land(&app), (25.0, true));
+        assert_eq!(
+            app.world().resource::<LoadedLand>().server_surface,
+            Some(24)
+        );
         // Another setting changes nothing.
         app.world_mut()
             .resource_mut::<StreamingSettings>()

@@ -44,7 +44,7 @@ pub fn tag(progress: f32, out: bool) -> u32 {
 /// under its progress; fading out, the rest, so a mesh fading in and one
 /// fading out at the same progress draw every pixel once.
 pub fn drawn(tag: u32, threshold: f32) -> bool {
-    if tag == 0 {
+    if tag & 255 == 0 {
         return true;
     }
     let progress = ((tag & 255) - 1) as f32 / 254.0;
@@ -62,6 +62,7 @@ pub fn advance_fades(
     mut commands: Commands,
     time: Res<Time>,
     fades: Query<(Entity, &Fade)>,
+    caves: Query<(), With<crate::net::UnderTheLand>>,
     children: Query<&Children>,
     meshes: Query<&MeshMaterial3d<VoxelMaterial>>,
     block: Option<Res<BlockMaterial>>,
@@ -76,10 +77,16 @@ pub fn advance_fades(
                 continue;
             };
             let mut mesh = commands.entity(mesh);
-            match done {
-                false => mesh.insert(MeshTag::new(tag(progress, fade.out))),
-                true => mesh.remove::<MeshTag>(),
-            };
+            // Fades temporarily share the tag with cave geometry.
+            let mut bits = if done { 0 } else { tag(progress, fade.out) };
+            if caves.contains(entity) {
+                bits |= crate::fog::CAVE;
+            }
+            if bits == 0 {
+                mesh.remove::<MeshTag>();
+            } else {
+                mesh.insert(MeshTag::new(bits));
+            }
             if let Some(swapped) = block.as_ref().and_then(|b| b.swapped(&material.0, !done)) {
                 mesh.insert(MeshMaterial3d(swapped));
             }
@@ -196,12 +203,33 @@ mod tests {
             .id();
         app.update();
         app.update();
+        let cave = app
+            .world_mut()
+            .spawn((
+                crate::net::UnderTheLand,
+                MeshMaterial3d::<VoxelMaterial>::default(),
+                Fade {
+                    start: 0.0,
+                    out: false,
+                    despawn: false,
+                },
+            ))
+            .id();
+        app.update();
+        assert_ne!(
+            app.world().get::<MeshTag>(cave).unwrap().value & crate::fog::CAVE,
+            0
+        );
         let tagged = app.world().get::<MeshTag>(mesh).expect("tagged").value;
         assert!(tagged & FADING_OUT != 0 && tagged & 255 > 1);
         for _ in 0..(FADE_SECONDS * 10.0) as usize + 2 {
             app.update();
         }
         assert!(app.world().get::<MeshTag>(mesh).is_none());
+        assert_eq!(
+            app.world().get::<MeshTag>(cave).unwrap().value,
+            crate::fog::CAVE
+        );
         assert!(app.world().get::<Fade>(piece).is_none());
         assert_eq!(
             *app.world().get::<Visibility>(piece).unwrap(),

@@ -1067,10 +1067,9 @@ relative path.
   `crates/defaria_client/src/meshing/scroll.rs` works out which way a
   fluid's faces scroll their texture as it flows.
 - `crates/defaria_server/src/streaming.rs`: loading, unloading and saving chunks around
-  each player: a box around the player, and the land in every column
-  around it from just under its surface up, whatever its height
-  (`streaming/bands.rs`, from the surface tracker), and the caves under
-  it beside what the sky lights (`streaming/caves.rs`). The world has no
+  each player: a cylinder at full render distance plus the terrain
+  at any height, including fixed cave layers below the surface
+  (`streaming/bands.rs`, from the surface tracker). The world has no
   edges, up and down included.
   `crates/defaria_core/src/streaming.rs`: how much is loaded
   (`StreamingSettings`) and whether it all is (`StreamingStatus`), which

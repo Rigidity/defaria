@@ -4,7 +4,7 @@
 //! The world has no edges in any direction, so what's loaded around each
 //! [`ChunkLoader`] (the local player has one, at its eyes) is two things
 //! (see [`StreamingSettings`]): a cylinder of chunks around it, every chunk
-//! within [`StreamingSettings::radius`] chunks sideways and from
+//! within [`StreamingSettings::view_radius`] chunks sideways and from
 //! [`StreamingSettings::below`] chunks below to
 //! [`StreamingSettings::above`] above, and, for a player, the land in each
 //! column within [`StreamingSettings::surface`] chunks, from just under its
@@ -447,11 +447,8 @@ fn window(reach: Reach, center: IVec3, bands: &Bands) -> Vec<IVec3> {
             // testing those chunks twice, especially on the network.
             chunks.extend(
                 (low..=high)
-                    .filter(|&y| {
-                        !(center.y - reach.below..=center.y + reach.above).contains(&y)
-                            || !within(column - center.xz(), reach.radius)
-                    })
-                    .map(|y| IVec3::new(column.x, y, column.y)),
+                    .map(|y| IVec3::new(column.x, y, column.y))
+                    .filter(|&chunk| !reach.reaches(chunk - center, 0)),
             );
         }
     }
