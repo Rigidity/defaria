@@ -508,6 +508,55 @@ fn set_voxel(app: &mut App, pos: IVec3, state: BlockState) {
     finish_meshing(app);
 }
 
+/// Run the scheduling step alone so even a finished task cannot be
+/// applied before the chunk changes again.
+#[test]
+fn empty_chunks_finish_without_a_task_and_cancel_old_work() {
+    use defaria_core::testing::{chunk_app, insert_chunk};
+
+    let mut app = chunk_app(fixture().clone(), std::time::Duration::from_millis(16));
+    app.add_plugins(AssetPlugin::default());
+    with_meshing(&mut app);
+    let mut stone = Chunk::default();
+    stone.set(1, 2, 3, block("stone"));
+    let entity = insert_chunk(&mut app, IVec3::ZERO, stone.clone());
+    let world = app.world_mut();
+    world
+        .run_system_once(model_faces::update_model_faces)
+        .unwrap();
+    world.run_system_once(remesh_changed_chunks).unwrap();
+    assert!(world.get::<MeshTask>(entity).is_some());
+
+    world.entity_mut(entity).insert(Chunk::default());
+    world.run_system_once(remesh_changed_chunks).unwrap();
+    assert!(world.get::<Meshed>(entity).is_some());
+    assert!(world.get::<MeshTask>(entity).is_none());
+    assert!(world.get::<Mesh3d>(entity).is_none());
+
+    // The next edit must draw immediately and clear its opaque mesh again.
+    world.entity_mut(entity).insert(stone);
+    world.run_system_once(remesh_changed_chunks).unwrap();
+    assert!(world.get::<Mesh3d>(entity).is_some());
+    world.entity_mut(entity).insert(Chunk::default());
+    world.run_system_once(remesh_changed_chunks).unwrap();
+    assert!(world.get::<Mesh3d>(entity).is_none());
+
+    // Air with fluid still has faces, and removing it must clear them.
+    let mut water = Chunk::default();
+    water.set_fluid_at(
+        IVec3::ONE,
+        VoxelFluid::of(block("water"), FULL_FLUID),
+        FULL_FLUID,
+    );
+    world.entity_mut(entity).insert(water);
+    world.run_system_once(remesh_changed_chunks).unwrap();
+    let part = world.get::<ChunkParts>(entity).unwrap().translucent;
+    assert!(world.get::<Mesh3d>(part).is_some());
+    world.entity_mut(entity).insert(Chunk::default());
+    world.run_system_once(remesh_changed_chunks).unwrap();
+    assert!(world.get::<Mesh3d>(part).is_none());
+}
+
 /// A lamp's light reaching into a chunk its edit didn't touch remeshes
 /// that chunk too, from the light changing alone; chunks out of reach
 /// keep their meshes.
