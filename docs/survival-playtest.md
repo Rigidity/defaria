@@ -98,6 +98,27 @@ Harvest by hand. Roast two matching blooms for 18 hunger or turn Duskbells
 into Glow Paste for circuits or purple dye. Honeybells give yellow dye.
 Stillblooms give white dye. Cinderblooms give matching dye.
 
+## Run on Oil (optional)
+
+Look for dark pools in Ancient Valleys or pockets underground on Alderra.
+Press **R** and search for Oil Coke. A bucket works for a first batch.
+For a continuous line, craft a Seep Refinery from a casing, three pipes
+and one glass. The same machine processes Amber Seep on Eshara.
+
+1. Place a Pump from the pool facing the bank so its intake faces you.
+   Pipe its back to the top of a Tank. Pipe the bottom to either side of
+   the refinery. Keep the line to one fluid at a time.
+2. Tube the refinery's bottom to the top of a Combustion Generator.
+   Wire the two together. With no other loads, a stick starts the first
+   batch. Leave room in the fuel slot for the coke.
+3. Every five seconds, 500 L and 2 kJ make one Oil Coke. A full bucket
+   nets 76 kJ. At 1 kW a piece lasts 40 seconds, between a log (15)
+   and Volcanite (60), or eight charcoal (5 each). It also smelts metal.
+   The pump and transport need no power. When the pool runs dry, top up
+   any partial batch or drain the intake by bucket before changing fluids.
+
+Only Amber Seep yields Amber Binder. Keep charcoal or binder for the Fuel Mixer.
+
 ## Build for two launches
 
 For the capsule below, including **two pads and controllers**, start
@@ -237,6 +258,7 @@ name below. Screenshots go under `target/scenarios/`.
 | `eshara-walk.txt` | Walk in, refill oxygen, walk back to the landing |
 | `eshara-shade.txt` | Night, a solar roof and two portable air supplies |
 | `eshara-gear.txt` | Two control chips, three polymers and four blocks of fuel |
+| `oil-coke.txt` | A stick starts a generator fed by its own refinery |
 | `seep-refinery.txt` | Solar refining, Silven separation and smelting, fuel and hull panels |
 
 To skip manufacturing and inspect example hulls, run

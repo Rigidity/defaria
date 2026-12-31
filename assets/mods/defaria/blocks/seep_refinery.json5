@@ -1,6 +1,6 @@
 {
   name: "Seep Refinery",
-  description: "Pump Amber Seep into either side or pour it in by bucket. Collect Amber Binder below.",
+  description: "Pipe or bucket Oil or Amber Seep into either side. Supply power. Collect Oil Coke or Amber Binder below.",
   properties: {
     lit: ["false", "true"],
     // Face the player on placement. South shows the front in the icon.
@@ -36,7 +36,7 @@
       { faces: ["left", "right"], network: "fluid", role: "input", tank: "feed" },
     ],
     tanks: {
-      feed: { capacity: 4, accepts: "amber_seep", label: "Side intake" },
+      feed: { capacity: 4, accepts: ["amber_seep", "oil"], label: "Side intake" },
     },
     energy: { capacity: 4000, max_in: 500 },
     slots: { output: 1 },

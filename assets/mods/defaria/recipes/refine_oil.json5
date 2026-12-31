@@ -1,0 +1,6 @@
+{
+  tags: ["seep_refining"],
+  inputs: [{ fluid: "oil", amount: 0.5 }, { energy: 2000 }],
+  outputs: [{ item: "oil_coke" }],
+  time: 5,
+}

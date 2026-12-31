@@ -1,9 +1,11 @@
 // PLACEHOLDER for the content pass. Oil: dark, opaque and a fluid,
 // double-sided so its surface shows from inside. Thick and slow, slower
 // to spread than water but quicker than lava, and it stops spreading
-// while still an eighth of a block deep. Nothing burns it yet.
+// while still an eighth of a block deep.
 {
   name: "Oil",
+  description: "Store in a Tank. Pump into a powered Seep Refinery for Oil Coke.",
+  tags: ["tankable"],
   contact: { empties: "recovery" },
   fluid: {
     rate: 6,

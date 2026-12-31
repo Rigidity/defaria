@@ -486,6 +486,57 @@ fn esharan_minerals_require_veyrite() {
 }
 
 #[test]
+fn a_stick_starts_two_batches_of_oil_coke() {
+    use defaria_core::{
+        machine::{Burning, EnergyBuffer},
+        network::TICKS_PER_SECOND,
+        recipe_knowledge::known_recipes,
+    };
+
+    let (pool, line) = include_str!("../../../scenarios/oil-coke.txt")
+        .split_once("\n\n")
+        .unwrap();
+    let mut app = test_game(Script::parse(pool).unwrap());
+    run_more(&mut app, "");
+    let world = server(&mut app);
+    let content = world.resource::<Content>();
+    assert!(
+        known_recipes(content, &Default::default(), &Default::default())
+            .contains("defaria:refine_oil")
+    );
+    let tank = world
+        .resource::<BlockEntities>()
+        .get(IVec3::new(46, 86, 44))
+        .unwrap();
+    assert_eq!(world.get::<Tanks>(tank).unwrap().total("defaria:oil"), 1250);
+
+    run_more(&mut app, line);
+    let world = server(&mut app);
+    let generator = IVec3::new(48, 83, 44);
+    let refinery = generator + 2 * IVec3::Y;
+    let entities = world.resource::<BlockEntities>();
+    let intake = entities.get(refinery).unwrap();
+    let burner = entities.get(generator).unwrap();
+    assert_eq!(
+        world.get::<Tanks>(intake).unwrap().total("defaria:oil"),
+        250
+    );
+    check_delivery(world, refinery, "output", "defaria:oil_coke", 0);
+    check_delivery(world, generator, "fuel", "defaria:oil_coke", 1);
+
+    // The other piece is burning. Its remaining energy plus both buffers
+    // accounts for a stick and one coke less the cost of BOTH batches.
+    let fire = world.get::<Burning>(burner).unwrap();
+    assert_eq!(fire.total, 40 * TICKS_PER_SECOND);
+    let stored = |entity| world.get::<EnergyBuffer>(entity).unwrap().stored;
+    let remaining = u64::from(fire.left) * 1000 / u64::from(TICKS_PER_SECOND);
+    assert_eq!(
+        remaining + stored(burner) + stored(intake),
+        2500 + 40000 - 4000
+    );
+}
+
+#[test]
 fn silven_makes_light_hulls_and_pumped_amber_fuels_the_ship() {
     let mut app = workshop(include_str!("../../../scenarios/seep-refinery.txt"));
     let world = server(&mut app);
