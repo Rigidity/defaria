@@ -14,7 +14,7 @@
   },
   stats: {
     cell_capacity: { materials: { cell: 1 } }, tool_durability: { materials: { cell: 1 } },
-    lift_watts: 1000, lift_acceleration: 65, lift_speed: 14, landing_speed: 4,
+    lift_watts: 3000, lift_acceleration: 54, lift_speed: 8, landing_speed: 4,
   },
   wear: { slots: ["backpack"] },
 }

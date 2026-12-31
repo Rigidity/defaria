@@ -8,7 +8,7 @@
   texture: { texture: "chainsaw", materials: { chain: "{chain}", body: "{body}" } },
   description: "Needs a charged pack. For wood. Sneak to cut a single log. Faster hot, until it overheats.\n{chain.description}",
   unique: true,
-  stats: { work_watts: 150 },
+  stats: { work_watts: 600 },
   hardness: { materials: { chain: 1, body: 2 } },
   // What it comes apart into, and is put together from. It weighs what they
   // do.
@@ -25,8 +25,8 @@
     damage: { base: 0.8, materials: { chain: 1 } },
     level: { materials: { chain: 1 }, default: 0 },
     durability: { materials: { chain: 1 }, default: 300 },
-    // Three quarters of an axe's wear per point of damage.
-    wear: 0.45,
+    // A full hit costs 90% of an axe swing.
+    wear: 0.9,
     heat: {
       heating: { materials: { body: 1 }, default: 0.22 },
       cooling: { materials: { body: 1 }, default: 0.8 },
