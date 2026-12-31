@@ -250,7 +250,7 @@ impl Entry<'_> {
 
 /// What the book lists: groups by who makes the recipes (`hand` first,
 /// then other tags by name), each the recipe files known, in load order,
-/// that take or give an item matching `query`. And how many recipe files
+/// that take or give an item or fluid matching `query`. And how many recipe files
 /// are known, of how many.
 pub fn book<'a>(
     content: &'a Content,
@@ -281,7 +281,10 @@ pub fn book<'a>(
         known_files += 1;
         let matching: Vec<&Recipe> = (mine.iter().copied())
             .filter(|recipe| {
-                query.is_empty() || items_of(recipe).any(|item| query.matches(content, item))
+                query.is_empty()
+                    || items_of(recipe).any(|item| query.matches(content, item))
+                    || fluids_of(recipe)
+                        .any(|id| query.matches_plain_name(&fluid_name(content, id)))
             })
             .collect();
         let Some(&shown) = matching.first() else {
@@ -332,6 +335,19 @@ pub fn group_name(tag: &str) -> String {
         .next()
         .map(|first| first.to_uppercase().chain(chars).collect())
         .unwrap_or_default()
+}
+
+/// Every fluid a recipe takes or gives.
+fn fluids_of(recipe: &Recipe) -> impl Iterator<Item = &str> {
+    let inputs = recipe.inputs.iter().filter_map(|input| match input {
+        RecipeInput::Fluid { fluid, .. } => Some(fluid.as_str()),
+        _ => None,
+    });
+    let outputs = recipe.outputs.iter().filter_map(|output| match output {
+        RecipeOutput::Fluid { fluid, .. } => Some(fluid.as_str()),
+        _ => None,
+    });
+    inputs.chain(outputs)
 }
 
 /// Every item a recipe takes, gives or mends.

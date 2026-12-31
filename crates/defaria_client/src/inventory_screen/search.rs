@@ -112,10 +112,12 @@ impl ItemQuery {
         let Some(name) = &stack.data.missing else {
             return self.matches(content, stack.item);
         };
-        let name = format!("missing item {}", name.to_lowercase());
-        self.categories.is_empty()
-            && self.materials.is_empty()
-            && self.words.iter().all(|word| name.contains(word.as_str()))
+        self.matches_plain_name(&format!("missing item {name}"))
+    }
+
+    /// A name without any item category or material properties.
+    pub(crate) fn matches_plain_name(&self, name: &str) -> bool {
+        self.categories.is_empty() && self.materials.is_empty() && self.matches_name(name)
     }
 
     /// The crafting grid groups item states, so allow searching for the
