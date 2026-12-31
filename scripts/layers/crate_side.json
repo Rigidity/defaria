@@ -1,9 +1,31 @@
 {
   "source": "drafts/building/violet-vertical-boards_2.png",
   "layers": {
-    "crate_side": { "key": "w", "levels": [2, 5] }
+    "crate_side": {
+      "key": "w",
+      "levels": [
+        2,
+        5
+      ],
+      "colors": [
+        "#440658",
+        "#5b075a",
+        "#350449",
+        "#b60a75"
+      ]
+    },
+    "crate_nails": {
+      "key": "n",
+      "colors": [
+        "#770762"
+      ],
+      "levels": [
+        0,
+        1
+      ]
+    }
   },
-  "note": "Frame the boards with nailed rails and a diagonal timber brace. Deepen the joints between boards.",
+  "note": "Frame the boards with nailed rails and a diagonal timber brace. Deepen the joints between boards. The four Brindle nails also sit on the lid.",
   "shades": [
     "2667666665666761",
     "6044544445444051",
@@ -21,5 +43,23 @@
     "4666566656666551",
     "5034434433443041",
     "1111111111111110"
+  ],
+  "split": [
+    "wwwwwwwwwwwwwwww",
+    "wnwwwwwwwwwwwwnw",
+    "wwwwwwwwwwwwwwww",
+    "wwwwwwwwwwwwwwww",
+    "wwwwwwwwwwwwwwww",
+    "wwwwwwwwwwwwwwww",
+    "wwwwwwwwwwwwwwww",
+    "wwwwwwwwwwwwwwww",
+    "wwwwwwwwwwwwwwww",
+    "wwwwwwwwwwwwwwww",
+    "wwwwwwwwwwwwwwww",
+    "wwwwwwwwwwwwwwww",
+    "wwwwwwwwwwwwwwww",
+    "wwwwwwwwwwwwwwww",
+    "wnwwwwwwwwwwwwnw",
+    "wwwwwwwwwwwwwwww"
   ]
 }
