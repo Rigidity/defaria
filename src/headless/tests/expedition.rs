@@ -539,6 +539,52 @@ wait 6",
     assert!(farm_state(server(&mut app), bed + IVec3::Y).contains("young"));
 }
 
+/// Identical soil, planting stock, irrigation and noon sky on the first
+/// day of each season. Use the planet's own calendar and temperatures.
+#[test]
+fn farming_compares_honeybell_time_and_yield_across_the_calendar() {
+    let mut app = workshop(
+        "camera 48.5 85 51 0 -36
+settle
+fill 43 79 42 53 80 50 soil
+fill 43 81 42 53 88 50 air
+wait 8",
+    );
+    let [spring, summer, autumn, winter] = [
+        (45, "spring"),
+        (46, "summer"),
+        (47, "autumn"),
+        (48, "winter"),
+    ]
+    .map(|(x, season)| {
+        run_more(
+            &mut app,
+            &format!(
+                "time season {season} 1
+time set noon
+weather clear 600
+fill {x} 80 45 {x} 80 45 growing_bed[kind=loam]
+fill {x} 81 45 {x} 81 45 honeybell
+wait 10
+put {x} 80 45 moisture 0.07 water
+wait 6"
+            ),
+        );
+        for sample in 1..=60 {
+            grow(&mut app, 1);
+            let state = farm_state(server(&mut app), IVec3::new(x, 81, 45));
+            if state.contains("prime") || state.contains("ripe") {
+                let seconds = sample * 2;
+                println!("Honeybell on loam in {season} after {seconds}s of growth: {state}");
+                return (seconds, state.contains("prime"));
+            }
+        }
+        panic!("no ripe Honeybell in {season}");
+    });
+    assert!(spring.0 < autumn.0 && autumn.0 < summer.0 && summer.0 < winter.0);
+    assert!(spring.1 && summer.1 && autumn.1 && !winter.1);
+}
+
 #[test]
 fn farming_rain_catcher_and_soil_respect_cover() {
     let mut app = workshop(
