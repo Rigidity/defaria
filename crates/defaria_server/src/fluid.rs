@@ -61,8 +61,8 @@ use defaria_core::{
     effect::ParticlesAt,
     weather::Soaked,
     world::{
-        CHUNK_SIZE, Chunk, ChunkCoord, FluidCause, FluidChanged, KeptVoxel, PropertiesUpdated,
-        VoxelChanged, VoxelFluid, Voxels,
+        CHUNK_SIZE, Chunk, ChunkArray, ChunkCoord, FluidCause, FluidChanged, KeptVoxel,
+        PropertiesUpdated, VoxelChanged, VoxelFluid, Voxels,
     },
 };
 use flow::{Cell, CellView, Cells, Simulation};
@@ -582,6 +582,13 @@ fn fluid_displaced(
     deleted
 }
 
+/// Skip voxel scans only when the storage itself says the chunk is dry.
+/// Checking uniformity in a palette or dense layer could scan the whole
+/// chunk just to decide whether to visit one face.
+fn known_dry(chunk: &Chunk) -> bool {
+    matches!(chunk.fluid_layer(), ChunkArray::Uniform((kind, _)) if kind.is_air())
+}
+
 /// Draws again the fluid where each chunk that's just loaded meets the
 /// chunks below and above it: its bottom layer, which may lie on a full
 /// voxel of its fluid in the chunk below, and the bottom layer of the
@@ -591,10 +598,11 @@ fn redraw_loaded_faces(mut chunks: ParamSet<(Query<&ChunkCoord, Added<Chunk>>, V
     let added: Vec<ChunkCoord> = chunks.p0().iter().copied().collect();
     let mut voxels = chunks.p1();
     for coord in added {
-        for bottom in [
-            coord.origin(),
-            coord.origin() + IVec3::Y * CHUNK_SIZE as i32,
-        ] {
+        for layer in [coord, ChunkCoord(coord.0 + IVec3::Y)] {
+            if voxels.chunk(layer).is_none_or(known_dry) {
+                continue;
+            }
+            let bottom = layer.origin();
             for x in 0..CHUNK_SIZE as i32 {
                 for z in 0..CHUNK_SIZE as i32 {
                     let pos = bottom + IVec3::new(x, 0, z);
@@ -707,10 +715,13 @@ fn wake_loaded_chunks(
             }
         };
         let origin = coord.origin();
-        for (index, _) in chunk.fluids() {
-            wake(chunk, origin, Chunk::position_of(index));
+        if !known_dry(chunk) {
+            for (index, _) in chunk.fluids() {
+                wake(chunk, origin, Chunk::position_of(index));
+            }
         }
-        // And the fluid of the chunks around it that its voxels reach (see
+        // Even a dry chunk can give neighbouring fluid somewhere to go.
+        // Check the fluid of the chunks around it that its voxels reach (see
         // `flow::affected_by`): the layer against each face, and up to two
         // voxels to the sides, level with it or a voxel above, where a film
         // may run off an edge into it.
@@ -722,7 +733,7 @@ fn wake_loaded_chunks(
                 continue;
             }
             let next = ChunkCoord(coord.0 + offset);
-            let Some(neighbour) = near.chunk(next) else {
+            let Some(neighbour) = near.chunk(next).filter(|chunk| !known_dry(chunk)) else {
                 continue;
             };
             let within = |offset: i32, reach: i32| match offset {
@@ -1267,6 +1278,35 @@ mod tests {
         insert_chunk(&mut app, IVec3::X + IVec3::Z, floor(0));
         run(&mut app, 3.0);
         assert!(amount(&app, film) < 60, "still at the corner");
+    }
+
+    /// A full chunk can also have a uniform fluid layer. Its water
+    /// must wake whether it loads into open space or the space opens
+    /// below it when a dry chunk loads.
+    #[test]
+    fn uniform_water_flows_into_a_dry_chunk_in_either_load_order() {
+        let water = block("water");
+        let mut full = Chunk::default();
+        for (x, y, z) in Chunk::positions() {
+            full.fill_fluid_at(IVec3::new(x as i32, y as i32, z as i32), water);
+        }
+        full.compact();
+        assert!(matches!(full.fluid_layer(), ChunkArray::Uniform(_)));
+        let mut dry = Chunk::filled(block("stone"));
+        let hole = IVec3::new(8, CHUNK_SIZE as i32 - 1, 8);
+        dry.set_at(hole, BlockState::AIR);
+        assert!(known_dry(&dry));
+
+        for first in [0, 1] {
+            let mut app = app();
+            let chunks = [(IVec3::ZERO, &dry), (IVec3::Y, &full)];
+            for index in [first, 1 - first] {
+                let (coord, chunk) = chunks[index];
+                insert_chunk(&mut app, coord, chunk.clone());
+                run(&mut app, 0.5);
+            }
+            assert_eq!(amount(&app, hole), FULL_FLUID, "first chunk {first}");
+        }
     }
 
     /// A chunk full of settled water, like the sea's, loads with nothing
