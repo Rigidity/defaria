@@ -36,3 +36,19 @@ fn the_journal_scenario_plays_through() {
     let mut journals = app.world_mut().query::<&defaria_client::journal::Journal>();
     assert_eq!(journals.iter(app.world()).count(), 1);
 }
+
+/// A stone pickaxe is enough to find the way to the first Veyrite.
+#[test]
+fn survival_pickaxe_finds_veyrite_notes_before_any_ore() {
+    let text = include_str!("../../../scenarios/veyrite-notes.txt");
+    let (start, analyse) = text.split_once("hold MouseRight").unwrap();
+    let mut app = test_game(Script::parse(&format!("mods mods\n{start}")).unwrap());
+    run_more(&mut app, "");
+    assert!(!log(&mut app).knows("defaria:veyrite"));
+    run_more(&mut app, &format!("hold MouseRight{analyse}"));
+    assert!(log(&mut app).knows("defaria:veyrite"));
+    let picked = app
+        .world()
+        .resource::<defaria_client::journal::PickedClue>();
+    assert_eq!(picked.0.as_deref(), Some("defaria:veyrite"));
+}
