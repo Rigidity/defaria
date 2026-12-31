@@ -1,0 +1,10 @@
+{
+  tags: ["hand"],
+  materials: { wood: "#wood" },
+  inputs: [
+    { item: "planks", when: { wood: "{wood}" }, count: 2 },
+    { item: "stone", when: { ore: "none" } },
+  ],
+  outputs: [{ item: "batch_bin", properties: { wood: "{wood}" } }],
+  time: 1,
+}

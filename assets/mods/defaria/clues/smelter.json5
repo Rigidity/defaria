@@ -2,6 +2,6 @@
   thread: "Workshop notes",
   title: "Three furnace connections",
   analyse: "ingot",
-  text: "Follow the flow from top to bottom. A crate empties through its base. A tube below it feeds the top of the furnace. Drop chunks into this crate. The furnace empties down through a second tube into a crate lid.\n\nFuel comes in separately. Attach a third tube to the back of the furnace. Place a crate on that tube and fill it with Volcanite. Keep this line separate if logs are also going into the top for charcoal. One Volcanite can smelt five chunks.",
+  text: "Upgrade to crates for bigger batches and metal tubes for speed. A Batch Bin or crate empties through its base. A tube below it feeds the top of the furnace. Load metal chunks and use charcoal or Volcanite for heat. The furnace empties down through a second tube into a crate lid.\n\nFuel comes in separately. Attach a third tube to the back of the furnace. Place a crate on that tube and fill it with Volcanite. Keep this line separate if logs are also going into the top for charcoal. One Volcanite can smelt five chunks.",
   connects: ["production"],
 }

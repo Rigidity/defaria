@@ -1,11 +1,10 @@
-// An item tube: a glass rod, the pipe's shape (see pipe.json5), with a
-// collar of its frame's metal where it meets the next block, on the item
-// network. Tubes join tubes, not pipes or wires. The glass is see-through,
-// so it's drawn translucent; the middle cube has no faces inside it.
+// Item tubes share the same clear channel. Wood frames pass two items a
+// second, metal frames four or more. Tubes join tubes, not pipes or wires.
 {
   name: "{frame} Tube",
+  description: "Feed the furnace from above. Fuel goes in back. Collect below.",
   properties: {
-    frame: { materials: "#metal", default: "brindle" },
+    frame: { materials: ["#metal", "#wood"], default: "brindle" },
     connect: { connections: true },
   },
   textures: {
