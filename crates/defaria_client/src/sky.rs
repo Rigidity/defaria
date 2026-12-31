@@ -110,7 +110,7 @@ fn hear_the_planet(mut messages: MessageReader<FromServer>, mut content: ResMut<
 }
 
 /// Takes the time the server says, and counts on from it.
-fn hear_the_time(
+pub(crate) fn hear_the_time(
     time: Res<Time>,
     mut messages: MessageReader<FromServer>,
     mut clock: ResMut<SkyClock>,
@@ -375,5 +375,27 @@ mod tests {
         assert_eq!(app.world().resource::<WorldTime>().ticks, 4040);
         tell_the_time(&mut app, 4100);
         assert_eq!(app.world().resource::<SkyClock>().ticks, 4100.0);
+    }
+
+    #[test]
+    fn seasonal_light_and_storm_tint_leave_midnight_alone_when_clear() {
+        let mut app = app(fixture().clone());
+        let day = 1200 * u64::from(TICKS_PER_SECOND);
+        tell_the_time(&mut app, 9 * day);
+        assert_eq!(colors(&app), ([10, 15, 36], [80, 90, 120]));
+        tell_the_time(&mut app, 9 * day + day / 2);
+        let clear = colors(&app);
+        assert_eq!(clear, ([191, 216, 238], [184, 216, 255]));
+        app.insert_resource(Clouds {
+            rain: 1.,
+            ..default()
+        });
+        app.update();
+        let rain = colors(&app);
+        app.world_mut().resource_mut::<Clouds>().shown = Some("storm".into());
+        app.update();
+        let storm = colors(&app);
+        assert!(storm.1[1] < rain.1[1] && rain.1[1] < clear.1[1]);
+        assert!(storm.0[2] > storm.0[0] + 10, "blue storm filter");
     }
 }

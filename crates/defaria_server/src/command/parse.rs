@@ -447,7 +447,7 @@ pub fn parse(line: &str) -> Result<ServerCommand, String> {
             })?),
             _ => {
                 return Err(format!(
-                    "`time` takes nothing, or `set` and a time of day: {line}"
+                    "`time` takes nothing, `set` and a time of day, or `season` <name> [day]: {line}"
                 ));
             }
         }),

@@ -88,12 +88,9 @@ pub enum LoopKey {
     Machine(IVec3),
     /// A fluid's sound, flowing in this chunk.
     Flow { chunk: IVec3, sound: u32 },
-    /// The rain.
-    Rain,
-    /// The variant loop, keyed separately so a previous sound can fade.
-    Precipitation(u32),
-    /// One of the planet's `ambience`, by its index.
-    Ambience(usize),
+    /// Non-spatial loops share a player by sound. Wind may already be
+    /// playing at altitude when the weather calls for it too.
+    Ambience(u32),
 }
 
 /// A loop playing, or fading out.
@@ -409,7 +406,7 @@ fn choose_loops(
                 && level > 0.0
             {
                 wanted.push(Wanted {
-                    key: LoopKey::Precipitation(sound),
+                    key: LoopKey::Ambience(sound),
                     sound,
                     at: None,
                     volume: level,
@@ -420,7 +417,7 @@ fn choose_loops(
                 && volume > 0.0
             {
                 wanted.push(Wanted {
-                    key: LoopKey::Rain,
+                    key: LoopKey::Ambience(sound),
                     sound,
                     at: None,
                     volume,
@@ -428,10 +425,10 @@ fn choose_loops(
             }
         }
         let around = around.read(ear, planet);
-        for (i, ambience) in planet.ambience.iter().enumerate() {
+        for ambience in &planet.ambience {
             if around.is_some_and(|around| ambience.when.holds(&around)) {
                 wanted.push(Wanted {
-                    key: LoopKey::Ambience(i),
+                    key: LoopKey::Ambience(ambience.sound),
                     sound: ambience.sound,
                     at: None,
                     volume: 1.0,
@@ -461,7 +458,7 @@ pub fn want(loops: &mut Loops, wanted: &[Wanted], content: &Content, log: &mut S
                 entity: None,
             }
         });
-        playing.target = wanted.volume.clamp(0.0, 1.0);
+        playing.target = playing.target.max(wanted.volume.clamp(0.0, 1.0));
         playing.at = wanted.at;
     }
 }

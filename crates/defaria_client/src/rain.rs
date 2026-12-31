@@ -239,11 +239,6 @@ fn fall(
                 .rotation
                 * Quat::from_rotation_z(phase + seconds * variant.map_or(0.0, |v| v.drift))
         };
-        transform.scale = if variant.is_some() {
-            Vec3::splat(0.65 + (drop.index % 8) as f32 * 0.05)
-        } else {
-            Vec3::ONE
-        };
         visibility.set_if_neq(
             if drop.open && (variant.is_none() || facing.length_squared() >= CLEAR * CLEAR) {
                 Visibility::Inherited
@@ -700,7 +695,7 @@ mod tests {
     }
 
     #[test]
-    fn snow_drifts_and_a_glass_roof_keeps_out_every_kind() {
+    fn a_glass_roof_keeps_out_every_kind() {
         let mut app = app(1.0, sky_lit());
         let mut roof = Chunk::default();
         for x in 0..16 {
@@ -712,8 +707,6 @@ mod tests {
         for name in ["snow", "hail", "storm"] {
             app.world_mut().resource_mut::<Clouds>().shown = Some(name.into());
             app.update();
-            let first = shown(&mut app);
-            app.update();
             let after = shown(&mut app);
             assert!(!after.is_empty());
             assert!(
@@ -722,13 +715,36 @@ mod tests {
                     || !(0.0..16.0).contains(&p.z)),
                 "{name}"
             );
-            if name == "snow" {
-                let moved = first
-                    .iter()
-                    .zip(&after)
-                    .filter(|(a, b)| (a.x - b.x).abs() > 0.001 && (a.y - b.y - 0.075).abs() < 0.001)
-                    .count();
-                assert!(moved > 0, "flakes drift and descend");
+        }
+    }
+
+    #[test]
+    fn particle_motion_follows_wind_drift_and_speed() {
+        for (name, expected_speed) in [("snow", 1.5), ("hail", 31.0), ("storm", 23.0)] {
+            let mut app = app(1.0, sky_lit());
+            app.world_mut().resource_mut::<Clouds>().shown = Some(name.into());
+            app.update();
+            // Start two known grains above the camera in unobstructed air.
+            let start = Vec3::new(12., 12., 8.);
+            let mut drops = app.world_mut().query::<(&Raindrop, &mut Transform)>();
+            for (_, mut transform) in drops.iter_mut(app.world_mut()) {
+                transform.translation = start;
+            }
+            app.update();
+            let velocity = |index| {
+                let (_, at) = drops
+                    .iter(app.world())
+                    .find(|(d, _)| d.index == index)
+                    .unwrap();
+                assert_eq!(at.scale, Vec3::ONE);
+                (at.translation - start) / 0.05
+            };
+            let v = velocity(0);
+            assert!((v.y + expected_speed).abs() < 0.001, "{name}: {v}");
+            match name {
+                "snow" => assert!((v - velocity(1)).length() > 1.0, "independent flutter"),
+                "hail" => assert!(v.x < -3.0 && v.z > 1.0),
+                _ => assert!(v.x > 10.0 && v.z < -3.0),
             }
         }
     }

@@ -182,10 +182,10 @@ fn show_calendar(
 ) {
     let label = content.as_deref().and_then(|content| {
         let planet = content.planet()?;
-        let ticks = clock?.heard?;
+        let clock = clock.filter(|c| c.heard.is_some())?;
         player.single().ok()?;
-        let time = defaria_core::day::clock(planet.sky.time_of_day(ticks as f64));
-        let day = planet.sky.day_number(ticks);
+        let time = defaria_core::day::clock(clock.time_of_day(&planet.sky));
+        let day = planet.sky.day_number(clock.ticks as u64);
         Some(if let Some(calendar) = &planet.calendar {
             let (season, date, _) = calendar.date(day);
             format!("{time}  ·  {} {date}", season.name)
@@ -349,6 +349,37 @@ mod tests {
         assert_eq!(rate.shown, Some(first));
         rate.count(0.6);
         assert!((rate.shown.unwrap() - 2.0 / 0.62).abs() < 1e-3);
+    }
+
+    #[test]
+    fn the_calendar_follows_the_sky_between_clock_messages() {
+        use crate::sky::SkyClock;
+        let content = defaria_core::content::fixture().clone();
+        let day = content.planet().unwrap().sky.day.unwrap();
+        let mut app = App::new();
+        app.insert_resource(content)
+            .init_resource::<SkyClock>()
+            .add_systems(Update, show_calendar);
+        let label = app
+            .world_mut()
+            .spawn((CalendarLabel, Node::default(), Text::default()))
+            .id();
+        app.world_mut()
+            .spawn(local_player(DVec3::ZERO, Look::default()));
+        app.update();
+        assert_eq!(
+            app.world().get::<Node>(label).unwrap().display,
+            Display::None
+        );
+        app.insert_resource(SkyClock {
+            heard: Some(3 * day - 10),
+            ticks: (3 * day) as f64,
+        });
+        app.update();
+        assert_eq!(
+            app.world().get::<Text>(label).unwrap().0,
+            "00:00  ·  Summer 1"
+        );
     }
 
     fn line(app: &mut App, which: Readout) -> Option<String> {

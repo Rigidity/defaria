@@ -25,7 +25,12 @@ impl Plugin for WeatherPlugin {
             .add_systems(
                 PreUpdate,
                 // The sky and its light use this frame's weather.
-                (hear_the_weather.after(ReceiveSystems), drift)
+                (
+                    hear_the_weather
+                        .after(ReceiveSystems)
+                        .after(crate::sky::hear_the_time),
+                    drift,
+                )
                     .chain()
                     .before(crate::sky::HearPlanet),
             );
@@ -47,15 +52,31 @@ pub struct Clouds {
     /// Server's precipitation and the one still visible during a change.
     pub kind: Option<String>,
     pub shown: Option<String>,
+    /// Seconds for one leg of a fade. Short spells budget for both
+    /// the outgoing and incoming weather before the next change.
+    pub fade_seconds: f32,
 }
 
-fn hear_the_weather(mut messages: MessageReader<FromServer>, mut clouds: ResMut<Clouds>) {
+fn hear_the_weather(
+    clock: Option<Res<crate::sky::SkyClock>>,
+    mut messages: MessageReader<FromServer>,
+    mut clouds: ResMut<Clouds>,
+) {
     for message in messages.read() {
         match &message.0 {
             ServerMessage::Planet { .. } => *clouds = default(),
             ServerMessage::Weather(weather) => {
                 clouds.heard = weather.rain.clamp(0.0, 1.0);
                 clouds.kind.clone_from(&weather.kind);
+                clouds.fade_seconds = weather
+                    .until
+                    .zip(clock.as_ref().and_then(|c| c.heard))
+                    .filter(|_| weather.raining())
+                    .map_or(CLOUDING_SECONDS, |(until, now)| {
+                        let seconds = until.saturating_sub(now).max(1) as f32
+                            / defaria_core::network::TICKS_PER_SECOND as f32;
+                        (seconds / 3.0).min(CLOUDING_SECONDS)
+                    });
                 if !clouds.told || clouds.rain == 0.0 {
                     clouds.shown.clone_from(&weather.kind);
                 }
@@ -71,7 +92,10 @@ fn hear_the_weather(mut messages: MessageReader<FromServer>, mut clouds: ResMut<
 
 /// Eases what's shown toward what was heard.
 fn drift(time: Res<Time>, mut clouds: ResMut<Clouds>) {
-    let step = time.delta_secs() / CLOUDING_SECONDS;
+    if !clouds.told {
+        return;
+    }
+    let step = time.delta_secs() / clouds.fade_seconds.max(f32::EPSILON);
     // A direct switch between two wet spells (usually a command) lets
     // the old particles die away before replacing their geometry.
     let rain = if clouds.shown != clouds.kind {
@@ -225,5 +249,37 @@ mod tests {
             )));
         app.update();
         assert_eq!(app.world().resource::<Clouds>().rain, 0.5);
+    }
+
+    #[test]
+    fn short_hail_replaces_heavy_snow_before_the_spell_expires() {
+        use defaria_core::weather::Weather;
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, StatesPlugin))
+            .init_state::<GameState>()
+            .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
+                100,
+            )))
+            .add_message::<FromServer>()
+            .insert_resource(crate::sky::SkyClock {
+                heard: Some(1200),
+                ticks: 1200.0,
+            })
+            .add_plugins(WeatherPlugin);
+        for (name, until) in [("snow", 13200), ("hail", 1300)] {
+            app.world_mut()
+                .write_message(FromServer(ServerMessage::Weather(Weather {
+                    kind: Some(name.into()),
+                    rain: 1.0,
+                    until: Some(until),
+                })));
+            app.update();
+        }
+        for _ in 0..36 {
+            app.update();
+        }
+        let c = app.world().resource::<Clouds>();
+        assert_eq!(c.shown.as_deref(), Some("hail"));
+        assert_eq!(c.rain, 1.0);
     }
 }

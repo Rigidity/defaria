@@ -151,7 +151,7 @@ pub(super) fn bake_calendar(
         return Err("calendar needs sky.day, positive days and 1–256 seasons".into());
     }
     let mut seasons = Vec::new();
-    for season in &def.seasons {
+    for (index, season) in def.seasons.iter().enumerate() {
         check_name("season", &season.name)?;
         if seasons
             .iter()
@@ -177,7 +177,7 @@ pub(super) fn bake_calendar(
             light: hex_color("calendar.seasons.light", &season.light)?,
             dry: season
                 .dry
-                .map(|range| spell("season.dry", range))
+                .map(|range| spell(&format!("calendar.seasons[{index}].dry"), range))
                 .transpose()?,
             precipitation: season.precipitation.clone(),
         });
@@ -228,25 +228,25 @@ const PALER: f32 = 0.7;
 
 /// Bakes the `look` of a planet's rain, of a fluid that's `view_color`
 /// from inside.
-fn bake_look(def: &RainLookDef, view_color: Color) -> Result<RainLook, String> {
+fn bake_look(path: &str, def: &RainLookDef, view_color: Color) -> Result<RainLook, String> {
     let number = |field: &str, value: f64, least: f64, most: f64| {
         if (least..=most).contains(&value) {
             Ok(value as f32)
         } else {
             Err(format!(
-                "`weather.look.{field}` of {value}: it's {least} to {most}"
+                "`{path}.{field}` of {value}: it's {least} to {most}"
             ))
         }
     };
     let color = match &def.color {
-        Some(text) => hex_color("weather.look.color", text)?,
+        Some(text) => hex_color(&format!("{path}.color"), text)?,
         None => Color::from(view_color.to_srgba().mix(&Srgba::WHITE, PALER)),
     };
     let [width, length] = def.size;
     let count = def.count;
     if count > MAX_STREAKS {
         return Err(format!(
-            "`weather.look.count` of {count}: it's 0 to {MAX_STREAKS}"
+            "`{path}.count` of {count}: it's 0 to {MAX_STREAKS}"
         ));
     }
     Ok(RainLook {
@@ -312,7 +312,7 @@ fn bake_hollows(def: &HollowsDef, film: u16) -> Result<Hollows, String> {
 fn spell(field: &str, [low, high]: [f64; 2]) -> Result<RangeInclusive<u64>, String> {
     if !(1.0..=MAX_SPELL).contains(&low) || !(low..=MAX_SPELL).contains(&high) {
         return Err(format!(
-            "`weather.{field}` of [{low}, {high}]: each is 1 to {MAX_SPELL} seconds, the \
+            "`{field}` of [{low}, {high}]: each is 1 to {MAX_SPELL} seconds, the \
                  first no more than the second"
         ));
     }
@@ -348,7 +348,7 @@ pub fn bake_climate(
         return Err(format!("`weather.gloom` of {}: it's 0 to 1", def.gloom));
     }
     let mut variants = Vec::new();
-    for v in &def.variants {
+    for (index, v) in def.variants.iter().enumerate() {
         check_name("weather", &v.name)?;
         if matches!(v.name.as_str(), "clear" | "rain")
             || variants
@@ -369,11 +369,15 @@ pub fn bake_climate(
         }
         variants.push(Precipitation {
             name: v.name.clone(),
-            look: bake_look(&v.look, view_color)?,
+            look: bake_look(
+                &format!("weather.variants[{index}].look"),
+                &v.look,
+                view_color,
+            )?,
             wind: Vec2::from(v.wind),
             drift: v.drift,
             gloom: v.gloom,
-            tint: hex_color("weather.variants.tint", &v.tint)?,
+            tint: hex_color(&format!("weather.variants[{index}].tint"), &v.tint)?,
             rain_volume: v.rain_volume,
             sound: v.sound.as_deref().map(&resolve).transpose()?,
         });
@@ -382,8 +386,8 @@ pub fn bake_climate(
         variants,
         fluid,
         rate: def.rate,
-        dry: spell("dry", def.dry)?,
-        wet: spell("wet", def.wet)?,
+        dry: spell("weather.dry", def.dry)?,
+        wet: spell("weather.wet", def.wet)?,
         strength: soft as f32..=hard as f32,
         gloom: def.gloom as f32,
         sound,
@@ -391,7 +395,7 @@ pub fn bake_climate(
         hollows: (def.hollows.as_ref())
             .map(|hollows| bake_hollows(hollows, film))
             .transpose()?,
-        look: bake_look(&def.look, view_color)?,
+        look: bake_look("weather.look", &def.look, view_color)?,
     })
 }
 
@@ -463,6 +467,20 @@ mod tests {
                 error
             );
         };
+        fails(
+            |def| {
+                def.variants.push(
+                    json5::from_str(
+                        r##"{
+                name: "mist", wind: [0,0], drift: 0, gloom: 0, tint: "#fffaaa",
+                rain_volume: 0, look: { speed: 0 }
+            }"##,
+                    )
+                    .unwrap(),
+                )
+            },
+            "`weather.variants[0].look.speed` of 0: it's 0.1 to 60",
+        );
         fails(
             |def| def.rate = 0.0,
             "`weather.rate` of 0: it's more than 0 and at most 0.1 blocks a second",
@@ -594,6 +612,13 @@ mod tests {
         assert!(bake_calendar(&def, &p.sky, p.weather.as_ref()).is_ok());
         assert!(bake_calendar(&def, &p.sky, None).is_err());
         assert!(bake_calendar(&def, &super::super::Sky::default(), p.weather.as_ref()).is_err());
+        def.seasons[0].dry = Some([10.0, 5.0]);
+        assert!(
+            bake_calendar(&def, &p.sky, p.weather.as_ref())
+                .unwrap_err()
+                .contains("calendar.seasons[0].dry")
+        );
+        def.seasons[0].dry = None;
         def.days = 0;
         assert!(bake_calendar(&def, &p.sky, p.weather.as_ref()).is_err());
         def.days = 1;

@@ -6400,11 +6400,29 @@ than a hollow, gets nothing from the slopes over it, and hollows keep what
 they've gathered for good. The distant land drawn past the loaded chunks
 shows no puddles. Lava far from every player doesn't react with the rain.
 A planet nobody is on doesn't get wetter or drier. Glass counts as a roof.
-One weather for the whole world: no fronts, no biomes, no snow.
+One weather per planet, with no local fronts. Seasonal snow and hail
+contribute water directly. There is no frozen layer on the ground.
 
 **What should replace it.** Weather by region (fronts that move, a
 biome's own climate) when biomes have it, with a `Soaked` for each region;
 a water cycle (evaporation feeding clouds) if it's ever worth it.
+
+## Seasonal weather presentation (2026-12-31)
+
+Calendars use whole days of the existing planet clock. A wet spell
+selects a variant once, so a season change at midnight never cuts an
+existing spell short. A variant changes how the fluid looks and sounds.
+The amount that falls still goes through the same water accounting.
+
+Until the game has a shared wind field, the renderer modulates the
+authored wind with slow gusts and varies the phase of each flake. The
+same gust timing and flutter frequencies work across particle types.
+Replace these with that field when leaves and other effects need it.
+Particles catch light from above the clouds to stay visible against
+the darker sky. Like the coordinates, the date uses the HUD theme and
+engine formatting. Season names come from the planet. Move “Day” and
+the clock and date order into the shared UI localization data when it
+exists.
 
 ## Flying through blocks isn't saved, and draws every chunk (2026-12-01)
 
