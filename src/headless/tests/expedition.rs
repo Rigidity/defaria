@@ -489,7 +489,9 @@ wait 6",
         .0;
     assert!(status.contains("Dark"), "{status}");
     run_more(&mut app, "fill 49 81 45 49 81 45 lamp\nwait 20");
-    grow(&mut app, 18);
+    // Check partway through growth. In spring a lit plot may be
+    // ready to pick by the time it would just bud in colder weather.
+    grow(&mut app, 11);
     assert!(farm_state(server(&mut app), bed + IVec3::Y).contains("young"));
 }
 
