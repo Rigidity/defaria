@@ -7,7 +7,7 @@
   model: "surface_trace",
   textures: { all: "shell_grit" },
   variants: [
-    { when: { wear: "whole" }, model: "shell_wash", textures: { large: "tide_shell", small: "worn_shell" } },
+    { when: { wear: "whole" }, textures: { all: "worn_shell" } },
     { when: { facing: "south" }, rotate: [0, 180, 0] },
     { when: { facing: "west" }, rotate: [0, 90, 0] },
     { when: { facing: "east" }, rotate: [0, 270, 0] },
