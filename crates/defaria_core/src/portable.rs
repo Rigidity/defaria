@@ -68,6 +68,46 @@ pub fn charge(content: &Content, stack: &mut ItemStack, available: u64) -> u64 {
     added
 }
 
+/// A charger may have delivered energy since the player grabbed the slot.
+/// Accept only a forward charge change, keeping every other visible field.
+pub fn charged_since(content: &Content, current: &ItemStack, seen: &ItemStack) -> bool {
+    let (Some(now), Some(before)) = (Cell::read(content, current), Cell::read(content, seen))
+    else {
+        return false;
+    };
+    if now.charge <= before.charge || current.data.copy != seen.data.copy {
+        return false;
+    }
+    let mut updated = seen.clone();
+    store(&mut updated, now.charge);
+    current.looks_like(&updated)
+}
+
+#[test]
+fn grabbing_a_charging_cell_tolerates_only_added_joules() {
+    let content = crate::content::fixture();
+    let mut seen = ItemStack::new(content.default_item("fixture:flight_pack").unwrap(), 1);
+    let mut current = seen.clone();
+    charge(content, &mut current, 20);
+    assert!(charged_since(content, &current, &seen));
+    charge(content, &mut seen, 10);
+    assert!(charged_since(content, &current, &seen));
+    assert!(!charged_since(content, &seen, &current));
+    current.data.copy = Some(4);
+    assert!(!charged_since(content, &current, &seen));
+    current.data.copy = None;
+    current.data.wear += 1;
+    assert!(!charged_since(content, &current, &seen));
+    current.data.wear -= 1;
+    current
+        .data
+        .table
+        .as_mut()
+        .unwrap()
+        .insert("other".into(), Value::Int(1));
+    assert!(!charged_since(content, &current, &seen));
+}
+
 pub fn supply<'a>(content: &Content, worn: &'a Worn) -> Option<(&'a ItemStack, Cell)> {
     worn.0
         .values()

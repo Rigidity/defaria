@@ -3,7 +3,7 @@
   description: "Eight panels weigh as much as one block of Sailwood planks. Replace cabin walls to carry more cargo.",
   model: "cube",
   textures: { all: "light_hull" },
-  made_of: "brindle",
+  made_of: "silven",
   hardness: 2,
   weight: 0.125,
   category: "building",

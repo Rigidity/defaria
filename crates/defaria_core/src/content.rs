@@ -2334,9 +2334,9 @@ mod tests {
 
         let close = |a: f32, b: f32| assert!((a - b).abs() < 1e-5, "{a} != {b}");
         for (metal, seconds, rate, life, swings, drilling) in [
-            ("defaria:brindle", 0.27, 4., 1000, 2, (5, 1389)),
-            ("defaria:luma", 0.25, 6., 460, 1, (4, 1000)),
-            ("defaria:veyrite", 0.23, 9.6, 1500, 1, (3, 679)),
+            ("defaria:brindle", 0.27, 4., 1000, 2, (2, 1042)),
+            ("defaria:luma", 0.25, 6., 460, 1, (2, 750)),
+            ("defaria:veyrite", 0.23, 9.6, 1500, 1, (1, 510)),
         ] {
             let item = pick.state(&[("head", metal)]).unwrap();
             let tool = content.tool(item).unwrap();
@@ -2353,7 +2353,7 @@ mod tests {
                 let item = drill.state(&[("bit", metal), ("body", body)]).unwrap();
                 let bit = content.tool(item).unwrap();
                 close(bit.interval, seconds * 0.4);
-                close(bit.damage / bit.interval, rate * 0.75);
+                close(bit.damage / bit.interval, rate * 2.0);
                 assert_eq!(mine(item), drilling);
                 assert_eq!(bit.durability, tool.durability);
                 let mut heats = ToolHeats::default();
@@ -2800,11 +2800,11 @@ mod tests {
                 let (state, drill) = item("defaria:drill", &[("bit", bit), ("body", body)]);
                 assert!(drill.is("pickaxe") && drill.is("shovel") && !drill.is("axe"));
                 assert_eq!(drill.level, pickaxe.level);
-                // Slower than its bit's pickaxe cold, faster hot.
+                // Powered drilling doubles its pickaxe's speed even when cold.
                 let heat = drill.heat.unwrap();
                 let speed = drill.damage / drill.interval / (pickaxe.damage / pickaxe.interval);
-                assert!((0.6..1.0).contains(&speed), "{bit}: {speed}");
-                assert!((1.2..1.8).contains(&(speed * heat.speed)), "{bit}: {speed}");
+                assert!((speed - 2.).abs() < 1e-5, "{bit}: {speed}");
+                assert!((speed * heat.speed - 3.8).abs() < 1e-5, "{bit}: {speed}");
                 // Seconds from cold to overheated.
                 let hot = 1.0 / heat.heating;
                 assert!((3.0..10.0).contains(&hot), "{body}: {hot}");

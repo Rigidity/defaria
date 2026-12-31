@@ -108,7 +108,11 @@ impl TerrainBlocks {
                 .iter()
                 .flat_map(|f| &f.covers)
                 .flat_map(|c| &c.blocks)
-                .flat_map(|&state| {
+                .copied()
+                .chain(planet.cave_cover.into_iter().flat_map(|cover| {
+                    cover.floor.into_iter().chain(cover.ceiling)
+                }))
+                .flat_map(|state| {
                     std::iter::once(state).chain(planet.strata.iter().flat_map(move |s| {
                         s.materials
                             .iter()

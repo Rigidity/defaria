@@ -1,6 +1,7 @@
 {
   name: "Flight Pack",
   texture: "thatch",
+  hardness: 0.3,
   weight: 2,
   category: "tools",
   unique: true,

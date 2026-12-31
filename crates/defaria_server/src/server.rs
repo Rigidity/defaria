@@ -547,7 +547,12 @@ fn apply_transfers(
                         continue;
                     };
                     if there.data.copy != stack.data.copy
-                        || !there.looks_like(stack)
+                        || !(there.looks_like(stack)
+                            || (voxels
+                                .get(pos)
+                                .and_then(|state| content.machine(state)?.charges)
+                                == Some(*group)
+                                && defaria_core::portable::charged_since(&content, there, stack)))
                         || bind.is_some_and(|bind| bind.slot >= hotbar.0.len())
                     {
                         continue;
@@ -569,6 +574,8 @@ fn apply_transfers(
                         }
                         continue;
                     }
+                    // Bind against the actual contents, including charge gained during the drag.
+                    let taken = bind.map(|_| there.clone());
                     let moved = out_of_machine(
                         &content,
                         &mut inventory,
@@ -578,11 +585,11 @@ fn apply_transfers(
                         stack.count,
                     );
                     if moved > 0
-                        && let Some(Bind { slot, saw }) = bind
+                        && let (Some(Bind { slot, saw }), Some(taken)) = (bind, taken)
                     {
                         // One that's an entry of its own is the last there.
                         let copy = (inventory.entries().last())
-                            .filter(|last| last.looks_like(stack))
+                            .filter(|last| last.looks_like(&taken))
                             .and_then(|last| last.data.copy);
                         let mut slots = [None; HOTBAR_SLOTS];
                         slots[slot] = Some(SlotEdit {
