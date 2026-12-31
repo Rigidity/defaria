@@ -1,3 +1,4 @@
+mods mods
 # A solar canopy shields the player from the midday sun.
 planet defaria:near
 camera 64.5 102.56 92.5 0 -20

@@ -772,9 +772,10 @@ fn portable_charger_feeds_pack_and_thrust_costs_energy() {
     defaria_core::portable::charge(world.resource::<Content>(), &mut empty, 33);
     let low = Worn([("backpack".to_string(), empty)].into());
     assert!(
-        !defaria_core::portable::lift(world.resource::<Content>(), &low, 0)
+        defaria_core::portable::lift(world.resource::<Content>(), &low)
             .unwrap()
-            .powered
+            .payment(0)
+            .is_none()
     );
     assert_eq!(initial.capacity, 500_000);
     assert!(initial.charge > 1000 && initial.charge <= 5000);

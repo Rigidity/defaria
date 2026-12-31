@@ -401,7 +401,7 @@ pub(super) fn move_by_inputs(
             look.set_if_neq(input.look);
             *controls = input.controls;
             body.previous = body.position;
-            player.lift = defaria_core::portable::lift(&content, &worn, player.lift_credit);
+            player.lift = defaria_core::portable::lift(&content, &worn);
             player::step(
                 dt,
                 &input.look,
@@ -749,6 +749,7 @@ mod tests {
                 flying: true,
                 lift_airborne: false,
                 lift_credit: 0,
+                lift_available: None,
                 noclip: false,
                 sneaking: false,
                 sprinting: false,

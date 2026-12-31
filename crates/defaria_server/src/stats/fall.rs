@@ -73,7 +73,10 @@ impl Fall {
             .is_some_and(|(_, depth)| depth >= rules.fluid);
         // A creative player isn't hurt by falls, and one that switches to
         // survival mid-air falls from there.
-        let braking = player.lift_airborne && player.lift.is_some_and(|lift| !lift.powered)
+        let braking = player.lift_airborne
+            && player.lift.is_some_and(|lift| {
+                lift.payment(player.lift_credit).is_none() && player.lift_cost == 0
+            })
             || !body.on_ground && player.lift_cost > 0 && body.velocity.y >= 0.;
         if player.flying || player.can_fly || in_fluid || braking {
             self.peak = Some(y);

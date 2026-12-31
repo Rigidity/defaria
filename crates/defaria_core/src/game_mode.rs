@@ -65,7 +65,7 @@ pub fn ground_in_survival(
     for (mode, mut player, worn) in &mut players {
         let lift = worn
             .zip(content.as_deref())
-            .and_then(|(w, c)| crate::portable::lift(c, w, player.lift_credit));
+            .and_then(|(w, c)| crate::portable::lift(c, w));
         if player.can_fly != mode.is_creative() || player.lift != lift {
             player.can_fly = mode.is_creative();
             player.lift = lift;

@@ -101,9 +101,15 @@ pub struct Lift {
     pub acceleration: f64,
     pub speed: f64,
     pub descent: f64,
-    pub cost: u32,
-    pub credit: u32,
-    pub powered: bool,
+    pub watts: u32,
+    pub available: u32,
+}
+
+impl Lift {
+    pub fn payment(self, credit: u32) -> Option<(u32, u32)> {
+        let (cost, next) = debit(self.watts, credit);
+        (cost <= self.available).then_some((cost, next))
+    }
 }
 
 // Prepay the first partial joule. Even a series of single-tick
@@ -128,18 +134,16 @@ fn thrust_pays_the_exact_watts_over_a_second() {
     }
 }
 
-pub fn lift(content: &Content, worn: &Worn, credit: u32) -> Option<Lift> {
+pub fn lift(content: &Content, worn: &Worn) -> Option<Lift> {
     let (stack, cell) = supply(content, worn)?;
     let state = content.item_state(stack.item)?;
     let watts = state.stat("lift_watts")? as u32;
-    let (cost, credit) = debit(watts, credit);
     let lift = Lift {
         acceleration: state.stat("lift_acceleration")?.into(),
         speed: state.stat("lift_speed")?.into(),
         descent: state.stat("landing_speed")?.into(),
-        cost,
-        credit,
-        powered: cell.charge >= cost,
+        watts,
+        available: cell.charge,
     };
     (watts > 0 && lift.acceleration > 0. && lift.speed > 0. && lift.descent > 0.).then_some(lift)
 }

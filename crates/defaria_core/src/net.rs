@@ -1029,6 +1029,7 @@ mod tests {
             flying: true,
             lift_airborne: false,
             lift_credit: 0,
+            lift_available: None,
             noclip: false,
             sneaking: false,
             sprinting: true,
