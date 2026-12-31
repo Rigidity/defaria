@@ -123,6 +123,34 @@ fn a_clue_found_shows_a_notice() {
     }
 }
 
+#[test]
+fn empty_journal_hints_at_item_clues_with_the_bound_control() {
+    use crate::settings::PlayerSettings;
+    use defaria_core::settings::Binding;
+
+    let mut app = app();
+    let mut settings = PlayerSettings::default();
+    settings
+        .0
+        .bindings
+        .set(Action::Use, Binding::Key(KeyCode::KeyK));
+    app.insert_resource(settings);
+    press_l(&mut app);
+    let hint = |text: &String| text.contains("Some items reveal clues");
+    assert!(texts(&mut app).iter().any(|t| hint(t) && t.contains("(K)")));
+
+    send(&mut app, ServerMessage::Clues(log(&["fixture:plaque"])));
+    assert!(!texts(&mut app).iter().any(hint));
+
+    app.world_mut()
+        .resource_mut::<Content>()
+        .clues_analysed
+        .clear();
+    send(&mut app, ServerMessage::Clues(log(&[])));
+    assert!(texts(&mut app).iter().any(|t| t == "Nothing found yet"));
+    assert!(!texts(&mut app).iter().any(hint));
+}
+
 /// L opens the journal on the first clue new since it was last open,
 /// those found since the first log marked new; clues found while it's
 /// open join the list, new; it opens again with nothing new; L closes
