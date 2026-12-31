@@ -179,6 +179,7 @@
     // Each biome scatters as many loose sticks of its own wood.
     { feature: "loose_stone", placement: { type: "surface", chance: 0.01 } },
     { feature: "rattlebrush", placement: { type: "surface", chance: 0.004 } },
+    { feature: "wild_cinderbloom", placement: { type: "surface", chance: 0.001, since_generator: 9 } },
   ],
   // Broad regions with a preference for low marshes and rugged valleys.
   biomes: {

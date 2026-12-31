@@ -2615,6 +2615,96 @@ mod tests {
             );
         }
     }
+    #[test]
+    fn rare_wild_blooms_share_one_roll_and_keep_their_color() {
+        use defaria_core::content::{Content, Direction, MODS_DIR, RecipeOutput};
+        let base = Content::load(MODS_DIR);
+        let planet = base.planet().unwrap();
+        let colors = &base
+            .block("defaria:cinderbloom")
+            .unwrap()
+            .properties
+            .iter()
+            .find(|p| p.name == "color")
+            .unwrap()
+            .values;
+        let mut totals = vec![0; colors.len()];
+        let mut by_region = [0; 4];
+        let mut eligible = 0;
+        let mut first = std::collections::BTreeMap::new();
+        for seed in [TerrainSettings::default().seed, 1, 17, 91] {
+            let terrain = Terrain::new(seed, planet);
+            let legacy = Terrain::for_generator(seed, planet, 8);
+            assert_eq!(terrain.blocks.covers.len(), legacy.blocks.covers.len() + 1);
+            let mut at = generated(&terrain);
+            let mut count = 0;
+            // Check real columns, including losses to trees, slope and earlier cover.
+            for x in -128..128 {
+                for z in -128..128 {
+                    let c = terrain.column_at(x, z);
+                    if c.steep || c.top <= planet.sea.level {
+                        continue;
+                    }
+                    eligible += 1;
+                    let Some(candidate) = c.cover.top else {
+                        continue;
+                    };
+                    if base.block_of(candidate).id != "defaria:cinderbloom" {
+                        continue;
+                    }
+                    let pos = IVec3::new(x, c.top, z);
+                    if at(pos) != candidate {
+                        continue;
+                    }
+                    assert!(base.supports(candidate, at(pos - IVec3::Y)));
+                    let color = |block| {
+                        &base
+                            .state(block)
+                            .values
+                            .iter()
+                            .find(|(k, _)| k == "color")
+                            .unwrap()
+                            .1
+                    };
+                    let name = color(candidate);
+                    if legacy.column_at(x, z).cover.top == Some(candidate) {
+                        assert!(matches!(name.as_str(), "defaria:red" | "defaria:pink"));
+                        continue;
+                    }
+                    first.entry(name).or_insert((seed, pos));
+                    count += 1;
+                    by_region[c.surface_biome as usize] += 1;
+                    totals[colors.iter().position(|v| v == name).unwrap()] += 1;
+                    let drops = base.roll_drops(candidate, &mut 0);
+                    let [(flower, 1)] = drops[..] else {
+                        panic!("lost {name}")
+                    };
+                    let replanted = base.placed(
+                        base.item_state(flower).unwrap().block.unwrap(),
+                        Direction::Up,
+                        Vec3::X,
+                    );
+                    assert_eq!(color(replanted), name);
+                    let recipe = base
+                        .recipe(&format!("defaria:bloom[color={name}]"))
+                        .unwrap();
+                    assert!(recipe.inputs[0].takes(flower));
+                    let RecipeOutput::Item(output) = &recipe.outputs[0] else {
+                        panic!()
+                    };
+                    assert_eq!(
+                        Some(output.item),
+                        base.item("defaria:dye").unwrap().state(&[("color", name)])
+                    );
+                }
+            }
+            eprintln!("{seed}: {count} extra blooms");
+        }
+        eprintln!("{eligible} dry columns, {by_region:?}, {totals:?}, {first:?}");
+        assert!(by_region.into_iter().all(|n| n > 0));
+        assert!(totals.iter().all(|&n| n > 0 && n * 3000 < eligible));
+        assert!(totals.iter().sum::<usize>() * 650 < eligible);
+    }
 
     /// A cover whose feature has `random` properties is in each of their
     /// states about as often, the same ones every time.
