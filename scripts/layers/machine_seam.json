@@ -1,0 +1,6 @@
+{
+  "source": "drafts/machines/ceramic-centrifuge_1_side.png",
+  "layers": {
+    "machine_seam": {"key": "m", "levels": [4, 7]}
+  }
+}

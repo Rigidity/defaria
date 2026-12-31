@@ -1,2 +1,6 @@
-// Until it has art of its own: the machine casing in Luma.
-{ layers: [{ image: "machine_side", material: "luma" }] }
+{
+  layers: [
+    { image: "thruster_side", material: "brindle" },
+    { image: "thruster_bands", material: "luma" },
+  ],
+}

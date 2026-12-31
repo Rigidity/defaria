@@ -1,6 +1,7 @@
 {
   "source": "drafts/machines/ceramic-centrifuge_1_front.png",
   "layers": {
-    "separator_front": { "key": "m", "levels": [0, 7] }
+    "separator_front": {"key": "m", "levels": [3, 7], "colors": ["#a79e96", "#c5bdb5", "#d1cac3", "#f5f3eb"]},
+    "separator_rim": {"key": "r", "levels": [0, 7], "colors": ["#6a5041", "#8c6f5d", "#b48d78", "#deb69d"]}
   }
 }

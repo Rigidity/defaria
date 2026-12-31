@@ -13,13 +13,7 @@
     },
   },
   model: "cube",
-  textures: {
-    side: "fluid_port",
-    up: "item_port",
-    down: "fluid_port",
-    north: "fuel_mixer_front",
-    south: "energy_port",
-  },
+  textures: { side: "machine_bands", end: "machine_side", north: "fuel_mixer_front" },
   variants: [
     { when: { facing: "south" }, rotate: [0, 180, 0] },
     { when: { facing: "east" }, rotate: [0, 270, 0] },

@@ -1,5 +1,3 @@
-// A machine's casing, on every side of it without a port: pale Brindle
-// with a bolt in each corner.
 {
   layers: [
     { image: "machine_side", material: "brindle" },

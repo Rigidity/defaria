@@ -1,8 +1,0 @@
-// A machine face with a port onto the fluid network: the casing with a
-// Brindle socket over it, so the network it takes shows.
-{
-  layers: [
-    { image: "machine_side", material: "brindle" },
-    { image: "port", material: "brindle" },
-  ],
-}

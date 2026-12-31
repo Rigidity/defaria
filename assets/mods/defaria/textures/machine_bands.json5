@@ -1,0 +1,5 @@
+{
+  layers: [
+    { image: "machine_bands", material: "brindle" },
+  ],
+}

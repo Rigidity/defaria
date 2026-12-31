@@ -1,7 +1,5 @@
-// The end of a tank, with a Brindle socket: a port onto the fluid network.
 {
   layers: [
     { image: "tank_end", material: "brindle" },
-    { image: "port", material: "brindle" },
   ],
 }

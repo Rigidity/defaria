@@ -1,0 +1,8 @@
+{
+  "source": "drafts/ships/button-wall-computer_1_front.png",
+  "layers": {
+    "launch_controller_front": {"key": "m", "levels": [4, 7], "colors": ["#b8b0a4", "#d5c1b3", "#f6f1d4"]},
+    "launch_controller_display": {"key": "d", "levels": [0, 4], "colors": ["#272727", "#3f3e3d"]},
+    "launch_controller_keys": {"key": "k", "levels": [1, 5], "colors": ["#e7010f", "#008129", "#0a2fe7", "#f9bf08"]}
+  }
+}

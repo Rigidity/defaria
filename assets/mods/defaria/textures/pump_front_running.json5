@@ -1,0 +1,6 @@
+{
+  layers: [
+    { image: "pump_front", material: "brindle" },
+    { image: "pump_grate", palette: ["#18292e", "#315059", "#54818a", "#8fc6ce", "#c4e4e6"] },
+  ],
+}

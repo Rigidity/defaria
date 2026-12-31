@@ -1,7 +1,6 @@
-// Until it has art of its own: an outlet's front in amber.
 {
   layers: [
-    { image: "outlet_front", palette: ["#4a2408", "#6b360e", "#8c4a16", "#ac6020", "#c8782e", "#dc9242", "#ecae60", "#f8ca86"] },
-    { image: "outlet_spout", palette: ["#4a2408", "#6b360e", "#8c4a16", "#ac6020", "#c8782e", "#dc9242", "#ecae60", "#f8ca86"] },
+    { image: "fuel_mixer_front", material: "brindle" },
+    { image: "fuel_mixer_glass", palette: ["#5d301e", "#93481c", "#ba652a", "#e3974b", "#f2bd78"] },
   ],
 }

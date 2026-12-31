@@ -1,0 +1,6 @@
+{
+  layers: [
+    { image: "outlet_front", material: "brindle" },
+    { image: "outlet_spout", palette: ["#18292e", "#315059", "#54818a", "#8fc6ce", "#c4e4e6"] },
+  ],
+}

@@ -1,9 +1,6 @@
-// Holds 16 blocks of any one fluid tagged `tankable`, including
-// water, rocket fuel and amber seep. A fluid needs a material with its own id too, for its color in
-// the sight glass. Pipes join it on its top and bottom only: the Silven
-// sockets. The engine sets `level` to how full it is, in
-// quarters (rounded up), and `fluid` to what it holds, and its sight glass
-// shows them.
+// Holds 16 blocks of a tankable fluid. The sight glass uses the fluid's
+// material and shows the level in quarters, rounded up. Pipes join
+// only on the top and bottom.
 {
   name: "Silven Flight Tank",
   properties: {

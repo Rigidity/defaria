@@ -1,6 +1,6 @@
 {
   layers: [
-    { image: "seep_refinery_front", palette: ["#231e26", "#6d5854", "#96786a", "#ccb9a7", "#f2ece0"] },
+    { image: "seep_refinery_front", material: "brindle" },
     { image: "seep_refinery_window", palette: ["#df4900", "#ff9e0a", "#fff6ad"] },
   ],
 }

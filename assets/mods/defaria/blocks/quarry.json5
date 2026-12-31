@@ -1,14 +1,14 @@
 // Mount the wire against the side of the quarry so its support stays
-// out of the way. The top is the only output. Reuse the crusher teeth
-// underneath, with energy sockets on the sides.
+// out of the way. The top is the only output. The drill shows on all four
+// sides. The bit glows while cutting.
 {
   name: "Quarry",
   description: "Digs 3×3 down 24, leaving Esharan ores in place. Wire the side, tube out the top. Clear plants first.",
   properties: { lit: ["false", "true"] },
   model: "cube",
-  textures: { side: "energy_port", up: "item_port", down: "crusher_front" },
+  textures: { all: "quarry_side", up: "quarry_top" },
   variants: [
-    { when: { lit: "true" }, textures: { down: "crusher_front_lit" }, light: [7, 5, 2], glows: { down: 10 } },
+    { when: { lit: "true" }, textures: { all: "quarry_side_lit" }, light: [7, 5, 2], glows: { side: 10, down: 10 } },
   ],
   hardness: 2,
   made_of: "brindle",

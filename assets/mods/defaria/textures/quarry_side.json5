@@ -1,0 +1,6 @@
+{
+  layers: [
+    { image: "quarry_side", material: "brindle" },
+    { image: "quarry_stripes", palette: ["#875229", "#c58437", "#e7ae58"] },
+  ],
+}

@@ -11,12 +11,7 @@
   },
   model: "cube",
   // The cube's north face is the front; it turns to face `facing`.
-  textures: {
-    side: "energy_port",
-    up: "item_port",
-    down: "item_port",
-    north: "crusher_front",
-  },
+  textures: { side: "machine_seam", end: "machine_side", north: "crusher_front" },
   variants: [
     { when: { lit: "true" }, textures: { north: "crusher_front_lit" }, light: [6, 4, 2], glows: { north: 8 } },
     { when: { facing: "south" }, rotate: [0, 180, 0] },

@@ -3,7 +3,7 @@
   name: "Life Support",
   description: "Keeps one traveller alive on a trip",
   model: "cube",
-  textures: { all: "life_support_side" },
+  textures: { side: "life_support_side", end: "machine_side" },
   ship: { life_support: 1 },
   hardness: 2,
   made_of: "brindle",
