@@ -329,6 +329,8 @@ impl Sea {
 /// What grows or lies here and there on the ground.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Cover {
+    /// First world generator that places this cover.
+    pub since_generator: u32,
     /// The states of one block, at least one: each is in any of them, at
     /// random. With `kinds`, those of each of them in turn.
     pub blocks: Vec<BlockState>,
@@ -1863,6 +1865,7 @@ fn bake_cover(
         }
     };
     Ok(Cover {
+        since_generator: def.since_generator,
         blocks,
         kinds,
         // The planet's grounds aren't known yet.
@@ -3145,7 +3148,10 @@ mod tests {
         }]);
         let placed = PlacedFeatureDef {
             feature: choices,
-            placement: PlacementDef::Surface(SurfaceDef { chance: 0.5 }),
+            placement: PlacementDef::Surface(SurfaceDef {
+                chance: 0.5,
+                since_generator: 0,
+            }),
         };
         let error = bake_features(&[placed], "fixture", fixture()).unwrap_err();
         assert!(error.contains("needs a `cells` placement"), "{error}");

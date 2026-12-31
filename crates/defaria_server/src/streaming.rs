@@ -505,6 +505,8 @@ pub struct WorldSource {
     /// The planet the world starts on, by id (`world.json5`'s `planet`):
     /// none without a planet.
     pub start: Option<String>,
+    /// Preserve the world’s terrain version on every save.
+    pub generator: u32,
 }
 
 /// The chunks that are loaded or on their way.
@@ -813,6 +815,7 @@ fn open_world(
         error!("{error}");
     }
     let mut start = first.clone();
+    let mut generator = defaria_core::save::GENERATOR;
     let mut time = None;
     let mut sea = 0;
     let mut weather = None;
@@ -853,6 +856,7 @@ fn open_world(
                     folder.0.display()
                 );
                 settings.seed = info.seed;
+                generator = info.generator;
                 time = info.time;
                 sea = planet.sea.unwrap_or(0);
                 weather = planet.weather;
@@ -873,7 +877,8 @@ fn open_world(
     let planet = content.planet();
     let time = time.or(planet.map(|planet| planet.sky.start_ticks()));
     let store = Arc::new(WorldStore::new(folder.as_deref(), &content));
-    let terrain = planet.map(|planet| Arc::new(Terrain::new(settings.seed, planet)));
+    let terrain =
+        planet.map(|planet| Arc::new(Terrain::for_generator(settings.seed, planet, generator)));
     let light = Arc::new(light.clone());
     // Where the sky stops, loaded or not: the light's outside sky.
     let surface = Arc::new(SurfaceTracker::new(
@@ -893,6 +898,7 @@ fn open_world(
         folder,
         world,
         start,
+        generator,
     });
     commands.insert_resource(WorldTime {
         ticks: time.unwrap_or(0),

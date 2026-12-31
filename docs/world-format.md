@@ -81,7 +81,7 @@ and is told why, and one saved there starts on the world's first planet.
 {
   format: 8,          // this file's format
   seed: 233808922,    // the terrain's seed, every planet's
-  generator: 8,       // the version of the terrain generator that made it
+  generator: 9,       // the version of the terrain generator that made it
   planet: "defaria:home",  // the planet it starts on, by id
   time: 52000,        // the world's time, once it's been played
 }
@@ -98,10 +98,9 @@ planet's day (see "Days and the sky" in `docs/modding.md`). A world with no
 `time`, one not yet played, starts at its planet's `start`.
 
 `generator` is the version of the terrain generator that made the world
-(`GENERATOR` in `crates/defaria_core/src/save.rs`). A world is opened only
-by a build with the same one, and only if it's of the build's own format:
-nothing makes land as an older version did, or brings an older world up to
-date. Most changes to how planets generate leave the version alone, so
+(`GENERATOR` in `crates/defaria_core/src/save.rs`). World format 8 accepts generators 8 and 9. A world keeps its generator
+on every save. Generator 8 keeps the bounded caves and original cover
+even in new chunks. Generator 9 enables opt-in galleries and new cover. Most changes to how planets generate leave the version alone, so
 worlds go on with the new land, with seams where it meets what they saved.
 See "The generator's version" in `docs/decisions.md`.
 

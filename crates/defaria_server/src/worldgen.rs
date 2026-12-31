@@ -229,6 +229,10 @@ const FLOODED_UNDER: i32 = 3;
 impl Terrain {
     /// The terrain of `planet` from `seed`.
     pub fn new(seed: u64, planet: &Planet) -> Self {
+        Self::for_generator(seed, planet, defaria_core::save::GENERATOR)
+    }
+
+    pub(crate) fn for_generator(seed: u64, planet: &Planet, generator: u32) -> Self {
         let carver = (planet.shape.land())
             .and_then(|land| land.caves)
             .map(|caves| Carver::new(seed, caves));
@@ -253,6 +257,10 @@ impl Terrain {
             }
             Shape::Masses(masses) => (Density::masses(seed, masses), i32::MAX),
         };
+        let mut blocks = TerrainBlocks::new(planet, biomes, &features);
+        blocks
+            .covers
+            .retain(|(cover, _)| cover.since_generator <= generator);
         Self {
             seed,
             forests: forests(seed, planet.shape.height(), &features),
@@ -306,7 +314,7 @@ impl Terrain {
             climate: matches!(planet.shape, Shape::Masses(_))
                 .then(climate)
                 .flatten(),
-            blocks: TerrainBlocks::new(planet, biomes, &features),
+            blocks,
             grounds: Cache::new(GROUNDS_KEPT),
             plans: Cache::new(PLANS_KEPT),
         }
@@ -3846,6 +3854,7 @@ mod tests {
             kinds: Vec::new(),
             on: vec![ground.top, ground.shore, ground.rock],
             top_only: false,
+            since_generator: 0,
             per_thousand: 100,
             biome: None,
         });

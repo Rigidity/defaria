@@ -2323,6 +2323,9 @@ pub struct StructuresPlacementDef {
 #[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct SurfaceDef {
+    /// First world generator that scatters this cover. Omit for all worlds.
+    #[serde(default)]
+    pub since_generator: u32,
     /// The share of the top's columns it's placed on, 0 to 1, to a
     /// thousandth.
     pub chance: f32,

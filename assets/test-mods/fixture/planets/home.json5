@@ -97,7 +97,7 @@
   // What's placed on the land: tufts of grass on its top, and trees.
   features: [
     // Tufts of grass on one column of the top in about twelve.
-    { feature: "tuft", placement: { type: "surface", chance: 0.08 } },
+    { feature: "tuft", placement: { type: "surface", chance: 0.08, since_generator: 8 } },
     {
       feature: [
         { feature: "oak", from: -0.25, to: 0.3 },

@@ -4470,6 +4470,10 @@ competes with another for space. Where structures would overlap, earlier
 candidates reserve their entire footprint, planet first, then biomes in
 list order. Keep the order stable to keep the same landscape.
 
+A `surface` placement can set `since_generator: 9` to keep new cover out
+of generator 8 worlds. Omit it to scatter the cover in every world. Append
+new cover after existing entries to keep their random rolls unchanged.
+
 A positive `clearing` on pools and rocks protects both the origin and the
 actual player start, including when the initial column was underwater and
 the player starts on the nearest dry land.

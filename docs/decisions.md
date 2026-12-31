@@ -5697,6 +5697,14 @@ are, with the sea's where they connect to it.
 **When to revisit.** When caves need water of their own (aquifers,
 lava), or a planet has caves and overhangs under its sea.
 
+## Keep generator 8 worlds playable (2026-12-31)
+
+The cave redesign explicitly requires keeping existing land and saves.
+New worlds record 9. Keep the existing bounded carver and skip new cover
+marked `since_generator: 9` in generator 8 worlds, including on other
+planet servers. No copy of a planet and no migration. Older unsupported
+versions stay refused. This exception supersedes the rule below for 8.
+
 ## The generator's version is saved with the world, and older worlds are refused (2026-12-01, changed 2026-12-28)
 
 **Context.** Changing how planets generate changes every chunk not yet
