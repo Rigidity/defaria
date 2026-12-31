@@ -1,0 +1,7 @@
+{
+  "source": "drafts/plants/home-glowing-cave-roots_3.png",
+  "down": -1,
+  "layers": {
+    "lamproot": { "key": "r", "levels": [0, 7] }
+  }
+}

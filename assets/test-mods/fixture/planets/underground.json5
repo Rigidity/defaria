@@ -1,0 +1,54 @@
+{
+  player: "human",
+  sky: {
+    day: 1200, start: 0.5,
+    colors: [
+      { time: 0.2, color: "#0a0f24", light: "#505a78" },
+      { time: 0.5, color: "#87bff2", light: "#ffffff" },
+    ],
+  },
+  ground: {
+    top: { block: "soil", properties: { soil: "dirt", turf: "grass" } },
+    soil: { block: "soil", properties: { soil: "dirt", turf: "none" } },
+    depth: 3,
+    rock: { block: "stone" },
+    shore: { block: "soil", properties: { soil: "sand", turf: "none" } },
+  },
+  sea: { fluid: { block: "water" }, level: 12, area: 16777216 },
+  shape: {
+    type: "land",
+    height: 22,
+    hills: { scale: 80, octaves: 3, height: 36 },
+    continents: {
+      scale: 900,
+      octaves: 4,
+      // Lowland basins, plains flat across the middle, and plateaus.
+      height: [[-1, -45, 0], [-0.5, -25, 40], [-0.15, 0, 0], [0.1, 0, 0], [0.4, 40, 120], [0.7, 85, 100], [1, 110, 0]],
+      mountains: [[-0.6, 0.25, 0], [0, 0.6, 0.8], [0.6, 1, 0]],
+    },
+    erosion: {
+      scale: 500,
+      octaves: 3,
+      // Worn smooth from 0.3 up.
+      ruggedness: [[-0.7, 1, 0], [-0.35, 0.75, -1.5], [0, 0, -0.5], [0.3, 0, 0]],
+    },
+    peaks: {
+      scale: 300,
+      octaves: 4,
+      // The crest is steep on both sides, so it comes to a point.
+      height: [[0, -35, 0], [0.4, -10, 50], [0.7, 30, 150], [1, 150, 350]],
+    },
+    rock_line: 100,
+    cliff: 4.5,
+  },
+  galleries: {
+    spacing: 80, drop: 32, descent: 0.38, start: 24, exit_height: 24, entrances: 0.7, clearing: 20,
+    scale: 160, squash: 2, depth: 200,
+    habitats: [{
+      bias: 0, deep: 0, width: 4, radius: 15, height: 10,
+      floor: { block: "stone" }, fluid: { block: "water" }, pool_radius: 4, pool_chance: 1,
+      fringe_chance: 0.42, fringe: { block: "mushroom" }, plant: { block: "loose_stone" }, hanging: { block: "hanging_mushroom" }, chance: 0.05,
+      deposit: { block: "stone", properties: { ore: "iron" } }, richness: [0.16, 0.35], below: 0,
+    }],
+  },
+}

@@ -37,6 +37,7 @@ mod biome;
 mod caves;
 mod density;
 mod far;
+mod galleries;
 mod geology;
 pub mod pools;
 #[cfg(test)]
@@ -94,7 +95,12 @@ struct TerrainBlocks {
 }
 
 impl TerrainBlocks {
-    fn new(planet: &Planet, biomes: Option<&Biomes>, features: &[&Features]) -> Self {
+    fn new(
+        planet: &Planet,
+        biomes: Option<&Biomes>,
+        features: &[&Features],
+        generator: u32,
+    ) -> Self {
         let grow = features
             .iter()
             .flat_map(|features| &features.trees)
@@ -110,6 +116,7 @@ impl TerrainBlocks {
             cover_states: features
                 .iter()
                 .flat_map(|f| &f.covers)
+                .filter(|c| c.since_generator <= generator)
                 .flat_map(|c| &c.blocks)
                 .copied()
                 .chain(
@@ -127,7 +134,13 @@ impl TerrainBlocks {
                 })
                 .collect(),
             covers: (features.iter())
-                .flat_map(|features| features.covers.iter().enumerate())
+                .flat_map(|features| {
+                    features
+                        .covers
+                        .iter()
+                        .filter(|c| c.since_generator <= generator)
+                        .enumerate()
+                })
                 .map(|(nth, cover)| {
                     let salt = salt(cover.biome, COVER_SALT) ^ nth_cover_salt(nth);
                     (cover.clone(), salt)
@@ -196,6 +209,7 @@ pub struct Terrain {
     strata: Option<geology::Geology>,
     /// The caves, if the planet has them.
     carver: Option<Carver>,
+    galleries: Option<galleries::Network>,
     /// Ground whose top is at this height or higher is bare rock.
     rock_line: i32,
     /// The biomes of a `masses` planet in its climate, if it has them. A
@@ -229,7 +243,17 @@ const FLOODED_UNDER: i32 = 3;
 impl Terrain {
     /// The terrain of `planet` from `seed`.
     pub fn new(seed: u64, planet: &Planet) -> Self {
+        Self::for_generator(seed, planet, defaria_core::save::GENERATOR)
+    }
+
+    pub(crate) fn for_generator(seed: u64, planet: &Planet, generator: u32) -> Self {
+        let galleries = planet
+            .galleries
+            .as_ref()
+            .filter(|_| generator >= 9)
+            .map(|g| galleries::Network::new(seed, g, planet.sea.level));
         let carver = (planet.shape.land())
+            .filter(|_| galleries.is_none())
             .and_then(|land| land.caves)
             .map(|caves| Carver::new(seed, caves));
         let biomes = planet.biomes.as_ref();
@@ -253,7 +277,11 @@ impl Terrain {
             }
             Shape::Masses(masses) => (Density::masses(seed, masses), i32::MAX),
         };
-        Self {
+        let mut blocks = TerrainBlocks::new(planet, biomes, &features, generator);
+        if let Some(network) = &galleries {
+            blocks.cover_states.extend(network.growth());
+        }
+        let mut terrain = Self {
             seed,
             forests: forests(seed, planet.shape.height(), &features),
             cave_cover: planet
@@ -302,14 +330,27 @@ impl Terrain {
                 .as_ref()
                 .map(|s| geology::Geology::new(seed, s, planet.sea.level)),
             carver,
+            galleries,
             rock_line,
             climate: matches!(planet.shape, Shape::Masses(_))
                 .then(climate)
                 .flatten(),
-            blocks: TerrainBlocks::new(planet, biomes, &features),
+            blocks,
             grounds: Cache::new(GROUNDS_KEPT),
             plans: Cache::new(PLANS_KEPT),
+        };
+        // Finding a dry start only needs heights, which are independent
+        // of caves. If it moved, rebuild any cached mouths around it.
+        if terrain.galleries.is_some() {
+            let center = terrain.clearing_center();
+            if let Some(network) = &mut terrain.galleries
+                && network.spawn != center
+            {
+                network.spawn = center;
+                terrain.grounds = Cache::new(GROUNDS_KEPT);
+            }
         }
+        terrain
     }
 
     /// The biome of a `masses` column at `(x, z)`, which has none of the
@@ -474,7 +515,8 @@ impl Terrain {
     }
 
     /// The ground's voxel at a world position, worked out on its own
-    /// (from a lattice of its own column), without trees or structures.
+    /// (from a lattice of its own column), without trees, structures or
+    /// galleries. Use the chunk-backed `generated` helper for galleries.
     #[cfg(any(test, feature = "test-support"))]
     pub fn ground_voxel(&self, pos: IVec3) -> BlockState {
         let column = self.column_at(pos.x, pos.z);
@@ -506,7 +548,8 @@ impl Terrain {
     }
 
     /// The voxel at a world position, worked out on its own, trees, rock
-    /// formations, veins and all, but for structures and pools.
+    /// formations, veins and all, but for structures, pools and galleries.
+    /// For galleries use the chunk-backed `generated` helper.
     #[cfg(any(test, feature = "test-support"))]
     pub fn voxel(&self, pos: IVec3) -> BlockState {
         let mut voxel = self.ground_voxel(pos);
@@ -641,26 +684,39 @@ impl Terrain {
                     .map(|i| {
                         let (x, z) = (origin.x + i % size, origin.y + i / size);
                         let here = sample(x, z);
-                        let height = here.surface.round() as i32;
-                        let caves = self.carver.as_ref().map(|_| ColumnCaves {
-                            surface: height,
-                            wet: wet(x, z),
-                            deep: deep(x, z),
-                            open: false,
+                        let level = here.surface.round() as i32;
+                        let band = |x, z| Band::Land {
+                            height: height(x, z),
+                            amount: self.density.amount(sample(x, z).rugged),
+                        };
+                        let gallery_roof = self.galleries.as_ref().map_or(i32::MAX, |network| {
+                            // Leave rock beside possible sea voxels across chunk edges too.
+                            let lowest = NEIGHBOURS
+                                .iter()
+                                .map(|&(dx, dz)| band(x + dx, z + dz).floor())
+                                .fold(band(x, z).floor(), i32::min);
+                            network.roof(IVec2::new(x, z), lowest)
                         });
+                        let caves =
+                            (self.carver.is_some() || self.galleries.is_some()).then(|| {
+                                ColumnCaves {
+                                    gallery_roof,
+                                    surface: level,
+                                    wet: wet(x, z),
+                                    deep: deep(x, z),
+                                    open: false,
+                                }
+                            });
                         Column {
                             caves,
-                            band: Band::Land {
-                                height,
-                                amount: self.density.amount(here.rugged),
-                            },
+                            band: band(x, z),
                             steep: shape.is_steep(
                                 NEIGHBOURS.map(|(dx, dz)| sample(x + dx, z + dz).surface),
                             ),
                             biome: here.biome,
                             surface_biome: here.surface_biome,
                             cover: Covers::default(),
-                            top: height,
+                            top: level,
                         }
                     })
                     .collect()
@@ -725,6 +781,9 @@ impl Terrain {
                     caves.open = carved;
                 }
             }
+        }
+        if let Some(network) = &self.galleries {
+            network.mouths(origin, &mut columns);
         }
         Ground { origin, columns }
     }
@@ -880,6 +939,7 @@ impl Terrain {
                 } else if !column.steep
                     && is_solid(y - 1)
                     && !carved(y - 1)
+                    && !(y == column.top && column.caves.is_some_and(|c| c.open))
                     && let Some(cover) = if y >= self.rock_line {
                         // Exposed strata can support different ground cover.
                         let below = pos(y - 1);
@@ -924,7 +984,12 @@ impl Terrain {
             // The pools any tree reaching in might stand in too, and those
             // whose rims, a block outside them, reach in.
             let reach = IVec2::splat(defaria_core::content::MAX_TREE_REACH.max(1));
-            let pools = self.pools_reaching(min - reach, max + reach);
+            let margin = if self.galleries.is_some() {
+                reach.max(IVec2::splat(galleries::BASIN_REACH))
+            } else {
+                reach
+            };
+            let pools = self.pools_reaching(min - margin, max + margin);
             // And the rock formations, which no tree grows out of.
             let rocks = self.rocks_reaching(min - reach, max + reach);
             let mut trees = self.reaching(min, max);
@@ -1051,9 +1116,13 @@ impl Terrain {
     /// [`Self::span`] of a chunk column's plan.
     fn span_of(&self, plan: &Plan) -> Span {
         let surface_below = plan.surface_below(&self.blocks);
-        let full_below = self.carver.as_ref().map_or(surface_below, |carver| {
-            surface_below.min(plan.caves_below(carver))
-        });
+        let full_below = if self.galleries.is_some() {
+            i32::MIN
+        } else {
+            self.carver.as_ref().map_or(surface_below, |carver| {
+                surface_below.min(plan.caves_below(carver))
+            })
+        };
         Span {
             full_below,
             surface_below,
@@ -1075,9 +1144,20 @@ impl Terrain {
             return Chunk::default();
         }
         let section = self.section(origin);
-        if section.uniform() && origin.y + size <= self.span_of(&plan).full_below {
+        // Galleries carve after the initial fill, so even at great depths
+        // we can start with compressed solid rock.
+        let span = self.span_of(&plan);
+        let solid_below = if self.galleries.is_some() {
+            span.surface_below
+        } else {
+            span.full_below
+        };
+        if section.uniform() && origin.y + size <= solid_below {
             let mut chunk = Chunk::filled(section.at(self.blocks.ground.rock, origin));
             self.put_veins(&mut chunk, &plan.ground, origin, &section);
+            if let Some(network) = &self.galleries {
+                network.carve(self, &mut chunk, &plan, origin, &section);
+            }
             self.put_pools(&mut chunk, &plan, origin, &section);
             self.put_rocks(&mut chunk, &plan, origin, &section);
             return chunk;
@@ -1108,6 +1188,9 @@ impl Terrain {
         // Veins in what they replace, before the trees, which never go
         // into the ground anyway.
         self.put_veins(&mut chunk, &plan.ground, origin, &section);
+        if let Some(network) = &self.galleries {
+            network.carve(self, &mut chunk, &plan, origin, &section);
+        }
         // Pools in the ground and its veins, before the trees, which
         // stand clear of them.
         self.put_pools(&mut chunk, &plan, origin, &section);
@@ -1506,6 +1589,8 @@ struct Covers {
 /// Where caves may be carved in a column.
 #[derive(Debug, Clone, Copy)]
 struct ColumnCaves {
+    /// First height kept intact against water and the spawn clearing.
+    gallery_roof: i32,
     /// Its surface's height, which caves go by depth under.
     surface: i32,
     /// Under the sea: its caves below the sea's level are flooded.
@@ -2423,7 +2508,7 @@ mod tests {
         };
         assert!(dirt(soil.default_state()));
         let planet = content.planet().unwrap();
-        let blocks = TerrainBlocks::new(planet, None, &[]);
+        let blocks = TerrainBlocks::new(planet, None, &[], defaria_core::save::GENERATOR);
         assert!(dirt(blocks.ground.soil) && dirt(blocks.ground.top));
     }
 
@@ -2606,6 +2691,122 @@ mod tests {
                 "{stems:?} trees over {ground:?} samples"
             );
         }
+    }
+    #[test]
+    fn rare_wild_blooms_share_one_roll_and_keep_their_color() {
+        use defaria_core::content::{Content, Direction, MODS_DIR, RecipeOutput};
+        let base = Content::load(MODS_DIR);
+        let planet = base.planet().unwrap();
+        let colors = &base
+            .block("defaria:cinderbloom")
+            .unwrap()
+            .properties
+            .iter()
+            .find(|p| p.name == "color")
+            .unwrap()
+            .values;
+        let mut totals = vec![0; colors.len()];
+        let mut by_region = [0; 4];
+        let valleys = planet
+            .biomes
+            .as_ref()
+            .unwrap()
+            .list
+            .iter()
+            .position(|b| b.id == "defaria:ancient_valleys")
+            .unwrap();
+        let mut valley_colors = [0; 3];
+        let mut eligible = 0;
+        let mut first = std::collections::BTreeMap::new();
+        for seed in [TerrainSettings::default().seed, 1, 17, 91] {
+            let terrain = Terrain::new(seed, planet);
+            let legacy = Terrain::for_generator(seed, planet, 8);
+            let bloom_rolls = |t: &Terrain| {
+                t.blocks
+                    .covers
+                    .iter()
+                    .filter(|(c, _)| base.block_of(c.blocks[0]).id == "defaria:cinderbloom")
+                    .count()
+            };
+            assert_eq!(bloom_rolls(&terrain), bloom_rolls(&legacy) + 1);
+            let mut at = generated(&terrain);
+            let mut count = 0;
+            // Check real columns, including losses to trees, slope and earlier cover.
+            for x in -128..128 {
+                for z in -128..128 {
+                    let c = terrain.column_at(x, z);
+                    if c.steep || c.top <= planet.sea.level {
+                        continue;
+                    }
+                    eligible += 1;
+                    let Some(candidate) = c.cover.top else {
+                        continue;
+                    };
+                    if base.block_of(candidate).id != "defaria:cinderbloom" {
+                        continue;
+                    }
+                    let pos = IVec3::new(x, c.top, z);
+                    if at(pos) != candidate {
+                        continue;
+                    }
+                    assert!(base.supports(candidate, at(pos - IVec3::Y)));
+                    let color = |block| {
+                        &base
+                            .state(block)
+                            .values
+                            .iter()
+                            .find(|(k, _)| k == "color")
+                            .unwrap()
+                            .1
+                    };
+                    let name = color(candidate);
+                    if c.surface_biome as usize == valleys {
+                        valley_colors[match name.as_str() {
+                            "defaria:red" => 0,
+                            "defaria:pink" => 1,
+                            _ => 2,
+                        }] += 1;
+                    }
+                    if legacy.column_at(x, z).cover.top == Some(candidate) {
+                        assert!(matches!(name.as_str(), "defaria:red" | "defaria:pink"));
+                        continue;
+                    }
+                    first.entry(name).or_insert((seed, pos));
+                    count += 1;
+                    by_region[c.surface_biome as usize] += 1;
+                    totals[colors.iter().position(|v| v == name).unwrap()] += 1;
+                    let drops = base.roll_drops(candidate, &mut 0);
+                    let [(flower, 1)] = drops[..] else {
+                        panic!("lost {name}")
+                    };
+                    let replanted = base.placed(
+                        base.item_state(flower).unwrap().block.unwrap(),
+                        Direction::Up,
+                        Vec3::X,
+                    );
+                    assert_eq!(color(replanted), name);
+                    let recipe = base
+                        .recipe(&format!("defaria:bloom[color={name}]"))
+                        .unwrap();
+                    assert!(recipe.inputs[0].takes(flower));
+                    let RecipeOutput::Item(output) = &recipe.outputs[0] else {
+                        panic!()
+                    };
+                    assert_eq!(
+                        Some(output.item),
+                        base.item("defaria:dye").unwrap().state(&[("color", name)])
+                    );
+                }
+            }
+            eprintln!("{seed}: {count} extra blooms");
+        }
+        eprintln!("{eligible} dry columns, {by_region:?}, {totals:?}, {first:?}");
+        let [red, pink, others] = valley_colors;
+        eprintln!("valleys: {red} red, {pink} pink, {others} other colors");
+        assert!(red > 0 && pink > 0 && red + pink > others);
+        assert!(by_region.into_iter().all(|n| n > 0));
+        assert!(totals.iter().all(|&n| n > 0 && n * 3000 < eligible));
+        assert!(totals.iter().sum::<usize>() * 650 < eligible);
     }
 
     /// A cover whose feature has `random` properties is in each of their
@@ -2983,6 +3184,14 @@ mod tests {
                         let near = pos.xz().abs().max_element() < reach - 16;
                         let amount = match fills.get(&pos) {
                             Some(&fill) => fill,
+                            // Gallery basins are below the solid ground,
+                            // unlike the sea. They use the same freeboard.
+                            None if terrain.galleries.is_some()
+                                && pos.y < terrain.column_at(pos.x, pos.z).band.floor()
+                                && near =>
+                            {
+                                sea.fill
+                            }
                             None if fluid.kind == sea.fluid => of_the_sea(),
                             None => {
                                 assert!(!near, "{pos}: no pool's");
@@ -3846,6 +4055,7 @@ mod tests {
             kinds: Vec::new(),
             on: vec![ground.top, ground.shore, ground.rock],
             top_only: false,
+            since_generator: 0,
             per_thousand: 100,
             biome: None,
         });

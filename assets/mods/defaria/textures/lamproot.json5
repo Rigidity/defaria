@@ -1,0 +1,5 @@
+{
+  layers: [
+    { image: "lamproot", palette: ["#55333c", "#ab5b35", "#e69742", "#ffce6a", "#fff2be"] },
+  ],
+}

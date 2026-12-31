@@ -102,9 +102,9 @@ pub use particles::{BlockParticles, GivesOff, ParticleEffect, Puffs};
 pub use place::Placement;
 pub use planet::{
     Biome, BiomeLand, Biomes, CaveCover, Caverns, Caves, Cliffs, Cover, CoverKind, Features,
-    Ground, Grow, Knot, LAND_CLIMATE, Land, MAX_CLIMATE, MAX_HEIGHT, Masses, Music, Noise, Noise3,
-    Overhangs, Planet, PlanetBiome, Plateaus, Pools, Regions, Ring, Rivers, Rocks, Sea, Shape,
-    Space, Strata, Structures, Track, Trees, Veins,
+    Galleries, Ground, Grow, Knot, LAND_CLIMATE, Land, MAX_CLIMATE, MAX_HEIGHT, Masses, Music,
+    Noise, Noise3, Overhangs, Planet, PlanetBiome, Plateaus, Pools, Regions, Ring, Rivers, Rocks,
+    Sea, Shape, Space, Strata, Structures, Track, Trees, Veins,
 };
 pub use player::{
     FallRules, HAND_ROOM, HandBox, HandLook, JumpRules, Launch, PickupRules, PlayerRules, WearSlot,
@@ -2675,7 +2675,7 @@ mod tests {
             "leaves ribbon_grass rattlebrush loose_stone loose_stick foldleaf duskbell pinlight \
              cinderbloom honeybell marshcap silverreed stillbloom raftleaf milkcap sapling glass \
              stained_glass thatch torch bedroll lamp powered_lamp wool \
-             wick_tip velvet_moss wick_lantern light_tile laid_item bellows glass_threads",
+             wick_tip velvet_moss wick_lantern light_tile laid_item bellows glass_threads ringcap lamproot",
         );
         let mut seen = 0;
         for block in &content.blocks {

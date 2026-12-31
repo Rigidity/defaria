@@ -1,0 +1,61 @@
+# Work in the editor's disposable copy. Check nested state references,
+# adding and removing optional growth, and rejection of unsafe inputs.
+wait 3
+open defaria/planets/home.json5
+set .galleries.habitats[0].hanging { block: "lamproot" }
+set .galleries.spacing 90
+# At 90 blocks of spacing, allow 72 minus 24 of depth and 4 of jitter.
+set .galleries.exit_height 44
+errors 0
+set .galleries.exit_height 45
+errors some
+undo
+set .galleries.exit_height 0
+errors some
+undo
+errors 0
+save
+expect .galleries.spacing 90
+expect .galleries.exit_height 44
+expect .galleries.habitats[0].hanging.block "lamproot"
+remove .galleries.habitats[0].hanging
+set .galleries.habitats[0].pool_radius 2
+errors 0
+set .galleries.habitats[0].pool_radius 5
+errors some
+undo
+undo
+set .galleries.habitats[0].fluid.block "stone"
+errors some
+undo
+set .galleries.habitats[0].plant.block "lamproot"
+errors some
+undo
+set .galleries.start 64
+errors some
+undo
+set .galleries.descent 1.1
+errors some
+undo
+set .galleries.habitats[1].richness[1] 2
+errors some
+undo
+# At spacing 90 the shortest ramp has 70 blocks after jitter.
+# Its graded part allows a 43-block drop plus 8 of vertical jitter.
+set .galleries.drop 43
+errors 0
+set .galleries.drop 44
+errors some
+undo
+undo
+set .galleries.drop 0
+errors some
+undo
+errors 0
+save
+open defaria/blocks/ringcap.json5
+rename cave_cap
+save-all
+errors 0
+open defaria/planets/home.json5
+expect .galleries.habitats[0].plant.block "cave_cap"

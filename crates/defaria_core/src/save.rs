@@ -30,13 +30,10 @@ mod lock;
 /// The `world.json5` format this build reads and writes. A world of any
 /// other isn't opened.
 pub const WORLD_FORMAT: u32 = 8;
-/// The version of the terrain generator (the server's `worldgen`) this
-/// build makes land with. A world records the version that made it, and
-/// isn't opened by a build with another: the game keeps no way to make
-/// land as it once did. Bump it when old worlds shouldn't go on with the
-/// new land; a change they can take, seams and all, leaves it as it is.
-/// See "The generator's version" in `docs/decisions.md`.
-pub const GENERATOR: u32 = 8;
+/// New worlds use galleries on planets that opt in. Keep the previous
+/// generator for existing worlds, including chunks they haven't visited.
+pub const GENERATOR: u32 = 9;
+pub const OLDEST_GENERATOR: u32 = 8;
 /// The world's settings file, in its folder.
 pub const WORLD_FILE: &str = "world.json5";
 /// The folder of region files, in each planet's ([`planet_folder`]).
@@ -122,13 +119,20 @@ impl WorldInfo {
 /// Writes the world's `world.json5`, as this build's format, keeping the
 /// world's `seed`, the planet it starts on and its `time` (the server's,
 /// as it saves), with `files`.
-pub fn save_world_info(files: &WorldFiles, folder: &Path, seed: u64, planet: &str, time: u64) {
+pub fn save_world_info(
+    files: &WorldFiles,
+    folder: &Path,
+    seed: u64,
+    planet: &str,
+    time: u64,
+    generator: u32,
+) {
     let info = WorldInfo {
         format: WORLD_FORMAT,
         seed,
         planet: planet.into(),
         time: Some(time),
-        generator: GENERATOR,
+        generator,
     };
     files.put(folder.join(WORLD_FILE), info.to_json5());
 }
@@ -224,7 +228,7 @@ pub fn read_world(folder: &Path) -> Result<Option<WorldInfo>, String> {
         let generator = generator.unwrap_or(0);
         let age = if format > WORLD_FORMAT || generator > GENERATOR {
             Some("a newer")
-        } else if format < WORLD_FORMAT || generator < GENERATOR {
+        } else if format < WORLD_FORMAT || generator < OLDEST_GENERATOR {
             Some("an older")
         } else {
             None
@@ -233,7 +237,7 @@ pub fn read_world(folder: &Path) -> Result<Option<WorldInfo>, String> {
             return Err(format!(
                 "it was made by {age} version of the game ({} is world format {format} and \
                  terrain generator {generator}, and this one plays only format {WORLD_FORMAT} \
-                 and generator {GENERATOR})",
+                 and generators {OLDEST_GENERATOR} through {GENERATOR})",
                 path.display()
             ));
         }
@@ -833,7 +837,14 @@ mod tests {
         let folder = temp_folder("info-time");
         let info = open_world(&folder, 42, "a:home").unwrap();
         assert_eq!(info.time, None);
-        save_world_info(&WorldFiles::at_once(), &folder, 42, "a:mars", 12_345);
+        save_world_info(
+            &WorldFiles::at_once(),
+            &folder,
+            42,
+            "a:mars",
+            12_345,
+            GENERATOR,
+        );
         let info = open_world(&folder, 7, "a:home").unwrap();
         assert_eq!((info.seed, info.time), (42, Some(12_345)));
         // The planet it was saved on wins over the one asked for.
@@ -1022,7 +1033,7 @@ mod tests {
             ),
             (
                 "older-generator",
-                world(WORLD_FORMAT, GENERATOR - 1, home),
+                world(WORLD_FORMAT, OLDEST_GENERATOR - 1, home),
                 "older version",
             ),
             (

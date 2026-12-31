@@ -191,3 +191,5 @@ changes colour when running.
 | `seep_refinery_front` | `drafts/machines/retort-porthole_3_front.png` | `6a6d84de-26cf-4077-bc97-446d14faac24` |
 | `glass_threads` | `drafts/plants/hanging-glass-threads_2.png` | `1bbf6922-b1c9-41cb-8370-8ec0b6b63277` |
 | `bellows` | `drafts/plants/bellows-fronds_{1,2}.png` | `fd07866b-4c5d-4f13-9d1a-fd723c178174` |
+| `ringcap`, `ringcap_stem` | `drafts/plants/home-ringed-cave-mushrooms_1.png`, lowered two pixels | `75ac5927-cf64-4015-8b1e-c6862bae564b` |
+| `lamproot` | `drafts/plants/home-glowing-cave-roots_3.png`, raised one pixel | `0e69515f-c845-454b-909a-acf1cbf6f1d0` |

@@ -1,0 +1,6 @@
+{
+  layers: [
+    { image: "ringcap_stem", palette: ["#34524d", "#609478", "#bef1ca"] },
+    { image: "ringcap", palette: ["#142040", "#265092", "#318fd1", "#4adaee", "#bcfff7"] },
+  ],
+}

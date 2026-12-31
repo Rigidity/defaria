@@ -133,7 +133,14 @@ fn save_time(
     let Some(planet) = content.planet() else {
         return;
     };
-    defaria_core::save::save_world_info(&files, world, settings.seed, start, world_time.ticks);
+    defaria_core::save::save_world_info(
+        &files,
+        world,
+        settings.seed,
+        start,
+        world_time.ticks,
+        source.generator,
+    );
     defaria_core::save::save_planet_info(
         &files,
         folder,
@@ -403,6 +410,43 @@ mod tests {
         assert_eq!(*app.world().resource::<SeaBalance>(), SeaBalance(-777));
         assert_eq!(*app.world().resource::<Weather>(), rain);
         assert_eq!(*app.world().resource::<Soaked>(), soaked);
+    }
+
+    #[test]
+    fn saving_a_generator_eight_world_keeps_its_terrain_version() {
+        use defaria_core::save::{WORLD_FILE, WORLD_FORMAT, read_world};
+        let folder = temp_folder("generator-eight");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(
+            folder.join(WORLD_FILE),
+            format!(
+                r#"{{ format: {WORLD_FORMAT}, seed: 233808922, generator: 8, planet: "fixture:underground" }}"#
+            ),
+        )
+        .unwrap();
+        let mut app = crate::testing::world_app(fixture().clone())
+            .plugins(DayPlugin)
+            .folder(Some(&folder))
+            .build();
+        // A new chunk in the world we actually opened, where a
+        // generator 9 world would have the first underground pool.
+        use crate::worldgen::Terrain;
+        let content = app.world().resource::<Content>();
+        let planet = content.planet().unwrap();
+        assert_eq!(planet.id, "fixture:underground");
+        let coord = defaria_core::world::ChunkCoord(IVec3::new(2, -1, 2));
+        let source = app.world().resource::<WorldSource>();
+        let generated = source.terrain.as_ref().unwrap().chunk(coord);
+        assert_eq!(
+            generated,
+            Terrain::for_generator(233808922, planet, 8).chunk(coord)
+        );
+        assert_ne!(generated, Terrain::new(233808922, planet).chunk(coord));
+        app.world_mut().write_message(AppExit::Success);
+        app.update();
+        let info = read_world(&folder).unwrap().unwrap();
+        assert!(info.time.is_some());
+        assert_eq!(info.generator, 8);
     }
 
     /// A world opens on the planet its `world.json5` names, which the

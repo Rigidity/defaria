@@ -358,3 +358,24 @@ fn slots_show_what_buckets_hold() {
         })
     );
 }
+
+/// A generated pool crossing a chunk face, including after flow has
+/// redistributed a missing bucket. It isn't connected to a reservoir.
+#[test]
+fn a_gallery_pool_keeps_only_the_water_left_in_it() {
+    let mut app = test_game(Script::parse("planet fixture:underground\nwait 1").unwrap());
+    settle(&mut app);
+    run_more(&mut app, "camera 47.5 -10 46.5 0 -89\nsettle\nwait 10\n");
+    let pond = |app: &mut App| water_in(app, IVec3::new(42, -14, 41), IVec3::new(52, -14, 51));
+    let start = pond(&mut app);
+    assert!(start >= 16 * FULL);
+    run_more(&mut app, "wait 60\n");
+    assert_eq!(pond(&mut app), start);
+    give(&mut app, empty(1));
+    run_more(
+        &mut app,
+        "hotbar 1 bucket\nhold MouseLeft 1\nwait 2\nhold MouseRight 1\nwait 120\n",
+    );
+    assert_eq!(holding(&player_inventory(&mut app), WATER, FULL), 1);
+    assert_eq!(pond(&mut app), start - FULL);
+}

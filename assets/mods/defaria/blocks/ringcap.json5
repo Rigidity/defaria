@@ -1,0 +1,16 @@
+{
+  name: "Ringcap",
+  description: "A cool light on cave floors. Press into Glow Paste.",
+  model: "cross",
+  render: "cutout",
+  textures: { all: "ringcap" },
+  light: [4, 10, 12],
+  tags: ["glow"],
+  support: { solid: true },
+  hardness: 0.05,
+  weight: 0.05,
+  replaceable: true,
+  fluid_room: 1,
+  category: "natural",
+  sounds: { all: "leaves", step: "soil_step" },
+}

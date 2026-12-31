@@ -76,9 +76,23 @@ pub const MAX_SQUASH: f32 = 64.0;
 /// goes a quarter as high with the most.
 pub const GRAVITY: (f32, f32) = (0.1, 4.0);
 
+pub type Galleries = super::schema::GalleriesDef<BlockState>;
+
+// The generator and the slope limits below must agree on the shortest
+// possible run and the largest rise between jittered junctions.
+impl Galleries {
+    pub const HORIZONTAL_JITTER: i32 = 10;
+    pub const VERTICAL_JITTER: i32 = 4;
+    pub const EXIT_LANDING: f32 = 0.20;
+    pub const EXIT_GRADE: f32 = 1. - Self::EXIT_LANDING;
+    pub const PATH_LANDING: f32 = 0.13;
+    pub const PATH_GRADE: f32 = 1. - 2. * Self::PATH_LANDING;
+}
+
 /// A planet, baked.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Planet {
+    pub galleries: Option<Galleries>,
     pub cave_cover: Option<CaveCover>,
     pub sites: Vec<(IVec3, Arc<Structure>)>,
     pub respawn_refuge: bool,
@@ -330,6 +344,8 @@ impl Sea {
 /// What grows or lies here and there on the ground.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Cover {
+    /// First world generator that places this cover.
+    pub since_generator: u32,
     /// The states of one block, at least one: each is in any of them, at
     /// random. With `kinds`, those of each of them in turn.
     pub blocks: Vec<BlockState>,
@@ -822,6 +838,167 @@ fn bake_strata(
     })
 }
 
+/// Resolve all states once. Reject bad dimensions before using them for
+/// spatial indexing, and porous floors before entrusting pools to them.
+fn bake_galleries(
+    def: &super::schema::GalleriesDef,
+    content: &Content,
+    namespace: &str,
+    ground: Ground,
+) -> Result<Galleries, String> {
+    use super::schema::{GalleriesDef, HabitatDef};
+    fn check(field: &str, n: f32, min: f32, max: f32) -> Result<(), String> {
+        if !(min..=max).contains(&n) {
+            return Err(format!("`{field}` of {n}: it's {min} to {max}"));
+        }
+        Ok(())
+    }
+    let spacing = def.spacing as f32;
+    check("galleries.spacing", spacing, 72., 160.)?;
+    // Worst case after junction jitter and the level landings on
+    // each curve. Keep even the shortest route to one block per step.
+    let shortest = spacing - 2. * Galleries::HORIZONTAL_JITTER as f32;
+    let jitter = Galleries::VERTICAL_JITTER as f32;
+    let max_drop = (spacing / 2.)
+        .min(shortest * Galleries::PATH_GRADE - 2. * jitter)
+        .floor();
+    let rise = (spacing * Galleries::EXIT_GRADE - jitter).floor();
+    check(
+        "galleries.exit_height",
+        def.exit_height as f32,
+        1.,
+        rise - 20.,
+    )?;
+    let max_start = (rise - def.exit_height as f32).min(64.);
+    check("galleries.drop", def.drop as f32, 28., max_drop)?;
+    check("galleries.start", def.start as f32, 20., max_start)?;
+    check("galleries.entrances", def.entrances, 0., 1.)?;
+    check("galleries.descent", def.descent, 0., 1.)?;
+    check("galleries.clearing", def.clearing as f32, 0., MAX_HEIGHT)?;
+    check("galleries.depth", def.depth, 1., MAX_HEIGHT)?;
+    check(
+        "galleries.habitats count",
+        def.habitats.len() as f32,
+        1.,
+        16.,
+    )?;
+    noise3("galleries", def.scale, def.squash, 2)?;
+    let mut habitats = Vec::new();
+    for (i, h) in def.habitats.iter().enumerate() {
+        let at = format!("galleries.habitats[{i}]");
+        for (field, value, min, max) in [
+            ("bias", h.bias, -1., 1.),
+            ("deep", h.deep, -1., 1.),
+            ("width", h.width, 3., 7.),
+            ("radius", h.radius, 9., 20.),
+            ("height", h.height, 5., 16.),
+            ("chance", h.chance, 0., 1.),
+            ("pool_chance", h.pool_chance, 0., 1.),
+            ("pool_radius", h.pool_radius, 2., 4.),
+            ("fringe_chance", h.fringe_chance, 0., 1.),
+            ("richness[0]", h.richness[0], 0., 1.),
+            ("richness[1]", h.richness[1], 0., 1.),
+            ("below", h.below as f32, 0., MAX_HEIGHT),
+        ] {
+            check(&format!("{at}.{field}"), value, min, max)?;
+        }
+        let resolve = |s: &StateDef| {
+            block_state(&s.block, &s.properties, namespace, content)
+                .map_err(|e| format!("{at}: {e}"))
+        };
+        let floor = resolve(&h.floor)?;
+        let fluid = h.fluid.as_ref().map(resolve).transpose()?;
+        let deposit = h.deposit.as_ref().map(resolve).transpose()?;
+        if fluid.is_some_and(|s| content.state(s).fluid.is_none()) {
+            return Err(format!("{at}.fluid must be a fluid"));
+        }
+        for s in [ground.rock, floor].into_iter().chain(deposit) {
+            if content.state(s).fluid_room != 0 || content.state(s).collision.is_empty() {
+                return Err(format!(
+                    "{at}: rock, floor and deposit must hold fluid and be solid"
+                ));
+            }
+        }
+        let plant = |s: &StateDef| {
+            let block = resolve(s)?;
+            if block.is_air()
+                || content.state(block).fluid.is_some()
+                || !content.state(block).collision.is_empty()
+            {
+                return Err(format!(
+                    "{at}: growth must be a passable block, neither air nor fluid"
+                ));
+            }
+            Ok(block)
+        };
+        let fringe = h.fringe.as_ref().map(plant).transpose()?;
+        let standing = h.plant.as_ref().map(plant).transpose()?;
+        let hanging = h.hanging.as_ref().map(plant).transpose()?;
+        // Paths can cross soil, exposed veins and different host strata.
+        // Only fringe, which is always on the configured floor, can
+        // depend on a particular substrate.
+        for block in [standing, hanging].into_iter().flatten() {
+            if content
+                .block_of(block)
+                .support
+                .as_ref()
+                .is_some_and(|s| !matches!(s.by, super::SupportBy::Solid))
+            {
+                return Err(format!(
+                    "{at}: plant and hanging must allow any solid support"
+                ));
+            }
+        }
+        use super::Direction::{Down, Up};
+        for (growth, side, on) in [
+            (fringe, Down, floor),
+            (standing, Down, floor),
+            (standing, Down, ground.rock),
+            (standing, Down, deposit.unwrap_or(floor)),
+            (hanging, Up, ground.rock),
+        ] {
+            if let Some(block) = growth
+                && (content.support_side(block).is_some_and(|s| s != side)
+                    || !content.supports(block, on))
+            {
+                return Err(format!("{at}: unsupported growth on {side:?} side"));
+            }
+        }
+        habitats.push(HabitatDef {
+            width: h.width,
+            height: h.height,
+            radius: h.radius,
+            bias: h.bias,
+            deep: h.deep,
+            floor,
+            fluid,
+            deposit,
+            fringe,
+            fringe_chance: h.fringe_chance,
+            plant: standing,
+            hanging,
+            chance: h.chance,
+            pool_chance: h.pool_chance,
+            pool_radius: h.pool_radius,
+            richness: h.richness,
+            below: h.below,
+        });
+    }
+    Ok(GalleriesDef {
+        spacing: def.spacing,
+        drop: def.drop,
+        start: def.start,
+        exit_height: def.exit_height,
+        entrances: def.entrances,
+        descent: def.descent,
+        clearing: def.clearing,
+        scale: def.scale,
+        squash: def.squash,
+        depth: def.depth,
+        habitats,
+    })
+}
+
 /// Bakes planet `id`, from mod `namespace`.
 pub fn bake_planet(
     id: &str,
@@ -889,6 +1066,14 @@ pub fn bake_planet(
         .map(|d| bake_strata(d, ground.rock, namespace, content))
         .transpose()?;
     let shape = bake_shape(&def.shape)?;
+    if def.galleries.is_some() && (shape.land().is_none() || def.cave_cover.is_some()) {
+        return Err("galleries needs land without cave_cover".into());
+    }
+    let galleries = def
+        .galleries
+        .as_ref()
+        .map(|g| bake_galleries(g, content, namespace, ground))
+        .transpose()?;
     let cave_cover = if let Some(c) = &def.cave_cover {
         let caves = shape
             .land()
@@ -1023,6 +1208,7 @@ pub fn bake_planet(
         .collect::<Result<_, String>>()?;
     Ok(Planet {
         cave_cover,
+        galleries,
         sites,
         respawn_refuge: def.respawn_refuge,
         atmosphere,
@@ -1879,6 +2065,7 @@ fn bake_cover(
         }
     };
     Ok(Cover {
+        since_generator: def.since_generator,
         blocks,
         kinds,
         // The planet's grounds aren't known yet.
@@ -2188,6 +2375,25 @@ mod tests {
 
     fn load(text: &str) -> Content {
         Content::from_mods(test_mods(&[("planets/mine.json5", text)]))
+    }
+
+    #[test]
+    fn only_gallery_fringe_can_require_a_specific_substrate() {
+        let text = std::fs::read_to_string(
+            crate::content::assets_dir().join("test-mods/fixture/planets/underground.json5"),
+        )
+        .unwrap();
+        let mut def: PlanetDef = json5::from_str(&text).unwrap();
+        let ground = fixture().planet().unwrap().ground;
+        let galleries = def.galleries.as_mut().unwrap();
+        let bake = |g: &crate::content::schema::GalleriesDef| {
+            bake_galleries(g, fixture(), "fixture", ground)
+        };
+        bake(galleries).unwrap();
+        // A mushroom stands on rock and the bank but not on sandy soil.
+        let h = &mut galleries.habitats[0];
+        h.plant = h.fringe.clone();
+        assert!(bake(galleries).unwrap_err().contains("any solid support"));
     }
 
     #[test]
@@ -3161,7 +3367,10 @@ mod tests {
         }]);
         let placed = PlacedFeatureDef {
             feature: choices,
-            placement: PlacementDef::Surface(SurfaceDef { chance: 0.5 }),
+            placement: PlacementDef::Surface(SurfaceDef {
+                chance: 0.5,
+                since_generator: 0,
+            }),
         };
         let error = bake_features(&[placed], "fixture", fixture()).unwrap_err();
         assert!(error.contains("needs a `cells` placement"), "{error}");
