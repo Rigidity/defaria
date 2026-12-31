@@ -904,21 +904,40 @@ fn eshara_shelter_canisters_and_bellows_preserve_breath() {
         .lines()
         .map(|line| line.split('#').next().unwrap().trim())
         .collect();
-    let mut parts = commands.split(|line| *line == "stat oxygen");
-    let mut app = test_game(Script::parse(&parts.next().unwrap().join("\n")).unwrap());
+    let oxygen = |app: &mut App| {
+        let world = server(app);
+        world
+            .query_filtered::<&Stats, With<Player>>()
+            .single(world)
+            .unwrap()
+            .get("defaria:oxygen")
+            .unwrap()
+            .value
+    };
+    let start = commands
+        .iter()
+        .position(|line| *line == "stat oxygen 24")
+        .unwrap();
+    let (setup, measurements) = commands.split_at(start);
+    let mut app = test_game(Script::parse(&setup.join("\n")).unwrap());
+    run_more(&mut app, "");
+
+    // Hazards accrue every half second and post once a second. Start just
+    // after a stat tick so no sun drain carries over into the shade sample.
+    let before = oxygen(&mut app);
+    for _ in 0..120 {
+        app.update();
+        if oxygen(&mut app) < before {
+            break;
+        }
+    }
+    assert!(oxygen(&mut app) < before, "no oxygen drain in the sun");
+
+    let mut parts = measurements.split(|line| *line == "stat oxygen");
+    run_more(&mut app, &parts.next().unwrap().join("\n"));
     let mut samples = Vec::new();
     for step in parts {
-        run_more(&mut app, "wait 1");
-        let world = server(&mut app);
-        samples.push(
-            world
-                .query_filtered::<&Stats, With<Player>>()
-                .single(world)
-                .unwrap()
-                .get("defaria:oxygen")
-                .unwrap()
-                .value,
-        );
+        samples.push(oxygen(&mut app));
         if !step.is_empty() {
             run_more(&mut app, &step.join("\n"));
         }
@@ -927,9 +946,9 @@ fn eshara_shelter_canisters_and_bellows_preserve_breath() {
         panic!("{samples:?}")
     };
     assert!(
-        24. - sun > 1.5
-            && (0.2..1.).contains(&(sun - shade))
-            && (0.2..1.).contains(&(shade - night)),
+        (24. - sun - 4. * (0.139 + 0.417)).abs() < 0.001
+            && (sun - shade - 4. * 0.139).abs() < 0.001
+            && (shade - night - 4. * 0.139).abs() < 0.001,
         "{samples:?}"
     );
     assert!(
