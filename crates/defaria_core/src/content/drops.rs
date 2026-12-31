@@ -72,17 +72,20 @@ impl ItemOutput {
 #[derive(Debug, Clone, PartialEq)]
 pub struct BlockDrop {
     pub output: ItemOutput,
-    /// The tool it takes to get it; `None` however the block breaks.
+    /// The tool it takes to get it, if any.
     pub tool: Option<BlockTool>,
+    /// Skip the drop with this tool, instead of requiring it.
+    pub unless_tool: Option<BlockTool>,
 }
 
 impl BlockDrop {
     /// Whether breaking the block with `held` in hand can give it.
     pub(super) fn comes_with(&self, content: &Content, held: Option<ItemState>) -> bool {
-        self.tool.as_ref().is_none_or(|needs| {
-            let tool = held.and_then(|item| content.tool(item));
-            tool.is_some_and(|tool| tool.works(needs))
-        })
+        let matches = |needs: &BlockTool| {
+            held.and_then(|item| content.tool(item))
+                .is_some_and(|tool| tool.works(needs))
+        };
+        self.tool.as_ref().is_none_or(matches) && !self.unless_tool.as_ref().is_some_and(matches)
     }
 }
 
@@ -182,16 +185,26 @@ pub(super) fn bake(
             .map_err(|error| at(format!("`when`: {error}")))?;
         let (min, max) = count_range(def.count).map_err(at)?;
         let chance = chance(def.chance).map_err(at)?;
-        let tool = (def.tool.as_ref())
-            .map(|tool| needed_tool(&tool.kind, tool.level))
-            .transpose()
-            .map_err(at)?;
-        if let Some(needs) = &tool {
-            check_some_tool(needs, best)
-                .map_err(|error| at(format!("nothing gets it: {error}")))?;
+        if def.tool.is_some() && def.unless_tool.is_some() {
+            return Err(at("choose either `tool` or `unless_tool`".into()));
         }
+        let condition = |tool: &super::schema::MaterialToolDef, reason: &str| {
+            let needs = needed_tool(&tool.kind, tool.level).map_err(at)?;
+            check_some_tool(&needs, best).map_err(|error| at(format!("{reason}: {error}")))?;
+            Ok::<_, String>(needs)
+        };
+        let tool = def
+            .tool
+            .as_ref()
+            .map(|t| condition(t, "nothing gets it"))
+            .transpose()?;
+        let unless_tool = def
+            .unless_tool
+            .as_ref()
+            .map(|t| condition(t, "unless_tool"))
+            .transpose()?;
         whens.push(when);
-        rules.push((item, min, max, chance, tool, i));
+        rules.push((item, min, max, chance, tool, unless_tool, i));
     }
     let mut per_state = Vec::with_capacity(block.state_count as usize);
     for offset in 0..block.state_count as usize {
@@ -203,7 +216,7 @@ pub(super) fn bake(
             .map(|(p, &v)| (p.name.as_str(), p.values[v].as_str()))
             .collect();
         let mut drops = Vec::new();
-        for ((item, min, max, chance, tool, i), when) in rules.iter().zip(&whens) {
+        for ((item, min, max, chance, tool, unless_tool, i), when) in rules.iter().zip(&whens) {
             if !when.matches(&index_values) {
                 continue;
             }
@@ -232,6 +245,7 @@ pub(super) fn bake(
                     chance: *chance,
                 },
                 tool: tool.clone(),
+                unless_tool: unless_tool.clone(),
             });
         }
         per_state.push(drops);
@@ -251,7 +265,7 @@ impl Content {
     }
 
     /// What breaking `state` with `held` in hand gives, rolled from `rng`:
-    /// those of its `drops` that need no tool or one that `held` is, or its
+    /// those of its `drops` whose tool conditions match, or its
     /// own item if it has none listed. Item and count, each item once.
     pub fn roll_drops_with(
         &self,

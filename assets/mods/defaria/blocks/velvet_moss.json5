@@ -1,6 +1,6 @@
 {
   name: "Velvet Moss",
-  description: "Harvest a clump to spread on stone",
+  description: "Harvest a clump to spread on dirt or bare stone",
   properties: {
     // Which way it's turned: the way you look as you plant it, and any way
     // in the wild (`features/`).

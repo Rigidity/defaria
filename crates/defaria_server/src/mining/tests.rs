@@ -2219,3 +2219,52 @@ mod trees {
         assert_eq!(chop("wear:2", false, 9.0, 1), (ONE_CUT.into(), 1500, true));
     }
 }
+
+#[test]
+fn only_a_working_axe_of_sufficient_level_keeps_the_bush() {
+    let content = test_content(&[(
+        "patches/fixture/items/axe.json5",
+        r#"{ tool: { durability: 100 } }"#,
+    )]);
+    let bush = block("dead_bush");
+    let whole = item_for_block(fixture(), bush).unwrap();
+    let stick = fixture().default_item("fixture:stick").unwrap();
+    for (head, broken, keeps) in [
+        ("iron", false, true),
+        ("iron", true, false),
+        ("stone", false, false),
+    ] {
+        let mut app = app_with(content.clone(), Duration::from_secs_f32(STEP));
+        let axe = tool_in(&content, "axe", head);
+        carry(&mut app, &[axe]);
+        let player = local(&mut app);
+        let mut inventory = app.world_mut().get_mut::<Inventory>(player).unwrap();
+        let copy = inventory.entries()[0].data.copy.unwrap();
+        let wear = if broken {
+            defaria_core::durability::most(&content, axe).unwrap()
+        } else {
+            0
+        };
+        inventory.copy_mut(copy).unwrap().data.wear = wear;
+        let stack = inventory.entries()[0].clone();
+        app.world_mut()
+            .get_mut::<Hotbar>(player)
+            .unwrap()
+            .bind(0, &stack);
+        set(&mut app, STONE, bush);
+        click(&mut app, EVERY);
+        assert_eq!(at(&mut app, STONE), BlockState::AIR);
+        assert_eq!(count(&mut app, whole), u32::from(keeps));
+        assert_eq!(count(&mut app, stick), u32::from(!keeps));
+        assert_eq!(
+            app.world()
+                .get::<Inventory>(player)
+                .unwrap()
+                .copy(copy)
+                .unwrap()
+                .data
+                .wear,
+            wear
+        );
+    }
+}

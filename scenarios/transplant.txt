@@ -1,0 +1,47 @@
+# Harvest and replant both plants in Survival, using only what we gather.
+camera 64.5 103 66 0 -55
+settle
+time set noon
+weather clear 100000
+fill 57 100 57 71 100 71 soil[turf=fern_grass]
+fill 63 101 64 63 101 64 rattlebrush
+fill 64 101 64 64 101 64 velvet_moss
+fill 65 101 64 65 101 64 velvet_moss
+fill 65 100 62 65 100 62 stone[rock=duskrock]
+wait 5
+hold MouseLeft 1
+wait 2
+hold KeyC 1
+wait 40
+give axe 1
+hotbar 1 axe
+camera 63.5 102.6 65.5 0 -50
+wait 5
+hold MouseLeft 8
+wait 10
+hotbar 2 none
+camera 64.5 102.6 65.5 0 -57
+wait 5
+hold MouseLeft 8
+wait 10
+camera 65.5 102.6 65.5 0 -57
+wait 5
+hold MouseLeft 8
+wait 10
+hotbar 2 rattlebrush
+camera 63.5 102.6 63.5 0 -58
+wait 5
+hold MouseRight 1
+wait 10
+hotbar 3 moss
+camera 64.5 102.6 63.5 0 -58
+wait 5
+hold MouseRight 1
+wait 10
+camera 65.5 102.6 63.5 0 -58
+wait 5
+hold MouseRight 1
+wait 15
+camera 64.5 102.6 65.3 0 -25
+wait 12
+screenshot target/scenarios/transplant/replanted.png

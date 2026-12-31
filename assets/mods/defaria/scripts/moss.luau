@@ -18,10 +18,25 @@ function moss.can_grow_on(block): boolean
 	return false
 end
 
--- Used on bare stone, it makes the stone mossy and is used up.
+-- Match the patch's horizontal "look" placement, even looking steeply down.
+local function facing(look)
+	if look.x * look.x + look.z * look.z <= 1e-6 then
+		return "north"
+	elseif math.abs(look.x) >= math.abs(look.z) then
+		return if look.x < 0 then "west" else "east"
+	end
+	return if look.z < 0 then "north" else "south"
+end
+
+-- Only plant above dirt (including turf), where Velvet Moss can stand.
 function on_use(item, player)
 	local target = player.target
-	if target and moss.can_grow_on(target) then
+	if target and target.id == "defaria:soil" and target.state.soil == "defaria:dirt" and player.face == "up" then
+		local above = target:neighbour("up")
+		if above and above.id == "air" and above.fluid == nil then
+			return above:set("defaria:velvet_moss", { facing = facing(player.look) })
+		end
+	elseif target and moss.can_grow_on(target) then
 		return target:set("defaria:mossy_stone", { rock = target.state.rock })
 	end
 	return false

@@ -1208,7 +1208,17 @@ fn the_base_games_moss_used_on_ore_spares_it() {
     let content = app.world().resource::<Content>().clone();
     let [stone, iron, coal, mossy] = base_game_stones(&content);
     let moss = content.default_item("defaria:moss").unwrap();
-    for (target, after, left) in [(iron, iron, 1), (coal, coal, 1), (stone, mossy, 0)] {
+    let dark = |id| {
+        content
+            .block_state(id, &[("rock", "defaria:duskrock")])
+            .unwrap()
+    };
+    for (target, after, left) in [
+        (iron, iron, 1),
+        (coal, coal, 1),
+        (stone, mossy, 0),
+        (dark("defaria:stone"), dark("defaria:mossy_stone"), 0),
+    ] {
         let mut inventory = Inventory::new();
         inventory.add(&content, ItemStack::new(moss, 1));
         let user = app.world_mut().spawn((inventory, GameMode::Survival)).id();
@@ -1259,4 +1269,66 @@ fn the_fixtures_scripts_load() {
         count += 1;
     }
     assert!(count >= 3);
+}
+
+#[test]
+fn moss_plants_only_on_top_of_dirt_in_dry_empty_space() {
+    let mut app = base_game();
+    app.add_plugins(crate::support::SupportPlugin);
+    let content = app.world().resource::<Content>().clone();
+    let moss = content.default_item("defaria:moss").unwrap();
+    let block = |id| content.default_state(id).unwrap();
+    let dirt = block("defaria:soil");
+    let soil = |name, value| {
+        content
+            .block_state("defaria:soil", &[(name, value)])
+            .unwrap()
+    };
+    let look = Vec3::new(0.4, -0.9, 0.1).normalize();
+    let patch = content.placed(block("defaria:velvet_moss"), Direction::Up, look);
+    let above = AT + IVec3::Y;
+    let air = BlockState::AIR;
+    let up = Direction::Up;
+    assert_eq!(content.roll_drops(patch, &mut 0), [(moss, 1)]);
+    for (ground, face, before, after) in [
+        (dirt, up, air, patch),
+        (soil("turf", "defaria:fern_grass"), up, air, patch),
+        (soil("soil", "defaria:sand"), up, air, air),
+        (dirt, Direction::North, air, air),
+        (dirt, up, patch, patch),
+        (
+            dirt,
+            up,
+            block("defaria:rattlebrush"),
+            block("defaria:rattlebrush"),
+        ),
+        (dirt, up, block("defaria:water"), air),
+    ] {
+        place(&mut app, AT, ground);
+        place(&mut app, above, before);
+        let mut inventory = Inventory::new();
+        inventory.add(&content, ItemStack::new(moss, 2));
+        let user = app.world_mut().spawn((inventory, GameMode::Survival)).id();
+        app.world_mut().write_message(ItemUsed {
+            player: user,
+            item: moss,
+            copy: None,
+            view: PlayerView {
+                mode: GameMode::Survival,
+                look,
+                target: Some((AT, Some(face))),
+                ..player()
+            },
+        });
+        frames(&mut app, 2);
+        assert_eq!(get(&mut app, AT), ground);
+        assert_eq!(get(&mut app, above), after);
+        let planted = before == air && after == patch;
+        assert_eq!(
+            app.world().get::<Inventory>(user).unwrap().count(moss),
+            if planted { 1 } else { 2 }
+        );
+        place(&mut app, AT, air);
+        assert_eq!(get(&mut app, above), air);
+    }
 }

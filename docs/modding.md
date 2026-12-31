@@ -1925,13 +1925,19 @@ drops: [
 - **`tool`**: `{ kind: "shears", level: 1 }` drops it only when the block
   is mined with a [tool](#tools) of that kind in hand, of that level or
   more (default 0): a comb of honey for a knife, ice whole for a fine
-  enough pickaxe. Left out, it drops however the block breaks. It says
+  enough pickaxe. Without either `tool` or `unless_tool`, it drops
+  however the block breaks. It says
   only what's given: what tool the block needs is its own `tool`. Naming
   one no item is is an error. When it's the block's own item that takes a
   tool, a survival player who looks at the block without that tool in hand
   is told so under its name: "Only kept with an axe", or "a better axe" with
   one in hand that isn't of its level. Listed for several kinds of tool, it
   names the first.
+- **`unless_tool`**: the same kind and minimum level as `tool`, but skips
+  the drop when the tool matches. Use only one per drop. For example,
+  sticks with `unless_tool: { kind: "axe" }` and a shrub with
+  `tool: { kind: "axe" }` give sticks by hand and just the shrub with an axe.
+  A broken tool counts as an empty hand.
 
 `drops: []` gives nothing. What a block drops goes into the miner's
 inventory, all of it or, if it's too heavy to carry, none, and the
