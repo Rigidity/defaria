@@ -24,3 +24,17 @@ distant-land 2
 settle
 wait 5
 screenshot target/scenarios/cave-edges/long.png
+wait 1
+# Dig to daylight with the walls already in memory. Look up the open shaft.
+distant-land 0
+camera 8 -16 8 0 85
+settle
+fill 0 -72 0 15 40 15 stone
+fill 4 -71 4 12 45 12 air
+fill 6 -71 3 9 38 3 lamp
+camera 8 -61 8 0 89
+settle
+wait 5
+screenshot target/scenarios/cave-edges/up.png
+hold Space 102
+screenshot target/scenarios/cave-edges/up2.png

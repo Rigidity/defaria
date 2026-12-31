@@ -21,8 +21,8 @@ use crate::headless::{Script, run_more, runner::ScriptRunner, server, test_game}
 
 /// What the player's loader reaches on the server.
 fn players_reach(app: &mut App) -> Reach {
-    let settings = app.world().resource::<StreamingSettings>().clone();
     let server = server(app);
+    let settings = server.resource::<StreamingSettings>().clone();
     let mut loaders = server.query::<&ChunkLoader>();
     let loader = loaders
         .iter(server)

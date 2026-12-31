@@ -898,6 +898,14 @@ fn send_chunks(
         // Where the land is came in: chunks sent before it did may be
         // under it.
         if streamed.banded() {
+            for (coord, under) in streamed.land_changes(&connection.sent) {
+                if !fresh.contains(&coord) {
+                    send(
+                        connection,
+                        ServerMessage::UnderTheLand(ChunkCoord(coord), under),
+                    );
+                }
+            }
             let mut under = Vec::new();
             connection
                 .land_unknown
@@ -910,7 +918,10 @@ fn send_chunks(
                     Some(false) => false,
                 });
             for coord in under {
-                send(connection, ServerMessage::UnderTheLand(ChunkCoord(coord)));
+                send(
+                    connection,
+                    ServerMessage::UnderTheLand(ChunkCoord(coord), true),
+                );
             }
         }
         // Changed since they were sent.
@@ -1597,7 +1608,7 @@ mod tests {
                         told.insert(coord.0);
                     }
                 }
-                ServerMessage::UnderTheLand(coord) => {
+                ServerMessage::UnderTheLand(coord, true) => {
                     assert!(chunks.contains(&coord.0), "told before it came: {coord:?}");
                     told.insert(coord.0);
                     later += 1;

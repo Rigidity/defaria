@@ -33,6 +33,8 @@ type Band = Option<(i32, i32)>;
 /// The bands known around the players, and those being worked out.
 #[derive(Default)]
 pub(super) struct Bands {
+    /// Old and new highest underground levels in columns affected by edits.
+    pub(super) changes: HashMap<IVec2, (i32, i32)>,
     known: HashMap<IVec2, Band>,
     tasks: HashMap<IVec2, Task<Band>>,
     /// Known columns whose land moved again while their band was being
@@ -41,6 +43,20 @@ pub(super) struct Bands {
 }
 
 impl Bands {
+    /// Highest chunk below the drawable surface. The extra cave layers
+    /// don't count towards the surface tracked by the map.
+    pub(super) fn underground_limit(&self, column: IVec2) -> Option<i32> {
+        let mut highest_low = None;
+        for dx in -1..=1 {
+            for dz in -1..=1 {
+                if let Some((low, _)) = self.levels(column + IVec2::new(dx, dz))? {
+                    highest_low = highest_low.max(Some(low + CAVE_DEPTH));
+                }
+            }
+        }
+        Some(highest_low.unwrap_or(i32::MIN))
+    }
+
     /// The chunk levels to load in chunk column `column`, both included:
     /// from the cave layers under the lowest surface of it and the columns
     /// around it, to the chunk over the top of what's on any of them. So
@@ -152,10 +168,38 @@ impl Bands {
             let size = CHUNK_SIZE as i32;
             band.map(|(low, high)| (low.div_euclid(size), high.div_euclid(size)))
         };
+        // A changed floor affects levels one column away, and those
+        // affect the underground limit one more away. Compare the whole
+        // batch so simultaneous edits send a single final change.
+        self.changes.clear();
+        let mut previous = HashMap::new();
+        for &(column, band) in &done {
+            let Some(&old) = self.known.get(&column) else {
+                continue;
+            };
+            if chunks(old).map(|b| b.0) == chunks(band).map(|b| b.0) {
+                continue;
+            }
+            for dx in -2..=2 {
+                for dz in -2..=2 {
+                    let at = column + IVec2::new(dx, dz);
+                    previous
+                        .entry(at)
+                        .or_insert_with(|| self.underground_limit(at));
+                }
+            }
+        }
         for (column, band) in done {
             let before = self.known.insert(column, band);
             if before.map(chunks) != Some(chunks(band)) {
                 any = true;
+            }
+        }
+        for (at, old) in previous {
+            if let (Some(old), Some(new)) = (old, self.underground_limit(at))
+                && old != new
+            {
+                self.changes.insert(at, (old, new));
             }
         }
         any

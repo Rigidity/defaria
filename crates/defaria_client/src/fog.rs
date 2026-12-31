@@ -134,15 +134,29 @@ fn tag_cave_meshes(
             Or<(Added<UnderTheLand>, Added<Meshed>, Added<ChunkParts>)>,
         ),
     >,
+    mut removed: RemovedComponents<UnderTheLand>,
+    exposed: Query<Option<&ChunkParts>, Without<UnderTheLand>>,
     tags: Query<&bevy::mesh::MeshTag>,
 ) {
-    for (entity, parts) in &chunks {
+    let buried = chunks.iter().map(|(entity, parts)| (entity, parts, true));
+    let opened = removed
+        .read()
+        .filter_map(|entity| Some((entity, exposed.get(entity).ok()?, false)));
+    for (entity, parts, under) in buried.chain(opened) {
         let parts = parts.into_iter().flat_map(|p| [p.cutout, p.translucent]);
         for mesh in std::iter::once(entity).chain(parts) {
-            let fade = tags.get(mesh).map_or(0, |tag| tag.value);
-            commands
-                .entity(mesh)
-                .insert(bevy::mesh::MeshTag::new(fade | CAVE));
+            let fade = tags.get(mesh).map_or(0, |tag| tag.value & !CAVE);
+            if !under && fade == 0 {
+                commands.entity(mesh).remove::<bevy::mesh::MeshTag>();
+            } else {
+                commands
+                    .entity(mesh)
+                    .insert(bevy::mesh::MeshTag::new(if under {
+                        fade | CAVE
+                    } else {
+                        fade
+                    }));
+            }
         }
     }
 }
@@ -980,6 +994,12 @@ mod tests {
         app.update();
         for part in [cutout, translucent] {
             assert_eq!(tag(&app, part), CAVE);
+        }
+        app.world_mut().entity_mut(root).remove::<UnderTheLand>();
+        app.update();
+        assert_eq!(tag(&app, root), 13);
+        for part in [cutout, translucent] {
+            assert!(app.world().get::<MeshTag>(part).is_none());
         }
     }
 

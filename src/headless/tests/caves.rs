@@ -60,3 +60,30 @@ fn a_tunnel_under_the_land_is_drawn_from_far_off() {
         assert!(drawn(&app, chunk), "{chunk} isn't drawn");
     }
 }
+
+#[test]
+fn opening_and_closing_a_shaft_updates_already_loaded_walls() {
+    use defaria_client::net::UnderTheLand;
+    let mut app = test_game(Script::parse("wait 1\n").unwrap());
+    app.insert_resource(StreamingSettings::out_to(6));
+    run_more(
+        &mut app,
+        "camera 8 -16 8 0 85\nsettle\nfill 0 -72 0 15 40 15 stone\nwait 30\nsettle\n",
+    );
+    let wall = app
+        .world()
+        .resource::<ChunkMap>()
+        .get(ChunkCoord(IVec3::new(0, -3, 0)))
+        .unwrap();
+    assert!(app.world().entity(wall).contains::<UnderTheLand>());
+    run_more(&mut app, "fill 4 -71 4 12 100 12 air\nwait 30\nsettle\n");
+    assert_eq!(
+        crate::headless::server_world(&app)
+            .resource::<defaria_server::streaming::Chunks>()
+            .under_the_land(IVec3::new(0, -3, 0)),
+        Some(false)
+    );
+    assert!(!app.world().entity(wall).contains::<UnderTheLand>());
+    run_more(&mut app, "fill 4 40 4 12 40 12 stone\nwait 30\nsettle\n");
+    assert!(app.world().entity(wall).contains::<UnderTheLand>());
+}

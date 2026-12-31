@@ -240,10 +240,8 @@ pub enum ServerMessage {
         coord: ChunkCoord,
         light: ChunkLight,
     },
-    /// A chunk sent before where the land around it was known turns out
-    /// to be under the land (see [`ServerMessage::Chunk`]'s
-    /// `under_the_land`).
-    UnderTheLand(ChunkCoord),
+    /// Updated when the land becomes known or an edit moves its surface.
+    UnderTheLand(ChunkCoord, bool),
     /// A chunk left the client's range.
     Unload(ChunkCoord),
     /// A column of tiles of distant land in the client's range (see
@@ -471,7 +469,7 @@ impl ServerMessage {
                 | ServerMessage::ChunkChanged { .. }
                 | ServerMessage::LightChanged { .. }
                 | ServerMessage::Damage { .. }
-                | ServerMessage::UnderTheLand(_)
+                | ServerMessage::UnderTheLand(..)
                 | ServerMessage::Unload(_)
                 | ServerMessage::Settled(_)
                 | ServerMessage::Loaded { .. }

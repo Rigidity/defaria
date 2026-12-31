@@ -664,15 +664,20 @@ impl Chunks {
     /// of the extra cave layers so the map still tracks the surface.
     /// `None` while the land there isn't known yet.
     pub fn under_the_land(&self, chunk: IVec3) -> Option<bool> {
-        let mut highest_low = None;
-        for dx in -1..=1 {
-            for dz in -1..=1 {
-                if let Some((low, _)) = self.bands.levels(chunk.xz() + IVec2::new(dx, dz))? {
-                    highest_low = highest_low.max(Some(low + bands::CAVE_DEPTH));
-                }
-            }
+        Some(chunk.y <= self.bands.underground_limit(chunk.xz())?)
+    }
+
+    /// Reclassify already sent chunks only when edits moved the surface.
+    pub fn land_changes(&self, sent: &HashSet<IVec3>) -> Vec<(IVec3, bool)> {
+        if self.bands.changes.is_empty() {
+            return Vec::new();
         }
-        Some(highest_low.is_some_and(|low| chunk.y <= low))
+        sent.iter()
+            .filter_map(|&coord| {
+                let &(old, new) = self.bands.changes.get(&coord.xz())?;
+                ((coord.y <= old) != (coord.y <= new)).then_some((coord, coord.y <= new))
+            })
+            .collect()
     }
 
     /// Whether `chunk` is loaded, loading, or loaded and waiting to spawn.
@@ -940,7 +945,7 @@ fn plan_chunks(
         // What's far beyond every loader is asked again when it's wanted:
         // it may have changed.
         let centers = &chunks.centers;
-        let margin = settings.unload_margin + 2;
+        let margin = settings.unload_margin + 3;
         chunks.bands.forget(|column| {
             centers.iter().any(|center| {
                 center.reach.surface > 0
@@ -2238,6 +2243,14 @@ mod tests {
             settle(&mut app);
             assert_eq!(super::tests::loaded(&app).len(), before);
         }
+    }
+
+    #[test]
+    fn surface_and_player_windows_overlap_only_once() {
+        let app = surface_app(Vec3::new(8., 8., 8.));
+        let chunks = app.world().resource::<Chunks>();
+        let window = chunks.player_window(surface_settings().reach(), IVec3::ZERO);
+        assert_eq!(window.len(), window.iter().collect::<HashSet<_>>().len());
     }
 
     fn column_chunk(column: IVec2, y: i32) -> IVec3 {
