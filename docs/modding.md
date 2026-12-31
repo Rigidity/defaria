@@ -4944,6 +4944,13 @@ grow out of one. Formations may meet one another.
 
 ### Structures
 
+A planet can reserve a structure at an absolute position with
+`sites: [{ structure: "cistern", at: [1023, -65, 1023] }]`. The coordinates
+are its lowest corner, without rotation or adjustment for the ground.
+Fixed sites cannot overlap in plan view. They take precedence over random
+structures, even across chunk boundaries. In either kind of structure a
+fluid symbol places a full voxel of that fluid in air.
+
 A `structure` feature places a structure (`structures/`, below),
 standing on the ground:
 

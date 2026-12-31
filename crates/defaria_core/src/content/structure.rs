@@ -23,6 +23,8 @@ pub struct Structure {
     pub id: String,
     pub size: IVec3,
     /// Every voxel it sets (air included), the rest left as they are.
+    /// States that belong in the fluid layer when generating the box.
+    pub fluids: Vec<BlockState>,
     pub blocks: Vec<(IVec3, BlockState)>,
     pub block_entities: Vec<(IVec3, BlockEntityData)>,
     /// [`Self::blocks`] turned 0 to 3 quarter turns (see
@@ -107,6 +109,11 @@ pub fn bake_structure(
         id: id.into(),
         size,
         blocks,
+        fluids: key
+            .values()
+            .copied()
+            .filter(|&state| content.state(state).fluid.is_some())
+            .collect(),
         block_entities,
         turned: Default::default(),
     };

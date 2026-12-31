@@ -4,6 +4,7 @@
 {
   // A long way for ships.
   space: { orbit: 50, climb: 2, landing: [64, 50, 92], radius: 16, flight_seconds: 2 },
+  sites: [{ structure: "cistern", at: [1023, -65, 1023] }],
   kit: "kit",
   player: "human",
   // Where a survival player dies, holding what they carried.

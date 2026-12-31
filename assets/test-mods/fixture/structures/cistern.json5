@@ -1,0 +1,8 @@
+{
+  key: { s: "stone", w: "water", ".": "air" },
+  layers: [
+    ["sss", "sss", "sss"],
+    ["sss", "sws", "sss"],
+    ["   ", " . ", "   "],
+  ],
+}

@@ -1946,12 +1946,26 @@ pub struct SpaceDef {
     pub climb: f32,
 }
 
+/// A structure at a known position, independent of seed and biome.
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct SiteDef {
+    /// Box of blocks placed without turning.
+    #[schemars(extend("x-ref" = "structures"))]
+    pub structure: String,
+    /// Lowest corner in world blocks, [x, y, z].
+    pub at: [i32; 3],
+}
+
 /// `planets/<name>.json5`: a world the terrain generator builds, and how
 /// it looks. A new world starts on the first one loaded, and keeps to it by
 /// id.
 #[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct PlanetDef {
+    /// Fixed structures. Each reserves its entire footprint against random structures.
+    #[serde(default)]
+    pub sites: Vec<SiteDef>,
     /// Allow this planet's start as a refuge when a player cannot breathe
     /// on their own planet. The first marked planet in load order wins.
     #[serde(default)]
@@ -3301,6 +3315,7 @@ fn yes() -> bool {
 pub struct StructureDef {
     /// What each character means: a block state, named as in a save
     /// (`log[axis=y,wood=oak]`). A space leaves a voxel as it is.
+    #[schemars(extend("x-ref" = "blocks"))]
     pub key: BTreeMap<String, String>,
     /// From the bottom up; each a list of rows, north to south, each
     /// row's characters west to east.
