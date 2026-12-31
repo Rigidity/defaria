@@ -40,8 +40,10 @@ use bevy::{
 };
 
 use super::{CHANNELS, ChunkLight, MAX_LIGHT, SKY, sky::OutsideSky};
-use defaria_core::light::{DIRECTIONS, DOWN, LightTable, Lit, opposite};
-use defaria_core::world::{CHUNK_SIZE, CHUNK_VOLUME, Chunk, ChunkCoord, axis_of, touching_offsets};
+use defaria_core::light::{DIRECTIONS, DOWN, Light, LightTable, Lit, opposite};
+use defaria_core::world::{
+    CHUNK_SIZE, CHUNK_VOLUME, Chunk, ChunkArray, ChunkCoord, axis_of, touching_offsets,
+};
 
 /// Access to the loaded chunks, one at a time.
 pub trait ChunkStore {
@@ -63,6 +65,17 @@ pub fn light_alone(
     table: &LightTable,
     sky: &dyn OutsideSky,
 ) -> Vec<ChunkLight> {
+    // An isolated empty chunk under open sky has no coloured sources
+    // and every column carries full sky straight down. A neighbour in
+    // the same batch could shade it or shine into it.
+    if let [(coord, chunk)] = chunks
+        && matches!(chunk.voxels(), ChunkArray::Uniform(block) if block.is_air())
+        && matches!(chunk.fluid_layer(), ChunkArray::Uniform((kind, _)) if kind.is_air())
+        && square().all(|(x, z)| sky.shines_into(*coord, x, z))
+    {
+        return vec![ChunkLight::uniform(Light::new(MAX_LIGHT, [0; 3]))];
+    }
+
     struct Alone<'a> {
         chunks: &'a [(IVec3, &'a Chunk)],
         lights: Vec<ChunkLight>,
