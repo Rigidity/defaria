@@ -198,7 +198,7 @@ changes colour when running.
 
 Mature crops use the corresponding wild sprite to keep species and dye
 colors recognizable. Mulch retains the old thatch and both irrigation
-machines reuse the pipe port on their connecting faces.
+machines share the pump's housing to show that they work with pipes.
 
 | Layers | Source from the art catalog | Date |
 | --- | --- | --- |

@@ -2,7 +2,7 @@
   name: "Sprinkler",
   description: "Set level with tilled ground. Waters all eight surrounding plots. Supply water by hand or pipe from below.",
   model: "cube",
-  textures: { all: "fluid_port", up: "spray_head" },
+  textures: { side: "machine_seam", end: "machine_side", up: "spray_head" },
   hardness: 2, weight: 2, made_of: "brindle",
   category: "machines",
   machine: {
