@@ -314,6 +314,7 @@ fn grow(app: &mut App, samples: usize) {
 
 #[test]
 fn farming_survival_from_hand_crafting_to_second_harvest() {
+    use defaria_core::recipe_knowledge::{Known, KnownRecipes};
     use defaria_core::world::{ChunkCoord, ChunkMap};
     use defaria_server::{block_entity::ChunkSaver, crafting::CraftingQueue, save::WorldStore};
     let scene = include_str!("../../../scenarios/first-harvest.txt");
@@ -336,11 +337,17 @@ fn farming_survival_from_hand_crafting_to_second_harvest() {
     assert_eq!(world.get::<Inventory>(player).unwrap().count(stock), 1);
     world
         .run_system_once(
-            |mut players: Query<(&mut Inventory, &mut CraftingQueue), With<Player>>,
+            |mut players: Query<
+                (&mut Inventory, &mut CraftingQueue, &KnownRecipes),
+                With<Player>,
+            >,
              content: Res<Content>| {
-                let (mut bag, mut queue) = players.single_mut().unwrap();
+                let (mut bag, mut queue, known) = players.single_mut().unwrap();
                 for id in ["defaria:hoe", "defaria:watering_can"] {
-                    assert_eq!(queue.request(&content, &mut bag, id, 1), 1);
+                    assert_eq!(
+                        queue.request_known(&content, &mut bag, id, 1, Known::Only(&known.0)),
+                        1
+                    );
                 }
             },
         )
@@ -429,14 +436,72 @@ fn farming_survival_from_hand_crafting_to_second_harvest() {
     );
     assert_eq!(count(server(&mut app)), 4);
     assert_eq!(farm_state(server(&mut app), plant), seed);
-    grow(&mut app, 27);
+    // Without rotation, the same crop now takes longer than the first 17 samples.
+    grow(&mut app, 18);
+    assert!(farm_state(server(&mut app), plant).contains("young"));
+    grow(&mut app, 9);
+    assert!(farm_state(server(&mut app), plant).contains("prime"));
     run_more(&mut app, "hold MouseRight 1\nwait 6");
-    assert!(count(server(&mut app)) >= 6);
+    assert_eq!(count(server(&mut app)), 8);
     run_more(
         &mut app,
         "stat hunger 40\nhotbar 2 honeybell\nwait 5\nmouse 0 -800\nwait 4\nhold MouseRight 40\nwait 4",
     );
-    assert!(matches!(count(server(&mut app)), 5 | 7));
+    assert_eq!(count(server(&mut app)), 7);
+}
+
+#[test]
+fn farming_refills_from_the_water_above_a_plot() {
+    let mut app = workshop(
+        "camera 48.5 84 45.6 0 -88
+settle
+weather clear 600
+fill 46 79 43 50 81 47 soil
+fill 46 82 43 50 87 47 air
+fill 48 81 45 48 81 45 air
+fill 48 80 45 48 80 45 growing_bed
+wait 12
+hold MouseLeft 1
+wait 5
+hold KeyC 1
+wait 15",
+    );
+    grow(&mut app, 2);
+    let pos = IVec3::new(48, 80, 45);
+    let world = server(&mut app);
+    let state = world
+        .run_system_once(move |voxels: Voxels| voxels.get(pos).unwrap())
+        .unwrap();
+    // A dry, unused plot carries no unique data after ticking.
+    assert!(defaria_server::packed::pack(world, pos, state).is_none());
+    run_more(
+        &mut app,
+        "fill 48 81 45 48 81 45 honeybell
+wait 8
+pour 48 81 45 water 0.8
+give watering_can 1
+wait 5
+hotbar 1 watering_can
+wait 6
+hold MouseRight 1
+wait 8",
+    );
+    let world = server(&mut app);
+    assert!(farm_state(world, pos + IVec3::Y).contains("crop_honeybell"));
+    assert_eq!(farm_water(world, pos), 0);
+    let inventory = world
+        .query_filtered::<&Inventory, With<Player>>()
+        .single(world)
+        .unwrap();
+    assert_eq!(
+        inventory
+            .entries()
+            .iter()
+            .find_map(|entry| entry.data.fluid.as_ref())
+            .unwrap()
+            .amount,
+        420
+    );
 }
 
 #[test]

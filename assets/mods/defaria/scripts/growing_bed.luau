@@ -141,7 +141,8 @@ function on_scheduled(bed)
 	local name = string.match(plant.id, "^defaria:crop_(.+)$")
 	local crop = crops[name]
 	if not crop then
-		reset(data)
+		-- A never-planted plot should still stack when dug up.
+		if data.growth then reset(data) end
 		bed:set_status(if plant.id == "air" then "Sneak + use to plant • " .. kind else "Clear the plot to plant")
 		return
 	end

@@ -399,7 +399,9 @@ fn use_container(
         // A watering can tops up a plot even through the plant. No
         // fallback to emptying the can into the world or pulling water
         // back out of wet soil when the plot is already watered.
+        // On a submerged plant the crosshair shows the fluid. Refill there.
         if let Some(level) = content.item_of(item).and_then(|def| def.water_to)
+            && voxels.fluid_amount(hit.block) == 0
             && let Some(pos) = defaria_core::looked_at::soil_at(&content, &voxels, hit.block)
         {
             action.claim();
