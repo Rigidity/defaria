@@ -12,7 +12,9 @@ local directions = { "north", "south", "east", "west" }
 
 local function supported(block)
 	local below = block:neighbour("down")
-	return not below or below.id ~= "air" or (below.fluid and below.fluid.id == "defaria:water")
+	return not below
+		or (below.id ~= "air" and not below:is("#shore_detail"))
+		or (below.fluid and below.fluid.id == "defaria:water")
 end
 
 function on_placed(block)

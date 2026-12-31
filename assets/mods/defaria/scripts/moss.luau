@@ -11,7 +11,7 @@ function moss.can_grow_on(block): boolean
 	end
 	for _, face in world.faces do
 		local next = block:neighbour(face)
-		if next and next.id == "air" and next.fluid == nil then
+		if next and (next.id == "air" or next:is("#shore_detail")) and next.fluid == nil then
 			return true
 		end
 	end

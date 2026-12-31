@@ -1320,6 +1320,28 @@ fn drill_through_trace(at: IVec3, trace: IVec3) {
 }
 
 #[test]
+fn drilling_leaves_a_surface_detail_outside_its_column_alone() {
+    let mut app = app_with(crate::support::SupportPlugin);
+    let at = v(6, 8, 6);
+    let ground = at - IVec3::Y;
+    let side = ground + IVec3::X;
+    let mark = content()
+        .block_state("fixture:trace", &[("on", "west")])
+        .unwrap();
+    let stone = block("fixture:stone");
+    set(
+        &mut app,
+        &[(at, block("fixture:borer")), (ground, stone), (side, mark)],
+    );
+    charge_borer(&mut app, at, 400);
+    ticks(&mut app, 2);
+    assert_eq!(borer_status(&app, at), "blocked");
+    assert_eq!(stored(&app, at), 400);
+    assert_eq!(bored_voxel(&mut app, ground), stone);
+    assert_eq!(bored_voxel(&mut app, side), mark);
+}
+
+#[test]
 fn drilling_cannot_reach_through_obstacles_or_beyond_its_shaft() {
     let mut app = app();
     let at = v(6, 8, 6);
