@@ -1,17 +1,9 @@
--- The mined voxel is already empty, so we can't call block:is("#bed_crop").
-local crops = {
-	["defaria:honeybell"] = true,
-	["defaria:duskbell"] = true,
-	["defaria:cinderbloom"] = true,
-	["defaria:stillbloom"] = true,
-	["defaria:ribbon_grass"] = true,
-	["defaria:silverreed"] = true,
-}
-
 function on_block_mined(block, player, old)
-	if not crops[old.id] then return end
 	local bed = block:neighbour("down")
-	if bed and bed.id == "defaria:growing_bed" then
+	if not bed or bed.id ~= "defaria:growing_bed" then return end
+	-- The voxel is empty now. Its block item inherits the crop tag.
+	local item = world.item_def(old.id)
+	if item and item.block == old.id and table.find(item.tags, "bed_crop") then
 		player:complete("milestones:harvest", "picked")
 	end
 end

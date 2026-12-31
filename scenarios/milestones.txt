@@ -26,9 +26,13 @@ hold MouseRight 1
 wait 5
 give silven_plate 1
 wait 5
-quests # plate alone
-fill 48 81 44 48 81 44 stone[rock=saltstone,ore=silven]
+fill 48 81 44 48 81 44 stone[rock=saltstone]
 hotbar 1 pickaxe[head=veyrite]
+wait 5
+hold MouseLeft 5
+wait 6
+quests # plate and plain rock
+fill 48 81 44 48 81 44 stone[rock=saltstone,ore=silven]
 wait 5
 hold MouseLeft 5
 wait 6

@@ -108,7 +108,13 @@ fn optional_milestones_are_independent() {
     assert!(!done(&mut app, "workshop"));
     run_more(&mut app, steps.next().unwrap());
     assert!(done(&mut app, "workshop"));
-    assert!(!done(&mut app, "silven"));
+    let partial = log(&mut app);
+    let cargo = server(&mut app)
+        .resource::<Content>()
+        .quest("milestones:silven")
+        .unwrap();
+    assert!(!partial.is_met(cargo, 0));
+    assert!(partial.is_met(cargo, 1));
     run_more(&mut app, steps.next().unwrap());
     assert!(done(&mut app, "silven"));
 }
