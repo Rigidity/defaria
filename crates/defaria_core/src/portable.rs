@@ -83,31 +83,6 @@ pub fn charged_since(content: &Content, current: &ItemStack, seen: &ItemStack) -
     current.looks_like(&updated)
 }
 
-#[test]
-fn grabbing_a_charging_cell_tolerates_only_added_joules() {
-    let content = crate::content::fixture();
-    let mut seen = ItemStack::new(content.default_item("fixture:flight_pack").unwrap(), 1);
-    let mut current = seen.clone();
-    charge(content, &mut current, 20);
-    assert!(charged_since(content, &current, &seen));
-    charge(content, &mut seen, 10);
-    assert!(charged_since(content, &current, &seen));
-    assert!(!charged_since(content, &seen, &current));
-    current.data.copy = Some(4);
-    assert!(!charged_since(content, &current, &seen));
-    current.data.copy = None;
-    current.data.wear += 1;
-    assert!(!charged_since(content, &current, &seen));
-    current.data.wear -= 1;
-    current
-        .data
-        .table
-        .as_mut()
-        .unwrap()
-        .insert("other".into(), Value::Int(1));
-    assert!(!charged_since(content, &current, &seen));
-}
-
 pub fn supply<'a>(content: &Content, worn: &'a Worn) -> Option<(&'a ItemStack, Cell)> {
     worn.0
         .values()
@@ -161,19 +136,6 @@ fn debit(watts: u32, credit: u32) -> (u32, u32) {
     (cost as u32, ((cost * hz) as i64 - needed) as u32)
 }
 
-#[test]
-fn thrust_pays_the_exact_watts_over_a_second() {
-    for watts in [1, 59, 60, 2000, u32::MAX] {
-        let (mut credit, mut total) = (0, 0);
-        for _ in 0..crate::physics::STEP_HZ {
-            let (cost, next) = debit(watts, credit);
-            total += cost;
-            credit = next;
-        }
-        assert_eq!((total, credit), (watts, 0));
-    }
-}
-
 pub fn lift(content: &Content, worn: &Worn) -> Option<Lift> {
     let (stack, cell) = supply(content, worn)?;
     let state = content.item_state(stack.item)?;
@@ -186,4 +148,47 @@ pub fn lift(content: &Content, worn: &Worn) -> Option<Lift> {
         available: cell.charge,
     };
     (watts > 0 && lift.acceleration > 0. && lift.speed > 0. && lift.descent > 0.).then_some(lift)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn grabbing_a_charging_cell_tolerates_only_added_joules() {
+        let content = crate::content::fixture();
+        let mut seen = ItemStack::new(content.default_item("fixture:flight_pack").unwrap(), 1);
+        let mut current = seen.clone();
+        charge(content, &mut current, 20);
+        assert!(charged_since(content, &current, &seen));
+        charge(content, &mut seen, 10);
+        assert!(charged_since(content, &current, &seen));
+        assert!(!charged_since(content, &seen, &current));
+        current.data.copy = Some(4);
+        assert!(!charged_since(content, &current, &seen));
+        current.data.copy = None;
+        current.data.wear += 1;
+        assert!(!charged_since(content, &current, &seen));
+        current.data.wear -= 1;
+        current
+            .data
+            .table
+            .as_mut()
+            .unwrap()
+            .insert("other".into(), Value::Int(1));
+        assert!(!charged_since(content, &current, &seen));
+    }
+
+    #[test]
+    fn thrust_pays_the_exact_watts_over_a_second() {
+        for watts in [1, 59, 60, 2000, u32::MAX] {
+            let (mut credit, mut total) = (0, 0);
+            for _ in 0..crate::physics::STEP_HZ {
+                let (cost, next) = debit(watts, credit);
+                total += cost;
+                credit = next;
+            }
+            assert_eq!((total, credit), (watts, 0));
+        }
+    }
 }
