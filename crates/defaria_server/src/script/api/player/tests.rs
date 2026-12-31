@@ -246,6 +246,14 @@ fn mods() -> Vec<defaria_core::content::load::ModFiles> {
             r#"{ texture: { texture: "fixture:ingot", materials: { metal: "fixture:iron" } }, unique: true, script: "journal", data: { pages: 0, title: "" } }"#,
         ),
         ("scripts/journal.luau", JOURNAL),
+        (
+            "items/spade.json5",
+            r#"{texture:"fixture:moss", unique:true, script:"spade", tool:{kind:"spade",damage:0.1,durability:2}}"#,
+        ),
+        (
+            "scripts/spade.luau",
+            "function on_use(item, player) player:wear_tool(1) end",
+        ),
         ("scripts/greedy.luau", GREEDY),
         ("blocks/trader.json5", &block.replace("SCRIPT", "trader")),
         ("scripts/trader.luau", TRADER),
@@ -660,6 +668,34 @@ fn scripts_find_and_check_clues() {
             .is_disabled(Caller::Block(AT)),
         "asking of a clue that isn't there"
     );
+}
+
+#[test]
+fn a_queued_item_use_wears_its_own_copy_after_switching_slots() {
+    let (mut app, ada, _client) = app();
+    let tool = content().default_item("test:spade").unwrap();
+    let other = content().default_item("fixture:pickaxe").unwrap();
+    hold(&mut app, ada, ItemStack::one(tool));
+    let copy = app
+        .world()
+        .get::<Inventory>(ada)
+        .unwrap()
+        .latest(tool)
+        .unwrap()
+        .data
+        .copy;
+    app.world_mut().write_message(crate::script::ItemUsed {
+        player: ada,
+        item: tool,
+        copy,
+        view: PlayerView::of(Some(&ADA), None, Some(&GameMode::Survival)),
+    });
+    hold(&mut app, ada, ItemStack::one(other));
+    for _ in 0..3 {
+        app.update();
+    }
+    assert_eq!(wear_of(&app, ada, tool), Some(wear_units(1.0)));
+    assert_eq!(wear_of(&app, ada, other), Some(0));
 }
 
 /// Puts `stack` in Ada's inventory and hand.

@@ -731,13 +731,14 @@ pub(super) fn run_item_hooks(
             item: used.item,
             copy: used.copy,
         };
-        if !world.players.has(used.player, held) {
+        if !world.players.has(&world.content, used.player, held) {
             continue;
         }
         let origin = used.view.target.map(|(pos, _)| pos);
         // A unique item's copy has its `data` in its table,
         // kept when the hook returns, as a block's is.
         let call = world.begin(origin);
+        call.using(used.player, held);
         let result = runtime.call_scoped(Caller::Item(kind), script, ON_USE, |lua, scope, hook| {
             call.run::<_, Option<bool>>(lua, scope, hook, |lua, content| {
                 let item = item_table(lua, content, used.item)?;

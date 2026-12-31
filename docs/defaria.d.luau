@@ -78,7 +78,7 @@ declare class Tank
 	function pour(self, target: Face | Block | vector, n: number?): number
 	function draw(self, target: Face | Block | vector, n: number?): number
 	function evaporate(self, n: number): number
-	function sprinkle(self, level: number): number
+	function sprinkle(self, level: number, offsets: {vector}): number
 end
 
 export type SlotItem = {

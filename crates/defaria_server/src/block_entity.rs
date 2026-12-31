@@ -44,7 +44,7 @@ use bevy::{
 use defaria_core::{
     content::{BlockState, Content},
     inventory::ItemStack,
-    world::{Chunk, ChunkCoord, ChunkMap, RemeshChunks, VoxelChanged},
+    world::{Chunk, ChunkCoord, ChunkMap, RemeshChunks, RetiringEntities, VoxelChanged},
 };
 
 use crate::packed::PlacedContents;
@@ -63,6 +63,7 @@ impl Plugin for BlockEntityPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<BlockEntityParts>()
             .init_resource::<BlockEntities>()
+            .init_resource::<RetiringEntities>()
             .init_resource::<PlacedContents>()
             .add_message::<BlockEntityChanged>()
             .add_observer(index_block_entity)
@@ -492,8 +493,10 @@ pub(crate) fn follow_block_changes(
     map: Res<ChunkMap>,
     index: Res<BlockEntities>,
     mut placed: ResMut<PlacedContents>,
+    mut retiring: ResMut<RetiringEntities>,
     mut commands: Commands,
 ) {
+    retiring.0.clear();
     let changes: Vec<VoxelChanged> = (changes.read().copied())
         .filter(|change| {
             !change.moved && content.state(change.before).block != content.state(change.after).block

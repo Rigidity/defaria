@@ -389,17 +389,34 @@ fn farming_survival_from_hand_crafting_to_second_harvest() {
         .unwrap();
     let store = WorldStore::new(None, world.resource::<Content>());
     store.save(coord.0, chunk.clone(), 1234);
+    store.flush(); // Encode the cached chunk, so load must decode it.
+
     let (loaded, tick) = store.load(coord.0).unwrap();
     assert_eq!(tick, 1234);
     assert_eq!(
         loaded.block_entity_at(local).unwrap(),
         chunk.block_entity_at(local).unwrap()
     );
-    assert!(
-        loaded
-            .scheduled()
-            .any(|(index, _)| defaria_core::world::Chunk::position_of(index) == local)
+    let plot = world.resource::<BlockEntities>().get(bed).unwrap();
+    let saved = &loaded.block_entity_at(local).unwrap().parts;
+    use defaria_core::block_entity::BlockEntityPart;
+    use defaria_server::block_entity::BlockData;
+    let data = world.get::<BlockData>(plot).unwrap();
+    assert!(data.0.contains_key("growth"));
+    let content = world.resource::<Content>();
+    assert_eq!(saved[BlockData::KEY].value, data.save(content));
+    assert_eq!(
+        saved[Tanks::KEY].value,
+        world.get::<Tanks>(plot).unwrap().save(content)
     );
+    assert_eq!(loaded.at(local + IVec3::Y), chunk.at(local + IVec3::Y));
+    let due = |snapshot: &defaria_core::world::Chunk| {
+        snapshot
+            .scheduled()
+            .find(|(index, _)| defaria_core::world::Chunk::position_of(*index) == local)
+    };
+    assert!(due(&chunk).is_some());
+    assert_eq!(due(&loaded), due(&chunk));
     grow(&mut app, 13);
     assert!(farm_state(server(&mut app), plant).contains("prime"));
     run_more(
@@ -534,6 +551,14 @@ wait 391",
         "watered {watered} of {caught}"
     );
     let content = world.resource::<Content>();
+    let names = defaria_server::save::chunk::StateNames::new(content);
+    let old_plot = names.state("defaria:growing_bed");
+    assert_eq!(
+        old_plot,
+        content
+            .block_state("defaria:growing_bed", &[("kind", "mulch"), ("damp", "dry")])
+            .unwrap()
+    );
     let old = content.saved_item("defaria:growing_bed").unwrap();
     assert_eq!(
         content.saved_item_name(old).as_deref(),

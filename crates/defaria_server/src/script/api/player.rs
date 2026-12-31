@@ -114,6 +114,8 @@ pub enum PlayerAction {
     /// Wear the tool in their hand by this much (`durability::wear`), in
     /// survival.
     WearTool(u32),
+    /// Wearing the copy that triggered an item hook broke it.
+    BrokeTool(ItemState),
     /// Show them a notice at the top of the screen.
     Notify {
         heading: String,
@@ -167,13 +169,18 @@ impl ScriptPlayers<'_, '_> {
 
     /// Whether `player` is playing and still has what they `held` to use
     /// (always in creative).
-    pub fn has(&self, player: Entity, held: Held) -> bool {
+    pub fn has(&self, content: &Content, player: Entity, held: Held) -> bool {
         let Ok((_, _, inventory, _, mode, ..)) = self.players.get(player) else {
             return false;
         };
         mode.is_none_or(|mode| mode.is_creative())
             || inventory.is_some_and(|inventory| match held.copy {
-                Some(copy) => inventory.copy(copy).is_some() && !inventory.is_loaded(copy),
+                Some(copy) => {
+                    inventory.copy(copy).is_some_and(|stack| {
+                        stack.item == held.item
+                            && !defaria_core::durability::is_broken(content, stack)
+                    }) && !inventory.is_loaded(copy)
+                }
                 None => inventory.spare(held.item) > 0,
             })
     }
@@ -308,6 +315,7 @@ impl ScriptPlayers<'_, '_> {
         &mut self,
         lua: &Lua,
         content: &Content,
+        used: Option<(Entity, Held)>,
         args: MultiValue,
     ) -> mlua::Result<Value> {
         let mut args = args.into_iter();
@@ -323,7 +331,8 @@ impl ScriptPlayers<'_, '_> {
                 ))),
             };
         };
-        let Ok((_, _, inventory, _, _, stats, _, clues, quests, _)) = self.players.get_mut(entity)
+        let Ok((_, _, inventory, _, mode, stats, _, clues, quests, _)) =
+            self.players.get_mut(entity)
         else {
             return Ok(Value::Nil);
         };
@@ -484,7 +493,22 @@ impl ScriptPlayers<'_, '_> {
                         "`player:wear_tool` takes a number of uses, 0 or more",
                     ));
                 }
-                self.act(entity, PlayerAction::WearTool(wear_units(uses)))?
+                let amount = wear_units(uses);
+                if let Some((_, held)) = used.filter(|(player, _)| *player == entity) {
+                    // Charge now, before another queued use or inventory change.
+                    use defaria_core::durability::{Wore, wear};
+                    if amount > 0
+                        && mode.is_some_and(|m| !m.is_creative())
+                        && let Some(copy) = held.copy
+                        && let Some(mut inventory) = inventory
+                        && wear(content, &mut inventory, copy, amount) == Some(Wore::Broke)
+                    {
+                        self.act(entity, PlayerAction::BrokeTool(held.item))?;
+                    }
+                    Value::Nil
+                } else {
+                    self.act(entity, PlayerAction::WearTool(amount))?
+                }
             }
             "quest_done" => {
                 let id: String = lua.unpack(arg())?;
@@ -840,6 +864,12 @@ fn apply_player_actions(
                 {
                     knowledge.learned.extend(recipes);
                 }
+            }
+            PlayerAction::BrokeTool(item) => {
+                broke.write(ToolBroke {
+                    player: entity,
+                    item,
+                });
             }
             PlayerAction::WearTool(amount) => {
                 if survival(entity)

@@ -112,7 +112,8 @@ impl Plugin for FluidPlugin {
                 FixedUpdate,
                 (
                     soak::soak,
-                    soak::collect,
+                    // The new rain is available to pipes this tick.
+                    soak::collect.before(crate::fluid_network::FluidSystems),
                     soak::go_over_chunks,
                     rain::rain,
                     rain::wake_rained,

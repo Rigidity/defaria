@@ -97,9 +97,13 @@ Craft a Stone Hoe and a Watering Can by hand. Use the hoe on clear dirt
 under the sun. Hold Sneak and use the Honeybell on the tilled loam. Use
 the can on pond water, then on the sprout. One full can waters six dry
 plots. Aim at the sprout to see progress, moisture and what would help.
-Use a ripe flower to pick two blooms or four from a thriving crop. The
+Use an empty hand on a ripe flower to pick two blooms or four from a thriving crop. The
 roots regrow. Break it instead to take the planting stock too. Roast two
 matching blooms for 18 hunger or eat a Honeybell as it is.
+
+With a planetary calendar, each crop gets a boost in its favorite
+season. Without one, the base temperature stays at 16°C before local
+sunlight, lamps, soil and rain change it.
 
 | Soil | What to try |
 | --- | --- |

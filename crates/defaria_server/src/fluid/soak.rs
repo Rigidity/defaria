@@ -249,7 +249,8 @@ pub(super) fn collect(
     let fluid = &content.block_of(climate.fluid).id;
     for (entity, mut tanks) in &mut tanks {
         let pos = entity.pos;
-        if !intercepts(&content, &voxels, pos)
+        if voxels.retiring(pos)
+            || !intercepts(&content, &voxels, pos)
             || !tanks
                 .0
                 .first()

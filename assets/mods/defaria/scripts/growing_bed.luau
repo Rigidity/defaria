@@ -136,7 +136,7 @@ function on_scheduled(bed)
 	end
 	local stage = plant.state.stage
 	if stage == "ripe" or stage == "prime" then
-		bed:set_status(if stage == "prime" then "Ready • use to pick 4 and regrow" else "Ready • use to pick 2 and regrow")
+		bed:set_status(if stage == "prime" then "Ready • empty hand to pick 4" else "Ready • empty hand to pick 2")
 		return
 	end
 	local rate, hint = conditions(crop, soil, kind, moisture, brightness, temperature, now.season, data.last == name)
@@ -150,7 +150,7 @@ function on_scheduled(bed)
 		local prime = data.vigor / data.samples >= 1.12
 		plant:set_state({ stage = if prime then "prime" else "ripe" })
 		data.last = name
-		bed:set_status(if prime then "Ready • use to pick 4 and regrow" else "Ready • use to pick 2 and regrow")
+		bed:set_status(if prime then "Ready • empty hand to pick 4" else "Ready • empty hand to pick 2")
 	else
 		if data.growth >= 0.38 and stage == "sprout" then plant:set_state({ stage = "young" }) end
 		bed:set_status(string.format("%d%% • %d%% wet • %s", math.floor(data.growth * 100), moisture, hint))

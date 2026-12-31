@@ -1437,6 +1437,7 @@ fn a_sprinkler_shares_only_its_supply_driest_first_and_loss_is_counted() {
             (dry, plot),
             (damp, plot),
             (far, plot),
+            (source - IVec3::Z, plot),
         ],
     );
     let add = |app: &mut App, pos, amount| {
@@ -1465,6 +1466,7 @@ fn a_sprinkler_shares_only_its_supply_driest_first_and_loss_is_counted() {
     assert_eq!(held(&app, dry), 60);
     assert_eq!(held(&app, damp), 39);
     assert_eq!(held(&app, far), 0);
+    assert_eq!(held(&app, source - IVec3::Z), 0); // Outside the script’s footprint.
     assert_eq!(held(&app, source), 0);
     add(&mut app, source, 100);
     click(&mut app, source);
@@ -1506,4 +1508,53 @@ fn irrigation_stops_at_the_edge_of_simulation_and_resumes_after_thaw() {
         assert_eq!(amount(soil), received);
         assert_eq!(amount(sprinkler), 80 - received);
     }
+}
+
+#[test]
+fn a_sprinkler_waits_for_replaced_plots_even_when_the_same_kind_is_put_back() {
+    let mut app = app();
+    let source = IVec3::splat(3);
+    let bed = source + IVec3::X;
+    let plot = block("fixture:test_plot");
+    set(
+        &mut app,
+        &[(source, block("fixture:test_sprinkler")), (bed, plot)],
+    );
+    let sprinkler = entity(&app, source);
+    let soil = entity(&app, bed);
+    let world = app.world_mut();
+    world.get_mut::<Tanks>(sprinkler).unwrap().0[0].fill("fixture:water", 80);
+    world
+        .run_system_once(move |mut voxels: Voxels| {
+            assert!(voxels.set(bed, BlockState::AIR));
+            assert!(voxels.set(bed, plot));
+        })
+        .unwrap();
+    world.write_message(BlockUsed {
+        pos: source,
+        player: None,
+    });
+    world.run_schedule(FixedUpdate);
+    assert_eq!(
+        world
+            .get::<Tanks>(sprinkler)
+            .unwrap()
+            .total("fixture:water"),
+        80
+    );
+    assert_eq!(world.get::<Tanks>(soil).unwrap().total("fixture:water"), 0);
+    app.update();
+    assert_ne!(entity(&app, bed), soil);
+    app.world_mut().write_message(BlockUsed {
+        pos: source,
+        player: None,
+    });
+    app.world_mut().run_schedule(FixedUpdate);
+    assert_eq!(
+        app.world()
+            .get::<Tanks>(sprinkler)
+            .unwrap()
+            .total("fixture:water"),
+        20
+    );
 }

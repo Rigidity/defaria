@@ -103,7 +103,7 @@ pub struct EnergyRef {
 /// - `tank:draw(target, n?)`: takes up to `n` of the fluid in the voxel
 ///   `target`, if the tank takes it;
 /// - `tank:evaporate(n)`: counts up to n units of soil moisture as lost;
-/// - `tank:sprinkle(level)`: supplies adjacent soil up to this level.
+/// - `tank:sprinkle(level, offsets)`: supplies adjacent soil up to this level.
 ///
 /// Each returns how much moved.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -246,20 +246,27 @@ impl UserData for TankRef {
             let args = (tank.name.as_str(), to, amount(n)?);
             world_op(lua, tank.serial, Op::TankMove, tank.pos, args)
         });
-        for (name, op) in [
-            ("evaporate", Op::TankEvaporate),
-            ("sprinkle", Op::TankSprinkle),
-        ] {
-            methods.add_method(name, move |lua, tank, n: Value| {
+        methods.add_method("evaporate", |lua, tank, n: Value| {
+            world_op(
+                lua,
+                tank.serial,
+                Op::TankEvaporate,
+                tank.pos,
+                (tank.name.as_str(), amount(n)?),
+            )
+        });
+        methods.add_method(
+            "sprinkle",
+            |lua, tank, (n, offsets): (Value, mlua::Table)| {
                 world_op(
                     lua,
                     tank.serial,
-                    op,
+                    Op::TankSprinkle,
                     tank.pos,
-                    (tank.name.as_str(), amount(n)?),
+                    (tank.name.as_str(), amount(n)?, offsets),
                 )
-            });
-        }
+            },
+        );
         methods.add_method("pour", |lua, tank, (target, n): (Value, Value)| {
             let at = target_pos(lua, tank.pos, target)?;
             let args = (tank.name.as_str(), at.x, at.y, at.z, amount(n)?);
@@ -366,7 +373,7 @@ fn target_pos(lua: &Lua, pos: IVec3, target: Value) -> mlua::Result<IVec3> {
 }
 
 impl Call<'_, '_, '_> {
-    /// One pass over the eight plots touching the sprinkler. Transfer
+    /// One pass over the requested plots touching the sprinkler. Transfer
     /// directly, in a stable order, with no credit for a failed fill.
     fn sprinkle(
         &mut self,
@@ -374,10 +381,14 @@ impl Call<'_, '_, '_> {
         entity: Entity,
         name: &str,
         level: u64,
+        offsets: &[IVec3],
     ) -> mlua::Result<u64> {
         let role = |at| self.content.machine(self.voxels.get(at)?)?.irrigation;
         if role(pos) != Some(Irrigation::Sprinkler) {
             return Err(mlua::Error::runtime("sprinkle needs a sprinkler"));
+        }
+        if self.voxels.retiring(pos) {
+            return Ok(0);
         }
         let source = self
             .machines
@@ -391,25 +402,24 @@ impl Call<'_, '_, '_> {
             return Ok(0);
         };
         let mut targets = Vec::new();
-        for x in -1..=1 {
-            for z in -1..=1 {
-                let at = pos + IVec3::new(x, 0, z);
-                if role(at) != Some(Irrigation::Soil)
-                    || self
-                        .frozen
-                        .is_some_and(|f| f.contains(defaria_core::world::ChunkCoord::split(at).0.0))
-                {
-                    continue;
-                }
-                if let Some(other) = self.block_entities.get(at)
-                    && let Ok((_, Some(tanks), ..)) = self.machines.get(other)
-                    && let Some(soil) = tanks.0.first()
-                    && soil.takes(&fluid)
-                    && soil.room() > 0
-                    && soil.amount < level
-                {
-                    targets.push((soil.amount, other));
-                }
+        for &offset in offsets {
+            let at = pos + offset;
+            if self.voxels.retiring(at)
+                || role(at) != Some(Irrigation::Soil)
+                || self
+                    .frozen
+                    .is_some_and(|f| f.contains(defaria_core::world::ChunkCoord::split(at).0.0))
+            {
+                continue;
+            }
+            if let Some(other) = self.block_entities.get(at)
+                && let Ok((_, Some(tanks), ..)) = self.machines.get(other)
+                && let Some(soil) = tanks.0.first()
+                && soil.takes(&fluid)
+                && soil.room() > 0
+                && soil.amount < level
+            {
+                targets.push((soil.amount, other));
             }
         }
         targets.sort_by_key(|&(amount, _)| amount);
@@ -457,7 +467,21 @@ impl Call<'_, '_, '_> {
         if op == Op::TankSprinkle {
             let name: String = lua.unpack(arg())?;
             let level = units(lua.unpack(arg())?);
-            return lua.pack(self.sprinkle(pos, entity, &name, level)?);
+            let list: mlua::Table = lua.unpack(arg())?;
+            let mut offsets = Vec::new();
+            for (index, value) in list.sequence_values::<mlua::Vector>().enumerate() {
+                let v = value?;
+                let v = Vec3::new(v.x(), v.y(), v.z());
+                if index >= 26 || !v.is_finite() || v != v.round() || v.abs().max_element() != 1.0 {
+                    return Err(mlua::Error::runtime(
+                        "sprinkle expects up to 26 neighboring voxel offsets",
+                    ));
+                }
+                if !offsets.contains(&v.as_ivec3()) {
+                    offsets.push(v.as_ivec3());
+                }
+            }
+            return lua.pack(self.sprinkle(pos, entity, &name, level, &offsets)?);
         }
         let Ok((energy, tanks, slots, ports, sides, active, status)) =
             self.machines.get_mut(entity)

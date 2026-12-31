@@ -203,6 +203,7 @@ impl<'w, 's> ScriptWorld<'w, 's> {
             commands,
             players,
             origin,
+            used: None,
             also: Vec::new(),
             tables: Vec::new(),
             generate: 0,
@@ -250,7 +251,7 @@ impl<'w, 's> ScriptWorld<'w, 's> {
     /// Whether the voxel at `pos` has its block entity yet. One placed
     /// this tick gets it when the frame's commands are applied.
     pub fn has_block_entity(&self, pos: IVec3) -> bool {
-        self.block_entities.get(pos).is_some()
+        !self.voxels.retiring(pos) && self.block_entities.get(pos).is_some()
     }
 }
 
@@ -275,6 +276,10 @@ impl WorldCall<'_, '_, '_> {
         call.may_drill = true;
         drop(call);
         self
+    }
+
+    pub fn using(&self, player: Entity, held: Held) {
+        self.0.borrow_mut().used = Some((player, held));
     }
 
     /// The `data` of the unique copy `player` `held`, as a hook it's
@@ -370,6 +375,8 @@ pub(super) struct Call<'a, 'w, 's> {
     commands: &'a mut Commands<'w, 's>,
     players: &'a mut ScriptPlayers<'w, 's>,
     pub(super) origin: Option<IVec3>,
+    /// The item-use hook must still wear this copy if the player switched slots.
+    used: Option<(Entity, Held)>,
     /// More blocks it may change, wherever they are.
     also: Vec<IVec3>,
     /// The tables handed out to keep (blocks' `data`, `storage`,
@@ -416,7 +423,7 @@ impl Call<'_, '_, '_> {
                     Some("item") => return self.item_in_hand(lua, args),
                     _ => {}
                 }
-                return self.players.op(lua, self.content, args);
+                return self.players.op(lua, self.content, self.used, args);
             }
             Op::Players => return self.players.list(lua),
             Op::Weather => {

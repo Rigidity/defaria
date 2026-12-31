@@ -36,6 +36,12 @@ pub use kept::KeptVoxel;
 pub use reader::ChunkReader;
 pub use voxels::{MARGIN, Voxels};
 
+/// Positions whose old block entity will be removed before the end of
+/// this frame. Server only. Even another block of the same kind put back
+/// before then must not transfer contents to or from the old one.
+#[derive(Resource, Default)]
+pub struct RetiringEntities(pub HashSet<IVec3>);
+
 /// Where changed chunks are relit and redrawn. Systems that edit chunks
 /// run before it, so their edits show on the same frame.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]

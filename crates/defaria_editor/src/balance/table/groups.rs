@@ -793,6 +793,7 @@ pub fn items(facts: &Facts) -> Table {
     table.field(ITEM, "food.time", "Eating time", "s");
     table.field(ITEM, "wear.adds.max_weight", "Worn: carry more", "");
     table.field(ITEM, "fluid_container.capacity", "Holds fluid", "blocks");
+    table.field(ITEM, "fluid_container.water_to", "Water to", "blocks");
     let mut rows = Vec::new();
     for subject in table.subjects(ITEM) {
         let made = (facts.content)
@@ -876,6 +877,11 @@ pub fn items(facts: &Facts) -> Table {
             (
                 "fluid_container.capacity",
                 capacity.map(|c| c as f64 / f64::from(FULL_FLUID)),
+            ),
+            (
+                "fluid_container.water_to",
+                item.and_then(|item| item.water_to)
+                    .map(|c| c as f64 / f64::from(FULL_FLUID)),
             ),
         ] {
             cells.insert(path.into(), subject.cell(path, Known::maybe(value)));

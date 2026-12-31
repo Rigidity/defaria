@@ -393,7 +393,8 @@ fn use_container(
             && let Some(pos) = defaria_core::looked_at::soil_at(&content, &voxels, hit.block)
         {
             action.claim();
-            if let Some(mut tanks) = index.get(pos).and_then(|e| tanks.get_mut(e).ok())
+            if !voxels.retiring(pos)
+                && let Some(mut tanks) = index.get(pos).and_then(|e| tanks.get_mut(e).ok())
                 && let Some(tank) = tanks.0.first()
                 && tank.amount < level
                 && tank.room() > 0
@@ -408,6 +409,10 @@ fn use_container(
                     can.drain(given)
                 });
             }
+            continue;
+        }
+        if voxels.retiring(hit.block) {
+            action.claim();
             continue;
         }
         let used = if let Some(mut tanks) = index.get(hit.block).and_then(|e| tanks.get_mut(e).ok())

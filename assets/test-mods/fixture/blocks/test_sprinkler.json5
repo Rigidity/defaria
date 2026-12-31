@@ -1,5 +1,6 @@
 {
   category: "machines",
+  hardness: 1, weight: 1,
   name: "Test Sprinkler",
   model: "cube",
   textures: { all: { texture: "stone", materials: { rock: "stone" } } },
