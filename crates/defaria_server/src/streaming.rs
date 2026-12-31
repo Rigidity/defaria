@@ -25,8 +25,8 @@
 //! reads the chunk from the [`WorldStore`] or, if it's never been saved,
 //! generates it from the terrain, and lights it as if it were alone
 //! ([`light_alone`]). Finished chunks are spawned on the main thread,
-//! nearest first and at most [`StreamingSettings::spawns_per_frame`] a
-//! frame, since settling the light across a new chunk's borders happens
+//! nearest first, a limited number each frame (see [`Chunks::spawn_limit`]),
+//! since settling the light across a new chunk's borders happens
 //! there (see `light`). A chunk is meshed only once all 26 chunks around it
 //! are loaded (until then it's [`AwaitingNeighbours`]), so it isn't meshed
 //! again each time a neighbour arrives, and its faces against chunks that
@@ -510,6 +510,8 @@ pub struct WorldSource {
 /// The chunks that are loaded or on their way.
 #[derive(Resource, Default)]
 pub struct Chunks {
+    /// Consecutive light ticks reported by the threaded single-player server.
+    light_ticks: u8,
     loaded: HashMap<IVec3, LoadedChunk>,
     /// Goes up when chunks are loaded or unloaded, or what the loaders reach
     /// changes: until then, what a look through every loaded chunk for those
@@ -562,6 +564,34 @@ struct NewChunk {
 }
 
 impl Chunks {
+    /// Count only ticks with at least half the frame to spare, including
+    /// time spent on other planets. A single busy tick ends the boost.
+    pub fn note_spare_time(&mut self, spare: bool) {
+        self.light_ticks = if spare {
+            self.light_ticks.saturating_add(1)
+        } else {
+            0
+        };
+    }
+
+    fn spawn_limit(&self, settings: &StreamingSettings) -> usize {
+        let usual = settings.spawns_per_frame;
+        // Only boost a lone player with the normal budget, after four
+        // light ticks. start_loads runs before we drain the ready list,
+        // so keep half the slots for the following tick's loads.
+        // A row exposed when crossing a chunk boundary normally fits
+        // well inside this. Save the extra work for large jumps and joins.
+        if self.light_ticks >= 4
+            && self.queue.len() >= 1024
+            && matches!(self.centers.as_slice(), [Center { drawn: true, .. }])
+            && usual == StreamingSettings::default().spawns_per_frame
+        {
+            usual.max((usual + usual / 3).min(settings.max_loading / 2))
+        } else {
+            usual
+        }
+    }
+
     /// Whether the chunks wanted were last worked out with a loader in
     /// `center`, so [`StreamingStatus`] covers the world around it.
     pub fn plans_around(&self, center: IVec3) -> bool {
@@ -1195,7 +1225,7 @@ fn spawn_loaded_chunks(
         .ready
         .sort_by_key(|(c, _)| std::cmp::Reverse(distance_squared(centers, *c)));
     let mut spawned = HashSet::new();
-    for _ in 0..settings.spawns_per_frame {
+    for _ in 0..chunks.spawn_limit(&settings) {
         let Some((coord, mut new)) = chunks.ready.pop() else {
             break;
         };
@@ -1724,6 +1754,75 @@ mod tests {
         assert_eq!(settings.unloads_this_frame(100), 16);
         assert_eq!(settings.unloads_this_frame(1000), 34);
         assert_eq!(settings.unloads_this_frame(30_000), 1000);
+    }
+
+    #[test]
+    fn spare_time_only_boosts_the_default_lone_view_with_room_for_more_loads() {
+        let mut chunks = Chunks::default();
+        let mut settings = StreamingSettings::default();
+        let player = Center {
+            chunk: IVec3::ZERO,
+            reach: settings.reach(),
+            drawn: true,
+        };
+        chunks.centers.push(player);
+        chunks.queue.resize(1024, IVec3::ZERO);
+        for _ in 0..4 {
+            assert_eq!(chunks.spawn_limit(&settings), 24);
+            chunks.note_spare_time(true);
+        }
+        assert_eq!(chunks.spawn_limit(&settings), 32);
+        settings.max_loading = 56;
+        assert_eq!(chunks.spawn_limit(&settings), 28);
+        settings.max_loading = 32;
+        assert_eq!(chunks.spawn_limit(&settings), 24);
+        settings.max_loading = 128;
+        assert_eq!(chunks.spawn_limit(&settings), 32);
+        settings.spawns_per_frame = 1;
+        assert_eq!(chunks.spawn_limit(&settings), 1);
+        settings.spawns_per_frame = 24;
+        chunks.centers.push(Center {
+            chunk: IVec3::X,
+            ..player
+        });
+        assert_eq!(chunks.spawn_limit(&settings), 24);
+        chunks.centers.remove(0);
+        chunks.centers[0].drawn = false;
+        assert_eq!(chunks.spawn_limit(&settings), 24);
+        chunks.centers[0].drawn = true;
+        chunks.queue.pop();
+        assert_eq!(chunks.spawn_limit(&settings), 24);
+        chunks.queue.push(IVec3::ZERO);
+        chunks.note_spare_time(false);
+        assert_eq!(chunks.spawn_limit(&settings), 24);
+    }
+
+    #[test]
+    fn a_boosted_load_stays_bounded_and_settles_to_the_same_chunks() {
+        let mut app = app(None, Vec3::new(8.0, 40.0, 8.0));
+        let mut loaders = app
+            .world_mut()
+            .query_filtered::<&mut Transform, With<ChunkLoader>>();
+        loaders.single_mut(app.world_mut()).unwrap().translation.x += 1600.0;
+        app.world_mut().resource_mut::<StreamingSettings>().radius = 10;
+        let mut most = 0;
+        for step in 0..10 {
+            app.world_mut()
+                .resource_mut::<Chunks>()
+                .note_spare_time(step < 6);
+            let before = loaded(&app);
+            app.update();
+            finish_loads(app.world_mut());
+            let chunks = app.world().resource::<Chunks>();
+            assert!(chunks.ready.len() + chunks.loading.len() <= 64);
+            let spawned = loaded(&app).difference(&before).count();
+            assert!(spawned <= if (3..6).contains(&step) { 32 } else { 24 });
+            most = most.max(spawned);
+        }
+        assert_eq!(most, 32);
+        settle(&mut app);
+        let reach = app.world().resource::<StreamingSettings>().reach();
+        assert_eq!(loaded(&app), reach.window(IVec3::new(100, 2, 0)).collect());
     }
 
     #[test]
