@@ -547,6 +547,38 @@ mod tests {
     }
 
     #[test]
+    fn distance_and_placement_are_checked_before_the_next_selection() {
+        use defaria_core::player::tests::{local, put_eyes};
+        use defaria_core::use_action::UseStep;
+        let mut content = fixture().clone();
+        let leaf = block("leaves");
+        content.states[leaf.0 as usize]
+            .gives_off
+            .as_mut()
+            .unwrap()
+            .puffs
+            .every = 0.05;
+        let mut app = app(content);
+        let pos = IVec3::splat(8);
+        set(&mut app, pos, leaf);
+        assert!(!bursts(&mut app, 6).is_empty());
+        let player = local(&mut app);
+        put_eyes(app.world_mut(), player, Transform::from_xyz(41.0, 8.0, 8.0));
+        assert!(bursts(&mut app, 1).is_empty(), "outside the range");
+        put_eyes(app.world_mut(), player, Transform::from_xyz(8.0, 8.0, 8.0));
+        assert_eq!(bursts(&mut app, 1).len(), 1);
+        app.add_systems(
+            Update,
+            (move |mut voxels: Voxels| {
+                voxels.set(pos - IVec3::Y, block("glass"));
+            })
+            .in_set(UseStep::Place),
+        );
+        assert!(bursts(&mut app, 1).is_empty(), "covered this frame");
+        assert_eq!(app.world().resource::<Emitters>().nearest, [(pos, leaf)]);
+    }
+
+    #[test]
     fn rendered_texture_particles_wait_for_their_colours() {
         let mut content = fixture().clone();
         let leaf = block("leaves");

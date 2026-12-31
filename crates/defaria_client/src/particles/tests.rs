@@ -392,6 +392,7 @@ fn unlit_chips_use_the_source_light_unless_they_have_a_palette() {
 #[test]
 fn flutter_reverses_and_returns_to_the_start_in_one_period() {
     let mut app = app();
+    app.world_mut().spawn(Camera3d::default());
     let start = Vec3::new(8.0, 24.0, 8.0);
     app.world_mut().write_message(Burst {
         flutter: Some(1.0),
@@ -405,11 +406,16 @@ fn flutter_reverses_and_returns_to_the_start_in_one_period() {
         for _ in 0..frames {
             app.update();
         }
-        particles(&mut app)[0].1.translation - start
+        particles(&mut app)[0].1
     };
     let right = after(5);
-    let left = after(10);
-    assert!(right.xz().length() > 0.04);
-    assert!((left.xz() + right.xz()).length() < 1e-5);
-    assert!(after(5).distance(Vec3::NEG_Y) < 2e-5);
+    assert!(right.scale.y < 1e-5);
+    assert!((right.rotation * Vec3::X).distance(Vec3::Y) < 1e-5);
+    let half = after(5);
+    assert!((half.scale.y - half.scale.x).abs() < 1e-5);
+    let left = after(5);
+    let first = (right.translation - start).xz();
+    assert!(first.length() > 0.04);
+    assert!(((left.translation - start).xz() + first).length() < 1e-5);
+    assert!(after(5).translation.distance(start - Vec3::Y) < 2e-5);
 }

@@ -68,6 +68,8 @@ impl Plugin for ParticlePlugin {
                     show_block_effects,
                     (emitters::find, emitters::choose, emitters::give_off)
                         .chain()
+                        // Check the outlet after a predicted placement can cover it.
+                        .after(defaria_core::use_action::UseStep::Place)
                         .run_if(in_state(GameState::Playing)),
                     spawn_bursts
                         .in_set(SpawnBursts)
