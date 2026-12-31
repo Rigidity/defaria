@@ -23,7 +23,7 @@ use super::{
 };
 use crate::fluid_network::world::{pour, take};
 use defaria_core::{
-    content::PortRole,
+    content::{Irrigation, PortRole},
     machine::{
         MachineStatus, SlotGroup, Tank,
         sides::{Side, Sides},
@@ -101,7 +101,9 @@ pub struct EnergyRef {
 ///   face name or a block handle) within one step of the machine: into
 ///   air, or onto the same fluid, as much as the voxel holds;
 /// - `tank:draw(target, n?)`: takes up to `n` of the fluid in the voxel
-///   `target`, if the tank takes it.
+///   `target`, if the tank takes it;
+/// - `tank:evaporate(n)`: counts up to n units of soil moisture as lost;
+/// - `tank:sprinkle(level, offsets)`: supplies adjacent soil up to this level.
 ///
 /// Each returns how much moved.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -244,6 +246,27 @@ impl UserData for TankRef {
             let args = (tank.name.as_str(), to, amount(n)?);
             world_op(lua, tank.serial, Op::TankMove, tank.pos, args)
         });
+        methods.add_method("evaporate", |lua, tank, n: Value| {
+            world_op(
+                lua,
+                tank.serial,
+                Op::TankEvaporate,
+                tank.pos,
+                (tank.name.as_str(), amount(n)?),
+            )
+        });
+        methods.add_method(
+            "sprinkle",
+            |lua, tank, (n, offsets): (Value, mlua::Table)| {
+                world_op(
+                    lua,
+                    tank.serial,
+                    Op::TankSprinkle,
+                    tank.pos,
+                    (tank.name.as_str(), amount(n)?, offsets),
+                )
+            },
+        );
         methods.add_method("pour", |lua, tank, (target, n): (Value, Value)| {
             let at = target_pos(lua, tank.pos, target)?;
             let args = (tank.name.as_str(), at.x, at.y, at.z, amount(n)?);
@@ -350,6 +373,76 @@ fn target_pos(lua: &Lua, pos: IVec3, target: Value) -> mlua::Result<IVec3> {
 }
 
 impl Call<'_, '_, '_> {
+    /// One pass over the requested plots touching the sprinkler. Transfer
+    /// directly, in a stable order, with no credit for a failed fill.
+    fn sprinkle(
+        &mut self,
+        pos: IVec3,
+        entity: Entity,
+        name: &str,
+        level: u64,
+        offsets: &[IVec3],
+    ) -> mlua::Result<u64> {
+        let role = |at| self.content.machine(self.voxels.get(at)?)?.irrigation;
+        if role(pos) != Some(Irrigation::Sprinkler) {
+            return Err(mlua::Error::runtime("sprinkle needs a sprinkler"));
+        }
+        if self
+            .frozen
+            .is_some_and(|f| f.contains(defaria_core::world::ChunkCoord::split(pos).0.0))
+        {
+            return Ok(0);
+        }
+        let source = self
+            .machines
+            .get(entity)
+            .ok()
+            .and_then(|parts| parts.1)
+            .and_then(|tanks| tanks.0.first())
+            .filter(|tank| tank.name == name)
+            .ok_or_else(|| mlua::Error::runtime("missing sprinkler tank"))?;
+        let Some(fluid) = source.fluid.clone() else {
+            return Ok(0);
+        };
+        let mut targets = Vec::new();
+        for &offset in offsets {
+            let at = pos + offset;
+            if self.voxels.retiring(at)
+                || role(at) != Some(Irrigation::Soil)
+                || self
+                    .frozen
+                    .is_some_and(|f| f.contains(defaria_core::world::ChunkCoord::split(at).0.0))
+            {
+                continue;
+            }
+            if let Some(other) = self.block_entities.get(at)
+                && let Ok((_, Some(tanks), ..)) = self.machines.get(other)
+                && let Some(soil) = tanks.0.first()
+                && soil.takes(&fluid)
+                && soil.room() > 0
+                && soil.amount < level
+            {
+                targets.push((soil.amount, other));
+            }
+        }
+        targets.sort_by_key(|&(amount, _)| amount);
+        let mut moved = 0;
+        for (_, other) in targets {
+            let Ok([(_, Some(mut src), ..), (_, Some(mut dst), ..)]) =
+                self.machines.get_many_mut([entity, other])
+            else {
+                continue;
+            };
+            let want = level.saturating_sub(dst.0[0].amount).min(src.0[0].amount);
+            if want == 0 {
+                break;
+            }
+            let filled = dst.0[0].fill(&fluid, want);
+            moved += src.0[0].drain(filled);
+        }
+        Ok(moved)
+    }
+
     /// A machine handle's `op`, for the machine at `pos`: the call's
     /// origin, which must have a block entity with machine parts.
     pub(super) fn machine_op(
@@ -364,6 +457,9 @@ impl Call<'_, '_, '_> {
                 "a machine's handle works only in its own hooks",
             ));
         }
+        if self.voxels.retiring(pos) {
+            return Err(mlua::Error::runtime("the machine was replaced"));
+        }
         let content = self.content;
         let entity = self
             .block_entities
@@ -374,6 +470,25 @@ impl Call<'_, '_, '_> {
         }
         let mut args = args.into_iter();
         let mut arg = move || args.next().unwrap_or(Value::Nil);
+        if op == Op::TankSprinkle {
+            let name: String = lua.unpack(arg())?;
+            let level = units(lua.unpack(arg())?);
+            let list: mlua::Table = lua.unpack(arg())?;
+            let mut offsets = Vec::new();
+            for (index, value) in list.sequence_values::<mlua::Vector>().enumerate() {
+                let v = value?;
+                let v = Vec3::new(v.x(), v.y(), v.z());
+                if index >= 26 || !v.is_finite() || v != v.round() || v.abs().max_element() != 1.0 {
+                    return Err(mlua::Error::runtime(
+                        "sprinkle expects up to 26 neighboring voxel offsets",
+                    ));
+                }
+                if !offsets.contains(&v.as_ivec3()) {
+                    offsets.push(v.as_ivec3());
+                }
+            }
+            return lua.pack(self.sprinkle(pos, entity, &name, level, &offsets)?);
+        }
         let Ok((energy, tanks, slots, ports, sides, active, status)) =
             self.machines.get_mut(entity)
         else {
@@ -552,6 +667,34 @@ impl Call<'_, '_, '_> {
                     _ => Value::Nil,
                 }
             }
+            Op::TankEvaporate => {
+                if self
+                    .voxels
+                    .get(pos)
+                    .and_then(|s| content.machine(s))
+                    .and_then(|m| m.irrigation)
+                    != Some(Irrigation::Soil)
+                {
+                    return Err(mlua::Error::runtime("evaporation needs soil"));
+                }
+                let name: String = lua.unpack(arg())?;
+                let want = units(lua.unpack(arg())?);
+                let mut tanks = tanks.ok_or_else(|| no_tank(&name))?;
+                let tank = tanks
+                    .0
+                    .iter()
+                    .position(|tank| tank.name == name)
+                    .ok_or_else(|| no_tank(&name))?;
+                let lost = if want > 0 && tanks.0[tank].amount > 0 {
+                    tanks.0[tank].drain(want)
+                } else {
+                    0
+                };
+                if let Some(stats) = self.fluid_stats.as_deref_mut() {
+                    stats.evaporated += lost;
+                }
+                lua.pack(lost)?
+            }
             Op::TankMove => {
                 let from: String = lua.unpack(arg())?;
                 let to: String = lua.unpack(arg())?;
@@ -594,6 +737,12 @@ impl Call<'_, '_, '_> {
                     ));
                 }
                 check_writable(self.origin, at)?;
+                if self
+                    .frozen
+                    .is_some_and(|f| f.contains(defaria_core::world::ChunkCoord::split(at).0.0))
+                {
+                    return lua.pack(0);
+                }
                 let mut tank = tanks.0[index].clone();
                 let moved = if op == Op::TankPour {
                     pour(self.voxels, content, at, want, &mut tank)

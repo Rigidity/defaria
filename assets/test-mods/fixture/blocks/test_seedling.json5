@@ -1,0 +1,10 @@
+{
+  hardness: 1, weight: 1,
+  name: "Test Seedling",
+  model: "cross",
+  render: "cutout",
+  textures: { all: "bluebell" },
+  support: "test_plot",
+  block_entity: { data: { age: 0 } },
+  item: false,
+}

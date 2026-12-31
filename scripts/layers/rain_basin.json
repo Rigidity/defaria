@@ -1,0 +1,32 @@
+{
+  "source": "drafts/machines/ceramic-water-purifier_2_front.png",
+  "layers": {
+    "basin_rim": {
+      "key": "a",
+      "levels": [
+        0,
+        7
+      ],
+      "colors": [
+        "#fffff5",
+        "#eddfcc",
+        "#bbafa2",
+        "#8c8682",
+        "#5d5b59"
+      ]
+    },
+    "basin_inlet": {
+      "key": "b",
+      "levels": [
+        0,
+        6
+      ],
+      "colors": [
+        "#26446d",
+        "#3d5d82",
+        "#527697",
+        "#698fad"
+      ]
+    }
+  }
+}

@@ -1,0 +1,6 @@
+{
+  tags: ["hand"],
+  inputs: [{ item: "bucket" }, { item: "pipe" }],
+  outputs: [{ item: "rain_catcher" }],
+  time: 2,
+}

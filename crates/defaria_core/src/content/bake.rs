@@ -468,7 +468,14 @@ pub fn bake(mods: Vec<LoadedMod>, errors: &mut Vec<String>) -> Content {
             .map(|def| {
                 let name = def.def.name.clone().unwrap_or_else(|| title_case(&def.id));
                 let tags = def.def.tags.clone();
-                (def.id.clone(), FluidKind { name, tags })
+                (
+                    def.id.clone(),
+                    FluidKind {
+                        name,
+                        tags,
+                        irrigates: false,
+                    },
+                )
             })
             .collect(),
     };
@@ -664,6 +671,16 @@ pub fn bake(mods: Vec<LoadedMod>, errors: &mut Vec<String>) -> Content {
                 &def.file,
                 bake_machine_items(machine, index, &def.namespace, &mut content),
             );
+        }
+    }
+    // Resolve this once, rather than searching all block states every
+    // time a player dips a can into a pond or a tank.
+    for machine in content.states.iter().filter_map(|s| s.machine.as_deref()) {
+        if machine.irrigation == Some(super::Irrigation::Soil) {
+            for (id, fluid) in &mut content.fluids {
+                let accepts = &machine.tanks[0].accepts;
+                fluid.irrigates |= accepts.is_empty() || accepts.contains(id);
+            }
         }
     }
     for def in &defs.reactions {

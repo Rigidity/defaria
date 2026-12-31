@@ -280,40 +280,472 @@ fn a_press_can_connect_its_output_after_the_first_batch() {
     );
 }
 
-#[test]
-fn a_watered_bed_replaces_the_harvest_and_supplies_the_workshop() {
-    let scene = include_str!("../../../scenarios/growing-beds.txt");
-    let (start, _) = scene.split_once("# Clear a harvested flower").unwrap();
-    let mut app = workshop(start);
-    let rows = |app: &mut App| {
+fn farm_water(world: &World, pos: IVec3) -> u64 {
+    let entity = world
+        .resource::<BlockEntities>()
+        .get(pos)
+        .unwrap_or_else(|| panic!("no tank at {pos}"));
+    world.get::<Tanks>(entity).unwrap().total("defaria:water")
+}
+
+fn farm_state(world: &mut World, pos: IVec3) -> String {
+    world
+        .run_system_once(move |voxels: Voxels, content: Res<Content>| {
+            let state = voxels.get(pos).unwrap();
+            defaria_core::content::StateName::new(
+                &content.block_of(state).id,
+                content.state(state).values.clone(),
+            )
+            .to_string()
+        })
+        .unwrap()
+}
+
+// Advance each scheduled sample individually. A single clock jump must
+// never credit the whole gap with today's conditions.
+fn grow(app: &mut App, samples: usize) {
+    for _ in 0..samples {
         server(app)
-            .run_system_once(|voxels: Voxels| {
-                let crop = |x, z| voxels.get(IVec3::new(x, 81, z)).unwrap();
-                assert!(crop(45, 48).is_air() && crop(48, 44).is_air());
-                [(45, 44), (49, 44), (45, 46), (49, 46)]
-                    .iter()
-                    .all(|&(x, z)| !crop(x, z).is_air() && crop(x, z) == crop(x + 1, z))
-            })
-            .unwrap()
-    };
-    // Several chances for the random tick. Check the bare and dry
-    // ground both before and after harvesting the yellow flower.
-    for harvest in [false, true] {
-        if harvest {
-            run_more(&mut app, "fill 45 81 44 45 81 44 air\nwait 2");
-        }
-        for _ in 0..8 {
-            if rows(&mut app) {
-                break;
-            }
-            run_more(
-                &mut app,
-                "random-ticks 512\nwait 120\nrandom-ticks 1\nwait 2",
-            );
-        }
-        assert!(rows(&mut app), "beds did not fill after harvest={harvest}");
+            .resource_mut::<defaria_core::day::WorldTime>()
+            .ticks += 40;
+        run_more(app, "wait 3");
     }
-    run_more(&mut app, "wait 150");
+}
+
+#[test]
+fn farming_survival_from_hand_crafting_to_second_harvest() {
+    use defaria_core::recipe_knowledge::{Known, KnownRecipes};
+    use defaria_core::world::{ChunkCoord, ChunkMap};
+    use defaria_server::{block_entity::ChunkSaver, crafting::CraftingQueue, save::WorldStore};
+    let scene = include_str!("../../../scenarios/first-harvest.txt");
+    let (start, rest) = scene.split_once("# Supplies").unwrap();
+    let mut app = workshop(start);
+    run_more(
+        &mut app,
+        "give stick 4\ngive loose_stone 2\ngive ribbon_grass 1\nwait 4",
+    );
+    let world = server(&mut app);
+    let player = world
+        .query_filtered::<Entity, With<Player>>()
+        .single(world)
+        .unwrap();
+    assert_eq!(world.get::<GameMode>(player), Some(&GameMode::Survival));
+    let stock = world
+        .resource::<Content>()
+        .default_item("defaria:honeybell")
+        .unwrap();
+    assert_eq!(world.get::<Inventory>(player).unwrap().count(stock), 1);
+    world
+        .run_system_once(
+            |mut players: Query<
+                (&mut Inventory, &mut CraftingQueue, &KnownRecipes),
+                With<Player>,
+            >,
+             content: Res<Content>| {
+                let (mut bag, mut queue, known) = players.single_mut().unwrap();
+                for id in ["defaria:hoe", "defaria:watering_can"] {
+                    assert_eq!(
+                        queue.request_known(&content, &mut bag, id, 1, Known::Only(&known.0)),
+                        1
+                    );
+                }
+            },
+        )
+        .unwrap();
+    // The four ingredients took slots 1–4. Free the crafted tool's
+    // automatic binding before selecting the same unique hoe in slot 1.
+    run_more(&mut app, "wait 135\nhotbar 5 none\nwait 3");
+    let (_, steps) = rest.split_once("# Till").unwrap();
+    let (steps, _) = steps.split_once("inspect Inventory").unwrap();
+    run_more(&mut app, steps);
+    let bed = IVec3::new(48, 80, 45);
+    let plant = bed + IVec3::Y;
+    let world = server(&mut app);
+    let soil = farm_state(world, bed);
+    assert!(
+        soil.contains("kind=loam") && soil.contains("damp=wet"),
+        "{soil}"
+    );
+    let seed = farm_state(world, plant);
+    assert!(
+        seed.contains("crop_honeybell") && seed.contains("sprout"),
+        "{seed}"
+    );
+    let count = |world: &World| world.get::<Inventory>(player).unwrap().count(stock);
+    assert_eq!(count(world), 0);
+    let can = world
+        .get::<Inventory>(player)
+        .unwrap()
+        .entries()
+        .iter()
+        .find_map(|entry| entry.data.fluid.as_ref())
+        .unwrap();
+    assert_eq!(can.amount, 350);
+    let pond = world
+        .run_system_once(|voxels: Voxels| voxels.fluid_amount(IVec3::new(49, 80, 46)))
+        .unwrap();
+    assert_eq!(pond, 580);
+    assert!((69..=70).contains(&farm_water(world, bed)));
+    run_more(&mut app, "wait 131");
+    grow(&mut app, 8);
+    let world = server(&mut app);
+    assert!(farm_state(world, plant).contains("young"));
+
+    // Take a real snapshot with the timer, block data and tank. Verify
+    // the in-memory region codec, independently of the live entities.
+    let (coord, local) = ChunkCoord::split(bed);
+    let entity = world.resource::<ChunkMap>().get(coord).unwrap();
+    let chunk = world
+        .run_system_once(move |saver: ChunkSaver| saver.chunk(entity).unwrap())
+        .unwrap();
+    let store = WorldStore::new(None, world.resource::<Content>());
+    store.save(coord.0, chunk.clone(), 1234);
+    store.flush(); // Encode the cached chunk, so load must decode it.
+
+    let (loaded, tick) = store.load(coord.0).unwrap();
+    assert_eq!(tick, 1234);
+    assert_eq!(
+        loaded.block_entity_at(local).unwrap(),
+        chunk.block_entity_at(local).unwrap()
+    );
+    let plot = world.resource::<BlockEntities>().get(bed).unwrap();
+    let saved = &loaded.block_entity_at(local).unwrap().parts;
+    use defaria_core::block_entity::BlockEntityPart;
+    use defaria_server::block_entity::BlockData;
+    let data = world.get::<BlockData>(plot).unwrap();
+    assert!(data.0.contains_key("growth"));
+    let content = world.resource::<Content>();
+    assert_eq!(saved[BlockData::KEY].value, data.save(content));
+    assert_eq!(
+        saved[Tanks::KEY].value,
+        world.get::<Tanks>(plot).unwrap().save(content)
+    );
+    assert_eq!(loaded.at(local + IVec3::Y), chunk.at(local + IVec3::Y));
+    let due = |snapshot: &defaria_core::world::Chunk| {
+        snapshot
+            .scheduled()
+            .find(|(index, _)| defaria_core::world::Chunk::position_of(*index) == local)
+    };
+    assert!(due(&chunk).is_some());
+    assert_eq!(due(&loaded), due(&chunk));
+    grow(&mut app, 13);
+    assert!(farm_state(server(&mut app), plant).contains("prime"));
+    run_more(
+        &mut app,
+        "hotbar 4 none\nwait 6\nhold MouseRight 1\nwait 6\nhold MouseRight 1\nwait 6",
+    );
+    assert_eq!(count(server(&mut app)), 4);
+    assert_eq!(farm_state(server(&mut app), plant), seed);
+    // Without rotation, the same crop now takes longer than the first 17 samples.
+    grow(&mut app, 18);
+    assert!(farm_state(server(&mut app), plant).contains("young"));
+    grow(&mut app, 9);
+    assert!(farm_state(server(&mut app), plant).contains("prime"));
+    run_more(&mut app, "hold MouseRight 1\nwait 6");
+    assert_eq!(count(server(&mut app)), 8);
+    run_more(
+        &mut app,
+        "stat hunger 40\nhotbar 2 honeybell\nwait 5\nmouse 0 -800\nwait 4\nhold MouseRight 40\nwait 4",
+    );
+    assert_eq!(count(server(&mut app)), 7);
+}
+
+#[test]
+fn farming_refills_from_the_water_above_a_plot() {
+    let mut app = workshop(
+        "camera 48.5 84 45.6 0 -88
+settle
+weather clear 600
+fill 46 79 43 50 81 47 soil
+fill 46 82 43 50 87 47 air
+fill 48 81 45 48 81 45 air
+fill 48 80 45 48 80 45 growing_bed
+wait 12
+hold MouseLeft 1
+wait 5
+hold KeyC 1
+wait 15",
+    );
+    grow(&mut app, 2);
+    let pos = IVec3::new(48, 80, 45);
+    let world = server(&mut app);
+    let state = world
+        .run_system_once(move |voxels: Voxels| voxels.get(pos).unwrap())
+        .unwrap();
+    // A dry, unused plot carries no unique data after ticking.
+    assert!(defaria_server::packed::pack(world, pos, state).is_none());
+    run_more(
+        &mut app,
+        "fill 48 81 45 48 81 45 honeybell
+wait 8
+pour 48 81 45 water 0.8
+give watering_can 1
+wait 5
+hotbar 1 watering_can
+wait 6
+hold MouseRight 1
+wait 8",
+    );
+    let world = server(&mut app);
+    assert!(farm_state(world, pos + IVec3::Y).contains("crop_honeybell"));
+    assert_eq!(farm_water(world, pos), 0);
+    let inventory = world
+        .query_filtered::<&Inventory, With<Player>>()
+        .single(world)
+        .unwrap();
+    assert_eq!(
+        inventory
+            .entries()
+            .iter()
+            .find_map(|entry| entry.data.fluid.as_ref())
+            .unwrap()
+            .amount,
+        420
+    );
+}
+
+#[test]
+fn farming_compares_soil_yield_and_stress_without_copying_or_losing_color() {
+    let mut app = workshop(
+        "camera 48.5 85 51 0 -36
+settle
+weather clear 600
+time set noon
+fill 43 79 42 53 80 50 soil
+fill 43 81 42 53 88 50 air
+fill 45 80 45 49 80 45 growing_bed[kind=loam]
+fill 46 80 45 46 80 45 growing_bed[kind=sand]
+fill 45 81 45 47 81 45 honeybell
+fill 48 80 45 48 80 45 growing_bed[kind=rust]
+fill 48 81 45 48 81 45 cinderbloom[color=pink]
+fill 50 81 45 50 81 45 honeybell
+wait 8
+put 45 80 45 moisture 0.07 water
+put 46 80 45 moisture 0.07 water
+put 48 80 45 moisture 0.05 water
+put 49 80 45 moisture 0.07 water
+wait 5",
+    );
+    let at = |x| IVec3::new(x, 81, 45);
+    let crop = |app: &mut App, x| farm_state(server(app), at(x));
+    let pink = crop(&mut app, 48);
+    assert!(
+        pink.starts_with("defaria:crop_cinderbloom")
+            && pink.contains("sprout")
+            && pink.contains("color=defaria:pink"),
+        "{pink}"
+    );
+    grow(&mut app, 20);
+    assert!(crop(&mut app, 45).contains("prime"));
+    assert!(crop(&mut app, 46).contains("young"));
+    assert!(crop(&mut app, 47).contains("sprout"));
+    assert!(
+        farm_water(server(&mut app), at(45) - IVec3::Y)
+            > farm_water(server(&mut app), at(46) - IVec3::Y)
+    );
+    run_more(&mut app, "put 47 80 45 moisture 0.07 water\nwait 5");
+    grow(&mut app, 21);
+    assert!(crop(&mut app, 46).contains("ripe"));
+    assert!(crop(&mut app, 47).contains("prime"));
+    let mature = crop(&mut app, 48);
+    assert!(
+        mature.contains("color=defaria:pink") && mature.contains("prime"),
+        "{mature}"
+    );
+    assert_eq!(crop(&mut app, 49), "air");
+    assert!(crop(&mut app, 50).starts_with("defaria:honeybell"));
+    run_more(
+        &mut app,
+        "fill 45 81 45 45 81 45 air\nwait 4\nfill 45 81 45 45 81 45 honeybell\nwait 8",
+    );
+    assert!(crop(&mut app, 45).contains("sprout"));
+    run_more(
+        &mut app,
+        "camera 48.5 82.56 47.5 0 -26\nwait 8\nhold MouseLeft 1\nwait 4\nhold KeyC 1\nwait 12\nhotbar 4 none\nwait 5\nhold MouseRight 1\nwait 10",
+    );
+    assert_eq!(crop(&mut app, 48), pink);
+    let world = server(&mut app);
+    let stock = world
+        .resource::<Content>()
+        .saved_item("defaria:cinderbloom[color=defaria:pink]")
+        .unwrap();
+    let inventory = world
+        .query_filtered::<&Inventory, With<Player>>()
+        .single(world)
+        .unwrap();
+    assert_eq!(inventory.count(stock), 4);
+}
+
+#[test]
+fn farming_darkness_pauses_growth_and_a_lamp_revives_it() {
+    let mut app = workshop(
+        "camera 48.5 85 51 0 -36
+settle
+time set midnight
+weather clear 600
+fill 43 79 42 53 80 50 soil
+fill 43 81 42 53 88 50 air
+fill 48 80 45 48 80 45 growing_bed[kind=loam]
+fill 48 81 45 48 81 45 honeybell
+wait 12
+put 48 80 45 moisture 0.07 water
+wait 6",
+    );
+    let bed = IVec3::new(48, 80, 45);
+    grow(&mut app, 21);
+    let world = server(&mut app);
+    assert!(farm_state(world, bed + IVec3::Y).contains("sprout"));
+    let entity = world.resource::<BlockEntities>().get(bed).unwrap();
+    let status = &world
+        .get::<defaria_core::machine::MachineStatus>(entity)
+        .unwrap()
+        .0;
+    assert!(status.contains("Dark"), "{status}");
+    run_more(&mut app, "fill 49 81 45 49 81 45 lamp\nwait 20");
+    // Check partway through growth. In spring a lit plot may be
+    // ready to pick by the time it would just bud in colder weather.
+    grow(&mut app, 11);
+    assert!(farm_state(server(&mut app), bed + IVec3::Y).contains("young"));
+    let status = &server(&mut app)
+        .get::<defaria_core::machine::MachineStatus>(entity)
+        .unwrap()
+        .0;
+    assert!(!status.contains("shade"), "{status}");
+}
+
+/// Identical soil, planting stock, irrigation and noon sky on the first
+/// day of each season. Use the planet's own calendar and temperatures.
+#[test]
+fn farming_compares_honeybell_time_and_yield_across_the_calendar() {
+    let mut app = workshop(
+        "camera 48.5 85 51 0 -36
+settle
+fill 43 79 42 53 80 50 soil
+fill 43 81 42 53 88 50 air
+wait 8",
+    );
+    let [spring, summer, autumn, winter] = [
+        (45, "spring"),
+        (46, "summer"),
+        (47, "autumn"),
+        (48, "winter"),
+    ]
+    .map(|(x, season)| {
+        run_more(
+            &mut app,
+            &format!(
+                "time season {season} 1
+time set noon
+weather clear 600
+fill {x} 80 45 {x} 80 45 growing_bed[kind=loam]
+fill {x} 81 45 {x} 81 45 honeybell
+wait 10
+put {x} 80 45 moisture 0.07 water
+wait 6"
+            ),
+        );
+        for sample in 1..=60 {
+            grow(&mut app, 1);
+            let state = farm_state(server(&mut app), IVec3::new(x, 81, 45));
+            if state.contains("prime") || state.contains("ripe") {
+                let seconds = sample * 2;
+                println!("Honeybell on loam in {season} after {seconds}s of growth: {state}");
+                return (seconds, state.contains("prime"));
+            }
+        }
+        panic!("no ripe Honeybell in {season}");
+    });
+    assert!(spring.0 < autumn.0 && autumn.0 < summer.0 && summer.0 < winter.0);
+    assert!(spring.1 && summer.1 && autumn.1 && !winter.1);
+}
+
+#[test]
+fn farming_rain_catcher_and_soil_respect_cover() {
+    let mut app = workshop(
+        "camera 48.5 85 51 0 -36
+settle
+weather clear 600
+fill 43 79 42 53 80 50 soil
+fill 43 81 42 53 88 50 air
+fill 45 80 45 46 80 45 growing_bed
+fill 47 80 45 48 80 45 rain_catcher
+fill 46 83 45 47 83 45 glass
+fill 49 80 45 49 80 45 sprinkler
+fill 49 79 45 52 79 45 pipe
+fill 52 80 45 52 80 45 tank
+fill 52 81 45 52 81 45 pipe
+fill 52 82 45 52 82 45 rain_catcher
+fill 50 80 45 50 80 45 growing_bed
+fill 50 83 45 50 83 45 glass
+wait 20
+weather rain 1 60
+wait 391",
+    );
+    let world = server(&mut app);
+    let held = |x| farm_water(world, IVec3::new(x, 80, 45));
+    assert_eq!(held(46), 0);
+    assert_eq!(held(47), 0);
+    assert!((3..=4).contains(&held(48)));
+    assert_eq!(held(45), held(48));
+    // Only the open basin feeds this covered plot. Stop the rain,
+    // give both pipe networks time to clear, and compare to a control.
+    let caught = held(48);
+    run_more(&mut app, "weather clear 600\nwait 260");
+    let world = server(&mut app);
+    let watered = farm_water(world, IVec3::new(50, 80, 45));
+    assert!(
+        watered > 0 && watered <= caught,
+        "watered {watered} of {caught}"
+    );
+    let content = world.resource::<Content>();
+    let names = defaria_server::save::chunk::StateNames::new(content);
+    let old_plot = names.state("defaria:growing_bed");
+    assert_eq!(
+        old_plot,
+        content
+            .block_state("defaria:growing_bed", &[("kind", "mulch"), ("damp", "dry")])
+            .unwrap()
+    );
+    let old = content.saved_item("defaria:growing_bed").unwrap();
+    assert_eq!(
+        content.saved_item_name(old).as_deref(),
+        Some("defaria:growing_bed[kind=mulch]")
+    );
+}
+
+#[test]
+fn farming_irrigation_and_workshop() {
+    let scene = include_str!("../../../scenarios/growing-beds.txt");
+    let (start, _) = scene.split_once("# Show the heavier").unwrap();
+    let mut app = workshop(start);
+    run_more(&mut app, "wait 320");
+    let world = server(&mut app);
+    let furrow = world
+        .run_system_once(|voxels: Voxels| {
+            (45..=47)
+                .map(|x| u64::from(voxels.fluid_amount(IVec3::new(x, 80, 45))))
+                .sum::<u64>()
+        })
+        .unwrap();
+    let mut banks = 0;
+    for x in 45..=47 {
+        for z in [44, 46] {
+            banks += farm_water(world, IVec3::new(x, 80, z));
+        }
+    }
+    assert!(banks > 340 && furrow < 2700);
+    assert!((2990..=3000).contains(&(banks + furrow)));
+    for x in 49..=51 {
+        for z in 44..=46 {
+            if (x, z) != (50, 45) {
+                assert!(
+                    (56..=58).contains(&farm_water(world, IVec3::new(x, 80, z))),
+                    "{x} {z}"
+                );
+            }
+        }
+    }
+    assert_eq!(farm_water(world, IVec3::new(46, 80, 48)), 0);
     check_delivery(
         server(&mut app),
         IVec3::new(46, 81, 42),

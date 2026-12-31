@@ -715,3 +715,35 @@ fn a_world_is_as_wet_where_nobody_was() {
     assert!(puddles > 20, "{puddles} puddles of {}", stayed_wet.len());
     assert_eq!(came_wet, stayed_wet);
 }
+
+#[test]
+fn a_plot_intercepts_the_fallen_water_once_only_while_exposed() {
+    use crate::block_entity::BlockEntity;
+    use defaria_core::{block_entity::BlockEntityPart, machine::Tanks};
+    let plot = block("test_plot");
+    let low = IVec3::new(20, GROUND, 20);
+    let high = low + IVec3::Y * 3;
+    let mut app = app(Soaked::default(), |pos| {
+        [low, high].contains(&pos).then_some(plot)
+    });
+    app.add_systems(FixedUpdate, collect.after(soak));
+    app.world_mut().resource_mut::<Weather>().rain = 1.0;
+    let [below, above] = [low, high].map(|pos| {
+        app.world_mut()
+            .spawn((BlockEntity { pos }, Tanks::new(plot, fixture()).unwrap()))
+            .id()
+    });
+    run(&mut app, A_PASS);
+    let held = |app: &App, id| app.world().get::<Tanks>(id).unwrap().total("fixture:water");
+    assert_eq!(held(&app, below), 0);
+    let fallen = app.world().resource::<Soaked>().fallen;
+    let amount = (fallen * f64::from(FULL_FLUID)) as u64;
+    assert!(amount > 0);
+    assert_eq!(held(&app, above), amount.min(100));
+    let wet = water(&mut app);
+    assert!(!wet.contains_key(&(high + IVec3::Y).to_array()));
+    assert_eq!(stats(&app).rained, total(&wet) + held(&app, above));
+    app.world_mut().insert_resource(Weather::default());
+    run(&mut app, 1.0);
+    assert_eq!(held(&app, above), amount.min(100));
+}

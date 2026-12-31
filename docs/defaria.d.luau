@@ -77,6 +77,8 @@ declare class Tank
 	function move_to(self, other: Tank | string, n: number?): number
 	function pour(self, target: Face | Block | vector, n: number?): number
 	function draw(self, target: Face | Block | vector, n: number?): number
+	function evaporate(self, n: number): number
+	function sprinkle(self, level: number, offsets: {vector}): number
 end
 
 export type SlotItem = {
@@ -356,6 +358,7 @@ export type on_fell = (tree: FelledTree, player: Player) -> (Felling | boolean)?
 -- A tree's form's, run apart from the rest (see docs/scripting.md):
 export type on_shape = (tree: ShapedTree) -> ()
 -- Machines':
+export type on_watered = (m: Machine) -> ()
 export type on_tick = (m: Machine, dt: number) -> ()
 export type on_recipe_finished = (m: Machine, recipe: Recipe) -> ()
 export type on_catch_up = (m: Machine, seconds: number) -> ()

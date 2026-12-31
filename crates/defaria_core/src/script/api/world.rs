@@ -96,6 +96,8 @@ pub enum Op {
     TankMove,
     TankPour,
     TankDraw,
+    TankEvaporate,
+    TankSprinkle,
     Slots,
     SlotGet,
     SlotCount,
@@ -104,7 +106,7 @@ pub enum Op {
 }
 
 impl Op {
-    const ALL: [Op; 54] = [
+    const ALL: [Op; 56] = [
         Op::Loaded,
         Op::Id,
         Op::Name,
@@ -154,6 +156,8 @@ impl Op {
         Op::TankMove,
         Op::TankPour,
         Op::TankDraw,
+        Op::TankEvaporate,
+        Op::TankSprinkle,
         Op::Slots,
         Op::SlotGet,
         Op::SlotCount,

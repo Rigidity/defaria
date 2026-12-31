@@ -1077,3 +1077,28 @@ fn tubes_only_blame_what_has_nowhere_to_go() {
         assert_eq!((at.state, at.sent), (state, 0.0), "{giver}");
     }
 }
+
+#[test]
+fn a_client_looking_at_a_seedling_receives_its_plots_status() {
+    let bed = v(3, 3, 3);
+    let plant = bed + IVec3::Y;
+    let (mut app, mut client) = app(vec![
+        (bed, block("test_plot")),
+        (plant, block("test_seedling")),
+    ]);
+    let id = app
+        .world()
+        .resource::<crate::block_entity::BlockEntities>()
+        .get(bed)
+        .unwrap();
+    let status = defaria_core::machine::MachineStatus::of("Needs water");
+    app.world_mut().entity_mut(id).insert(status.clone());
+    let said = look_at_height(&mut app, &mut client, plant, 0.5)
+        .unwrap()
+        .unwrap();
+    assert_eq!(said.pos, bed);
+    let Doing::Machine(doing) = said.doing else {
+        panic!("missing soil readout")
+    };
+    assert_eq!(doing.status, Some(status));
+}

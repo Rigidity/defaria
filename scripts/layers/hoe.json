@@ -1,0 +1,32 @@
+{
+  "source": "drafts/tools/metal-sickle-violet_2.png",
+  "layers": {
+    "hoe_head": {
+      "key": "a",
+      "levels": [
+        1,
+        7
+      ],
+      "colors": [
+        "#483087",
+        "#c79cfb",
+        "#22124c",
+        "#805dc9",
+        "#2d1c65"
+      ]
+    },
+    "hoe_handle": {
+      "key": "b",
+      "levels": [
+        0,
+        6
+      ],
+      "colors": [
+        "#25171e",
+        "#654222",
+        "#190f17",
+        "#775125"
+      ]
+    }
+  }
+}

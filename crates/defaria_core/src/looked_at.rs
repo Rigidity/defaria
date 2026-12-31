@@ -26,6 +26,25 @@ pub fn has_more(content: &Content, state: BlockState) -> bool {
     content.machine(state).is_some() || content.conduit(state).is_some()
 }
 
+/// A plant and the soil it stands on share a readout and watering target.
+pub fn soil_at(content: &Content, voxels: &crate::world::Voxels, pos: IVec3) -> Option<IVec3> {
+    let state = voxels.get(pos)?;
+    let soil = if content.state(state).rests_on == Some(crate::content::Direction::Down)
+        && !has_more(content, state)
+        && content
+            .block_of(state)
+            .support
+            .as_ref()
+            .is_some_and(|support| matches!(support.by, crate::content::SupportBy::States(_)))
+    {
+        pos - IVec3::Y
+    } else {
+        pos
+    };
+    (content.machine(voxels.get(soil)?)?.irrigation == Some(crate::content::Irrigation::Soil))
+        .then_some(soil)
+}
+
 /// What the server knows of a block that the player looks at.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct LookedAt {

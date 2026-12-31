@@ -1,0 +1,6 @@
+{
+  layers: [
+    {"image": "sprout_leaf", "material": "fern_grass"},
+    {"image": "sprout_root", "material": "dirt"},
+  ],
+}

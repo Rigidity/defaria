@@ -1,0 +1,6 @@
+{
+  tags: ["hand"],
+  inputs: [{ item: "loose_stone", count: 2 }, { item: "stick" }],
+  outputs: [{ item: "hoe" }],
+  time: 1,
+}

@@ -1,0 +1,9 @@
+{
+  name: "Watering Can",
+  description: "Use on water or a tank to fill. Water six plots through the crop or soil. Sneak to pour into a tank.",
+  texture: "watering_can",
+  upright_in_hand: true,
+  fluid_container: { capacity: 0.42, water_to: 0.07 },
+  hardness: 1, weight: 0.6,
+  category: "tools",
+}

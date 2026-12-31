@@ -1,0 +1,6 @@
+{
+  tags: ["hand"],
+  inputs: [{ item: "stick", count: 3 }, { item: "ribbon_grass" }],
+  outputs: [{ item: "watering_can" }],
+  time: 1,
+}

@@ -1,0 +1,6 @@
+{
+  layers: [
+    {"image": "hoe_head", "material": "greystone"},
+    {"image": "hoe_handle", "material": "sailwood"},
+  ],
+}

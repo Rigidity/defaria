@@ -1,17 +1,33 @@
-// A layer of straw over dirt. A bed grows a neighbouring crop in the
-// space above it. Only beds spread plants, so the rows stop at the edge.
+// The original block and its item default to the thatch recipe.
 {
-  name: "Growing Bed",
-  description: "Put water at least a quarter block deep against a side. Edible flowers, Silverreed and Ribbon Grass spread onto empty beds.",
-  model: "cube",
-  textures: {
-    all: { texture: "soil", materials: { soil: "dirt" } },
-    up: "thatch",
+  name: "Mulched Bed",
+  description: "Use to check soil. Sneak to plant a bloom, Silverreed or Ribbon Grass. Add water or dig a furrow alongside.",
+  properties: {
+    kind: { values: ["mulch", "loam", "sand", "rust"], item: true },
+    damp: ["dry", "wet"],
   },
-  made_of: "dirt",
-  hardness: 0.5,
-  weight: 1.8,
+  model: "cube",
+  textures: { all: { texture: "soil", materials: { soil: "dirt" } }, up: "thatch" },
+  variants: [
+    { when: { kind: "loam" }, name: "Tilled Loam", textures: { up: "tilled" } },
+    { when: { kind: "sand" }, name: "Tilled Sand", textures: {
+      all: { texture: "soil", materials: { soil: "sand" } }, up: "tilled_sand",
+    } },
+    { when: { kind: "rust" }, name: "Tilled Rust Sand", textures: {
+      all: { texture: "soil", materials: { soil: "rust_sand" } }, up: "tilled_rust",
+    } },
+    { when: { damp: "wet", kind: "mulch" }, textures: { up: "wet_mulch" } },
+    { when: { damp: "wet", kind: "loam" }, textures: { up: "wet_loam" } },
+    { when: { damp: "wet", kind: "sand" }, textures: { up: "wet_sand" } },
+    { when: { damp: "wet", kind: "rust" }, textures: { up: "wet_rust" } },
+  ],
+  made_of: "dirt", hardness: 0.5, weight: 1.8,
   category: "natural",
   sounds: { all: "soil", hit: "soil_hit", step: "soil_step" },
   script: "growing_bed",
+  block_entity: { script_placeable: true },
+  machine: {
+    irrigation: "soil",
+    tanks: { moisture: { capacity: 0.1, accepts: "water", label: "Moisture" } },
+  },
 }

@@ -1,0 +1,32 @@
+{
+  "source": "drafts/plants/home-crop-sprouts_2.png",
+  "layers": {
+    "sprout_leaf": {
+      "key": "a",
+      "levels": [
+        0,
+        7
+      ],
+      "colors": [
+        "#004a32",
+        "#087352",
+        "#a7e7c2",
+        "#009658",
+        "#3ec697"
+      ]
+    },
+    "sprout_root": {
+      "key": "b",
+      "levels": [
+        1,
+        6
+      ],
+      "colors": [
+        "#331c0b",
+        "#5d331a",
+        "#23130a"
+      ]
+    }
+  },
+  "down": 2
+}

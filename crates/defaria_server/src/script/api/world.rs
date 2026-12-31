@@ -84,6 +84,7 @@ pub struct ScriptWorld<'w, 's> {
     lights: Query<'w, 's, &'static ChunkLight>,
     machines: Query<'w, 's, MachineParts>,
     networks: Option<Res<'w, Networks>>,
+    fluid_stats: Option<ResMut<'w, crate::fluid::FluidStats>>,
     report: Option<ResMut<'w, EnergyReport>>,
     /// Loaded chunks' scheduled ticks, which `block:schedule` adds to and
     /// running one takes from.
@@ -163,6 +164,7 @@ impl<'w, 's> ScriptWorld<'w, 's> {
             lights,
             machines,
             networks,
+            fluid_stats,
             report,
             schedules,
             schedule_queue,
@@ -188,6 +190,7 @@ impl<'w, 's> ScriptWorld<'w, 's> {
             lights,
             machines,
             networks: networks.as_deref(),
+            fluid_stats: fluid_stats.as_deref_mut(),
             report: report.as_deref_mut(),
             schedules,
             schedule_queue: schedule_queue.as_deref_mut(),
@@ -200,6 +203,7 @@ impl<'w, 's> ScriptWorld<'w, 's> {
             commands,
             players,
             origin,
+            used: None,
             also: Vec::new(),
             tables: Vec::new(),
             generate: 0,
@@ -220,6 +224,11 @@ impl<'w, 's> ScriptWorld<'w, 's> {
     /// another block) or been replaced, so the hook shouldn't.
     pub fn take_scheduled(&mut self, pos: IVec3, due: u64) -> Option<Scheduled> {
         let (coord, local) = ChunkCoord::split(pos);
+        // A hook can wait in the queue past the last simulated frame.
+        // Leave its tick in the chunk for queue_thawed.
+        if self.frozen.as_ref().is_some_and(|f| f.contains(coord.0)) {
+            return None;
+        }
         let mut ticks = self.schedules.get_mut(self.map.get(coord)?).ok()?;
         let taken = ticks.take(local, due)?;
         if let Some(edited) = self.edited.as_deref_mut() {
@@ -247,7 +256,13 @@ impl<'w, 's> ScriptWorld<'w, 's> {
     /// Whether the voxel at `pos` has its block entity yet. One placed
     /// this tick gets it when the frame's commands are applied.
     pub fn has_block_entity(&self, pos: IVec3) -> bool {
-        self.block_entities.get(pos).is_some()
+        self.live_entity(pos).is_some()
+    }
+
+    pub(in crate::script) fn live_entity(&self, pos: IVec3) -> Option<Entity> {
+        self.block_entities
+            .get(pos)
+            .filter(|_| !self.voxels.retiring(pos))
     }
 }
 
@@ -272,6 +287,10 @@ impl WorldCall<'_, '_, '_> {
         call.may_drill = true;
         drop(call);
         self
+    }
+
+    pub fn using(&self, player: Entity, held: Held) {
+        self.0.borrow_mut().used = Some((player, held));
     }
 
     /// The `data` of the unique copy `player` `held`, as a hook it's
@@ -350,10 +369,11 @@ pub(super) struct Call<'a, 'w, 's> {
     data: &'a mut Query<'w, 's, &'static mut BlockData>,
     laid: &'a Query<'w, 's, &'static LaidItem>,
     map: &'a ChunkMap,
-    frozen: Option<&'a FrozenChunks>,
+    pub(super) frozen: Option<&'a FrozenChunks>,
     lights: &'a Query<'w, 's, &'static ChunkLight>,
     pub(super) machines: &'a mut Query<'w, 's, MachineParts>,
     pub(super) networks: Option<&'a Networks>,
+    pub(super) fluid_stats: Option<&'a mut crate::fluid::FluidStats>,
     pub(super) report: Option<&'a mut EnergyReport>,
     schedules: &'a mut Query<'w, 's, &'static mut ScheduledTicks>,
     schedule_queue: Option<&'a mut ScheduleQueue>,
@@ -366,6 +386,8 @@ pub(super) struct Call<'a, 'w, 's> {
     commands: &'a mut Commands<'w, 's>,
     players: &'a mut ScriptPlayers<'w, 's>,
     pub(super) origin: Option<IVec3>,
+    /// The item-use hook must still wear this copy if the player switched slots.
+    used: Option<(Entity, Held)>,
     /// More blocks it may change, wherever they are.
     also: Vec<IVec3>,
     /// The tables handed out to keep (blocks' `data`, `storage`,
@@ -412,7 +434,7 @@ impl Call<'_, '_, '_> {
                     Some("item") => return self.item_in_hand(lua, args),
                     _ => {}
                 }
-                return self.players.op(lua, self.content, args);
+                return self.players.op(lua, self.content, self.used, args);
             }
             Op::Players => return self.players.list(lua),
             Op::Weather => {
@@ -506,7 +528,13 @@ impl Call<'_, '_, '_> {
                 if content.state(after).block == info.block {
                     // Another state of the same block: not a new block.
                     Value::Boolean(self.voxels.update(pos, after))
-                } else if content.block_of(after).has_block_entity() {
+                } else if content.block_of(after).has_block_entity()
+                    && !content
+                        .block_of(after)
+                        .block_entity
+                        .as_ref()
+                        .is_some_and(|def| def.script_placeable)
+                {
                     // A new block entity would come from nothing: a
                     // machine (a creative generator, an item source) made
                     // without being placed, which mining then gives.
@@ -908,6 +936,9 @@ impl Call<'_, '_, '_> {
     /// The `data` table of the block entity at `pos`, the same one each
     /// time in a call. `None` if it has no [`BlockData`].
     fn data_table(&mut self, lua: &Lua, pos: IVec3) -> mlua::Result<Option<Table>> {
+        if self.voxels.retiring(pos) {
+            return Ok(None);
+        }
         if let Some(table) = self.kept(&Kept::Block(pos)) {
             return Ok(Some(table));
         }

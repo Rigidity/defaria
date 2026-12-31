@@ -1,0 +1,5 @@
+{
+  layers: [
+    { image: "field_blades", palette: ["#23403e", "#47735a", "#90af79", "#cfda93"] },
+  ],
+}

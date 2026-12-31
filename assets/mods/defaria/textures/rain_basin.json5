@@ -1,0 +1,6 @@
+{
+  layers: [
+    {"image": "basin_rim", "material": "brindle"},
+    {"image": "basin_inlet", "palette": ["#113245", "#136a89", "#3ab4ca", "#bffbff"]},
+  ],
+}

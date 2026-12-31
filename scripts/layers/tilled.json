@@ -1,0 +1,12 @@
+{
+  "source": "drafts/terrain/home-tilled-violet-soil_1.png",
+  "layers": {
+    "tilled": {
+      "key": "a",
+      "levels": [
+        0,
+        7
+      ]
+    }
+  }
+}

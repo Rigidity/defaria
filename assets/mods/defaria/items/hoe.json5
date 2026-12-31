@@ -1,0 +1,11 @@
+{
+  name: "Stone Hoe",
+  description: "Use on clear dirt or sand to till. Sneak to plant a wild bloom, reed or Ribbon Grass. Add water.",
+  texture: "hoe",
+  unique: true,
+  script: "hoe",
+  tool: { kind: "hoe", damage: 0.1, durability: 96 },
+  hardness: 1,
+  weight: 1,
+  category: "tools",
+}

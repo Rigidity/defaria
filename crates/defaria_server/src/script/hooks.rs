@@ -38,6 +38,7 @@ use super::{
     api::{PlayerView, ScriptWorld, handle, item_table, player_table},
     random_tick,
 };
+use crate::fluid_container::Watered;
 use crate::fluid_network::FluidSystems;
 use defaria_core::{
     content::{BlockState, Content, Direction, Feature, ItemState},
@@ -46,7 +47,7 @@ use defaria_core::{
         Caller, ScriptRuntime, ScriptsReloaded,
         hook::{
             ON_BROKEN, ON_CATCH_UP, ON_FELL, ON_HIT, ON_NEIGHBOUR_CHANGED, ON_PLACED,
-            ON_RANDOM_TICK, ON_RECIPE_FINISHED, ON_SCHEDULED, ON_TICK, ON_USE,
+            ON_RANDOM_TICK, ON_RECIPE_FINISHED, ON_SCHEDULED, ON_TICK, ON_USE, ON_WATERED,
         },
     },
     world::{Chunk, ChunkCoord, ChunkMap, PropertiesUpdated, VoxelChanged},
@@ -57,6 +58,7 @@ pub(super) fn plugin(app: &mut App) {
         .init_resource::<PendingHooks>()
         .init_resource::<HookSettings>()
         .add_message::<BlockUsed>()
+        .add_message::<Watered>()
         .add_message::<ItemUsed>()
         .add_systems(Update, rebuild_index.run_if(on_message::<ScriptsReloaded>))
         .configure_sets(
@@ -163,6 +165,7 @@ impl HookSettings {
 pub struct BlockHooks {
     pub script: String,
     pub used: bool,
+    pub watered: bool,
     pub hit: bool,
     pub placed: bool,
     pub broken: bool,
@@ -187,6 +190,7 @@ impl BlockHooks {
     fn has(&self, hook: &str) -> bool {
         match hook {
             ON_USE => self.used,
+            ON_WATERED => self.watered,
             ON_HIT => self.hit,
             ON_PLACED => self.placed,
             ON_BROKEN => self.broken,
@@ -257,6 +261,7 @@ impl ScriptIndex {
                 check("block", &block.id, script).then(|| BlockHooks {
                     script: script.clone(),
                     used: runtime.has_hook(script, ON_USE),
+                    watered: runtime.has_hook(script, ON_WATERED),
                     hit: runtime.has_hook(script, ON_HIT),
                     placed: runtime.has_hook(script, ON_PLACED),
                     broken: runtime.has_hook(script, ON_BROKEN),
@@ -379,6 +384,7 @@ pub(super) enum Hook {
         pos: IVec3,
         player: Option<PlayerView>,
     },
+    Watered(Watered),
     Placed(IVec3),
     Broken {
         pos: IVec3,
@@ -552,7 +558,14 @@ fn collect_edits(
     }
 }
 
-pub(super) fn collect_uses(mut uses: MessageReader<BlockUsed>, mut pending: ResMut<PendingHooks>) {
+pub(super) fn collect_uses(
+    mut uses: MessageReader<BlockUsed>,
+    mut watered: MessageReader<Watered>,
+    mut pending: ResMut<PendingHooks>,
+) {
+    for &plot in watered.read() {
+        pending.push(Hook::Watered(plot));
+    }
     for used in uses.read() {
         pending.push(Hook::Used {
             pos: used.pos,
@@ -608,6 +621,12 @@ pub(super) fn run_block_hook(
 ) -> bool {
     let (pos, name, state) = match hook {
         Hook::Used { pos, .. } => (pos, ON_USE, None),
+        Hook::Watered(plot) => {
+            if world.live_entity(plot.pos) != Some(plot.entity) {
+                return true;
+            }
+            (plot.pos, ON_WATERED, None)
+        }
         Hook::Placed(pos) => (pos, ON_PLACED, None),
         Hook::Broken { pos, before } => (pos, ON_BROKEN, Some(before)),
         Hook::NeighbourChanged { pos, .. } => (pos, ON_NEIGHBOUR_CHANGED, None),
@@ -679,11 +698,10 @@ pub(super) fn run_block_hook(
                 Ok((block(lua)?, face.name()))
             })
         }
-        Hook::Placed(_) | Hook::RandomTick(_) | Hook::Scheduled { .. } => {
-            world.call::<_, ()>(runtime, caller, script, name, Some(pos), |lua, _| {
+        Hook::Watered(_) | Hook::Placed(_) | Hook::RandomTick(_) | Hook::Scheduled { .. } => world
+            .call::<_, ()>(runtime, caller, script, name, Some(pos), |lua, _| {
                 block(lua)
-            })
-        }
+            }),
     };
     if let Some(tick) = tick
         && result.is_err()
@@ -731,13 +749,14 @@ pub(super) fn run_item_hooks(
             item: used.item,
             copy: used.copy,
         };
-        if !world.players.has(used.player, held) {
+        if !world.players.has(&world.content, used.player, held) {
             continue;
         }
         let origin = used.view.target.map(|(pos, _)| pos);
         // A unique item's copy has its `data` in its table,
         // kept when the hook returns, as a block's is.
         let call = world.begin(origin);
+        call.using(used.player, held);
         let result = runtime.call_scoped(Caller::Item(kind), script, ON_USE, |lua, scope, hook| {
             call.run::<_, Option<bool>>(lua, scope, hook, |lua, content| {
                 let item = item_table(lua, content, used.item)?;

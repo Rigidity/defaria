@@ -67,7 +67,10 @@ fn tell_players(
 ) {
     for (eyes, mut connection, mut told) in &mut players {
         let hit = crosshair_target(&eyes.transform(), &known.content, &known.voxels);
-        let pos = hit.map(|hit| hit.block);
+        let pos = hit.map(|hit| {
+            defaria_core::looked_at::soil_at(&known.content, &known.voxels, hit.block)
+                .unwrap_or(hit.block)
+        });
         told.wait -= time.delta_secs();
         if pos == told.pos && told.wait > 0.0 {
             continue;

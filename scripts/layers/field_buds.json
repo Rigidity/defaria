@@ -1,0 +1,16 @@
+{
+  "source": "drafts/plants/home-orange-tip-grass_1.png",
+  "down": 2,
+  "layers": {
+    "field_buds": {
+      "key": "a",
+      "colors": ["#013038", "#03525e", "#139c9a", "#80f0d6", "#2dae7b"],
+      "levels": [0, 7]
+    },
+    "field_tips": {
+      "key": "b",
+      "colors": ["#fd8d4a", "#ff9855"],
+      "levels": [5, 7]
+    }
+  }
+}

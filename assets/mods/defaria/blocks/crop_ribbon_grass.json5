@@ -1,0 +1,26 @@
+{
+  name: "Ribbon Grass Sprout",
+  properties: {
+    stage: ["sprout", "young", "ripe", "prime"],
+    facing: ["north", "south", "east", "west"],
+  },
+  model: "cross", render: "cutout",
+  textures: { all: "field_sprout" },
+  variants: [
+    { when: { stage: "young" }, name: "Young Ribbon Grass", textures: { all: "field_blades" } },
+    { when: { stage: ["ripe", "prime"] }, name: "Ripe Ribbon Grass", textures: { all: "ribbon_grass" } },
+    { when: { facing: "south" }, rotate: [0, 180, 0] },
+    { when: { facing: "west" }, rotate: [0, 90, 0] },
+    { when: { facing: "east" }, rotate: [0, 270, 0] },
+  ],
+  item: false, hardness: 0.05, weight: 0.05, fluid_room: 1,
+  support: { block: "growing_bed" },
+  drops_unsupported: true,
+  drops: [
+    { item: "ribbon_grass", },
+    { item: "ribbon_grass", count: 2, when: { stage: "ripe" } },
+    { item: "ribbon_grass", count: 4, when: { stage: "prime" } },
+  ],
+  script: "harvest",
+  sounds: { all: "leaves" },
+}

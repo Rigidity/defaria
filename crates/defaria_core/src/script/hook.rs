@@ -8,6 +8,8 @@
 /// A block's: a player used it (right click on it). An item's: a player
 /// used it in hand and the click didn't use the block it's on.
 pub const ON_USE: &str = "on_use";
+/// A watering can transferred fluid to this plot.
+pub const ON_WATERED: &str = "on_watered";
 /// A block was put in its voxel.
 pub const ON_PLACED: &str = "on_placed";
 /// A block was replaced by another (air, when broken).
@@ -75,6 +77,7 @@ pub const ON_MESSAGE: &str = "on_message";
 /// Every hook the engine calls, on either side.
 pub const ALL: &[&str] = &[
     ON_USE,
+    ON_WATERED,
     ON_PLACED,
     ON_BROKEN,
     ON_HIT,

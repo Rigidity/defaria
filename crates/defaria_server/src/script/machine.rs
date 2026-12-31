@@ -252,8 +252,9 @@ fn run_machine_ticks(
             break;
         }
         // One before it may have broken it.
-        if (world.get(pos)).and_then(|state| index.block_hook(&world.content, state, ON_TICK))
-            != Some(script)
+        if !world.has_block_entity(pos)
+            || (world.get(pos)).and_then(|state| index.block_hook(&world.content, state, ON_TICK))
+                != Some(script)
         {
             continue;
         }
@@ -324,7 +325,10 @@ fn run_recipe_hooks(
             break;
         }
         let (done, entity) = pending.hooks.pop_front().expect("it isn't empty");
-        if replaced.positions.contains(&done.pos) || block_entities.get(done.pos) != entity {
+        if !world.has_block_entity(done.pos)
+            || replaced.positions.contains(&done.pos)
+            || block_entities.get(done.pos) != entity
+        {
             // Not the machine that finished it.
             continue;
         }
@@ -378,6 +382,9 @@ fn run_catch_up_hooks(
         let Some(state) = world.get(pos) else {
             continue;
         };
+        if !world.has_block_entity(pos) {
+            continue;
+        }
         let Some(script) = index.block_hook(&world.content, state, ON_CATCH_UP) else {
             continue;
         };

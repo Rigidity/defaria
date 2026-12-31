@@ -29,6 +29,7 @@ pub struct Voxels<'w, 's> {
     chunks: Query<'w, 's, &'static mut Chunk>,
     // Only the server simulates leaf decay.
     tree_changes: Option<ResMut<'w, Messages<super::TreeChange>>>,
+    retiring: Option<ResMut<'w, super::RetiringEntities>>,
     changes: MessageWriter<'w, VoxelChanged>,
     fluid_changes: MessageWriter<'w, FluidChanged>,
     updates: MessageWriter<'w, PropertiesUpdated>,
@@ -42,6 +43,11 @@ pub struct Voxels<'w, 's> {
 }
 
 impl Voxels<'_, '_> {
+    /// Whether this position still indexes a previous block's parts.
+    pub fn retiring(&self, pos: IVec3) -> bool {
+        self.retiring.as_ref().is_some_and(|r| r.0.contains(&pos))
+    }
+
     /// The entity of the chunk at `coord`, if it's loaded.
     #[inline]
     fn entity(&self, coord: ChunkCoord) -> Option<Entity> {
@@ -392,6 +398,13 @@ impl Voxels<'_, '_> {
             self.touched_within(pos, MARGIN);
         }
         self.redraw_above(pos, lay_above, false);
+        if !moved
+            && let Some(retiring) = &mut self.retiring
+            && self.content.block_of(before).has_block_entity()
+            && self.content.state(before).block != self.content.state(state).block
+        {
+            retiring.0.insert(pos);
+        }
         self.changes.write(VoxelChanged {
             moved,
             pos,

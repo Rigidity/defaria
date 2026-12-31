@@ -194,3 +194,20 @@ changes colour when running.
 | `bellows` | `drafts/plants/bellows-fronds_{1,2}.png` | `fd07866b-4c5d-4f13-9d1a-fd723c178174` |
 | `ringcap`, `ringcap_stem` | `drafts/plants/home-ringed-cave-mushrooms_1.png`, lowered two pixels | `75ac5927-cf64-4015-8b1e-c6862bae564b` |
 | `lamproot` | `drafts/plants/home-glowing-cave-roots_3.png`, raised one pixel | `0e69515f-c845-454b-909a-acf1cbf6f1d0` |
+
+## Farming
+
+Mature crops use the corresponding wild sprite to keep species and dye
+colors recognizable. Mulch retains the old thatch and both irrigation
+machines share the pump's housing to show that they work with pipes.
+
+| Layers | Source from the art catalog | Date |
+| --- | --- | --- |
+| `sprout_leaf.png`, `sprout_root.png` | Draft `plants/home-crop-sprouts_2` (Retro Diffusion `rd_craft__item`, request `9618ee27-5fcd-455a-ab76-5341df8c0ff0`), via `scripts/split-layers.py field_sprout` | 2026-12-31 |
+| `field_blades.png` | Draft `plants/home-curled-grass_2` (Retro Diffusion `rd_craft__item`, request `38763f2c-4741-4700-9f81-92973d974992`), via `scripts/split-layers.py field_blades` | 2026-12-31 |
+| `field_buds.png`, `field_tips.png` | Draft `plants/home-orange-tip-grass_1` (Retro Diffusion `rd_craft__item`, request `fd6d1b8e-796b-4c85-b06c-005267c6f938`), via `scripts/split-layers.py field_buds` | 2026-12-31 |
+| `tilled.png` | Draft `terrain/home-tilled-violet-soil_1` (Retro Diffusion `rd_craft__texture`, request `4fddfa4f-bb0e-4418-a8b8-1e4c76c69f62`), via `scripts/split-layers.py tilled` | 2026-12-31 |
+| `hoe_head.png`, `hoe_handle.png` | Draft `tools/metal-sickle-violet_2` (Retro Diffusion `rd_craft__item`, request `ac0c4403-01e1-48b0-9ca0-323c6d48c3d4`), via `scripts/split-layers.py hoe` | 2026-12-31 |
+| `can_shell.png`, `can_level.png` | Draft `tools/container-water-canister_1` (Retro Diffusion `rd_craft__item`, request `d055605f-258d-4ec3-9cb3-65929041aad6`), via `scripts/split-layers.py watering_can` | 2026-12-31 |
+| `basin_rim.png`, `basin_inlet.png` | Draft `machines/ceramic-water-purifier_2_front` (Retro Diffusion `rd_craft__block`, request `04269076-5add-4bb6-8d3c-1712e0cf5533`), via `scripts/split-layers.py rain_basin` | 2026-12-31 |
+| `spray_head.png` | Draft `machines/ceramic-pump-grate_2_front` (Retro Diffusion `rd_craft__block`, request `379cc2d5-b5b4-4563-8f5a-d69c2af83e77`), via `scripts/split-layers.py spray_head` | 2026-12-31 |
