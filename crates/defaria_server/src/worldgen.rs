@@ -515,7 +515,8 @@ impl Terrain {
     }
 
     /// The ground's voxel at a world position, worked out on its own
-    /// (from a lattice of its own column), without trees or structures.
+    /// (from a lattice of its own column), without trees, structures or
+    /// galleries. Use the chunk-backed `generated` helper for galleries.
     #[cfg(any(test, feature = "test-support"))]
     pub fn ground_voxel(&self, pos: IVec3) -> BlockState {
         let column = self.column_at(pos.x, pos.z);
@@ -547,7 +548,8 @@ impl Terrain {
     }
 
     /// The voxel at a world position, worked out on its own, trees, rock
-    /// formations, veins and all, but for structures and pools.
+    /// formations, veins and all, but for structures, pools and galleries.
+    /// For galleries use the chunk-backed `generated` helper.
     #[cfg(any(test, feature = "test-support"))]
     pub fn voxel(&self, pos: IVec3) -> BlockState {
         let mut voxel = self.ground_voxel(pos);
@@ -2705,6 +2707,15 @@ mod tests {
             .values;
         let mut totals = vec![0; colors.len()];
         let mut by_region = [0; 4];
+        let valleys = planet
+            .biomes
+            .as_ref()
+            .unwrap()
+            .list
+            .iter()
+            .position(|b| b.id == "defaria:ancient_valleys")
+            .unwrap();
+        let mut valley_colors = [0; 3];
         let mut eligible = 0;
         let mut first = std::collections::BTreeMap::new();
         for seed in [TerrainSettings::default().seed, 1, 17, 91] {
@@ -2749,6 +2760,13 @@ mod tests {
                             .1
                     };
                     let name = color(candidate);
+                    if c.surface_biome as usize == valleys {
+                        valley_colors[match name.as_str() {
+                            "defaria:red" => 0,
+                            "defaria:pink" => 1,
+                            _ => 2,
+                        }] += 1;
+                    }
                     if legacy.column_at(x, z).cover.top == Some(candidate) {
                         assert!(matches!(name.as_str(), "defaria:red" | "defaria:pink"));
                         continue;
@@ -2783,6 +2801,9 @@ mod tests {
             eprintln!("{seed}: {count} extra blooms");
         }
         eprintln!("{eligible} dry columns, {by_region:?}, {totals:?}, {first:?}");
+        let [red, pink, others] = valley_colors;
+        eprintln!("valleys: {red} red, {pink} pink, {others} other colors");
+        assert!(red > 0 && pink > 0 && red + pink > others);
         assert!(by_region.into_iter().all(|n| n > 0));
         assert!(totals.iter().all(|&n| n > 0 && n * 3000 < eligible));
         assert!(totals.iter().sum::<usize>() * 650 < eligible);

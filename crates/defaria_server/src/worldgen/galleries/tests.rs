@@ -29,6 +29,41 @@ fn prior_worlds_and_other_planets_keep_their_caves() {
 }
 
 #[test]
+fn depth_bias_grows_gradually_then_stops() {
+    let planet = fixture()
+        .planets
+        .iter()
+        .find(|p| p.id == "fixture:underground")
+        .unwrap();
+    let mut def = planet.galleries.clone().unwrap();
+    def.depth = 100.;
+    def.habitats[0].bias = 0.25;
+    def.habitats[0].deep = 0.;
+    let mut deeper = def.habitats[0].clone();
+    deeper.bias = 0.;
+    deeper.deep = 0.5;
+    def.habitats.push(deeper);
+    let mut net = Network::new(1, &def, 0);
+    // Equal fields cancel out, leaving only the configured bias.
+    for field in &mut net.regions {
+        *field = density::Field::new(
+            1,
+            Noise3 {
+                scale: def.scale,
+                squash: def.squash,
+                octaves: 2,
+            },
+        );
+    }
+    for (y, expected) in [(0, 0), (-49, 0), (-51, 1), (-100, 1), (-50_000, 1)] {
+        assert_eq!(net.region(IVec3::new(7, y, 4)), expected);
+    }
+    // Even far beyond the limit the second score cannot exceed 0.5.
+    net.def.habitats[0].bias = 0.6;
+    assert_eq!(net.region(IVec3::new(7, -50_000, 4)), 0);
+}
+
+#[test]
 fn caves_keep_varying_and_pools_are_closed_even_on_seams() {
     let base = Content::load(MODS_DIR);
     let mut regions = [0; 3];

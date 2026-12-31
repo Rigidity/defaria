@@ -4378,7 +4378,11 @@ at sea level to one at `depth` blocks below it, then stays there.
 The highest score chooses the room. Passage half width (3–7) and vault
 height (5–16) blend along the path. Room `radius` (9–20) varies locally.
 
-Use a solid watertight `floor`. Optional passable `plant` and `hanging`
+Use full, watertight blocks for the `floor` and the terrain galleries pass
+through, including biome soil, shore, strata and veins. A pool relies on
+the rock or soil just below its water. Partial blocks such as slabs can
+let water through or leave growth unsupported. The loader does not check
+every terrain substitution. Optional passable `plant` and `hanging`
 grow on floors and ceilings at `chance`. Both need either no support rule
 or a `solid` support rule because their host can vary. Only the fringe
 can require a particular substrate. From `below` blocks under sea
