@@ -266,26 +266,25 @@ fn search(
 ) -> Option<Vec<IVec3>> {
     let mut came: HashMap<IVec3, IVec3> = HashMap::new();
     let mut queue = VecDeque::from([from]);
-    let mut seen = HashSet::from([from]);
+    // The predecessor map also marks visited tubes. The start is its own predecessor.
+    came.insert(from, from);
     while let Some(at) = queue.pop_front() {
         if at == to {
             let mut path = vec![to];
             let mut step = to;
-            while let Some(&before) = came.get(&step) {
-                path.push(before);
-                step = before;
+            while step != from {
+                step = came[&step];
+                path.push(step);
             }
             path.reverse();
             return Some(path);
         }
-        // Neighbours in a fixed order, so the same network always gives
-        // the same path.
-        let mut next: Vec<IVec3> = networks.links(at).collect();
-        next.sort_by_key(|pos| (pos.x, pos.y, pos.z));
-        for pos in next {
-            if (pos == to || room(pos)) && seen.insert(pos) {
-                came.insert(pos, at);
-                queue.push_back(pos);
+        for pos in networks.links(at) {
+            if pos == to || room(pos) {
+                came.entry(pos).or_insert_with(|| {
+                    queue.push_back(pos);
+                    at
+                });
             }
         }
     }
@@ -802,13 +801,13 @@ pub(super) fn despawn_unloaded_carried(
 }
 
 /// What's on its way to each slot group, by its machine's block entity and
-/// the group's index: copies of the items, for the solver to count against
+/// the group's index: references to the items, for the solver to count against
 /// the group's room.
 pub fn incoming<'a>(
     index: &BlockEntities,
     carried: impl Iterator<Item = &'a Carried>,
-) -> HashMap<(Entity, usize), Vec<ItemStack>> {
-    let mut incoming: HashMap<(Entity, usize), Vec<ItemStack>> = HashMap::new();
+) -> HashMap<(Entity, usize), Vec<&'a ItemStack>> {
+    let mut incoming: HashMap<(Entity, usize), Vec<&ItemStack>> = HashMap::new();
     for item in carried {
         if let Some(to) = item.to
             && let Some(entity) = index.get(to.machine)
@@ -816,7 +815,7 @@ pub fn incoming<'a>(
             incoming
                 .entry((entity, to.group))
                 .or_default()
-                .push(item.stack.clone());
+                .push(&item.stack);
         }
     }
     incoming

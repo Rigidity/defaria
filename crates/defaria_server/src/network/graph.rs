@@ -231,10 +231,11 @@ impl Networks {
     }
 
     /// The conduits the one at `pos` is linked to: the next along its
-    /// network, each way it joins.
+    /// network, each way it joins, in (x, y, z) order for item routing.
     pub fn links(&self, pos: IVec3) -> impl Iterator<Item = IVec3> + '_ {
+        use Direction::{Down, East, North, South, Up, West};
         let node = self.nodes.get(&pos);
-        Direction::ALL
+        [West, Down, North, South, Up, East]
             .into_iter()
             .filter(move |&side| node.is_some_and(|node| node.edges[side as usize] == Edge::Link))
             .map(move |side| pos + side.normal())
