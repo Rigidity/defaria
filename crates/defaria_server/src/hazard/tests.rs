@@ -488,7 +488,11 @@ fn the_atmosphere_goes_by_rain_and_being_under() {
         (before - stat(app, player, "fixture:hunger")).round()
     };
     assert_eq!(drained(&mut app), 0.0, "dry");
-    let rain = |rain| Weather { rain, until: None };
+    let rain = |rain| Weather {
+        kind: None,
+        rain,
+        until: None,
+    };
     app.insert_resource(rain(0.25));
     assert_eq!(drained(&mut app), 0.0, "drizzle");
     app.insert_resource(rain(1.0));
@@ -748,7 +752,11 @@ fn sustained_exposure_exhausts_warmth_without_damage_then_recovers() {
     app.insert_resource(WorldTime { ticks: 0 });
     let (player, _link) = spawn_player(&mut app, GameMode::Survival);
     let (creative, _other) = spawn_player(&mut app, GameMode::Creative);
-    let rain = |rain| Weather { rain, until: None };
+    let rain = |rain| Weather {
+        kind: None,
+        rain,
+        until: None,
+    };
     app.insert_resource(rain(0.7));
     seconds(&mut app, 5.);
     assert_eq!(stat(&app, player, id), 100.);

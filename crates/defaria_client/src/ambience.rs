@@ -88,10 +88,9 @@ pub enum LoopKey {
     Machine(IVec3),
     /// A fluid's sound, flowing in this chunk.
     Flow { chunk: IVec3, sound: u32 },
-    /// The rain.
-    Rain,
-    /// One of the planet's `ambience`, by its index.
-    Ambience(usize),
+    /// Non-spatial loops share a player by sound. Wind may already be
+    /// playing at altitude when the weather calls for it too.
+    Ambience(u32),
 }
 
 /// A loop playing, or fading out.
@@ -394,16 +393,31 @@ fn choose_loops(
     let mut wanted = nearest(ear, heard);
 
     if let Some(planet) = content.planet() {
-        if let Some(sound) = planet.weather.as_ref().and_then(|weather| weather.sound) {
+        if let (Some(weather), Some(clouds)) = (&planet.weather, clouds)
+            && clouds.rain > 0.0
+        {
+            let variant = weather.variant(clouds.shown.as_deref());
             let eyes = ear.floor().as_ivec3();
-            let sky_light = around.sky_light(eyes);
+            let sky_light = around.sky_light(eyes).filter(|_| !around.under_roof(eyes));
             let sky_above =
                 (1..=ROOF_REACH).any(|up| around.sky_light(eyes + IVec3::Y * up) == Some(15));
-            let rain = clouds.map_or(0.0, |clouds| clouds.rain);
-            let volume = rain * shelter(sky_light.unwrap_or(0), sky_above);
-            if volume > 0.0 {
+            let level = clouds.rain * shelter(sky_light.unwrap_or(0), sky_above);
+            if let Some(sound) = variant.and_then(|v| v.sound)
+                && level > 0.0
+            {
                 wanted.push(Wanted {
-                    key: LoopKey::Rain,
+                    key: LoopKey::Ambience(sound),
+                    sound,
+                    at: None,
+                    volume: level,
+                });
+            }
+            let volume = level * variant.map_or(1.0, |v| v.rain_volume);
+            if let Some(sound) = weather.sound
+                && volume > 0.0
+            {
+                wanted.push(Wanted {
+                    key: LoopKey::Ambience(sound),
                     sound,
                     at: None,
                     volume,
@@ -411,10 +425,10 @@ fn choose_loops(
             }
         }
         let around = around.read(ear, planet);
-        for (i, ambience) in planet.ambience.iter().enumerate() {
+        for ambience in &planet.ambience {
             if around.is_some_and(|around| ambience.when.holds(&around)) {
                 wanted.push(Wanted {
-                    key: LoopKey::Ambience(i),
+                    key: LoopKey::Ambience(ambience.sound),
                     sound: ambience.sound,
                     at: None,
                     volume: 1.0,
@@ -444,7 +458,7 @@ pub fn want(loops: &mut Loops, wanted: &[Wanted], content: &Content, log: &mut S
                 entity: None,
             }
         });
-        playing.target = wanted.volume.clamp(0.0, 1.0);
+        playing.target = playing.target.max(wanted.volume.clamp(0.0, 1.0));
         playing.at = wanted.at;
     }
 }

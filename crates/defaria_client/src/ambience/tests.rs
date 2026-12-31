@@ -232,7 +232,10 @@ fn app(sky: u8, feet: Vec3) -> App {
         insert_chunk(
             &mut app,
             coord.0 + IVec3::Y * y,
-            (pool(&[]), ChunkLight::uniform(light)),
+            (
+                if y == 0 { pool(&[]) } else { Chunk::default() },
+                ChunkLight::uniform(light),
+            ),
         );
     }
     app.world_mut()
@@ -305,12 +308,41 @@ fn rain_plays_while_it_rains() {
     open.world_mut().resource_mut::<Clouds>().rain = 0.5;
     run(&mut open, 2.0);
     assert_eq!(played(&open, "fixture:rain"), 1);
-    assert_eq!(level(&open, LoopKey::Rain), Some(0.5));
+    assert_eq!(
+        level(
+            &open,
+            LoopKey::Ambience(fixture().sound("fixture:rain").unwrap())
+        ),
+        Some(0.5)
+    );
+
+    open.world_mut().resource_mut::<Clouds>().shown = Some("snow".into());
+    run(&mut open, 2.0);
+    assert_eq!(played(&open, "fixture:wind"), 1);
+    assert_eq!(
+        level(
+            &open,
+            LoopKey::Ambience(fixture().sound("fixture:rain").unwrap())
+        )
+        .unwrap_or_default(),
+        0.0
+    );
+    open.world_mut().resource_mut::<Clouds>().shown = Some("storm".into());
+    run(&mut open, 2.0);
+    assert_eq!(
+        level(
+            &open,
+            LoopKey::Ambience(fixture().sound("fixture:rain").unwrap())
+        ),
+        Some(0.5)
+    );
 
     let mut deep = app(0, Vec3::new(4.0, 1.0, 4.0));
+    deep.world_mut().resource_mut::<Clouds>().shown = Some("storm".into());
     deep.world_mut().resource_mut::<Clouds>().rain = 1.0;
     run(&mut deep, 2.0);
     assert_eq!(played(&deep, "fixture:rain"), 0);
+    assert_eq!(played(&deep, "fixture:wind"), 0);
 }
 
 /// The fixture planet's wind plays well above the sea in the open, and
@@ -320,7 +352,17 @@ fn ambience_plays_where_its_when_holds() {
     let mut high = app(15, Vec3::new(4.0, 50.0, 4.0));
     run(&mut high, 2.0);
     assert_eq!(played(&high, "fixture:wind"), 1);
-    assert_eq!(level(&high, LoopKey::Ambience(0)), Some(1.0));
+    high.world_mut().resource_mut::<Clouds>().shown = Some("storm".into());
+    high.world_mut().resource_mut::<Clouds>().rain = 0.5;
+    run(&mut high, 2.0);
+    assert_eq!(played(&high, "fixture:wind"), 1, "still a single wind loop");
+    assert_eq!(
+        level(
+            &high,
+            LoopKey::Ambience(fixture().sound("fixture:wind").unwrap())
+        ),
+        Some(1.0)
+    );
     let mut low = app(15, Vec3::new(4.0, 1.0, 4.0));
     run(&mut low, 2.0);
     assert_eq!(played(&low, "fixture:wind"), 0);

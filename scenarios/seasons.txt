@@ -1,0 +1,34 @@
+# Alderra in the same light each season. The server skips forward only.
+# cargo headless scenarios/seasons.txt --radius 9
+camera 64.5 25 65.5 158 -18
+settle
+time set noon
+weather clear 600
+wait 150
+screenshot target/scenarios/seasons/spring.png
+wait 1
+weather rain 0.65 600
+wait 330
+screenshot target/scenarios/seasons/showers.png
+wait 1
+time season summer
+weather storm 1 600
+wait 810
+sounds
+screenshot target/scenarios/seasons/storm.png
+wait 1
+time season autumn
+weather clear 600
+wait 490
+screenshot target/scenarios/seasons/autumn.png
+wait 1
+weather hail 1 600
+wait 490
+screenshot target/scenarios/seasons/hail.png
+wait 1
+time season winter
+weather snow 1 600
+wait 975
+sounds
+screenshot target/scenarios/seasons/snow.png
+wait 1

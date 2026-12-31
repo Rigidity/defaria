@@ -49,3 +49,38 @@ fn the_time_of_day_colors_the_sky() {
     crate::headless::run_more(&mut app, "time set noon\nwait 2\n");
     assert_eq!(sky(&app), ([0x87, 0xbf, 0xf2], [255; 3]));
 }
+
+#[test]
+fn skipping_seasons_updates_the_hud_water_and_weather_together() {
+    use crate::headless::{Script, run_more, server_world, settle, test_game};
+    use defaria_client::{readouts::CalendarLabel, settings::PlayerSettings, weather::Clouds};
+    use defaria_core::weather::{Soaked, Weather};
+    let mut app = test_game(Script::parse("settle\n").unwrap());
+    settle(&mut app);
+    app.world_mut()
+        .resource_mut::<PlayerSettings>()
+        .0
+        .show_minimap = false;
+    run_more(
+        &mut app,
+        "time season winter 3\nweather snow 0.5 60\nwait 90",
+    );
+    let line = |app: &mut App| {
+        let mut query = app
+            .world_mut()
+            .query_filtered::<(&Node, &Text), With<CalendarLabel>>();
+        let (node, text) = query.single(app.world()).unwrap();
+        assert_eq!(node.display, Display::Flex);
+        text.0.clone()
+    };
+    assert!(line(&mut app).ends_with("Winter 3"));
+    assert_eq!(server_world(&app).resource::<Weather>().name(), "snow");
+    assert!(server_world(&app).resource::<Soaked>().fallen > 0.0);
+    let clouds = app.world().resource::<Clouds>();
+    assert_eq!(clouds.kind.as_deref(), Some("snow"));
+    assert_eq!(clouds.heard, 0.5);
+    assert!(clouds.rain > 0.0 && clouds.rain < 0.5);
+    run_more(&mut app, "time set midnight\nweather clear 60\nwait 4");
+    assert_eq!(line(&mut app), "00:00  ·  Spring 1");
+    assert_eq!(app.world().resource::<Clouds>().heard, 0.0);
+}

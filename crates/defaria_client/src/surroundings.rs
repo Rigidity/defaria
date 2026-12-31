@@ -29,6 +29,11 @@ impl AroundPlayer<'_, '_> {
         sky_light(&self.fluids.map, &self.lights, pos)
     }
 
+    pub fn under_roof(&self, eyes: IVec3) -> bool {
+        let reader = self.fluids.reader();
+        defaria_core::weather::under_roof(reader.content, eyes, |at| reader.chunks.get(at))
+    }
+
     /// What's around the player, on `planet`, with their eyes at `eyes`;
     /// `None` while there's no local player.
     pub fn read(
@@ -104,6 +109,7 @@ mod tests {
             heard: 0.75,
             rain: 0.1,
             told: true,
+            ..default()
         });
         let above = read(&mut app, Vec3::new(8.5, 6.5, 8.5)).unwrap();
         assert_eq!((above.rain, above.submerged), (0.75, false));

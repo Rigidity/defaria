@@ -14,7 +14,7 @@ use crate::{
     worldgen::TerrainSettings,
 };
 use defaria_core::{
-    content::{Climate, Content},
+    content::{Climate, Content, Planet, Season},
     day::WorldTime,
     net::ServerMessage,
     network::TICKS_PER_SECOND,
@@ -28,7 +28,10 @@ impl Plugin for WeatherPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Weather>()
             .register_type::<Weather>()
-            .add_systems(FixedUpdate, change_the_weather)
+            .add_systems(
+                FixedUpdate,
+                change_the_weather.after(crate::day::advance_time),
+            )
             // After day::send_planet, so the first weather belongs to it.
             .add_systems(Last, send_weather.in_set(SendSystems));
     }
@@ -44,16 +47,29 @@ fn change_the_weather(
     mut weather: ResMut<Weather>,
 ) {
     let now = world_time.ticks;
-    let Some(climate) = content.planet().and_then(|planet| planet.weather.as_ref()) else {
+    let Some((planet, climate)) = content
+        .planet()
+        .and_then(|p| Some((p, p.weather.as_ref()?)))
+    else {
         if *weather != Weather::default() {
             *weather = Weather::default();
         }
         return;
     };
+    if weather.kind.is_some() && climate.variant(weather.kind.as_deref()).is_none() {
+        weather.kind = None;
+    }
     match weather.until {
         None => {
             let raining = weather.raining();
-            weather.until = Some(now + climate.spell(raining, roll(settings.seed, now, 0)));
+            weather.until = Some(
+                now + spell(
+                    climate,
+                    season(planet, now),
+                    raining,
+                    roll(settings.seed, now, 0),
+                ),
+            );
         }
         // From when it was due, not when it's seen, so the same world
         // has the same weather however its frames fall; but a jump in
@@ -61,24 +77,55 @@ fn change_the_weather(
         Some(until) if now >= until => {
             let late = now - until > climate.spell(true, 1.0).max(1);
             let from = if late { now } else { until };
-            *weather = next(climate, &weather, settings.seed, from);
+            *weather = next(climate, season(planet, from), &weather, settings.seed, from);
         }
         Some(_) => {}
     }
 }
 
+fn season(planet: &Planet, ticks: u64) -> Option<&Season> {
+    Some(
+        planet
+            .calendar
+            .as_ref()?
+            .date(planet.sky.day_number(ticks))
+            .0,
+    )
+}
+
+fn spell(climate: &Climate, season: Option<&Season>, wet: bool, roll: f64) -> u64 {
+    if !wet && let Some(dry) = season.and_then(|s| s.dry.as_ref()) {
+        return dry.start() + ((dry.end() - dry.start()) as f64 * roll).round() as u64;
+    }
+    climate.spell(wet, roll)
+}
+
 /// The weather after `weather` at `now`: rain after a dry spell, a dry
 /// spell after rain, each for a time picked from the climate.
-fn next(climate: &Climate, weather: &Weather, seed: u64, now: u64) -> Weather {
+fn next(
+    climate: &Climate,
+    season: Option<&Season>,
+    weather: &Weather,
+    seed: u64,
+    now: u64,
+) -> Weather {
     let raining = !weather.raining();
     let rain = if raining {
         climate.strength_for(roll(seed, now, 1))
     } else {
         0.0
     };
+    let kind = season.filter(|_| raining).and_then(|s| {
+        let choices = &s.precipitation;
+        choices
+            .get((roll(seed, now, 4) * choices.len() as f64) as usize)
+            .filter(|name| *name != "rain")
+            .cloned()
+    });
     Weather {
+        kind,
         rain,
-        until: Some(now + climate.spell(raining, roll(seed, now, 2))),
+        until: Some(now + spell(climate, season, raining, roll(seed, now, 2))),
     }
 }
 
@@ -92,18 +139,13 @@ fn roll(seed: u64, ticks: u64, what: u64) -> f64 {
 
 /// Tells clients how hard it's raining as they join and whenever that
 /// changes.
-fn send_weather(
-    weather: Res<Weather>,
-    mut last_sent: Local<Option<f32>>,
-    mut connections: Query<&mut Connection>,
-) {
-    let changed = *last_sent != Some(weather.rain);
+fn send_weather(weather: Res<Weather>, mut connections: Query<&mut Connection>) {
+    let changed = weather.is_changed();
     for mut connection in &mut connections {
         if changed || connection.is_added() {
-            connection.send(ServerMessage::Weather(weather.rain));
+            connection.send(ServerMessage::Weather(weather.clone()));
         }
     }
-    *last_sent = Some(weather.rain);
 }
 
 /// What the `weather` command says: whether it's raining, how hard, and
@@ -122,9 +164,13 @@ pub fn report(world: &World) -> String {
         format!(" for {}", duration(until.saturating_sub(now)))
     });
     if weather.raining() {
-        format!("raining, {:.2} hard,{left}", weather.rain)
-            .trim_end_matches(',')
-            .into()
+        format!(
+            "{}, {:.2} hard,{left}",
+            weather.kind.as_deref().unwrap_or("raining"),
+            weather.rain
+        )
+        .trim_end_matches(',')
+        .into()
     } else {
         format!("dry{left}")
     }
@@ -139,21 +185,32 @@ fn duration(ticks: u64) -> String {
 /// Makes it rain (`rain` more than 0, up to 1) or stop (0), for
 /// `seconds`, or for a time picked from the planet's climate. A planet
 /// where it never rains can't.
-pub fn set(world: &mut World, rain: f32, seconds: Option<f64>) -> Result<String, String> {
-    let climate = world
-        .resource::<Content>()
-        .planet()
-        .and_then(|planet| planet.weather.clone())
+pub fn set(
+    world: &mut World,
+    name: &str,
+    rain: f32,
+    seconds: Option<f64>,
+) -> Result<String, String> {
+    let planet = world.resource::<Content>().planet().ok_or("no planet")?;
+    let climate = planet
+        .weather
+        .as_ref()
         .ok_or("it never rains on this planet")?;
+    let kind = match name {
+        "rain" | "clear" => None,
+        _ if climate.variant(Some(name)).is_some() => Some(name.to_owned()),
+        _ => return Err(format!("unknown weather {name} on {}", planet.name)),
+    };
     let now = world.resource::<WorldTime>().ticks;
     let seed = world.resource::<TerrainSettings>().seed;
     let length = match seconds {
         Some(seconds) => (seconds * f64::from(TICKS_PER_SECOND)).round() as u64,
-        None => climate.spell(rain > 0.0, roll(seed, now, 3)),
+        None => spell(climate, season(planet, now), rain > 0.0, roll(seed, now, 3)),
     };
     *world.resource_mut::<Weather>() = Weather {
+        kind,
         rain,
-        until: Some(now + length),
+        until: Some(now + length.max(1)),
     };
     Ok(format!("set the weather: {}", report(world)))
 }
@@ -169,6 +226,7 @@ mod tests {
     /// spells of 30 to 60.
     fn content() -> Content {
         let mut content = fixture().clone();
+        content.planets.first_mut().unwrap().calendar = None;
         content.planets.first_mut().unwrap().weather = Some(Climate {
             fluid: BlockState::AIR,
             rate: 0.001,
@@ -180,6 +238,7 @@ mod tests {
             puddles: None,
             hollows: None,
             look: RainLook::default(),
+            variants: vec![],
         });
         content
     }
@@ -198,7 +257,7 @@ mod tests {
     }
 
     fn weather(app: &App) -> Weather {
-        *app.world().resource::<Weather>()
+        app.world().resource::<Weather>().clone()
     }
 
     /// A new world starts dry, for a dry spell's time; then it rains, as
@@ -250,6 +309,7 @@ mod tests {
         bare.planets.first_mut().unwrap().weather = None;
         let mut app = app(bare);
         app.world_mut().insert_resource(Weather {
+            kind: None,
             rain: 1.0,
             until: Some(5),
         });
@@ -258,7 +318,7 @@ mod tests {
         assert_eq!(weather(&app), Weather::default());
         assert_eq!(report(app.world()), "it never rains on this planet");
         assert_eq!(
-            set(app.world_mut(), 1.0, None).unwrap_err(),
+            set(app.world_mut(), "rain", 1.0, None).unwrap_err(),
             "it never rains on this planet"
         );
     }
@@ -269,16 +329,17 @@ mod tests {
         let mut app = app(content());
         app.update();
         app.world_mut().resource_mut::<WorldTime>().ticks = 1000;
-        let said = set(app.world_mut(), 0.8, Some(90.0)).unwrap();
+        let said = set(app.world_mut(), "rain", 0.8, Some(90.0)).unwrap();
         assert_eq!(said, "set the weather: raining, 0.80 hard, for 1m 30s");
         assert_eq!(
             weather(&app),
             Weather {
+                kind: None,
                 rain: 0.8,
                 until: Some(1000 + 1800)
             }
         );
-        set(app.world_mut(), 0.0, Some(5.0)).unwrap();
+        set(app.world_mut(), "clear", 0.0, Some(5.0)).unwrap();
         assert_eq!(report(app.world()), "dry for 0m 05s");
     }
 
@@ -288,6 +349,7 @@ mod tests {
     fn clients_are_told_the_weather() {
         let mut app = app(content());
         app.world_mut().insert_resource(Weather {
+            kind: None,
             rain: 0.7,
             until: Some(100_000),
         });
@@ -300,7 +362,7 @@ mod tests {
                 .receive()
                 .into_iter()
                 .filter_map(|message| match message {
-                    ServerMessage::Weather(rain) => Some(rain),
+                    ServerMessage::Weather(weather) => Some(weather.rain),
                     _ => None,
                 })
                 .collect()
@@ -312,7 +374,7 @@ mod tests {
             told(&mut client).is_empty(),
             "not again while it's the same"
         );
-        set(app.world_mut(), 0.0, Some(60.0)).unwrap();
+        set(app.world_mut(), "clear", 0.0, Some(60.0)).unwrap();
         app.update();
         assert_eq!(told(&mut client), [0.0], "told as it stops");
     }
@@ -324,6 +386,7 @@ mod tests {
         let after = |late: u64| {
             let mut app = app(content());
             app.world_mut().insert_resource(Weather {
+                kind: None,
                 rain: 0.0,
                 until: Some(1000),
             });
@@ -335,5 +398,34 @@ mod tests {
         };
         assert!(after(0).raining());
         assert_eq!(after(0), after(3));
+    }
+
+    #[test]
+    fn seasonal_spells_use_the_calendar_when_they_start() {
+        let mut app = app(fixture().clone());
+        let day = app
+            .world()
+            .resource::<Content>()
+            .planet()
+            .unwrap()
+            .sky
+            .day
+            .unwrap();
+        let winter = 9 * day;
+        app.world_mut().resource_mut::<Weather>().until = Some(winter);
+        app.world_mut().resource_mut::<WorldTime>().ticks = winter + 2;
+        app.update();
+        app.update();
+        let snow = weather(&app);
+        assert_eq!(snow.name(), "snow");
+        assert_eq!(snow.rain, 1.0);
+        let stops = snow.until.unwrap();
+        app.world_mut().resource_mut::<WorldTime>().ticks = stops;
+        app.update();
+        let clear = weather(&app);
+        assert_eq!(clear.name(), "clear");
+        assert!((1200 * 20..=2400 * 20).contains(&(clear.until.unwrap() - stops)));
+        assert!(set(app.world_mut(), "missing", 1.0, None).is_err());
+        assert_eq!(weather(&app), clear);
     }
 }

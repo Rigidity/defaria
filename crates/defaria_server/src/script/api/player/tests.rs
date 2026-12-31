@@ -157,6 +157,12 @@ function on_use(block, player)
     local weather = world.weather()
     storage.raining = weather.raining
     storage.rain = weather.rain
+    storage.kind = weather.kind
+    local date = world.time()
+    storage.spring = date.season == "Spring" and date.year == 1 and date.season_day == 1 and date.temperature == 16 and date.season_progress >= 0
+    storage.exposed = world.weather(4, 4, 4).rain
+    storage.covered = world.weather(vector.create(5, 4, 4)).raining
+    storage.rate = world.weather(4, 4, 4).rate
     -- What can't be asked for.
     storage.wrong = 0
     for _, ask in {
@@ -683,9 +689,28 @@ fn scripts_care_for_a_player() {
         let pickaxe = content().default_item("fixture:pickaxe").unwrap();
         hold(&mut app, ada, ItemStack::one(pickaxe));
         app.insert_resource(defaria_core::weather::Weather {
+            kind: Some("hail".into()),
             rain: 0.5,
             until: None,
         });
+        let mut light = defaria_core::light::ChunkLight::default();
+        for x in [4, 5] {
+            light.set_at(
+                IVec3::new(x, 5, 4),
+                defaria_core::light::Light::new(15, [0; 3]),
+            );
+        }
+        let chunk = app
+            .world_mut()
+            .query_filtered::<Entity, With<Chunk>>()
+            .single(app.world())
+            .unwrap();
+        app.world_mut().entity_mut(chunk).insert(light);
+        set(
+            &mut app,
+            IVec3::new(5, 7, 4),
+            content().default_state("fixture:glass").unwrap(),
+        );
         let waystone = content().quest("fixture:waystone").unwrap();
         let log = QuestLog {
             done: [waystone.id.clone()].into(),
@@ -706,6 +731,11 @@ fn scripts_care_for_a_player() {
         assert_eq!(stored(&app, "done"), Plain::Bool(true));
         assert_eq!(stored(&app, "raining"), Plain::Bool(true));
         assert_eq!(stored(&app, "rain"), Plain::Float(0.5));
+        assert_eq!(stored(&app, "kind"), Plain::Text("hail".into()));
+        assert_eq!(stored(&app, "spring"), Plain::Bool(true));
+        assert_eq!(stored(&app, "exposed"), Plain::Float(0.5));
+        assert_eq!(stored(&app, "covered"), Plain::Bool(false));
+        assert_eq!(stored(&app, "rate"), Plain::Float(0.0025));
         assert_eq!(stored(&app, "wrong"), Plain::Int(6));
 
         let survival = !mode.is_creative();

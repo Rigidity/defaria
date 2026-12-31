@@ -3787,6 +3787,7 @@ is under [Hazards](#hazards), and its **`music`** under
   name: "Alderra",                  // optional: what players see it called
   space: { orbit: 10, climb: 2, landing: [64, 21, 92], radius: 16, flight_seconds: 4 },   // optional: where it is for ships, below
   sky: { ... },                     // its days and colours, below
+  calendar: { ... },                // optional cycle of seasons
   weather: { ... },                 // optional: how it rains, below
   ground: {
     top: { block: "soil", properties: { soil: "dirt", turf: "fern_grass" } },
@@ -4073,6 +4074,68 @@ night, more plainly the bigger it is. The planets are drawn behind
 the moons and the star, in front of the stars, the first in the list
 nearest, and fade behind the rain's clouds as the moons do. A planet
 naming one no loaded mod has, or itself, doesn't load.
+
+### Calendar and seasonal weather
+
+A planet with `sky.day` can repeat a calendar. Each season lasts
+`days` local days (1–65535), including the first day, which starts at
+`sky.start`. The date changes at midnight. Time comes from the shared
+world clock, so a visit to another planet advances the date at home.
+The HUD shows local time and the day within the season. Without a
+calendar it shows the planet's day number, or just its fixed time if
+the sky never moves.
+
+```json5
+calendar: {
+  days: 7,
+  seasons: [
+    { name: "Bloom", sky: "#87bff2", light: "#ffffff", temperature: 16,
+      dry: [900, 2100], precipitation: ["rain", "rain", "storm"] },
+    { name: "Sun", sky: "#58adee", light: "#fff5dc", temperature: 26 },
+  ],
+},
+```
+
+List 1–256 seasons. Names are unique words of up to 16 letters,
+digits, underscores or hyphens. `sky` replaces the clear sky colour at
+full daylight and `light` tints the landscape, fading with daylight.
+`temperature` is optional, in degrees Celsius for scripts. These values
+do not change the daylight used by machines or add hazards.
+
+Each clear spell uses the current season's `dry` range in seconds if
+given. Each wet spell picks one entry from that season's
+`precipitation` list with equal odds. Repeat entries for greater odds.
+Omitting the list or leaving it empty gives ordinary rain on a wet
+planet. A spell in progress finishes normally across midnight. A
+calendar on a dry planet needs no weather entries.
+
+Declare the other choices under `weather.variants`, for example
+the following storm in a planet that already defines rain.
+
+```json5
+variants: [
+  { name: "storm", wind: [16, -6], drift: 0, gloom: 0.96,
+    tint: "#8493b4", rain_volume: 1, sound: "wind",
+    look: { color: "#c5dafe", opacity: 0.65, speed: 23, size: [0.035, 1.1], count: 1800 } },
+],
+```
+
+Variant names follow the same word rules and are case sensitive.
+`rain` and `clear` are reserved. `look` and `gloom` work as below.
+`wind` is horizontal speed [x, z] in blocks per second (−30 to 30 each),
+with gusts. `drift` adds flutter (0–5 blocks per second). Compact
+particles turn toward the viewer and long streaks lean with the wind.
+`tint` filters the sky and its light as the spell builds.
+`rain_volume` multiplies the rain loop (0–1), and the optional
+`sound` plays alongside it. All forms deliver the same counted fluid
+at the same strength. Frozen precipitation melts on arrival.
+
+Try `/time season Bloom 3` to advance to day 3 of Bloom at the same
+local time (day 1 if omitted). This advances the whole world's time
+and may bring other scheduled work due. Use `/weather storm 1 120` to
+start two minutes of storm, even out of season. On Alderra try
+`/time season winter` and `/weather snow`. A change between two wet
+spells fades the first out before the next comes in.
 
 ### Weather
 

@@ -110,7 +110,7 @@ fn hear_the_planet(mut messages: MessageReader<FromServer>, mut content: ResMut<
 }
 
 /// Takes the time the server says, and counts on from it.
-fn hear_the_time(
+pub(crate) fn hear_the_time(
     time: Res<Time>,
     mut messages: MessageReader<FromServer>,
     mut clock: ResMut<SkyClock>,
@@ -170,11 +170,30 @@ fn color_the_sky(
         return;
     };
     let mut colors = planet.sky.at(clock.time_of_day(&planet.sky));
-    // Rain greys and darkens the sky, and its light.
-    let gloom = clouds.map_or(0.0, |clouds| clouds.rain)
-        * planet.weather.as_ref().map_or(0.0, |climate| climate.gloom);
-    colors.color = overcast(colors.color, gloom);
-    colors.light = overcast(colors.light, gloom);
+    if let Some(calendar) = &planet.calendar {
+        let day = planet.sky.day_number(clock.ticks_on(&planet.sky) as u64);
+        let season = calendar.date(day).0;
+        // Leave twilight and night alone, including the midnight change.
+        let daylight = planet.sky.daylight(clock.time_of_day(&planet.sky));
+        let amount = ((daylight - 0.25) / 0.75).clamp(0.0, 1.0).powi(2);
+        colors.color = Color::from(
+            colors
+                .color
+                .to_linear()
+                .mix(&season.sky.to_linear(), amount),
+        );
+        colors.light = tint(colors.light, season.light, amount);
+    }
+    if let (Some(climate), Some(clouds)) = (&planet.weather, clouds) {
+        let variant = climate.variant(clouds.shown.as_deref());
+        let gloom = clouds.rain * variant.map_or(climate.gloom, |v| v.gloom);
+        colors.color = overcast(colors.color, gloom);
+        colors.light = overcast(colors.light, gloom);
+        if let Some(v) = variant {
+            colors.color = tint(colors.color, v.tint, clouds.rain);
+            colors.light = tint(colors.light, v.tint, clouds.rain);
+        }
+    }
     let color = in_steps(colors.color);
     if clear.0 != color {
         clear.0 = color;
@@ -183,6 +202,16 @@ fn color_the_sky(
     if light.0 != sky_light {
         light.0 = sky_light;
     }
+}
+
+fn tint(color: Color, filter: Color, amount: f32) -> Color {
+    let filter = LinearRgba::WHITE.mix(&filter.to_linear(), amount);
+    let base = color.to_linear();
+    Color::linear_rgb(
+        base.red * filter.red,
+        base.green * filter.green,
+        base.blue * filter.blue,
+    )
 }
 
 /// `color` rounded to 8-bit sRGB.
@@ -240,6 +269,7 @@ mod tests {
         assert_eq!(colors(&app).1, WHITE);
 
         let mut other = fixture().clone();
+        other.planets[0].calendar = None;
         let red = Color::srgb(1.0, 0.0, 0.0);
         for key in &mut other.planets.first_mut().unwrap().sky.colors {
             key.color = red;
@@ -254,6 +284,7 @@ mod tests {
     fn the_sky_is_the_servers_planets() {
         let mut content = fixture().clone();
         let mut red = content.planets[0].clone();
+        red.calendar = None;
         red.id = "test:red".into();
         for key in &mut red.sky.colors {
             key.color = Color::srgb(1.0, 0.0, 0.0);
@@ -278,6 +309,7 @@ mod tests {
     /// at noon, starting at sunrise.
     fn days() -> Content {
         let mut content = fixture().clone();
+        content.planets[0].calendar = None;
         content.planets.first_mut().unwrap().sky = Sky {
             day: Some(100 * u64::from(TICKS_PER_SECOND)),
             start: 0.25,
@@ -343,5 +375,27 @@ mod tests {
         assert_eq!(app.world().resource::<WorldTime>().ticks, 4040);
         tell_the_time(&mut app, 4100);
         assert_eq!(app.world().resource::<SkyClock>().ticks, 4100.0);
+    }
+
+    #[test]
+    fn seasonal_light_and_storm_tint_leave_midnight_alone_when_clear() {
+        let mut app = app(fixture().clone());
+        let day = 1200 * u64::from(TICKS_PER_SECOND);
+        tell_the_time(&mut app, 9 * day);
+        assert_eq!(colors(&app), ([10, 15, 36], [80, 90, 120]));
+        tell_the_time(&mut app, 9 * day + day / 2);
+        let clear = colors(&app);
+        assert_eq!(clear, ([191, 216, 238], [184, 216, 255]));
+        app.insert_resource(Clouds {
+            rain: 1.,
+            ..default()
+        });
+        app.update();
+        let rain = colors(&app);
+        app.world_mut().resource_mut::<Clouds>().shown = Some("storm".into());
+        app.update();
+        let storm = colors(&app);
+        assert!(storm.1[1] < rain.1[1] && rain.1[1] < clear.1[1]);
+        assert!(storm.0[2] > storm.0[0] + 10, "blue storm filter");
     }
 }

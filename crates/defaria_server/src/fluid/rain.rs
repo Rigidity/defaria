@@ -116,7 +116,7 @@ pub(super) fn rain(
     let Some(planet) = content.planet() else {
         return;
     };
-    let Some(climate) = planet.weather.clone() else {
+    let Some(climate) = planet.weather.as_ref() else {
         return;
     };
     let across = settings.radius * 2 + 1;
@@ -302,6 +302,7 @@ mod tests {
             puddles: None,
             hollows: None,
             look: RainLook::default(),
+            variants: vec![],
         });
         content
     }
@@ -311,6 +312,7 @@ mod tests {
     fn app(strength: f32, player: IVec3, radius: i32) -> App {
         let mut app = chunk_app(content(), Duration::from_millis(50));
         app.insert_resource(Weather {
+            kind: None,
             rain: strength,
             until: None,
         })

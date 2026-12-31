@@ -32,12 +32,13 @@ pub struct ReadoutsPlugin;
 impl Plugin for ReadoutsPlugin {
     fn build(&self, app: &mut App) {
         app.register_type::<Readout>()
+            .register_type::<CalendarLabel>()
             .init_resource::<FrameRate>()
             // Before `Startup`, when others add their lines.
             .add_systems(PreStartup, spawn_corner.after(ThemeSystems))
             .add_systems(
                 Update,
-                (measure_frame_rate, show_readouts, show_power).chain(),
+                (measure_frame_rate, show_readouts, show_power, show_calendar).chain(),
             );
     }
 }
@@ -161,11 +162,47 @@ fn spawn_corner(mut commands: Commands, theme: Res<UiTheme>) {
             Pickable::IGNORE,
         ))
         .with_children(|corner| {
+            corner.spawn((CalendarLabel, corner_line(&theme, "")));
             corner.spawn((PowerLabel, corner_line(&theme, "")));
             for readout in Readout::ALL {
                 corner.spawn((readout, corner_line(&theme, "")));
             }
         });
+}
+
+#[derive(Component, Reflect)]
+#[reflect(Component)]
+pub struct CalendarLabel;
+
+fn show_calendar(
+    content: Option<Res<defaria_core::content::Content>>,
+    clock: Option<Res<crate::sky::SkyClock>>,
+    player: Query<(), With<LocalPlayer>>,
+    mut labels: Query<(&mut Node, &mut Text), With<CalendarLabel>>,
+) {
+    let label = content.as_deref().and_then(|content| {
+        let planet = content.planet()?;
+        let clock = clock.filter(|c| c.heard.is_some())?;
+        player.single().ok()?;
+        let time = defaria_core::day::clock(clock.time_of_day(&planet.sky));
+        let day = planet.sky.day_number(clock.ticks as u64);
+        Some(if let Some(calendar) = &planet.calendar {
+            let (season, date, _) = calendar.date(day);
+            format!("{time}  ·  {} {date}", season.name)
+        } else if planet.sky.day.is_some() {
+            format!("{time}  ·  Day {day}")
+        } else {
+            time
+        })
+    });
+    for (mut node, mut text) in &mut labels {
+        show_line(&mut node, label.is_some());
+        if let Some(label) = &label
+            && &text.0 != label
+        {
+            text.0.clone_from(label);
+        }
+    }
 }
 
 #[derive(Component)]
@@ -312,6 +349,37 @@ mod tests {
         assert_eq!(rate.shown, Some(first));
         rate.count(0.6);
         assert!((rate.shown.unwrap() - 2.0 / 0.62).abs() < 1e-3);
+    }
+
+    #[test]
+    fn the_calendar_follows_the_sky_between_clock_messages() {
+        use crate::sky::SkyClock;
+        let content = defaria_core::content::fixture().clone();
+        let day = content.planet().unwrap().sky.day.unwrap();
+        let mut app = App::new();
+        app.insert_resource(content)
+            .init_resource::<SkyClock>()
+            .add_systems(Update, show_calendar);
+        let label = app
+            .world_mut()
+            .spawn((CalendarLabel, Node::default(), Text::default()))
+            .id();
+        app.world_mut()
+            .spawn(local_player(DVec3::ZERO, Look::default()));
+        app.update();
+        assert_eq!(
+            app.world().get::<Node>(label).unwrap().display,
+            Display::None
+        );
+        app.insert_resource(SkyClock {
+            heard: Some(3 * day - 10),
+            ticks: (3 * day) as f64,
+        });
+        app.update();
+        assert_eq!(
+            app.world().get::<Text>(label).unwrap().0,
+            "00:00  ·  Summer 1"
+        );
     }
 
     fn line(app: &mut App, which: Readout) -> Option<String> {

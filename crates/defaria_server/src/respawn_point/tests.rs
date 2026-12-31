@@ -328,6 +328,7 @@ fn no_air_anywhere_waits_for_retry_without_another_death() {
         },
     }];
     app.insert_resource(Weather {
+        kind: None,
         rain: 1.,
         ..default()
     });

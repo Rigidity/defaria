@@ -360,7 +360,7 @@ fn rain_stays_on_its_planet() {
     let mut app = game(&temp_folder("planets-rain"));
     let sky = |app: &App| app.world().resource::<ClearColor>().0;
     let dry = sky(&app);
-    run_more(&mut app, "weather rain 1 600\nwait 500");
+    run_more(&mut app, "weather storm 1 600\nwait 500");
     assert_eq!(app.world().resource::<Clouds>().rain, 1.0);
     let storm = sky(&app);
     assert_ne!(dry, storm);
@@ -372,6 +372,7 @@ fn rain_stays_on_its_planet() {
         let clouds = app.world().resource::<Clouds>();
         assert!(clouds.told);
         assert_eq!(clouds.heard, rain);
+        assert_eq!(clouds.shown.as_deref(), (planet == HOME).then_some("storm"));
         assert_eq!(clouds.rain, rain, "arriving on {planet}");
         assert_eq!(sky(&app), if planet == HOME { storm } else { dry });
     }

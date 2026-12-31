@@ -82,9 +82,11 @@ pub enum ServerCommand {
     Network(IVec3),
     /// Say the world's time, or move it on to a time of day (0 to 1).
     Time(Option<f64>),
+    /// Jump ahead to a local season and day.
+    Season(String, u16),
     /// Say the weather, or set how hard it rains (0 for dry) and, if
     /// given, for how many seconds.
-    Weather(Option<(f32, Option<f64>)>),
+    Weather(Option<(String, f32, Option<f64>)>),
     /// Say which planet this is and the world's others; or send a
     /// player (the one running it, or one named, or by id) to another.
     Planet(Option<(String, Option<String>)>),
@@ -137,8 +139,8 @@ tp <x y z>, loader <x y z> <radius>, health [<amount>], stat <stat> [<amount>], 
 drop <x y z> <item> [<count>], \
 random-ticks <n>, evaporation <speed>, \
 fluids [<x0 y0 z0 x1 y1 z1>], network <x y z>, \
-time [set <midnight|sunrise|noon|sunset|HH:MM|0-1>], \
-weather [clear [<seconds>] | rain [<strength 0-1> [<seconds>]]], \
+time [set <midnight|sunrise|noon|sunset|HH:MM|0-1> | season <name> [day]], \
+weather [clear [<seconds>] | <kind> [<strength 0-1> [<seconds>]]], \
 planet [<planet> [<player>]], \
 save, stop, list, say <text>, op <player>, deop <player>, help";
 
@@ -430,6 +432,11 @@ pub fn parse(line: &str) -> Result<ServerCommand, String> {
             expect(3)?;
             ServerCommand::Network(parse_pos(args)?)
         }
+        "time" if args.first() == Some(&"season") => match args {
+            [_, name] => ServerCommand::Season((*name).into(), 1),
+            [_, name, day] => ServerCommand::Season((*name).into(), parse_number(day)?),
+            _ => return Err("expected time season <name> [day]".into()),
+        },
         "time" => ServerCommand::Time(match args {
             [] => None,
             ["set", when] => Some(defaria_core::day::parse_time_of_day(when).ok_or_else(|| {
@@ -440,7 +447,7 @@ pub fn parse(line: &str) -> Result<ServerCommand, String> {
             })?),
             _ => {
                 return Err(format!(
-                    "`time` takes nothing, or `set` and a time of day: {line}"
+                    "`time` takes nothing, `set` and a time of day, or `season` <name> [day]: {line}"
                 ));
             }
         }),
@@ -460,14 +467,16 @@ pub fn parse(line: &str) -> Result<ServerCommand, String> {
             };
             ServerCommand::Weather(match args {
                 [] => None,
-                ["clear"] => Some((0.0, None)),
-                ["clear", time] => Some((0.0, Some(seconds(time)?))),
-                ["rain"] => Some((1.0, None)),
-                ["rain", how] => Some((strength(how)?, None)),
-                ["rain", how, time] => Some((strength(how)?, Some(seconds(time)?))),
+                ["clear"] => Some(("clear".into(), 0.0, None)),
+                ["clear", time] => Some(("clear".into(), 0.0, Some(seconds(time)?))),
+                [kind] => Some(((*kind).into(), 1.0, None)),
+                [kind, how] => Some(((*kind).into(), strength(how)?, None)),
+                [kind, how, time] if *kind != "clear" => {
+                    Some(((*kind).into(), strength(how)?, Some(seconds(time)?)))
+                }
                 _ => {
                     return Err(format!(
-                        "`weather` takes nothing, `clear` [seconds] or `rain` [strength \
+                        "`weather` takes nothing, `clear` [seconds] or a weather name [strength \
                          [seconds]]: {line}"
                     ));
                 }
@@ -695,19 +704,33 @@ mod tests {
                 "planet fixture:masses Some One",
                 ServerCommand::Planet(Some(("fixture:masses".into(), Some("Some One".into())))),
             ),
+            (
+                "time season Autumn 3",
+                ServerCommand::Season("Autumn".into(), 3),
+            ),
+            (
+                "weather sleet 0.75",
+                ServerCommand::Weather(Some(("sleet".into(), 0.75, None))),
+            ),
             ("time set noon", ServerCommand::Time(Some(0.5))),
             ("time set 18:00", ServerCommand::Time(Some(0.75))),
             ("time set 0.1", ServerCommand::Time(Some(0.1))),
             ("weather", ServerCommand::Weather(None)),
-            ("weather clear", ServerCommand::Weather(Some((0.0, None)))),
+            (
+                "weather clear",
+                ServerCommand::Weather(Some(("clear".into(), 0.0, None))),
+            ),
             (
                 "weather clear 60",
-                ServerCommand::Weather(Some((0.0, Some(60.0)))),
+                ServerCommand::Weather(Some(("clear".into(), 0.0, Some(60.0)))),
             ),
-            ("weather rain", ServerCommand::Weather(Some((1.0, None)))),
+            (
+                "weather rain",
+                ServerCommand::Weather(Some(("rain".into(), 1.0, None))),
+            ),
             (
                 "weather rain 0.5 30",
-                ServerCommand::Weather(Some((0.5, Some(30.0)))),
+                ServerCommand::Weather(Some(("rain".into(), 0.5, Some(30.0)))),
             ),
             ("save", ServerCommand::Save),
             (" / stop ", ServerCommand::Stop),
@@ -793,6 +816,10 @@ mod tests {
             "network 1 2",
             "save now",
             "time set",
+            "time season",
+            "time season fall -1",
+            "weather hail NaN",
+            "weather clear 1 2",
             "time set later",
             "time noon",
             "time set 25:00",

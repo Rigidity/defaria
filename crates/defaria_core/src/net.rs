@@ -404,7 +404,7 @@ pub enum ServerMessage {
     ChunksOf { visit: u32 },
     /// How hard it's raining (`weather::Weather::rain`, 0 for not at
     /// all): sent after `Planet` on each visit and whenever it changes.
-    Weather(f32),
+    Weather(crate::weather::Weather),
     /// The player's crafting queue, first job first, when it changes
     /// (every network tick, while it's making something).
     Crafting(Vec<CraftView>),
