@@ -68,7 +68,7 @@ screenshot target/scenarios/machine-housings/day.png
 wait 1
 time set midnight
 # Give the drill a full recharge after jumping the world clock.
-wait 48
+wait 95
 inspect MachineStatus
 screenshot target/scenarios/machine-housings/night.png
 wait 1
@@ -148,17 +148,20 @@ fill 46 83 57 46 83 57 pump
 fill 48 83 57 48 83 57 outlet
 fill 46 83 56 48 83 56 pipe
 fill 45 82 58 47 82 59 stone
-fill 45 83 57 45 83 60 glass
 camera 45.5 85.5 62.4 0 -23
 wait 8
 screenshot target/scenarios/machine-housings/dry.png
 wait 1
+# A pump can reach through air. Fill the disconnected pump so it stays idle.
+put 42 83 57 fluid 1 water
 fill 46 83 58 46 83 59 water
 wait 18
 network 47 83 56
+inspect MachineActive
 screenshot target/scenarios/machine-housings/flow.png
 wait 1
 time set midnight
 wait 6
+inspect MachineActive
 screenshot target/scenarios/machine-housings/flow-night.png
 wait 1
