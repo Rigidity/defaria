@@ -13,6 +13,8 @@ hotbar 1 none
 camera 48.2 81.93 43.32 0 -5
 wait 75
 screenshot target/scenarios/ambient-blocks/night.png
+wait 11
+screenshot target/scenarios/ambient-blocks/night-later.png
 wait 1
 time set noon
 wait 60

@@ -1021,13 +1021,13 @@ mod tests {
     fn flicker_reaches_the_shader_on_a_single_frame_tile() {
         let mut app = app();
         built_texture(&mut app);
-        let index = fixture_texture("combustion_generator_front_lit") as usize;
+        let index = fixture_texture("fern") as usize;
         let start = index * block_texture::ANIMATION_WORDS;
         let words = table(&app);
         assert_eq!(words[start], 1);
         assert_eq!(
             &words[start + 6..start + block_texture::ANIMATION_WORDS],
-            &[0.0_f32, 1.0, 0.0, 0.4, 2.0].map(f32::to_bits)
+            &[0.25_f32, 0.9, 0.04, 0.1, 0.5].map(f32::to_bits)
         );
     }
 

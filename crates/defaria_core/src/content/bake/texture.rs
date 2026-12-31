@@ -175,11 +175,13 @@ fn animation(def: AnimationDef) -> Result<Animation, String> {
         ));
     }
     if let Some(f) = def.flicker
-        && (!(0.0..=1.0).contains(&f.base)
-            || !(f.base < f.tip && f.tip <= 1.0)
-            || !(0.0..=0.25).contains(&f.motion)
-            || !(0.0..=4.0).contains(&f.glow)
-            || !(0.0 < f.rate && f.rate <= 10.0))
+        && !(0.0 <= f.base
+            && f.base < f.tip
+            && f.tip <= 1.0
+            && (0.0..=0.25).contains(&f.motion)
+            && (0.0..=4.0).contains(&f.glow)
+            && 0.0 < f.rate
+            && f.rate <= 10.0)
     {
         return Err("invalid `flicker`: need 0 <= base < tip <= 1, motion 0 to 0.25, glow 0 to 4 and 0 < rate <= 10".into());
     }

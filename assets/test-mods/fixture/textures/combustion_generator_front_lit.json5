@@ -1,6 +1,5 @@
 // The combustion generator's front while it burns fuel.
 {
-  animation: { flicker: { base: 0, tip: 1, motion: 0, glow: 0.4, rate: 2 } },
   layers: [
     { image: "furnace_front", material: "copper" },
     { image: "furnace_fire", material: "lava" },
