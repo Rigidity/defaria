@@ -259,6 +259,9 @@ impl RefIndex {
 
     /// What `text`, a reference to a `kind` in mod folder `module`, names.
     pub fn resolve(&self, kind: RefKind, text: &str, module: &str) -> Resolved {
+        let Some(text) = reference_id(kind, text) else {
+            return Resolved::Other;
+        };
         // Health is the engine's, not a file's.
         if kind == RefKind::Def(DefKind::Stats) && text == "health" {
             return Resolved::Other;
@@ -318,6 +321,15 @@ impl RefIndex {
     }
 }
 
+/// Structure palettes can store block properties after the id. Air is built in.
+fn reference_id(kind: RefKind, text: &str) -> Option<&str> {
+    if kind != RefKind::Def(DefKind::Blocks) {
+        return Some(text);
+    }
+    let id = text.split_once('[').map_or(text, |(id, _)| id);
+    (id != "air").then_some(id)
+}
+
 /// Every reference in `value`, the contents of `file` (written to
 /// `schema`): a block a shape makes (`stairs(stone)`) is a use of its
 /// shape and of its block, each of its part of the text.
@@ -334,15 +346,11 @@ pub fn uses_in(file: &FileRef, schema: Node, value: &Json) -> Vec<Use> {
             patch: false,
         };
         // Structure keys can include a saved state. Rename only its id.
-        let mut text = text;
-        if kind == RefKind::Def(DefKind::Blocks) {
-            if text == "air" {
-                return;
-            }
-            if let Some((id, _)) = text.split_once('[') {
-                reference.span = Some((0, id.len()));
-                text = id;
-            }
+        let Some(text) = reference_id(kind, text) else {
+            return;
+        };
+        if reference.text.len() != text.len() {
+            reference.span = Some((0, text.len()));
         }
         // A recipe a shape makes has the id of the block it gives.
         let shaped = matches!(
@@ -501,6 +509,12 @@ mod tests {
         );
         assert_eq!(
             index.resolve(RefKind::Def(DefKind::Blocks), "fixture:stone", "anything"),
+            Resolved::Found(stone.clone())
+        );
+        let blocks = RefKind::Def(DefKind::Blocks);
+        assert_eq!(index.resolve(blocks, "air", "fixture"), Resolved::Other);
+        assert_eq!(
+            index.resolve(blocks, "stone[ore=iron]", "fixture"),
             Resolved::Found(stone.clone())
         );
         // A block's item is named by the block.
