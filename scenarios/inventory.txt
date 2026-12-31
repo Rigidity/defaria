@@ -20,13 +20,13 @@ hold KeyE 1                      # open the inventory
 wait 3
 screenshot target/scenarios/inventory/1-open.png
 wait 1
-cursor 914 217                   # expand the three kinds of leaves
+cursor 914 217                   # open the three kinds of leaves
 wait 1
 hold MouseLeft 1
 wait 3
-screenshot target/scenarios/inventory/1-expanded.png
+screenshot target/scenarios/inventory/1-palette.png
 wait 1
-cursor 1016 217                   # the catalog's birch leaves
+cursor 940 235                   # the catalog's birch leaves
 wait 1
 press ShiftLeft                  # shift-click: a hundred of it
 wait 1
