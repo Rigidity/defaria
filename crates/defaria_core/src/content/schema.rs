@@ -2008,9 +2008,9 @@ pub struct HabitatDef<S = StateDef> {
     pub fringe: Option<S>,
     /// Chance of growth at each eligible bank position.
     pub fringe_chance: f32,
-    /// Growth along passage floors and on shelves.
+    /// Growth on any solid floor along passages and on shelves.
     pub plant: Option<S>,
-    /// Growth hanging above paths.
+    /// Growth hanging from any solid ceiling above paths.
     pub hanging: Option<S>,
     /// Share of eligible floor and ceiling positions with growth.
     pub chance: f32,
@@ -2018,6 +2018,8 @@ pub struct HabitatDef<S = StateDef> {
     pub fluid: Option<S>,
     /// Chance of a basin per chamber.
     pub pool_chance: f32,
+    /// Maximum pool radius in blocks, 2 to 4. A solid rim surrounds the pool.
+    pub pool_radius: f32,
     /// Optional patches in the floor. Inherit the local host rock.
     pub deposit: Option<S>,
     /// Share of eligible floor blocks in a patch at sea level and full depth.

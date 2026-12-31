@@ -90,12 +90,14 @@ impl Network {
     fn junction(&self, cell: IVec3) -> Junction {
         let spacing = self.def.spacing;
         let mut key = hash(self.seed ^ splitmix64(&mut (cell.y as u64)), cell.x, cell.z);
-        let mut shift = || spacing / 2 + (splitmix64(&mut key) % 21) as i32 - 10;
+        let jitter = |key: &mut u64, radius: i32| {
+            (splitmix64(key) % (2 * radius + 1) as u64) as i32 - radius
+        };
+        let mut shift = || spacing / 2 + jitter(&mut key, Galleries::HORIZONTAL_JITTER);
         let x = cell.x * spacing + shift();
         let z = cell.z * spacing + shift();
         let y = self.sea - self.def.start - cell.y * self.def.drop
-            + (splitmix64(&mut key) % 9) as i32
-            - 4;
+            + jitter(&mut key, Galleries::VERTICAL_JITTER);
         let pos = IVec3::new(x, y, z);
         Junction { pos, key }
     }
@@ -133,7 +135,7 @@ impl Network {
                             [IVec3::X, IVec3::Z, IVec3::NEG_X, IVec3::NEG_Z][(key % 4) as usize];
                         let mut end = start;
                         end.pos += dir * d.spacing;
-                        end.pos.y = self.sea + 24;
+                        end.pos.y = self.sea + Galleries::EXIT_HEIGHT;
                         self.path(start, end, key, min, max, &mut emit);
                     }
                     if mouths_only || low > top + 28 {
@@ -248,9 +250,9 @@ impl Network {
             let grade = if b.pos.y > self.sea {
                 // A daylight ramp needs only the lower landing. Avoid
                 // cutting the outer ledges out from under the ascent.
-                ((t - 0.20) / 0.80).clamp(0., 1.)
+                ((t - Galleries::EXIT_LANDING) / Galleries::EXIT_GRADE).clamp(0., 1.)
             } else {
-                ((t - 0.13) / 0.74).clamp(0., 1.)
+                ((t - Galleries::PATH_LANDING) / Galleries::PATH_GRADE).clamp(0., 1.)
             };
             let base = a.pos.y + (delta.y as f32 * grade).round() as i32;
             let width = ha.width.lerp(hb.width, t);
@@ -411,8 +413,9 @@ impl Network {
                                 .entry(j.pos)
                                 .or_insert_with(|| room_for_basin(terrain, plan, j.pos))
                     });
-                    let waterline = 2.8 + roll(j.key.rotate_left(31)) * 1.3;
-                    let wet = basin.filter(|_| distance <= 4. && bank < waterline);
+                    let waterline =
+                        (2.8 + roll(j.key.rotate_left(31)) * 1.3) * (h.pool_radius / 4.);
+                    let wet = basin.filter(|_| distance <= h.pool_radius && bank < waterline);
                     let mut floor = h.floor;
                     if let Some(ore) = h.deposit
                         && depth >= h.below as i32

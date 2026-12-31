@@ -4353,9 +4353,9 @@ galleries: {
   scale: 160, squash: 2, depth: 200,
   habitats: [{
     bias: 0, deep: 0, width: 4, radius: 15, height: 10,
-    floor: { block: "stone" }, fluid: { block: "water" }, pool_chance: 1,
+    floor: { block: "stone" }, fluid: { block: "water" }, pool_radius: 4, pool_chance: 1,
     fringe_chance: 0.42, fringe: { block: "mushroom" },
-    plant: { block: "mushroom" }, hanging: { block: "hanging_mushroom" }, chance: 0.05,
+    plant: { block: "loose_stone" }, hanging: { block: "hanging_mushroom" }, chance: 0.05,
     deposit: { block: "stone", properties: { ore: "iron" } }, richness: [0.16, 0.35], below: 0,
   }],
 },
@@ -4379,12 +4379,16 @@ The highest score chooses the room. Passage half width (3–7) and vault
 height (5–16) blend along the path. Room `radius` (9–20) varies locally.
 
 Use a solid watertight `floor`. Optional passable `plant` and `hanging`
-grow on floors and ceilings at `chance`. From `below` blocks under sea
+grow on floors and ceilings at `chance`. Both need either no support rule
+or a `solid` support rule because their host can vary. Only the fringe
+can require a particular substrate. From `below` blocks under sea
 level, a room can have a one-block-deep pool of `fluid` at `pool_chance`
 and patches of solid `deposit`, colored by local strata, around its
-center. `richness` gives the chance per eligible voxel at sea level
-and at `depth`. Between the two it varies linearly. Pools use the planet’s `sea.fill` for their initial level and never refill
-themselves. Optional `fringe` grows on the bank at `fringe_chance` or
+center. Set `pool_radius` to 2–4 blocks. It limits the irregular bank so
+at least one block of sealed rim remains. `richness` gives the chance per
+eligible voxel at sea level and at `depth`. Between the two it varies
+linearly. Pools use the planet’s `sea.fill` for their initial level and
+never refill themselves. Optional `fringe` grows on the bank at `fringe_chance` or
 around the center if no fluid is configured. Probabilities are 0–1.
 
 ### Terrain noise

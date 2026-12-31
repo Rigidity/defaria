@@ -342,6 +342,40 @@ fn deposit_and_basin_begin_at_the_habitats_minimum_depth() {
 }
 
 #[test]
+fn smaller_basins_leave_a_wider_dry_bank() {
+    let mut planet = fixture()
+        .planets
+        .iter()
+        .find(|p| p.id == "fixture:underground")
+        .unwrap()
+        .clone();
+    let mut pool = |radius| {
+        planet.galleries.as_mut().unwrap().habitats[0].pool_radius = radius;
+        let terrain = Terrain::new(TerrainSettings::default().seed, &planet);
+        let center = terrain
+            .galleries
+            .as_ref()
+            .unwrap()
+            .junction(IVec3::ZERO)
+            .pos;
+        let mut at = generated(&terrain);
+        let mut count = 0;
+        for x in -5..=5 {
+            for z in -5..=5 {
+                let offset = IVec3::new(x, -1, z);
+                if at(center + offset) == planet.sea.fluid {
+                    assert!(offset.xz().as_vec2().length() <= radius);
+                    count += 1;
+                }
+            }
+        }
+        count
+    };
+    let small = pool(2.);
+    assert!(small > 0 && small < pool(4.));
+}
+
+#[test]
 fn dry_fringe_only_grows_on_the_configured_floor() {
     let mut planet = fixture()
         .planets

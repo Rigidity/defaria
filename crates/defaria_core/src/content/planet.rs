@@ -78,6 +78,18 @@ pub const GRAVITY: (f32, f32) = (0.1, 4.0);
 
 pub type Galleries = super::schema::GalleriesDef<BlockState>;
 
+// The generator and the slope limits below must agree on the shortest
+// possible run and the largest rise between jittered junctions.
+impl Galleries {
+    pub const HORIZONTAL_JITTER: i32 = 10;
+    pub const VERTICAL_JITTER: i32 = 4;
+    pub const EXIT_HEIGHT: i32 = 24;
+    pub const EXIT_LANDING: f32 = 0.20;
+    pub const EXIT_GRADE: f32 = 1. - Self::EXIT_LANDING;
+    pub const PATH_LANDING: f32 = 0.13;
+    pub const PATH_GRADE: f32 = 1. - 2. * Self::PATH_LANDING;
+}
+
 /// A planet, baked.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Planet {
@@ -845,8 +857,14 @@ fn bake_galleries(
     check("galleries.spacing", spacing, 72., 160.)?;
     // Worst case after junction jitter and the level landings on
     // each curve. Keep even the shortest route to one block per step.
-    let max_drop = (spacing / 2.).min((spacing - 20.) * 0.74 - 8.).floor();
-    let max_start = (spacing * 0.8 - 24. - 4.).min(64.).floor();
+    let shortest = spacing - 2. * Galleries::HORIZONTAL_JITTER as f32;
+    let jitter = Galleries::VERTICAL_JITTER as f32;
+    let max_drop = (spacing / 2.)
+        .min(shortest * Galleries::PATH_GRADE - 2. * jitter)
+        .floor();
+    let max_start = (spacing * Galleries::EXIT_GRADE - Galleries::EXIT_HEIGHT as f32 - jitter)
+        .min(64.)
+        .floor();
     check("galleries.drop", def.drop as f32, 28., max_drop)?;
     check("galleries.start", def.start as f32, 20., max_start)?;
     check("galleries.entrances", def.entrances, 0., 1.)?;
@@ -871,6 +889,7 @@ fn bake_galleries(
             ("height", h.height, 5., 16.),
             ("chance", h.chance, 0., 1.),
             ("pool_chance", h.pool_chance, 0., 1.),
+            ("pool_radius", h.pool_radius, 2., 4.),
             ("fringe_chance", h.fringe_chance, 0., 1.),
             ("richness[0]", h.richness[0], 0., 1.),
             ("richness[1]", h.richness[1], 0., 1.),
@@ -910,6 +929,21 @@ fn bake_galleries(
         let fringe = h.fringe.as_ref().map(plant).transpose()?;
         let standing = h.plant.as_ref().map(plant).transpose()?;
         let hanging = h.hanging.as_ref().map(plant).transpose()?;
+        // Paths can cross soil, exposed veins and different host strata.
+        // Only fringe, which is always on the configured floor, can
+        // depend on a particular substrate.
+        for block in [standing, hanging].into_iter().flatten() {
+            if content
+                .block_of(block)
+                .support
+                .as_ref()
+                .is_some_and(|s| !matches!(s.by, super::SupportBy::Solid))
+            {
+                return Err(format!(
+                    "{at}: plant and hanging must allow any solid support"
+                ));
+            }
+        }
         use super::Direction::{Down, Up};
         for (growth, side, on) in [
             (fringe, Down, floor),
@@ -940,6 +974,7 @@ fn bake_galleries(
             hanging,
             chance: h.chance,
             pool_chance: h.pool_chance,
+            pool_radius: h.pool_radius,
             richness: h.richness,
             below: h.below,
         });
@@ -2319,6 +2354,25 @@ mod tests {
 
     fn load(text: &str) -> Content {
         Content::from_mods(test_mods(&[("planets/mine.json5", text)]))
+    }
+
+    #[test]
+    fn only_gallery_fringe_can_require_a_specific_substrate() {
+        let text = std::fs::read_to_string(
+            crate::content::assets_dir().join("test-mods/fixture/planets/underground.json5"),
+        )
+        .unwrap();
+        let mut def: PlanetDef = json5::from_str(&text).unwrap();
+        let ground = fixture().planet().unwrap().ground;
+        let galleries = def.galleries.as_mut().unwrap();
+        let bake = |g: &crate::content::schema::GalleriesDef| {
+            bake_galleries(g, fixture(), "fixture", ground)
+        };
+        bake(galleries).unwrap();
+        // A mushroom stands on rock and the bank but not on sandy soil.
+        let h = &mut galleries.habitats[0];
+        h.plant = h.fringe.clone();
+        assert!(bake(galleries).unwrap_err().contains("any solid support"));
     }
 
     #[test]

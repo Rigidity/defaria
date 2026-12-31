@@ -46,8 +46,8 @@
     scale: 160, squash: 2, depth: 200,
     habitats: [{
       bias: 0, deep: 0, width: 4, radius: 15, height: 10,
-      floor: { block: "stone" }, fluid: { block: "water" }, pool_chance: 1,
-      fringe_chance: 0.42, fringe: { block: "mushroom" }, plant: { block: "mushroom" }, hanging: { block: "hanging_mushroom" }, chance: 0.05,
+      floor: { block: "stone" }, fluid: { block: "water" }, pool_radius: 4, pool_chance: 1,
+      fringe_chance: 0.42, fringe: { block: "mushroom" }, plant: { block: "loose_stone" }, hanging: { block: "hanging_mushroom" }, chance: 0.05,
       deposit: { block: "stone", properties: { ore: "iron" } }, richness: [0.16, 0.35], below: 0,
     }],
   },
