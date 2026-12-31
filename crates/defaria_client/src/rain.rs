@@ -731,7 +731,7 @@ mod tests {
                 transform.translation = start;
             }
             app.update();
-            let velocity = |index| {
+            let mut velocity = |index| {
                 let (_, at) = drops
                     .iter(app.world())
                     .find(|(d, _)| d.index == index)
