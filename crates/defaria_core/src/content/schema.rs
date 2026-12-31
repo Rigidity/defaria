@@ -972,7 +972,7 @@ pub struct DropDef {
     #[serde(default)]
     pub when: BTreeMap<String, Condition>,
     /// The tool it takes: it drops only when mined with one of this kind,
-    /// of this level or more. Left out, however the block breaks.
+    /// of this level or more. With neither tool condition, any tool or hand.
     #[serde(default)]
     pub tool: Option<MaterialToolDef>,
     /// Skip this drop with a matching tool of at least this level.

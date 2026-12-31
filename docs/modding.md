@@ -1906,7 +1906,8 @@ drops: [
 - **`tool`**: `{ kind: "shears", level: 1 }` drops it only when the block
   is mined with a [tool](#tools) of that kind in hand, of that level or
   more (default 0): a comb of honey for a knife, ice whole for a fine
-  enough pickaxe. Left out, it drops however the block breaks. It says
+  enough pickaxe. Without either `tool` or `unless_tool`, it drops
+  however the block breaks. It says
   only what's given: what tool the block needs is its own `tool`. Naming
   one no item is is an error. When it's the block's own item that takes a
   tool, a survival player who looks at the block without that tool in hand

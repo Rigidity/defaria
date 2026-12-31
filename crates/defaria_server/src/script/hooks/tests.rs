@@ -1284,7 +1284,8 @@ fn moss_plants_only_on_top_of_dirt_in_dry_empty_space() {
             .block_state("defaria:soil", &[(name, value)])
             .unwrap()
     };
-    let patch = block("defaria:velvet_moss");
+    let look = Vec3::new(0.4, -0.9, 0.1).normalize();
+    let patch = content.placed(block("defaria:velvet_moss"), Direction::Up, look);
     let above = AT + IVec3::Y;
     let air = BlockState::AIR;
     let up = Direction::Up;
@@ -1314,6 +1315,7 @@ fn moss_plants_only_on_top_of_dirt_in_dry_empty_space() {
             copy: None,
             view: PlayerView {
                 mode: GameMode::Survival,
+                look,
                 target: Some((AT, Some(face))),
                 ..player()
             },
