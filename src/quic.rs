@@ -1778,11 +1778,18 @@ mod tests {
         mut told: Option<String>,
     ) -> Option<String> {
         eventually("dropped", || connection.close_reason().is_some());
-        for message in messages.try_iter() {
-            if let ServerMessage::Dropped(why) = message {
-                told = Some(why);
+        // Quinn can report the close before the reader forwards the final
+        // frame. Only the reader dropping its sender means we're done.
+        eventually("finished reading control messages", || {
+            loop {
+                match messages.try_recv() {
+                    Ok(ServerMessage::Dropped(why)) => told = Some(why),
+                    Ok(_) => (),
+                    Err(mpsc::TryRecvError::Empty) => return false,
+                    Err(mpsc::TryRecvError::Disconnected) => return true,
+                }
             }
-        }
+        });
         told
     }
 
