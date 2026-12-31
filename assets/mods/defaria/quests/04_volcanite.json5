@@ -1,7 +1,7 @@
 {
   line: "First steps",
   title: "Volcanite",
-  text: "Volcanite is most common in the Ancient Valleys. Look for red-orange flecks in rock a few blocks underground. Mine the ore with a pickaxe. Open your inventory, search for Volcanite in the crafting list and choose Make 1. Each block gives back its rock and one or two chunks of furnace fuel.",
+  text: "Volcanite is most common in the Ancient Valleys. Look for red-orange flecks in the rock.",
   goals: [
     { mine: { block: "stone", when: { ore: "volcanite" } }, text: "Mine Volcanite ore" },
     { make: "volcanite", text: "Split the ore into Volcanite chunks" },
