@@ -355,6 +355,10 @@ impl Grid {
         if y < first || y > self.top {
             return None;
         }
+        // The usual streamed cylinder has no gaps.
+        if self.layers.len() - 1 == self.top.abs_diff(first) as usize {
+            return Some(y - first);
+        }
         Some(self.layers.partition_point(|&low| low <= y) as i32 - 1)
     }
 
@@ -395,24 +399,28 @@ impl Grid {
         if let Some(i) = self.index_at(eye) {
             entered[i] = 1 << 6;
         }
-        // Each step: the chunk, the face it was entered by (none for the
-        // eye's) and the directions taken to get there.
+        // A path never reverses on any axis, so the directions it
+        // took depend only on its endpoint. Every step increases
+        // Manhattan distance by one. FIFO therefore collects *all*
+        // entrances before a cell is popped, even if a later entrance
+        // is the only one that can see a particular exit.
         queue.push_back((eye, None::<usize>, 0u8));
-        while let Some((coord, by, taken)) = queue.pop_front() {
-            let open = match by {
-                None => ChunkOpenings::OPEN,
-                Some(_) => self
-                    .index_at(coord)
-                    .and_then(|i| self.cells[i])
-                    .unwrap_or(ChunkOpenings::OPEN),
+        while let Some((coord, index, taken)) = queue.pop_front() {
+            let (open, entrances) = if let Some(i) = index {
+                (self.cells[i].unwrap_or(ChunkOpenings::OPEN), entered[i])
+            } else {
+                // The eye can also start just outside the horizontal box.
+                (ChunkOpenings::OPEN, 0)
             };
+            if open == ChunkOpenings::CLOSED {
+                continue;
+            }
             for (face, step) in FACES.iter().enumerate() {
-                // Never back against a direction already taken.
                 if taken & (1 << opposite(face)) != 0 {
                     continue;
                 }
-                if let Some(by) = by
-                    && !open.connects(by, face)
+                if open != ChunkOpenings::OPEN
+                    && !(0..6).any(|by| entrances & (1 << by) != 0 && open.connects(by, face))
                 {
                     continue;
                 }
@@ -420,12 +428,10 @@ impl Grid {
                 let Some(i) = self.index_at(next) else {
                     continue;
                 };
-                let into = opposite(face);
-                if entered[i] & (1 << into) != 0 || entered[i] & (1 << 6) != 0 {
-                    continue;
+                if entered[i] == 0 {
+                    queue.push_back((next, Some(i), taken | 1 << face));
                 }
-                entered[i] |= 1 << into;
-                queue.push_back((next, Some(into), taken | 1 << face));
+                entered[i] |= 1 << opposite(face);
             }
         }
         Reached {
@@ -458,6 +464,99 @@ mod tests {
     use super::*;
     use bevy::platform::collections::HashSet;
     use defaria_core::content::{BlockState, block, fixture};
+
+    // Independent reference: walk every incoming face separately,
+    // carrying the path history rather than inferring it from the eye.
+    impl Grid {
+        fn reference_reach(&self, eye: IVec3) -> Reached<'_> {
+            let mut entered = vec![0u8; self.cells.len()];
+            let mut queue = VecDeque::new();
+            // Walked by `x`, layer and `z`.
+            let Some(layer) = self.layer(eye.y) else {
+                return Reached {
+                    grid: self,
+                    entered,
+                };
+            };
+            let eye = IVec3::new(eye.x, layer, eye.z);
+            if let Some(i) = self.index_at(eye) {
+                entered[i] = 1 << 6;
+            }
+            // Each step: the chunk, the face it was entered by (none for the
+            // eye's) and the directions taken to get there.
+            queue.push_back((eye, None::<usize>, 0u8));
+            while let Some((coord, by, taken)) = queue.pop_front() {
+                let open = match by {
+                    None => ChunkOpenings::OPEN,
+                    Some(_) => self
+                        .index_at(coord)
+                        .and_then(|i| self.cells[i])
+                        .unwrap_or(ChunkOpenings::OPEN),
+                };
+                for (face, step) in FACES.iter().enumerate() {
+                    // Never back against a direction already taken.
+                    if taken & (1 << opposite(face)) != 0 {
+                        continue;
+                    }
+                    if let Some(by) = by
+                        && !open.connects(by, face)
+                    {
+                        continue;
+                    }
+                    let next = coord + *step;
+                    let Some(i) = self.index_at(next) else {
+                        continue;
+                    };
+                    let into = opposite(face);
+                    if entered[i] & (1 << into) != 0 || entered[i] & (1 << 6) != 0 {
+                        continue;
+                    }
+                    entered[i] |= 1 << into;
+                    queue.push_back((next, Some(into), taken | 1 << face));
+                }
+            }
+            Reached {
+                grid: self,
+                entered,
+            }
+        }
+    }
+
+    #[test]
+    fn entry_faces_match_the_path_walk() {
+        let mut seed = 47u32;
+        for _ in 0..32 {
+            let mut chunks = Vec::new();
+            for z in -3..=3 {
+                for y in [-1000, -1, 0, 1, 1000] {
+                    for x in -3..=3 {
+                        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                        let open = match seed % 5 {
+                            0 => continue,
+                            1 => ChunkOpenings::OPEN,
+                            2 => ChunkOpenings::CLOSED,
+                            _ => ChunkOpenings((seed >> 17) as u16),
+                        };
+                        chunks.push((IVec3::new(x, y, z), open));
+                    }
+                }
+            }
+            let grid = Grid::of(chunks.iter().copied());
+            for eye in [
+                IVec3::ZERO,
+                IVec3::new(-3, -1000, 3),
+                IVec3::new(2, 500, -2),
+                IVec3::new(4, 1, 0),
+                IVec3::new(0, 0, -4),
+            ] {
+                assert_eq!(
+                    grid.reach(eye).entered,
+                    grid.reference_reach(eye).entered,
+                    "{eye}"
+                );
+            }
+        }
+    }
 
     fn open(state: BlockState) -> bool {
         !fixture().state(state).is_opaque()
@@ -757,10 +856,13 @@ mod tests {
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, ChunkMapPlugin, ChunkCullingPlugin))
             .insert_resource(fixture().clone());
-        app.world_mut().spawn((
-            EyeView,
-            GlobalTransform::from_translation(Vec3::new(8.0, 8.0, 8.0)),
-        ));
+        let eye = app
+            .world_mut()
+            .spawn((
+                EyeView,
+                GlobalTransform::from_translation(Vec3::new(8.0, 8.0, 8.0)),
+            ))
+            .id();
         for x in 0..3 {
             let block = if x == 2 {
                 block("stone")
@@ -788,5 +890,25 @@ mod tests {
             assert!(frames <= LOADS_WAIT_FRAMES + 2, "never hidden");
         }
         assert!(frames > 1, "walked at once");
+
+        // A pending load must not delay a camera crossing or a jump.
+        insert_chunk(
+            &mut app,
+            IVec3::X * 4,
+            (Chunk::filled(BlockState::AIR), Visibility::default()),
+        );
+        let move_eye = |app: &mut App, x| {
+            *app.world_mut().get_mut::<GlobalTransform>(eye).unwrap() =
+                GlobalTransform::from_translation(Vec3::new(x, 8.0, 8.0));
+            app.update();
+        };
+        move_eye(&mut app, 31.99);
+        assert!(hidden(&app));
+        move_eye(&mut app, 32.0);
+        assert!(!hidden(&app), "opaque eye shows everything");
+        move_eye(&mut app, 64.0);
+        assert!(!hidden(&app), "on the far side");
+        move_eye(&mut app, 8.0);
+        assert!(hidden(&app), "back behind the wall");
     }
 }
