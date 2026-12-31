@@ -1692,6 +1692,44 @@ fn withdrawals_and_shortcut_edits_follow_inbox_order() {
     }
 }
 
+#[test]
+fn dragging_a_charging_pack_binds_the_copy_with_its_latest_charge() {
+    use defaria_client::net::ToServer;
+    use defaria_core::{
+        hotbar::Hotbar,
+        net::{Bind, ClientMessage, Transfer},
+        player::Player,
+        portable::{Cell, charge},
+    };
+    let mut app = game();
+    run_more(
+        &mut app,
+        "fill 64 70 89 64 70 89 cell_charger\nwait 3\nput 64 70 89 charging 1 flight_pack\nwait 3",
+    );
+    open(&mut app);
+    let content = app.world().resource::<Content>().clone();
+    let server = crate::headless::server(&mut app);
+    let machine = server.resource::<BlockEntities>().get(FURNACE).unwrap();
+    let mut slots = server.get_mut::<Slots>(machine).unwrap();
+    let pack = slots.0[0].slots[0].as_mut().unwrap();
+    let seen = pack.clone();
+    assert_eq!(charge(&content, pack, 17), 17);
+    app.world_mut()
+        .write_message(ToServer(ClientMessage::Transfer(Transfer::OutOfMachine {
+            group: 0,
+            index: 0,
+            stack: seen,
+            bind: Some(Bind { slot: 4, saw: None }),
+        })));
+    run_more(&mut app, "wait 3");
+    let server = crate::headless::server(&mut app);
+    assert!(server.get::<Slots>(machine).unwrap().0[0].slots[0].is_none());
+    let mut players = server.query_filtered::<(&Hotbar, &Inventory), With<Player>>();
+    let (bar, inventory) = players.single(server).unwrap();
+    let taken = inventory.copy(bar.copy(4).unwrap()).unwrap();
+    assert_eq!(Cell::read(&content, taken).unwrap().charge, 17);
+}
+
 /// A tool taken out of a machine onto the hotbar has a slot of its own: one
 /// like it that another slot names keeps its.
 #[test]
