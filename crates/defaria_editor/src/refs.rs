@@ -333,6 +333,17 @@ pub fn uses_in(file: &FileRef, schema: Node, value: &Json) -> Vec<Use> {
             key,
             patch: false,
         };
+        // Structure keys can include a saved state. Rename only its id.
+        let mut text = text;
+        if kind == RefKind::Def(DefKind::Blocks) {
+            if text == "air" {
+                return;
+            }
+            if let Some((id, _)) = text.split_once('[') {
+                reference.span = Some((0, id.len()));
+                text = id;
+            }
+        }
         // A recipe a shape makes has the id of the block it gives.
         let shaped = matches!(
             kind,

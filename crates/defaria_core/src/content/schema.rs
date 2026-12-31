@@ -3315,6 +3315,7 @@ fn yes() -> bool {
 pub struct StructureDef {
     /// What each character means: a block state, named as in a save
     /// (`log[axis=y,wood=oak]`). A space leaves a voxel as it is.
+    #[schemars(extend("x-ref" = "blocks"))]
     pub key: BTreeMap<String, String>,
     /// From the bottom up; each a list of rows, north to south, each
     /// row's characters west to east.
