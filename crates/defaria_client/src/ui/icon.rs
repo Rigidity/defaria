@@ -13,6 +13,7 @@ use bevy::{
     image::{ImageSampler, ImageSamplerDescriptor},
     prelude::*,
     render::render_resource::{Extent3d, TextureDimension, TextureFormat},
+    tasks::{ComputeTaskPool, ParallelSlice},
 };
 
 use crate::{
@@ -75,8 +76,23 @@ fn draw_icons(
     if !tiles.is_changed() || tiles.0.is_empty() {
         return;
     }
-    for (item, handle) in content.item_states.iter().zip(&icons.0) {
-        let pixels = raster::item_icon(&content, item, &tiles.0);
+    // Block icons take much longer than flat tiles. Small batches spread
+    // them across workers even when similar items are grouped together.
+    // par_chunk_map preserves item order, so handles stay paired on reload.
+    let batches = content
+        .item_states
+        .par_chunk_map(ComputeTaskPool::get(), 8, |_, items| {
+            items
+                .iter()
+                .map(|item| raster::item_icon(&content, item, &tiles.0))
+                .collect::<Vec<_>>()
+        });
+    for ((item, handle), pixels) in content
+        .item_states
+        .iter()
+        .zip(&icons.0)
+        .zip(batches.into_iter().flatten())
+    {
         if let Err(error) = images.insert(handle, icon_image(pixels)) {
             error!("can't store the icon of {}: {error}", item.name);
         }
@@ -173,14 +189,22 @@ mod tests {
         );
 
         // The tiles arrive: every icon is drawn, one per item state.
-        let tile = [200u8, 100, 50, 255].repeat(256);
-        app.insert_resource(BlockTiles(vec![tile; fixture().textures.len()]));
+        let tiles = (0..fixture().textures.len())
+            .map(|i| [i as u8, (i >> 8) as u8, 50, 255].repeat(256))
+            .collect();
+        app.insert_resource(BlockTiles(tiles));
         app.update();
         let images = app.world().resource::<Assets<Image>>();
         let icons = app.world().resource::<ItemIcons>();
         assert_eq!(icons.0.len(), fixture().item_states.len());
-        for handle in &icons.0 {
-            assert!(images.get(handle).is_some());
+        let tiles = app.world().resource::<BlockTiles>();
+        for (item, handle) in fixture().item_states.iter().zip(&icons.0) {
+            let expected = raster::item_icon(fixture(), item, &tiles.0);
+            assert!(
+                images.get(handle).unwrap().data.as_ref() == Some(&expected.data),
+                "{}",
+                item.name
+            );
         }
         let last = ItemState(fixture().item_states.len() as u32 - 1);
         assert!(images.get(icons.get(last).unwrap()).is_some());
