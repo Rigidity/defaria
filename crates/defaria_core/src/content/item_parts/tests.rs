@@ -382,10 +382,18 @@ fn the_base_games_mending_never_costs_more_than_a_new_part() {
                     // Cells also need other ingredients. Count only the
                     // matching metal, even if the others cost nothing.
                     let (from, needs) = takes(new).unwrap_or_else(|| {
-                        let needs = new.inputs.iter().filter_map(|input| match input {
-                            RecipeInput::Item { items, count, .. } if items.as_slice() == [with] => Some(*count),
-                            _ => None,
-                        }).sum::<u32>();
+                        let needs = new
+                            .inputs
+                            .iter()
+                            .filter_map(|input| match input {
+                                RecipeInput::Item { items, count, .. }
+                                    if items.as_slice() == [with] =>
+                                {
+                                    Some(*count)
+                                }
+                                _ => None,
+                            })
+                            .sum::<u32>();
                         (with, needs)
                     });
                     // In what's made of what the new one takes: five sticks

@@ -2777,8 +2777,8 @@ mod tests {
         );
     }
 
-    /// The base game's drill does a pickaxe's and a shovel's work: slower
-    /// than its bit's pickaxe cold, faster hot, and lasting longer. Every
+    /// The base game's drill does a pickaxe's and a shovel's work: faster
+    /// than its bit's pickaxe cold, faster still hot, and lasting longer. Every
     /// pair of metals can be made.
     #[test]
     fn the_base_games_drill() {
