@@ -1201,6 +1201,11 @@ fn pipes_keep_their_fluid_when_an_autosave_falls_on_an_unload() {
         let folder = root.join(name);
         {
             let mut app = app(Some(&folder));
+            // A slow initial load can already have started an autosave.
+            app.world_mut()
+                .resource_mut::<StreamingSettings>()
+                .autosave_seconds = f32::INFINITY;
+            crate::testing::finish_saving(&mut app);
             fill(&mut app, line(10), line(21), block("fixture:pipe"));
             assert_eq!(water_on(&app, line(10)), 0);
             let id = app.world().resource::<Networks>().at(line(10)).unwrap();
@@ -1231,7 +1236,7 @@ fn pipes_keep_their_fluid_when_an_autosave_falls_on_an_unload() {
             app.update();
             app.world_mut()
                 .resource_mut::<StreamingSettings>()
-                .autosave_seconds = 1000.0;
+                .autosave_seconds = f32::INFINITY;
             settle(&mut app);
             crate::testing::finish_saving(&mut app);
             assert!(save_failure(app.world()).is_none());
