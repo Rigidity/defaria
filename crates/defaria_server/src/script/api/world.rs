@@ -424,9 +424,9 @@ impl Call<'_, '_, '_> {
                 let rain = if local
                     && weather.raining()
                     && (self.block(pos).is_none()
-                        || self
-                            .light(pos + IVec3::Y)
-                            .is_none_or(|light| light.sky() != defaria_core::content::MAX_LIGHT)
+                        || self.light(pos + IVec3::Y).is_none_or(|light| {
+                            light.get(defaria_core::light::SKY) != defaria_core::content::MAX_LIGHT
+                        })
                         || defaria_core::weather::under_roof(self.content, pos, |at| {
                             self.block(at)
                         })) {
