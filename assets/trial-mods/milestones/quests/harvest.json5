@@ -1,6 +1,6 @@
 {
   line: "Optional milestones",
   title: "First Harvest",
-  text: "Water a Growing Bed beside a flower or Ribbon Grass. Mine the new growth on the bed.",
-  goals: [{ script: "picked", text: "Harvest a crop on a Growing Bed" }],
+  text: "Plant a crop on tilled soil and water it. Use the ripe plant to pick it and leave a sprout, or mine it.",
+  goals: [{ script: "picked", text: "Harvest a mature crop" }],
 }

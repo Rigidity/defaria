@@ -11,19 +11,27 @@ hold MouseLeft 1
 wait 4
 hold MouseLeft 5
 wait 4
-quests # wild flower
-fill 48 80 44 48 80 44 growing_bed
-fill 48 81 44 48 81 44 honeybell
+fill 48 80 44 48 80 44 growing_bed[kind=loam]
+fill 48 81 44 48 81 44 crop_honeybell[stage=young]
+wait 6
+hold MouseRight 1
 wait 5
 hold MouseLeft 5
+wait 6
+quests # wild flower and immature crop
+fill 48 81 44 48 81 44 crop_honeybell[stage=ripe]
+wait 5
+hold MouseRight 1
 wait 6
 quests # harvest
 screenshot target/scenarios/milestones/harvest.png
 wait 1
+camera 48.5 84 44.5 0 10 # aim away from the sprout to analyse the ingot
 hotbar 1 ingot
 wait 5
 hold MouseRight 1
 wait 5
+camera 48.5 84 44.5 0 -90
 give silven_plate 1
 wait 5
 fill 48 81 44 48 81 44 stone[rock=saltstone]
@@ -38,6 +46,10 @@ hold MouseLeft 5
 wait 6
 quests # all three
 hold KeyJ 1
+wait 5
+cursor 330 400
+wait 2
+scroll -10
 wait 5
 screenshot target/scenarios/milestones/log.png
 wait 1
