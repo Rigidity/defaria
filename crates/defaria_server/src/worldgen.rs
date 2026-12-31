@@ -1250,12 +1250,14 @@ impl Terrain {
             {
                 for side in SIDES {
                     let next = pos + side;
-                    if pool.contains(next) {
-                        continue;
-                    }
+                    // The plan also includes pools in neighboring columns and
+                    // at other depths. Only look up neighbors we can write.
                     let Some(at) = local(next) else {
                         continue;
                     };
+                    if pool.contains(next) {
+                        continue;
+                    }
                     // Over its fluid, below its surface, the fluid would
                     // rise to level with the rest.
                     let holds = side != IVec3::Y || pos.y < pool.surface;
