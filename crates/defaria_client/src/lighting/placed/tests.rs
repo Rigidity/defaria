@@ -261,3 +261,66 @@ fn extension_depends_on_the_source_even_at_low_peaks() {
         }
     }
 }
+
+#[test]
+fn merging_floods_matches_writing_together_above_and_under_water() {
+    let mut together = Colors::new();
+    let mut first = Colors::new();
+    let mut second = Colors::new();
+    // Different row orders, a shared row, a shared wet voxel and a row
+    // lit only by the second batch. Include both falloff curves.
+    for (batch, indices, rgb, extended) in [
+        (&mut first, [32, 1, 2], [255, 20, 60], false),
+        (&mut second, [2, 3, 48], [10, 70, 255], true),
+    ] {
+        for index in indices {
+            let dim = if index == 2 || index == 48 { 3 } else { 0 };
+            batch.put(index, rgb, 11, dim, extended);
+            together.put(index, rgb, 11, dim, extended);
+        }
+    }
+    first.merge(second);
+    for i in 0..CHUNK_VOLUME {
+        assert_eq!(first.at(i), together.at(i), "voxel {i}");
+    }
+}
+
+#[test]
+fn a_large_refresh_matches_isolated_pairs_after_border_lamps_are_removed() {
+    ComputeTaskPool::get_or_init(|| bevy::tasks::TaskPoolBuilder::new().num_threads(2).build());
+    let mut here = Chunk::default();
+    let mut next = Chunk::default();
+    here.put(AT + IVec3::X * 7, block("red_lamp"));
+    next.put(AT - IVec3::X * 8, block("blue_lamp"));
+    let mut all = Tints::default();
+    let mut pair = Tints::default();
+    for right in [&next, &Chunk::default()] {
+        // Even after removal there are enough source chunks for two batches.
+        let coords: HashSet<_> = (0..36)
+            .flat_map(|z| [0, 1].map(|x| ChunkCoord(IVec3::new(x, 0, z * 3))))
+            .collect();
+        all.refresh(
+            fixture(),
+            false,
+            coords.clone(),
+            |c| {
+                coords
+                    .contains(&c)
+                    .then_some(if c.0.x == 0 { &here } else { right })
+            },
+            &mut HashSet::new(),
+        );
+        refresh(&mut pair, fixture(), &here, Some(right), HERE);
+        refresh(&mut pair, fixture(), &here, Some(right), NEXT);
+        for coord in coords {
+            let expected = ChunkCoord(IVec3::X * coord.0.x);
+            for i in 0..CHUNK_VOLUME {
+                let p = Chunk::position_of(i);
+                assert_eq!(
+                    read(&all, coord.origin() + p),
+                    read(&pair, expected.origin() + p)
+                );
+            }
+        }
+    }
+}
