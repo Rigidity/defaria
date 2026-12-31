@@ -1,9 +1,13 @@
 // Holds any number of any items, up to a weight. Tubes put items in through
-// its top and take them out of its bottom: the Veyrite sockets.
+// its top and take them out of its bottom.
 {
-  name: "Crate",
+  name: "{wood} Crate",
+  properties: { wood: { materials: "#wood", default: "sailwood" } },
   model: "cube",
-  textures: { side: "crate_side", end: "crate_end" },
+  textures: {
+    side: { texture: "crate_side", materials: { wood: "{wood}" } },
+    end: { texture: "crate_end", materials: { wood: "{wood}" } },
+  },
   hardness: 1.5,
   made_of: "#wood",
   weight: 3,

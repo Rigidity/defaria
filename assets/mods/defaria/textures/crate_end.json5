@@ -1,7 +1,6 @@
-// The end of a crate, with a Veyrite socket: a port onto the item network.
 {
   layers: [
-    { image: "crate_end", material: "brindle" },
-    { image: "port", material: "veyrite" },
+    { image: "crate_end", material: "$wood" },
+    { image: "crate_nails", material: "brindle" },
   ],
 }

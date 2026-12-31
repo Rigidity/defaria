@@ -1,0 +1,10 @@
+{
+  line: "First steps",
+  title: "Metalworking",
+  text: "Split Brindle ore by hand, then smelt the chunk in a furnace.",
+  goals: [
+    { mine: { block: "stone", when: { ore: "brindle" } }, text: "Mine Brindle ore" },
+    { make: { item: "metal_chunk", when: { metal: "brindle" } }, text: "Make a Brindle Chunk" },
+    { have: { item: "ingot", when: { metal: "brindle" } }, text: "Collect a Brindle Ingot" },
+  ],
+}

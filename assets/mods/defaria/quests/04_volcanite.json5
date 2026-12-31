@@ -1,0 +1,9 @@
+{
+  line: "First steps",
+  title: "Volcanite",
+  text: "Volcanite is most common in the Ancient Valleys. Look for red-orange flecks in the rock.",
+  goals: [
+    { mine: { block: "stone", when: { ore: "volcanite" } }, text: "Mine Volcanite ore" },
+    { make: "volcanite", text: "Split the ore into Volcanite chunks" },
+  ],
+}

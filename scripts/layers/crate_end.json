@@ -1,12 +1,25 @@
 {
-  "source": "drafts/machines/ceramic-crate-latch_2_top.png",
+  "source": "drafts/building/violet-vertical-boards_3.png",
   "layers": {
-    "crate_end": {
-      "key": "c",
-      "levels": [
-        1,
-        7
-      ]
-    }
-  }
+    "crate_end": { "key": "w", "levels": [2, 6] }
+  },
+  "note": "Continue the nailed frame around the lid and deepen the seams between planks.",
+  "shades": [
+    "2667666665666761",
+    "6044544445444051",
+    "5411111111111441",
+    "54...1....1..431",
+    "54...1....1..431",
+    "53...1....1..441",
+    "54...1....1..431",
+    "54...1....1..431",
+    "53...1....1..431",
+    "53...1....1..421",
+    "54...1....1..431",
+    "53...1....1..431",
+    "43...1....1..421",
+    "4666566656666551",
+    "5034434433443041",
+    "1111111111111110"
+  ]
 }

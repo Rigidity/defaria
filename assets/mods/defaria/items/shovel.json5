@@ -17,16 +17,16 @@
     handle: { item: "stick" },
   },
   // Shovels work dirt, sand and the like (materials' `tool`). Each hit takes its
-  // share of the head's damage. Stone digs dirt or sand in two hits.
-  // Metal shovels still take one, even through turf.
+  // share of the head's damage. Greystone digs dirt in four
+  // hits, Brindle in three and Luma in two.
   tool: {
     kind: "shovel",
-    damage: { base: 0.65, materials: { head: 1 }, default: 0.35 },
+    damage: { base: 0.55, materials: { head: 1 }, default: 0.35 },
     level: { materials: { head: 1 }, default: 0 },
     // Its head's `tool_durability`.
     durability: { materials: { head: 1 } },
     // How much of it each hit costs.
-    wear: 2.5,
+    wear: 1,
   },
   category: "tools",
 }

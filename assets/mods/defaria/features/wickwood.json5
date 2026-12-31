@@ -2,7 +2,7 @@
   type: "tree",
   log: { block: "log", properties: { wood: "wickwood", axis: "y" } },
   leaves: { block: "leaves", properties: { wood: "wickwood" } },
-  felling: { tool: "axe", cost: 0.3 },
+  felling: { tool: "axe", cost: 0.4 },
   leaf_decay: 60,
   forms: [
     { trunk: [3, 4], crown: { layers: [[-1, 1], [0, 1]] } },

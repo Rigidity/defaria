@@ -362,25 +362,26 @@ same stats another mod's do, so its metals work in that mod's wires. A mod addin
 
 The base game's pickaxes use `mining_damage` and `tool_interval` together
 so that changing swing speed needn't also increase damage per second.
-A drill uses 0.8 times its bit material's mining damage and 0.4 times
+A pickaxe takes 90% of its head's interval between hits. A drill uses
+0.8 times its bit material's mining damage and 0.36 times
 its interval before heat speeds it up. Axes, shovels and chainsaws
 still use `tool_damage`.
 
 | Head | `tool_damage` | `mining_damage` | `tool_interval` | `tool_level` | `tool_durability` |
 |---|---|---|---|---|---|
-| Ivrel | 0.5 | 0.5 | 0.25 | 1 | 120 |
-| Greystone | 0.65 | 0.65 | 0.25 | 1 | 200 |
-| Duskrock | 0.6 | 0.6 | 0.25 | 1 | 350 |
-| Roskar | 0.9 | 0.9 | 0.25 | 1 | 140 |
-| Saltstone | 0.52 | 0.52 | 0.22 | 1 | 85 |
-| Finstone | 0.85 | 0.85 | 0.25 | 1 | 220 |
-| Basin Rock | 0.72 | 0.72 | 0.29 | 1 | 440 |
-| Brindle | 1 | 1.08 | 0.27 | 2 | 1000 |
-| Luma | 1.5 | 1.5 | 0.25 | 2 | 460 |
-| Veyrite | 2.4 | 2.208 | 0.23 | 3 | 1500 |
-| Aurex | 2.6 | 2.3 | 0.21 | 4 | 1100 |
-| Cindral | 3.5 | 3.2 | 0.25 | 4 | 2400 |
-| Silven | 2.7 | 2.4 | 0.18 | 4 | 1200 |
+| Ivrel | 0.18 | 0.16 | 0.25 | 1 | 120 |
+| Greystone | 0.26 | 0.22 | 0.25 | 1 | 200 |
+| Duskrock | 0.23 | 0.2 | 0.25 | 1 | 350 |
+| Roskar | 0.33 | 0.3 | 0.25 | 1 | 140 |
+| Saltstone | 0.2 | 0.17 | 0.22 | 1 | 85 |
+| Finstone | 0.3 | 0.26 | 0.25 | 1 | 220 |
+| Basin Rock | 0.28 | 0.25 | 0.29 | 1 | 440 |
+| Brindle | 0.42 | 0.38 | 0.27 | 2 | 1000 |
+| Luma | 0.52 | 0.5 | 0.25 | 2 | 460 |
+| Veyrite | 0.68 | 0.62 | 0.23 | 3 | 1500 |
+| Aurex | 0.78 | 0.69 | 0.21 | 4 | 1100 |
+| Cindral | 1 | 0.9 | 0.25 | 4 | 2400 |
+| Silven | 0.84 | 0.74 | 0.18 | 4 | 1200 |
 
 And its drill and chainsaw bodies:
 
@@ -1703,7 +1704,7 @@ a time, so a block takes as many either way. Each half of a voxel of two
 A block that needs a tool takes damage only from one of that kind, of its
 level or more: a hand, another tool or too low a level does nothing at
 all. One that needs none breaks by hand or with anything held, each hit
-taking what the player's [`hand`](#players) does (0.2) off its hardness.
+taking what the player's [`hand`](#players) does (0.125) off its hardness.
 (A creative player breaks any block at once.)
 
 A block with **`mineable: false`** can't be mined at all, whatever's in
@@ -2804,13 +2805,13 @@ one its hotbar slot names. Its tooltip says how much is left (`Durability:
 of it, green to red. A tool without `durability` never wears.
 
 ```json5
-// items/shovel.json5: a stone head digs dirt in two hits, a metal head in one.
+// items/shovel.json5: Greystone digs dirt in four hits, Luma in two.
 tool: {
   kind: "shovel",
-  damage: { base: 0.65, materials: { head: 1 }, default: 0.35 },
+  damage: { base: 0.55, materials: { head: 1 }, default: 0.35 },
   level: { materials: { head: 1 }, default: 0 },
   durability: { materials: { head: 1 } },
-  wear: 2.5,
+  wear: 1,
 },
 ```
 
@@ -3360,6 +3361,14 @@ sees it once: one tile in the crafting list, one row in the recipe book
 and in a machine's list, with each way to make it on its page. A torch
 from leaves and a torch from charcoal are two files and one torch.
 
+For hand recipes, **Make all** uses the selected way. **Make all variants**
+appears when the player carries multiple eligible input states for one
+template making the same stackable item state. Each known way in that
+template for this result must consume a single, distinct state of the same
+ingredient, one per craft. For example, splitting ore in several rocks
+queues a job per rock, each returning the right stone. The button counts
+crafts, up to 1,000, before any random outputs are rolled.
+
 **Materials.** `materials` names materials the inputs and outputs use:
 the recipe is made once for each combination, with `{name}` in them
 filled with the material's id. A combination that only gives back what it
@@ -3443,7 +3452,9 @@ energy; while its buffer can't pay, or a generator's has no room, it
 waits where it is, and goes on when it can. When every tick has run, the
 outputs go in, or it waits until they fit, and the next recipe starts
 straight away. The machine is in its `active_state` while it holds a
-recipe, running or waiting for room or fuel. One that takes power
+recipe, running or waiting for room or fuel. A fuel burner stays lit on
+the tick that finishes one recipe when the next needs fresh heat or
+energy. One that takes power
 (`energy.max_in`) leaves it while it waits for that, so a player sees
 which machines have no power: it goes dark half a second after its power
 stops, is lit again half a second after it's back, and with some of the power it needs it stays lit if that's half or
@@ -4759,7 +4770,7 @@ them, whatever blocks it's made of. It does neither unless it says so,
 with these optional fields beside `forms`:
 
 ```json5
-felling: { tool: "axe", cost: 0.3 },
+felling: { tool: "axe", cost: 0.4 },
 leaf_decay: 60,
 ```
 
@@ -4778,7 +4789,7 @@ see the same blocks either way.
 | Field | Default | Meaning |
 |---|---|---|
 | `tool` | needed | The kind of tool that fells it, any but `"hand"`. |
-| `cost` | needed | The extra fraction of a log's hardness for each other log coming down, from 0 to 1. At 0.3, four logs take 1.9 times the hardness of one. |
+| `cost` | needed | The extra fraction of a log's hardness for each other log coming down, from 0 to 1. At 0.4, four logs take 2.2 times the hardness of one. |
 | `sneaking` | `"log"` | What a sneaking player's cut does: `"log"` cuts one log at normal speed, `"tree"` fells the tree as standing does, and `"only"` makes sneaking the one way to fell it (standing cuts one log). |
 | `too_worn` | `"log"` | What a tool does that hasn't the [durability](#items) left to pay for every log: `"log"` cuts one log, `"part"` cuts as many as it can pay for, those nearest the cut first, and `"tree"` fells the whole tree and breaks. |
 | `logs` | `"all"` | Which logs come down: `"all"` of those left, below the cut and across gaps too, or the one cut and those higher up (`"above"`), leaving a stump. |
@@ -5097,7 +5108,7 @@ same.
   reach: 8,
   jump: { height: 2.25, rise: 0.34 },
   pickup: { reach: 1.5, delay: 1 },
-  hand: { damage: 0.2, interval: 0.25 },
+  hand: { damage: 0.125, interval: 0.225 },
   fall: { safe: 6, damage: 3, fluid: 0.25, death: "{player} hit the ground too hard" },
   wears: { head: {}, backpack: { name: "Backpack", order: 1 } },
   lays: "laid_item",

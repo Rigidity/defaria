@@ -7,6 +7,6 @@
   hardness: 2.1,
   tool: { kind: "pickaxe" },
   weight: 2.1,
-  stats: { throughput: 0.75, max_temperature: 1700, tool_damage: 0.85, mining_damage: 0.85, tool_interval: 0.25, tool_level: 1, tool_durability: 220 },
+  stats: { throughput: 0.75, max_temperature: 1700, tool_damage: 0.3, mining_damage: 0.26, tool_interval: 0.25, tool_level: 1, tool_durability: 220 },
   sounds: { all: "stone", step: "stone_step" },
 }

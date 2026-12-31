@@ -7,6 +7,6 @@
   hardness: 3.8,
   tool: { kind: "pickaxe", level: 3 },
   weight: 5,
-  stats: { conductivity: 0.35, throughput: 1.75, max_temperature: 2400, tool_damage: 3.5, mining_damage: 3.2, tool_interval: 0.25, tool_level: 4, tool_durability: 2400, tool_heating: 0.12, tool_cooling: 1 },
+  stats: { conductivity: 0.35, throughput: 1.75, max_temperature: 2400, tool_damage: 1, mining_damage: 0.9, tool_interval: 0.25, tool_level: 4, tool_durability: 2400, tool_heating: 0.12, tool_cooling: 1 },
   sounds: { break: "metal_break", place: "metal", hit: "metal_hit", step: "stone_step" },
 }
