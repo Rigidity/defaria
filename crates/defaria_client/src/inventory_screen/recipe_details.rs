@@ -492,16 +492,16 @@ fn batch_variants(
     content: &Content,
     have: &BTreeMap<ItemState, u32>,
     recipe: &Recipe,
-    known: Known,
+    ways: &[&Recipe],
 ) -> Option<MakeVariants> {
-    if unique_output(content, recipe) || !known.allows(&recipe.id) {
+    if unique_output(content, recipe) || !ways.iter().any(|way| way.id == recipe.id) {
         return None;
     }
     let kind = content.item_state(single_input(recipe)?)?.item;
     let mut remaining = MAX_REQUEST;
     let mut batch = Vec::new();
     let mut seen = std::collections::BTreeSet::new();
-    for way in hand_ways(content, recipe, known) {
+    for way in ways {
         if way.file != recipe.file {
             continue;
         }
@@ -573,7 +573,7 @@ impl Details {
             time: seconds(recipe.ticks),
             weight: weight_text(content, recipe, icon),
             variants: variants(content, &have, recipe, known),
-            batch: batch_variants(content, &have, recipe, known),
+            batch: batch_variants(content, &have, recipe, &ways),
             needs: needs(content, &have, recipe, most > 0),
             multiple_ways: ways.len() > 1,
             other_way_ready: most == 0
@@ -1211,7 +1211,8 @@ mod tests {
         );
         let have = craftable_items(&inventory);
         let one = [id("oak")].into();
-        assert!(batch_variants(&content, &have, recipe, Known::Only(&one)).is_none());
+        let ways = hand_ways(&content, recipe, Known::Only(&one));
+        assert!(batch_variants(&content, &have, recipe, &ways).is_none());
         let known = [id("oak"), id("birch"), "test:other".to_owned()].into();
         let details = Details::of(
             &content,
@@ -1249,7 +1250,8 @@ mod tests {
         assert_eq!(sent, [(id("oak"), 2), (id("birch"), 3)].into());
 
         let plenty = have.keys().map(|&item| (item, MAX_REQUEST - 1)).collect();
-        let batch = batch_variants(&content, &plenty, recipe, Known::Only(&known)).unwrap();
+        let ways = hand_ways(&content, recipe, Known::Only(&known));
+        let batch = batch_variants(&content, &plenty, recipe, &ways).unwrap();
         assert_eq!(batch.0.len(), 2);
         assert_eq!(batch.0.iter().map(|(_, n)| n).sum::<u32>(), MAX_REQUEST);
     }
