@@ -1,7 +1,6 @@
-// A crate's side, with its latch.
 {
   layers: [
-    { image: "crate_side", material: "brindle" },
-    { image: "crate_latch", material: "brindle" },
+    { image: "crate_side", material: "$wood" },
+    { image: "crate_nails", material: "brindle" },
   ],
 }

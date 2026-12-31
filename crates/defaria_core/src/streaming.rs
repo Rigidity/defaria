@@ -40,7 +40,9 @@ pub struct StreamingSettings {
     pub unload_margin: i32,
     /// Chunks being loaded or generated at once.
     pub max_loading: usize,
-    /// Most loaded chunks spawned (and lit) in one frame.
+    /// Most loaded chunks spawned (and lit) in one frame. The threaded
+    /// single-player server may raise the default by up to a third when
+    /// recent ticks took less than half a frame.
     pub spawns_per_frame: usize,
     /// Chunks unloaded (and saved) a frame, the furthest first, when that
     /// keeps up: at least this many, or [`Self::unload_frames`]'s share.

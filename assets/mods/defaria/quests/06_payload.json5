@@ -1,8 +1,0 @@
-{
-  line: "Eshara",
-  title: "More room for cargo",
-  text: "Smelt a Silven Chunk and shape the ingot into a plate by hand. A plate weighs half as much as Sailwood planks. Compare the weight at your Launch Controller.",
-  goals: [
-    { have: "silven_plate", text: "Collect a Silven Plate" },
-  ],
-}

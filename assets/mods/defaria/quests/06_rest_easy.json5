@@ -1,0 +1,9 @@
+{
+  line: "First steps",
+  title: "Rest Easy",
+  text: "Gather six bundles of leaves for a bedroll. Use it to set your respawn point.",
+  goals: [
+    { make: "bedroll", text: "Craft a bedroll" },
+    { place: "bedroll", text: "Place a bedroll" },
+  ],
+}

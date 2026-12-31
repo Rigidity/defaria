@@ -491,6 +491,34 @@ fn base_metal_names_follow_the_material_through_crafting() {
     }
 }
 
+#[test]
+fn crates_keep_the_wood_of_five_matching_planks() {
+    let content = Content::load(crate::content::MODS_DIR);
+    let ingot = item(&content, "defaria:ingot", &[("metal", "defaria:brindle")]);
+    let planks = |wood: &str| item(&content, "defaria:planks", &[("wood", wood)]);
+    let mixed = have(&[
+        (ingot, 1),
+        (planks("defaria:sailwood"), 3),
+        (planks("defaria:wickwood"), 2),
+    ]);
+    for wood in [
+        "sailwood",
+        "wickwood",
+        "driftwillow",
+        "hushwood",
+        "paperthorn",
+    ] {
+        let wood = format!("defaria:{wood}");
+        let make = recipe(&content, &format!("defaria:crate[wood={wood}]"));
+        assert_eq!(craftable(&content, &mixed, make), Craftable::No);
+        let stock = have(&[(ingot, 1), (planks(&wood), 5)]);
+        let made = plan(&content, &stock, make, 1);
+        assert_eq!(made.taken().into_iter().collect::<BTreeMap<_, _>>(), stock);
+        let result = item(&content, "defaria:crate", &[("wood", &wood)]);
+        assert_eq!(made.steps[0].outputs, [(result, 1)]);
+    }
+}
+
 /// The base game's tools, conduits and machines are made by hand from
 /// ingots, glass, planks, sticks and a furnace: the machines from a casing
 /// made first, and the tools from their heads.
@@ -532,7 +560,7 @@ fn the_base_games_machines_are_made_from_ingots() {
         "defaria:saw_chain[metal=defaria:brindle]",
         "defaria:chainsaw_body[metal=defaria:brindle]",
         "defaria:machine_casing",
-        "defaria:crate",
+        "defaria:crate[wood=defaria:sailwood]",
     ] {
         assert_eq!(
             craftable(&content, &carried, recipe(&content, id)),

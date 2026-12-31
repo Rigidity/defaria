@@ -1,6 +1,15 @@
 {
   "source": "drafts/machines/carvedstone-smelter-arch_3_side.png",
   "layers": {
-    "stone_furnace_side": { "key": "s", "levels": [1, 7] }
+    "stone_furnace_side": {
+      "key": "s",
+      "colors": ["#5f7a46", "#465b31", "#2d3b2b", "#789563", "#262f24", "#53683f", "#546d4b", "#506747", "#384731", "#536949", "#3c4636"],
+      "levels": [1, 6]
+    },
+    "stone_furnace_posts": {
+      "key": "w",
+      "colors": ["#847846", "#b0a25f", "#a0884c", "#c8c368", "#766a39", "#675c31"],
+      "levels": [1, 6]
+    }
   }
 }

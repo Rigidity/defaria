@@ -1,9 +1,0 @@
-{
-  line: "Eshara",
-  title: "Silver in the rock",
-  text: "Head north from the suggested landing to the red bank. Stand in Bellows to refill oxygen. Look for silver-blue flecks in the rock. Mine Silven with a Veyrite or better pickaxe or drill bit. Crack the ore by hand or use a Separator.",
-  goals: [
-    { mine: { block: "stone", when: { ore: "silven" } }, text: "Mine Silven ore" },
-    { have: { item: "metal_chunk", when: { metal: "silven" } }, text: "Collect a Silven Chunk" },
-  ],
-}

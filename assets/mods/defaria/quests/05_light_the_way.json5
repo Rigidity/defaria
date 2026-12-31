@@ -1,0 +1,9 @@
+{
+  line: "First steps",
+  title: "Light the Way",
+  text: "A stick and a bundle of leaves make two torches.",
+  goals: [
+    { make: "torch", text: "Craft a torch" },
+    { place: "torch", text: "Place a torch" },
+  ],
+}

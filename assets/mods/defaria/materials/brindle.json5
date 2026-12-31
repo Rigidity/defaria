@@ -9,6 +9,6 @@
   // What's made of it needs a pickaxe.
   tool: { kind: "pickaxe", level: 1 },
   weight: 3,
-  stats: { conductivity: 0.17, throughput: 1, max_temperature: 1811, tool_damage: 1, mining_damage: 1.08, tool_interval: 0.27, tool_level: 2, tool_durability: 1000, tool_heating: 0.22, tool_cooling: 0.8 },
+  stats: { conductivity: 0.17, throughput: 1, max_temperature: 1811, tool_damage: 0.42, mining_damage: 0.38, tool_interval: 0.27, tool_level: 2, tool_durability: 1000, tool_heating: 0.22, tool_cooling: 0.8 },
   sounds: { break: "metal_break", place: "metal", hit: "metal_hit", step: "stone_step" },
 }

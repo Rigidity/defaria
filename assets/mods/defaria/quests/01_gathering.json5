@@ -1,7 +1,7 @@
 {
   line: "First steps",
   title: "Gathering",
-  text: "Hold Mine over sticks and small piles of stone on the ground. Look for four stones with the same name. Each tool needs a stick for its handle.",
+  text: "Look for sticks and small piles of matching stones on the ground.",
   goals: [
     { have: "stick", count: 2, text: "Gather two sticks" },
     { have: "loose_stone", count: 4, same_item: true, text: "Gather four matching stones" },

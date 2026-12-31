@@ -34,9 +34,9 @@ wait 1
 group tools
 filter pickaxe
 wait 3
-expect-cell defaria/items/pickaxe.json5[head=defaria:brindle] tool.interval 0.27
-expect-cell defaria/items/pickaxe.json5[head=defaria:luma] tool.interval 0.25
-expect-cell defaria/items/pickaxe.json5[head=defaria:veyrite] tool.interval 0.23
+expect-cell defaria/items/pickaxe.json5[head=defaria:brindle] tool.interval 0.243
+expect-cell defaria/items/pickaxe.json5[head=defaria:luma] tool.interval 0.225
+expect-cell defaria/items/pickaxe.json5[head=defaria:veyrite] tool.interval 0.207
 cell defaria/items/pickaxe.json5[head=defaria:brindle] tool.damage
 wait 5
 screenshot target/scenarios/editor/balance/source.png

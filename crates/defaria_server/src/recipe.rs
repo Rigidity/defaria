@@ -14,7 +14,8 @@
 //! they fit, and the next recipe starts on the same tick.
 //!
 //! The machine is active ([`MachineActive`]) while it holds a recipe,
-//! running or waiting for room or fuel. One that takes power (its buffer
+//! running or waiting for room or fuel, including the last tick of a burn
+//! when the next recipe needs a fresh payment. One that takes power (its buffer
 //! has a `max_in`) isn't while it waits for that ([`Lit`]).
 //!
 //! `RecipeProgress` (in `defaria_core::recipe`) is the block entity part
@@ -214,6 +215,12 @@ pub fn run_recipes(
                 RecipeStatus::NoEnergy if powered => lit.tick(holdings.used > 0, active.0),
                 // Waiting for room, so one that was short stays dark.
                 RecipeStatus::OutputFull if powered => progress.recipe.is_some() && lit.enough(),
+                // The burner pays before recipes run. The last payment can
+                // finish one job without leaving enough to start the next.
+                // Stay lit for that tick, then let the next burn decide.
+                RecipeStatus::NoEnergy | RecipeStatus::NeedsHeat(_) if burning.is_some() => {
+                    progress.recipe.is_some() || !holdings.finished.is_empty()
+                }
                 _ => progress.recipe.is_some(),
             };
             active.set_if_neq(MachineActive(working));

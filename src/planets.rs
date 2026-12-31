@@ -248,6 +248,19 @@ impl Planets {
         }
     }
 
+    /// Give each planet the same signal from the whole single-player tick.
+    pub fn note_spare_time(&mut self, spare: bool) {
+        for planet in &mut self.planets {
+            if let Some(mut chunks) = planet
+                .app
+                .world_mut()
+                .get_resource_mut::<defaria_server::streaming::Chunks>()
+            {
+                chunks.note_spare_time(spare);
+            }
+        }
+    }
+
     /// Whether `planet` is stopping: saved, and written in the background.
     #[cfg(test)]
     pub fn stopping(&self, planet: &str) -> bool {

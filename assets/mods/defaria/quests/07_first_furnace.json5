@@ -1,0 +1,9 @@
+{
+  line: "First steps",
+  title: "First Furnace",
+  text: "Build a furnace from six plain rock blocks and a log. Volcanite burns hot enough to smelt metal.",
+  goals: [
+    { make: "furnace", text: "Craft a furnace" },
+    { place: "furnace", text: "Place a furnace" },
+  ],
+}
