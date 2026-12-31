@@ -127,7 +127,7 @@ impl Site {
                             if voxels.kept(p).is_some() {
                                 return Cell::Blocked;
                             }
-                            if state == BlockState::AIR {
+                            if state == BlockState::AIR || content.state(state).surface_detail {
                                 return Cell::Empty;
                             }
                             let state = content.state(state);
@@ -226,6 +226,24 @@ fn positions(size: IVec3) -> impl Iterator<Item = IVec3> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn ships_can_land_over_a_dry_surface_detail_but_not_plants_or_water() {
+        use defaria_core::content::{block, fixture};
+        let mut app = crate::testing::world_app(fixture().clone()).build();
+        let aim = crate::testing::HOME.as_ivec3();
+        let (site, _) = Site::new(aim, 0, &[IVec3::ZERO]);
+        let world = app.world_mut();
+        for (state, allowed) in [("tuft", false), ("trace", true), ("water", false)] {
+            world
+                .run_system_once(move |mut voxels: Voxels| {
+                    assert!(voxels.set(aim - IVec3::Y, block("stone")));
+                    assert!(voxels.set(aim, block(state)));
+                })
+                .unwrap();
+            assert_eq!(site.find(world), allowed.then_some(aim), "{state}");
+        }
+    }
+
     #[test]
     fn enclosed_decks_without_a_top_or_bottom() {
         for y in [-800000, 0, 800000] {

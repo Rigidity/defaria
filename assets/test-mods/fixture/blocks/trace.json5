@@ -1,0 +1,13 @@
+{
+  model: "surface_trace",
+  textures: { all: "moss" },
+  render: "cutout",
+  properties: { on: ["down", "west"] },
+  support: { side: "{on}", solid: true },
+  hardness: 0.05,
+  weight: 0.05,
+  item: false,
+  replaceable: true,
+  surface_detail: true,
+  fluid_room: 1,
+}

@@ -128,6 +128,11 @@ impl Content {
         let Some(support) = &self.block_of(block).support else {
             return true;
         };
+        // Removing a disposable mark must never take a dependent block
+        // with it, even when a matcher names the mark explicitly.
+        if self.state(on).surface_detail {
+            return false;
+        }
         match &support.by {
             SupportBy::States(states) => states.binary_search(&on).is_ok(),
             SupportBy::NotStates(states) => states.binary_search(&on).is_err(),

@@ -302,7 +302,7 @@ pub(super) fn add_block(
         }
     }
 
-    content.blocks.push(Block {
+    let baked = Block {
         id: def.id.clone(),
         properties,
         first_state,
@@ -336,7 +336,23 @@ pub(super) fn add_block(
         support: None,
         next: Vec::new(),
         tags: block.tags.clone(),
-    });
+    };
+    if block.surface_detail
+        && (baked.has_block_entity()
+            || block.fluid.is_some()
+            || block.script.is_some()
+            || block.item
+            || block.drops.as_ref().is_some_and(|drops| !drops.is_empty())
+            || block.support.is_none()
+            || block.contact.is_some()
+            || block.ship.is_some()
+            || block.launch_pad.is_some()
+            || block.launch_control
+            || block.respawn)
+    {
+        return Err("`surface_detail: true` needs support and no item, drops, fluid, script, block entity, contact, ship function or respawn point".into());
+    }
+    content.blocks.push(baked);
     content.block_index.insert(def.id.clone(), index);
     for state in states.iter().filter(|s| s.render == Render::Cutout) {
         for face in state.faces.iter().chain(&state.next_faces) {

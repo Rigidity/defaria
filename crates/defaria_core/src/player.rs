@@ -1123,6 +1123,26 @@ pub mod tests {
         assert!((eye.y - (4.0 + EYE_HEIGHT as f32)).abs() < 1e-4, "{eye}");
     }
 
+    #[test]
+    fn surface_details_do_not_change_a_walk() {
+        let walk = |cover| {
+            let mut app = app(IVec3::new(8, 8, 8), FRAME, |pos| {
+                if pos.y == 4 && pos.z < 12 {
+                    cover
+                } else {
+                    floor(4)(pos)
+                }
+            });
+            let player = spawn(&mut app, DVec3::new(8.5, 4.0, 15.0));
+            hold(&mut app, &[KeyCode::KeyW]);
+            run(&mut app, 1.5);
+            body(&app, player).position
+        };
+        let clear = walk(BlockState::AIR);
+        assert!(clear.z < 11.);
+        assert_eq!(walk(block("trace")), clear);
+    }
+
     /// Walking, sprinting and sneaking settle at their speeds.
     #[test]
     fn walking_sprinting_and_sneaking_speeds() {

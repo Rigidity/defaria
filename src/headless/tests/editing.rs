@@ -73,6 +73,28 @@ fn locking_click_edits_nothing_then_clicks_break_and_place() {
     assert_eq!(world_voxel(&mut app, top - IVec3::Y), below_before);
 }
 
+/// A surface trace leaves the ground in reach. Digging removes both,
+/// and building over a fresh one leaves the ground alone.
+#[test]
+fn dig_and_build_through_surface_details() {
+    let (mut app, top, below) = run_over_grass("hold MouseLeft 1\nwait 2");
+    let place_trace = |app: &mut App| {
+        let y = top.y + 1;
+        run_more(app, &format!("fill 40 {y} 40 40 {y} 40 trace\nwait 5"));
+        assert_eq!(world_voxel(app, top + IVec3::Y), block("trace"));
+    };
+    place_trace(&mut app);
+    run_more(&mut app, "hold MouseLeft 1\nwait 6");
+    assert!(world_voxel(&mut app, top + IVec3::Y).is_air());
+    assert!(world_voxel(&mut app, top).is_air());
+    assert_eq!(world_voxel(&mut app, top - IVec3::Y), below);
+    run_more(&mut app, "hold MouseRight 1\nwait 15");
+    place_trace(&mut app);
+    run_more(&mut app, "hold MouseRight 1\nwait 6");
+    assert_eq!(world_voxel(&mut app, top + IVec3::Y), block("stone"));
+    assert_eq!(world_voxel(&mut app, top), block("stone"));
+}
+
 fn world_voxel(app: &mut App, pos: IVec3) -> BlockState {
     let (coord, local) = ChunkCoord::split(pos);
     let mut chunks = app.world_mut().query::<(&ChunkCoord, &Chunk)>();

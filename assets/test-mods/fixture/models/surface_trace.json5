@@ -1,0 +1,13 @@
+// Just clear of the surface. The gaps show the ground, even at the edges.
+{
+  slots: { all: null },
+  collision: [],
+  faces: [
+    { texture: "all", vertices: [
+      { pos: [0, 0.004, 1], uv: [0, 1] },
+      { pos: [1, 0.004, 1], uv: [1, 1] },
+      { pos: [1, 0.004, 0], uv: [1, 0] },
+      { pos: [0, 0.004, 0], uv: [0, 0] },
+    ] },
+  ],
+}

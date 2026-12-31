@@ -1,0 +1,25 @@
+// Worn shell beds on the meadow sand.
+{
+  properties: {
+    facing: ["north", "south", "east", "west"],
+    wear: ["whole", "broken"],
+  },
+  model: "surface_trace",
+  textures: { all: "shell_grit" },
+  variants: [
+    { when: { wear: "whole" }, model: "shell_wash", textures: { large: "tide_shell", small: "worn_shell" } },
+    { when: { facing: "south" }, rotate: [0, 180, 0] },
+    { when: { facing: "west" }, rotate: [0, 90, 0] },
+    { when: { facing: "east" }, rotate: [0, 270, 0] },
+  ],
+  made_of: "sand",
+  hardness: 0.05,
+  weight: 0.05,
+  item: false,
+  render: "cutout",
+  fluid_room: 1,
+  replaceable: true,
+  surface_detail: true,
+  tags: ["shore_detail"],
+  support: { block: "soil", when: { soil: "sand", turf: "none" } },
+}

@@ -533,6 +533,115 @@ mod tests {
         assert_eq!(base.state(stone).collision, [BlockBox::FULL]);
     }
 
+    #[test]
+    fn surface_details_have_no_placement_item_and_cannot_hold_up_other_blocks() {
+        let [model, block] = [
+            ("models/mark.json5", "{ collision: [], faces: [] }"),
+            (
+                "blocks/mark.json5",
+                r#"{ model: "mark", surface_detail: true, replaceable: true, item: false, fluid_room: 1, support: { solid: true } }"#,
+            ),
+        ];
+        let with_item = content(&[
+            model,
+            block,
+            ("items/token.json5", r#"{ texture: "a", block: "mark" }"#),
+        ]);
+        assert!(
+            errors(&with_item).contains("can't place a surface detail"),
+            "{}",
+            errors(&with_item)
+        );
+        let base = content(&[
+            model,
+            block,
+            (
+                "blocks/other.json5",
+                r#"{ model: "quad", textures: { all: "a" }, support: "mark" }"#,
+            ),
+        ]);
+        assert!(base.errors.is_empty(), "{}", errors(&base));
+        let other = base.default_state("test:other").unwrap();
+        let mark = base.default_state("test:mark").unwrap();
+        assert!(!base.supports(other, mark));
+    }
+
+    #[test]
+    fn only_replaceable_details_without_boxes_can_skip_targeting() {
+        let base = crate::content::fixture();
+        let trace = base.default_state("fixture:trace").unwrap();
+        let state = base.state(trace);
+        assert!(
+            state.surface_detail
+                && state.replaceable
+                && state.collision.is_empty()
+                && state.target.is_empty()
+        );
+        assert!(base.roll_drops(trace, &mut 0).is_empty());
+        for settings in [
+            "item: false, fluid_room: 1",
+            "item: false, fluid_room: 0.5, support: { solid: true }",
+            "fluid_room: 1, support: { solid: true }",
+            r#"item: false, fluid_room: 1, support: { solid: true }, drops: [{ item: "token" }]"#,
+        ] {
+            let block = format!(
+                r#"{{ model: "detail", surface_detail: true, replaceable: true, {settings} }}"#
+            );
+            let bad = content(&[
+                ("models/detail.json5", "{ collision: [], faces: [] }"),
+                ("blocks/detail.json5", &block),
+                ("items/token.json5", r#"{ texture: "a" }"#),
+            ]);
+            assert!(
+                errors(&bad).contains("`surface_detail: true`"),
+                "{}",
+                errors(&bad)
+            );
+        }
+        for (model, block) in [
+            ("collision: []", r#"model: "detail""#),
+            (
+                r#"collision: [], occludes: ["up"]"#,
+                r#"model: "detail", replaceable: true"#,
+            ),
+            (
+                "collision: []",
+                r#"model: "detail", replaceable: true, block_entity: {}"#,
+            ),
+            (
+                "collision: []",
+                r#"model: "detail", replaceable: true, script: "react""#,
+            ),
+            (
+                "collision: [{ from: [0,0,0], to: [1,1,1] }]",
+                r#"model: "detail", replaceable: true"#,
+            ),
+            (
+                "collision: [], target: [{ from: [0,0,0], to: [1,1,1] }]",
+                r#"model: "detail", replaceable: true"#,
+            ),
+            (
+                "collision: []",
+                r#"replaceable: true, parts: [{ model: "detail", next: { down: { block: "detail" } } }]"#,
+            ),
+        ] {
+            let content = content(&[
+                ("models/detail.json5", &format!("{{ {model}, faces: [] }}")),
+                (
+                    "blocks/detail.json5",
+                    &format!(
+                        "{{ {block}, surface_detail: true, item: false, fluid_room: 1, support: {{ solid: true }} }}"
+                    ),
+                ),
+            ]);
+            assert!(
+                errors(&content).contains("`surface_detail: true`"),
+                "{}",
+                errors(&content)
+            );
+        }
+    }
+
     /// The crosshair picks a model's `target` boxes, turned with the
     /// block, or else its collision boxes, or else the whole block; a
     /// fluid nothing. An empty `target` is an error.

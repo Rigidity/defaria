@@ -1,0 +1,26 @@
+// Two sizes, sunk into the beach among the fragments. Turn the smaller
+// one across the larger, as if the water had rolled it back.
+{
+  slots: { all: null, large: null, small: null },
+  collision: [],
+  faces: [
+    { texture: "all", vertices: [
+      { pos: [0, 0.004, 1], uv: [0, 1] },
+      { pos: [1, 0.004, 1], uv: [1, 1] },
+      { pos: [1, 0.004, 0], uv: [1, 0] },
+      { pos: [0, 0.004, 0], uv: [0, 0] },
+    ] },
+    { texture: "large", vertices: [
+      { pos: [0.04, 0.009, 0.73], uv: [0, 1] },
+      { pos: [0.61, 0.009, 0.73], uv: [1, 1] },
+      { pos: [0.61, 0.009, 0.16], uv: [1, 0] },
+      { pos: [0.04, 0.009, 0.16], uv: [0, 0] },
+    ] },
+    { texture: "small", vertices: [
+      { pos: [0.59, 0.009, 0.55], uv: [0, 1] },
+      { pos: [0.59, 0.009, 0.93], uv: [1, 1] },
+      { pos: [0.97, 0.009, 0.93], uv: [1, 0] },
+      { pos: [0.97, 0.009, 0.55], uv: [0, 0] },
+    ] },
+  ],
+}

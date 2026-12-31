@@ -48,6 +48,11 @@ impl Looks {
 /// The colour of `state`'s upward faces, each counting for its area and
 /// what isn't see-through of its texture.
 fn look(content: &Content, tiles: &[Vec<u8>], state: BlockState) -> Option<Look> {
+    // Even a wide mark lies flush on its support. It must not raise
+    // the terrain or the altitude of a map waypoint by a whole voxel.
+    if content.state(state).surface_detail {
+        return None;
+    }
     let (mut sum, mut cover, mut area) = (Vec3::ZERO, 0.0, 0.0);
     for face in &content.state(state).faces {
         if face.normal.y < 0.5 {
@@ -218,6 +223,7 @@ mod tests {
         low.set(3, 5, 5, block("soil"));
         low.set(3, 6, 5, block("tuft"));
         low.set(6, 1, 7, block("stone"));
+        low.set(6, 2, 7, block("trace"));
         low.set(8, 1, 7, block("stone"));
         low.set(8, 9, 7, block("slab(stone)"));
         let high = Chunk::default();
@@ -226,6 +232,7 @@ mod tests {
         assert_eq!(top.height, -32 + 5);
         assert!(close(top.color, color("soil")), "{top:?}");
         assert_eq!(tops[7][6].unwrap().height, -32 + 1);
+        assert!(close(tops[7][6].unwrap().color, color("stone")));
         assert_eq!(tops[7][8].unwrap().height, -32 + 9);
         assert_eq!(tops[0][0], None, "nothing there");
     }

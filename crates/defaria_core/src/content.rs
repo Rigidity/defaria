@@ -816,8 +816,8 @@ pub struct State {
     /// The boxes the crosshair picks, rotated with the model: every
     /// part's `target`, or its collision boxes if it gives none, or the
     /// whole block if that leaves none (and no part drawn by its
-    /// neighbours has any). Empty for air and fluids, which the crosshair
-    /// passes through. See [`Content::target`] for those with the parts
+    /// neighbours has any). Empty for air, fluids and blocks with
+    /// `surface_detail: true`. See [`Content::target`] for those with the parts
     /// drawn by the neighbours.
     pub target: Vec<BlockBox>,
     /// For each of `target`, the side its part reaches out to, if it
@@ -860,6 +860,9 @@ pub struct State {
     /// Whether placing a block replaces it: air's (which may hold
     /// fluid) and a plant's, from its `replaceable`.
     pub replaceable: bool,
+    /// A disposable mark on its support. Even a drill or landing ship
+    /// can ignore it, after checking for fluid and missing content.
+    pub surface_detail: bool,
     /// What it sounds like: its block's `sounds`, and its materials' for
     /// what that leaves out.
     pub sounds: BlockSounds,
@@ -2758,7 +2761,8 @@ mod tests {
             }
             let needs = match whole {
                 "gravestone" => continue,
-                "soil" | "colored_sand" | "growing_bed" => Some("shovel"),
+                "soil" | "colored_sand" | "growing_bed" | "shell_print" | "shell_wash"
+                | "silt_cracks" => Some("shovel"),
                 _ if axe.contains(&whole) => Some("axe"),
                 _ if hand.contains(&whole) => None,
                 _ => Some("pickaxe"),

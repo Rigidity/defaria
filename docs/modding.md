@@ -631,14 +631,14 @@ fills.
   block and not flat. Left out, it's the one box around all the faces
   (`models/slab_bottom.json5` gets `[0, 0, 0]` to `[1, 0.5, 1]` that way), or
   nothing if the faces are all in one plane. `collision: []` makes a block
-  you walk through; the crosshair still picks it, as a whole block. Boxes
+  you walk through. By default the crosshair still picks it. Boxes
   turn with the block's `rotate` (or the part's: see [Parts](#parts)).
 - **`target`** is the boxes the crosshair picks (to mine the block, use
   it or place against it), in the same form, if they aren't the
   collision boxes: a plant you walk through has a smaller box than its
   whole block, so you can aim past it at what's behind. Left out, the
   crosshair picks the `collision` boxes, or the whole block if there are
-  none. It can't be empty. `models/cross.json5` picks a box around the
+  none, except on a block marked `surface_detail`. An explicit `target` can't be empty. `models/cross.json5` picks a box around the
   middle of its crossed quads, 14/16 high; `models/low_cross.json5`, the
   mushroom's, one 11/16 high.
 
@@ -1404,6 +1404,15 @@ replaceable: true,
 
 - The crosshair still picks it, unlike a fluid, so you can mine it: give
   its model a small [`target`](#models) so it's easy to aim past.
+- For a surface detail such as a shell impression, add `surface_detail: true`
+  to the block so the crosshair picks the ground through it. This requires
+  `support`, `replaceable: true`, `item: false` and `fluid_room: 1`. Its model
+  must have no collision, target boxes, occlusion or `next` parts. A detail
+  occupies a voxel. Ships can land over a dry detail and a drill can cut
+  the ground directly beneath it.
+  It can't have drops, a block entity, a script, contact effects, a fluid
+  definition, a ship function or a respawn point. Other blocks can't rest
+  on a detail, and no item may place one.
 - In survival, its item goes into the inventory of the player who builds
   over it, if it fits; otherwise it's lost.
 - A block isn't placed over another state of the same block: a tuft
@@ -2457,7 +2466,9 @@ Every field is optional; `machine: {}` is a machine with nothing.
   - Each column needs clear air above its target. Fluid, two halves in
     one voxel, missing content, obstructing blocks and frozen or unloaded
     chunks stop that column. A drill leaves supports in place under
-    anything resting on them and waits for missing neighbours. It never
+    anything resting on them and waits for missing neighbours. It skips
+    dry `surface_detail` marks in its column, including a mark directly
+    atop the target. Marks on the sides still protect their support. It never
     spends power on a blocked cut or cuts when the output has no room.
 - **`emits`**, for creative and test machines: `{ item, slots }` keeps
   the slot group `slots` (left out, the only one) full of `item`, in its

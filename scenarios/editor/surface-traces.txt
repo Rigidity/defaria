@@ -1,0 +1,17 @@
+# The editor uses a temporary copy. Leave out the opt-in, then put it back.
+wait 3
+open defaria/blocks/shell_wash.json5
+remove .surface_detail
+save
+errors 0
+set .surface_detail false
+save
+expect .surface_detail false
+set .surface_detail true
+set .replaceable false
+errors some
+undo
+errors 0
+save
+expect .surface_detail true
+unsaved 0
