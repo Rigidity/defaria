@@ -83,8 +83,22 @@ fn in_chunk(content: &Content, coord: ChunkCoord, chunk: &Chunk) -> Vec<(IVec3, 
         return Vec::new();
     }
     (chunk.voxels().iter().enumerate())
-        .filter(|&(_, &state)| gives_off(state))
-        .map(|(index, &state)| (coord.origin() + Chunk::position_of(index), state))
+        .filter_map(|(index, &state)| {
+            let source = content.state(state).gives_off?;
+            let local = Chunk::position_of(index);
+            // Cull the interior of a canopy once per chunk change.
+            // Leave cross-chunk neighbours to the live check below.
+            if source.air_only {
+                let start = local + source.at.floor().as_ivec3();
+                if start.min_element() >= 0
+                    && start.max_element() < CHUNK_SIZE as i32
+                    && !chunk.at(start).is_air()
+                {
+                    return None;
+                }
+            }
+            Some((coord.origin() + local, state))
+        })
         .collect()
 }
 
@@ -95,6 +109,28 @@ fn covered(pos: IVec3, at: Vec3, opaque: impl Fn(IVec3) -> bool) -> bool {
     let from = pos + at.floor().as_ivec3();
     let sides = || Direction::ALL.map(|side| pos + side.normal());
     opaque(from) && (from != pos || sides().into_iter().all(opaque))
+}
+
+/// Checked both when choosing sources and when a burst is due: the
+/// source or the space in front of it can change between selections.
+fn exposed(
+    content: &Content,
+    map: &ChunkMap,
+    chunks: &Query<&Chunk>,
+    pos: IVec3,
+    source: GivesOff,
+) -> bool {
+    if source.air_only {
+        let (coord, local) = ChunkCoord::split(pos + source.at.floor().as_ivec3());
+        return map
+            .get(coord)
+            .and_then(|e| chunks.get(e).ok())
+            .is_some_and(|chunk| chunk.at(local).is_air() && chunk.fluid_at(local).is_none());
+    }
+    !covered(pos, source.at, |at| {
+        map.state_at(chunks, at)
+            .is_some_and(|state| content.state(state).is_opaque())
+    })
 }
 
 /// The most particles a block giving off `effect` once `every` so many
@@ -130,23 +166,25 @@ pub(super) fn choose(
         })
         .filter(|&(distance, _)| distance <= EMITTER_RANGE * EMITTER_RANGE)
         .collect();
-    // By where they are too, so those as near as each other don't take
-    // turns.
-    near.sort_by(|(a, (at, _)), (b, (other, _))| {
-        (a.total_cmp(b)).then_with(|| at.to_array().cmp(&other.to_array()))
+    near.retain(|&(_, (pos, state))| {
+        content
+            .state(state)
+            .gives_off
+            .is_some_and(|source| exposed(&content, &map, &chunks, pos, source))
     });
-    let opaque = |pos: IVec3| {
-        let (coord, local) = ChunkCoord::split(pos);
-        (map.get(coord).and_then(|chunk| chunks.get(chunk).ok()))
-            .is_some_and(|chunk| content.state(chunk.at(local)).is_opaque())
+    // Break ties by position and only sort the few we can use.
+    let order = |(a, (at, _)): &(f32, (IVec3, BlockState)),
+                 (b, (other, _)): &(f32, (IVec3, BlockState))| {
+        a.total_cmp(b)
+            .then_with(|| at.to_array().cmp(&other.to_array()))
     };
+    if near.len() > MAX_EMITTERS {
+        near.select_nth_unstable_by(MAX_EMITTERS, order);
+        near.truncate(MAX_EMITTERS);
+    }
+    near.sort_unstable_by(order);
     let mut alive = 0;
     emitters.nearest = (near.into_iter().map(|(_, emitter)| emitter))
-        .filter(|&(pos, state)| {
-            let gives_off = content.state(state).gives_off;
-            gives_off.is_some_and(|gives_off| !covered(pos, gives_off.at, opaque))
-        })
-        .take(MAX_EMITTERS)
         // Those that fit, but for the first, however many it gives off.
         .take_while(|&(_, state)| {
             let first = alive == 0;
@@ -173,6 +211,9 @@ pub(super) fn give_off(
     content: Res<Content>,
     tiles: Res<BlockTiles>,
     emitters: Res<Emitters>,
+    map: Res<ChunkMap>,
+    chunks: Query<&Chunk>,
+    players: Query<Eyes, With<LocalPlayer>>,
     particles: Query<(), With<Particle>>,
     mut bursts: MessageWriter<Burst>,
     mut rng: Local<Dice>,
@@ -180,6 +221,10 @@ pub(super) fn give_off(
     if emitters.nearest.is_empty() {
         return;
     }
+    let Some(eyes) = players.iter().next() else {
+        return;
+    };
+    let eyes = eyes.transform().translation;
     let (now, last) = (time.elapsed_secs_f64(), time.delta_secs_f64());
     let mut room = (MAX_PARTICLES / 2).saturating_sub(particles.iter().count());
     for &(pos, state) in &emitters.nearest {
@@ -187,6 +232,12 @@ pub(super) fn give_off(
             continue;
         };
         if !due(pos, gives_off.puffs.every, now - last, now) {
+            continue;
+        }
+        if (pos.as_dvec3() + 0.5).distance_squared(eyes) > f64::from(EMITTER_RANGE * EMITTER_RANGE)
+            || map.state_at(&chunks, pos) != Some(state)
+            || !exposed(&content, &map, &chunks, pos, gives_off)
+        {
             continue;
         }
         let Some(left) = room.checked_sub(effect.count) else {
@@ -453,6 +504,33 @@ mod tests {
         let world = app.world_mut();
         let alive = world.query::<&Particle>().iter(world).count();
         assert!((900..=MAX_PARTICLES / 2).contains(&alive), "{alive}");
+    }
+
+    #[test]
+    fn air_only_checks_across_chunks_and_rechecks_before_emitting() {
+        let mut content = fixture().clone();
+        let leaf = block("leaves");
+        let source = content.states[leaf.0 as usize].gives_off.as_mut().unwrap();
+        source.puffs.every = 0.05;
+        let mut app = app(content);
+        let pos = IVec3::new(8, 16, 8);
+        insert_chunk(&mut app, IVec3::Y, Chunk::default());
+        set(&mut app, pos, leaf);
+        set(&mut app, pos - IVec3::Y, block("glass"));
+        assert!(bursts(&mut app, 10).is_empty());
+        set(&mut app, pos - IVec3::Y, BlockState::AIR);
+        let seen = bursts(&mut app, 8);
+        assert!(!seen.is_empty());
+        assert!(
+            seen.iter()
+                .all(|b| b.flutter == Some(1.65) && b.at.y < 16.0)
+        );
+        set(&mut app, pos - IVec3::Y, block("glass"));
+        assert!(bursts(&mut app, 1).is_empty(), "covered before reselection");
+        set(&mut app, pos - IVec3::Y, BlockState::AIR);
+        bursts(&mut app, 6);
+        set(&mut app, pos, BlockState::AIR);
+        assert!(bursts(&mut app, 1).is_empty(), "removed before reselection");
     }
 
     /// Blocks in a row take turns, each as often as it should.

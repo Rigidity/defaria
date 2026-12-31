@@ -22,7 +22,10 @@
   model: "torch",
   render: "cutout",
   textures: { all: "torch" },
+  gives_off: { particles: "ember", every: 0.72, at: [0.5, 0.76, 0.5] },
   variants: [
+    // The wall model leans out from north. Its rotation turns the tip too.
+    { when: { on: { not: "down" } }, gives_off: { particles: "ember", every: 0.72, at: [0.5, 0.93, 0.35] } },
     { when: { on: "north" }, model: "torch_wall" },
     { when: { on: "south" }, model: "torch_wall", rotate: [0, 180, 0] },
     { when: { on: "east" }, model: "torch_wall", rotate: [0, 270, 0] },

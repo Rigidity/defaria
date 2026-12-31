@@ -1,0 +1,5 @@
+{
+  count: 1, unlit: true,
+  // No palette here, so dyed flames shed embers in their own light colour.
+  spread: 0.023, speed: 0.29, lift: 0.76, gravity: 0.24, life: 0.68, size: 0.03,
+}

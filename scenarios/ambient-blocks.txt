@@ -1,0 +1,58 @@
+# From the workshop wall to the leaves. All machines start cold.
+camera 48.5 82 45 0 -10
+settle
+weather clear 100000
+time set midnight
+fill 35 80 35 61 80 56 stone
+fill 35 81 35 61 89 56 air
+fill 42 81 40 54 84 40 stone_bricks
+fill 47 81 41 47 81 41 torch
+fill 48 81 41 48 81 41 torch[on=north]
+fill 49 81 41 49 81 41 torch[color=cyan,on=north]
+hotbar 1 none
+camera 48.2 81.93 43.32 0 -5
+wait 75
+screenshot target/scenarios/ambient-blocks/night.png
+wait 1
+time set noon
+wait 60
+screenshot target/scenarios/ambient-blocks/day.png
+wait 1
+fill 47 81 41 49 81 41 air
+fill 46 81 41 47 81 41 furnace
+fill 48 81 41 48 81 41 combustion_generator
+fill 49 81 41 49 81 41 wire
+fill 50 81 41 50 81 41 electric_furnace
+camera 48.6 82.06 45.13 0 -4
+wait 60
+screenshot target/scenarios/ambient-blocks/cold.png
+wait 1
+put 47 81 41 input 4 log
+put 47 81 41 fuel 2 log
+put 48 81 41 fuel 4 log
+put 50 81 41 input 4 soil[soil=sand]
+wait 110
+screenshot target/scenarios/ambient-blocks/working.png
+wait 1
+# Face away from the workshop at sunset. Two species meet above the flowers.
+time set sunset
+fill 38 80 44 58 80 56 soil[turf=fern_grass]
+fill 39 81 54 57 81 56 soil[turf=fern_grass]
+fill 40 82 55 49 82 56 leaves[wood=wickwood]
+fill 51 82 54 57 82 55 leaves
+fill 45 81 52 45 86 52 log[wood=wickwood]
+fill 51 81 51 51 86 51 log
+fill 41 81 46 41 86 46 log
+fill 53 81 46 53 86 46 log[wood=wickwood]
+fill 38 85 44 47 86 51 leaves
+fill 48 85 44 56 86 51 leaves[wood=wickwood]
+fill 46 81 50 46 81 50 pinlight
+fill 47 81 51 47 81 51 duskbell
+fill 49 81 50 49 81 50 pinlight
+fill 50 81 51 50 81 51 foldleaf
+fill 45 81 49 45 81 49 ribbon_grass
+fill 50 81 49 50 81 49 ribbon_grass
+camera 48 82.35 46.5 180 4
+wait 240
+screenshot target/scenarios/ambient-blocks/canopy.png
+wait 1

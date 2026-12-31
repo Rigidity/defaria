@@ -37,6 +37,8 @@ fn burst(at: Vec3, count: usize) -> Burst {
         ring: 0.0,
         count,
         colors: vec![],
+        unlit: false,
+        flutter: None,
         speed: 0.0,
         lift: 0.0,
         gravity: 10.0,
@@ -361,4 +363,53 @@ fn a_particle_keeps_falling_on_its_block_through_a_shift() {
     let at = particles(&mut app)[0].1.translation;
     assert_eq!(at.x, 132.5);
     assert!((16.0..16.6).contains(&at.y), "{at}");
+}
+
+#[test]
+fn unlit_chips_use_the_source_light_unless_they_have_a_palette() {
+    let content = fixture();
+    let state = block_with("combustion_generator", &[("lit", "true")]);
+    let mut effect =
+        content.particles[content.particle_effect("fixture:spores").unwrap() as usize].clone();
+    let burst = |effect: &ParticleEffect| {
+        block_effect_burst(
+            content,
+            &[],
+            effect,
+            state,
+            Vec3::ZERO,
+            &mut Dice::default(),
+        )
+    };
+    assert!(burst(&effect).unlit);
+    assert_eq!(burst(&effect).colors, effect.colors);
+    effect.colors.clear();
+    let tint = burst(&effect).colors[0].to_linear();
+    assert_eq!(tint.red, 1.0);
+    assert!(tint.red > tint.green && tint.green > tint.blue);
+}
+
+#[test]
+fn flutter_reverses_and_returns_to_the_start_in_one_period() {
+    let mut app = app();
+    let start = Vec3::new(8.0, 24.0, 8.0);
+    app.world_mut().write_message(Burst {
+        flutter: Some(1.0),
+        speed: 1.0,
+        lift: -1.0,
+        gravity: 0.0,
+        life: 2.0,
+        ..burst(start, 1)
+    });
+    let mut after = |frames| {
+        for _ in 0..frames {
+            app.update();
+        }
+        particles(&mut app)[0].1.translation - start
+    };
+    let right = after(5);
+    let left = after(10);
+    assert!(right.xz().length() > 0.04);
+    assert!((left.xz() + right.xz()).length() < 1e-5);
+    assert!(after(5).distance(Vec3::NEG_Y) < 2e-5);
 }

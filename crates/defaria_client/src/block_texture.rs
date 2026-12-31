@@ -233,7 +233,7 @@ pub struct Frame {
 
 /// 32-bit words per [`Animated`] in the shader's table. Must match the
 /// `Animation` struct in `assets/shaders/voxel.wesl`.
-pub const ANIMATION_WORDS: usize = 6;
+pub const ANIMATION_WORDS: usize = 11;
 
 impl Animations {
     /// Places every texture's frames, then its other pieces if it connects
@@ -344,7 +344,7 @@ impl Animations {
     /// The table the shader reads, [`ANIMATION_WORDS`] words per texture:
     /// frames, the layer of the second frame, seconds a frame, scroll
     /// speed (both `f32` bits), whether it blends and the layer of its
-    /// first other piece. Never empty, since a storage buffer can't be.
+    /// first other piece, then the five flicker parameters. Never empty, since a storage buffer can't be.
     pub fn words(&self) -> Vec<u32> {
         let still = [Animated {
             frames: 1,
@@ -362,7 +362,9 @@ impl Animations {
                     frame_time: None,
                     blend: false,
                     scroll: 0.0,
+                    flicker: None,
                 });
+                let f = animation.flicker;
                 [
                     a.frames,
                     a.rest,
@@ -370,6 +372,11 @@ impl Animations {
                     animation.scroll.to_bits(),
                     animation.blend as u32,
                     a.pieces,
+                    f.map_or(0.0, |f| f.base).to_bits(),
+                    f.map_or(0.0, |f| f.tip).to_bits(),
+                    f.map_or(0.0, |f| f.motion).to_bits(),
+                    f.map_or(0.0, |f| f.glow).to_bits(),
+                    f.map_or(0.0, |f| f.rate).to_bits(),
                 ]
             })
             .collect()
@@ -1123,6 +1130,7 @@ pub(crate) mod tests {
             frame_time: Some(frame_time),
             blend,
             scroll: 0.5,
+            flicker: None,
         })
     }
 
@@ -1164,12 +1172,24 @@ pub(crate) mod tests {
         let c = built.animations.get(2).unwrap();
         assert_eq!((c.frames, c.rest), (2, 5));
         assert_eq!(c.animation, animation(1.0, true));
-        // The shader's table: six words a texture.
+        // The shader's table, including disabled flicker.
         let words = built.animations.words();
         assert_eq!(words.len(), 3 * ANIMATION_WORDS);
         assert_eq!(
             words[..ANIMATION_WORDS],
-            [3, 3, 0.25f32.to_bits(), 0.5f32.to_bits(), 0, 0]
+            [
+                3,
+                3,
+                0.25f32.to_bits(),
+                0.5f32.to_bits(),
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0
+            ]
         );
         assert_eq!(words[2 * ANIMATION_WORDS + 4], 1);
     }

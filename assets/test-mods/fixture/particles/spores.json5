@@ -1,5 +1,6 @@
 // Spores that hang in the air: a mushroom, picked.
 {
+  unlit: true,
   count: 24,
   colors: ["#c8e08a", "#e6f0b8"],
   spread: 0.3,

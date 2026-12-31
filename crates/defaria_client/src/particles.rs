@@ -97,6 +97,10 @@ pub struct Burst {
     pub count: usize,
     /// Each particle takes one of these at random (sRGB). None: white.
     pub colors: Vec<Color>,
+    /// Ignore ambient lighting.
+    pub unlit: bool,
+    /// Seconds for a full sideways swing, if any.
+    pub flutter: Option<f32>,
     /// How fast they fly out from the middle, at most, in blocks a second.
     pub speed: f32,
     /// How fast they rise to start with, on top of that.
@@ -114,6 +118,8 @@ pub struct Burst {
 #[reflect(Component)]
 pub struct Particle {
     pub velocity: Vec3,
+    /// Seconds per swing. Horizontal velocity is its peak speed.
+    pub flutter: Option<f32>,
     pub gravity: f32,
     /// Seconds it's lasted, and will.
     pub age: f32,
@@ -242,6 +248,8 @@ pub fn effect_burst(effect: &ParticleEffect, at: Vec3) -> Burst {
         ring: 0.0,
         count: effect.count,
         colors: effect.colors.clone(),
+        unlit: effect.unlit,
+        flutter: effect.flutter,
         speed: effect.speed,
         lift: effect.lift,
         gravity: effect.gravity,
@@ -262,7 +270,13 @@ fn block_effect_burst(
 ) -> Burst {
     let mut burst = effect_burst(effect, at);
     if burst.colors.is_empty() {
-        burst.colors = block_colors(content, tiles, state, 8, rng);
+        let levels = content.state(state).light;
+        if effect.unlit && levels != [0; 3] {
+            let tint = crate::lighting::tint(Vec3::from_array(levels.map(f32::from)));
+            burst.colors.push(Color::linear_rgb(tint.x, tint.y, tint.z));
+        } else {
+            burst.colors = block_colors(content, tiles, state, 8, rng);
+        }
     }
     burst
 }
@@ -318,6 +332,8 @@ fn block_burst(
                 ring: 0.0,
                 count: 6,
                 colors: colors(),
+                unlit: false,
+                flutter: None,
                 speed: 1.8,
                 lift: 1.2,
                 gravity: 18.0,
@@ -332,6 +348,8 @@ fn block_burst(
             ring: 0.0,
             count: 24,
             colors: colors(),
+            unlit: false,
+            flutter: None,
             speed: 2.5,
             lift: 2.0,
             gravity: 18.0,
@@ -346,6 +364,8 @@ fn block_burst(
             ring: 0.6,
             count: 16,
             colors: colors(),
+            unlit: false,
+            flutter: None,
             speed: 1.2,
             lift: 0.3,
             gravity: 0.5,
@@ -419,6 +439,10 @@ fn spawn_bursts(
                 offset = side * burst.ring + across * along + Vec3::Y * offset.y;
                 out = (side + Vec3::Y * 0.3).normalize();
             }
+            if burst.flutter.is_some() {
+                out.y = 0.0;
+                out = out.normalize_or_zero();
+            }
             let velocity = out * burst.speed * rng.between(0.3, 1.0) + Vec3::Y * burst.lift;
             let color = if burst.colors.is_empty() {
                 Color::WHITE
@@ -427,6 +451,7 @@ fn spawn_bursts(
             };
             let particle = Particle {
                 velocity,
+                flutter: burst.flutter,
                 gravity: burst.gravity,
                 age: 0.0,
                 life: burst.life * rng.between(1.0, LONGEST_LIFE),
@@ -434,7 +459,11 @@ fn spawn_bursts(
                 kept_in: burst.kept_in,
             };
             let start = burst.at + offset;
-            let lit = sampled_color(sky, light_near(origin.voxel(start), light_at)).to_linear();
+            let lit = if burst.unlit {
+                LinearRgba::WHITE
+            } else {
+                sampled_color(sky, light_near(origin.voxel(start), light_at)).to_linear()
+            };
             let mut entity = commands.spawn((
                 Name::new("Particle"),
                 particle,
@@ -548,21 +577,32 @@ fn move_particles(
         particle.velocity.y -= particle.gravity * dt;
         let at = transform.translation;
         let inside = solid(at);
+        let mut travel = particle.velocity * dt;
+        if let Some(period) = particle.flutter {
+            // Integrate the horizontal cosine over this step, so the
+            // swing covers the same distance at every frame rate.
+            let rate = std::f32::consts::TAU / period;
+            let swing = ((particle.age * rate).sin() - ((particle.age - dt) * rate).sin()) / rate;
+            travel.x = particle.velocity.x * swing;
+            travel.z = particle.velocity.z * swing;
+        }
         if inside && particle.kept_in {
             // Not on into the next block: along it instead, to an open side.
             for axis in 0..3 {
                 let mut next = at;
-                next[axis] += particle.velocity[axis] * dt;
+                next[axis] += travel[axis];
                 if next.floor() != at.floor() && solid(next) {
                     particle.velocity[axis] = 0.0;
+                    travel[axis] = 0.0;
                 }
             }
         }
-        let next = at + particle.velocity * dt;
+        let next = at + travel;
         // Comes to rest against a block it meets, but one that starts in
         // a block (the block just placed) flies out of it.
         if solid(next) && !inside {
             particle.velocity = Vec3::ZERO;
+            particle.flutter = None;
         } else {
             transform.translation = next;
         }
@@ -575,14 +615,19 @@ fn move_particles(
 /// Every particle faces the camera.
 fn face_the_camera(
     cameras: Query<&GlobalTransform, With<Camera3d>>,
-    mut particles: Query<&mut Transform, With<Particle>>,
+    mut particles: Query<(&mut Transform, &Particle)>,
 ) {
     let Some(camera) = cameras.iter().next() else {
         return;
     };
     let rotation = camera.rotation();
-    for mut transform in &mut particles {
+    for (mut transform, particle) in &mut particles {
         transform.rotation = rotation;
+        if let Some(period) = particle.flutter {
+            let phase = std::f32::consts::TAU * particle.age / period;
+            transform.rotate_local_z(phase);
+            transform.scale.y *= phase.cos().abs();
+        }
     }
 }
 

@@ -321,6 +321,9 @@ pub struct GivesOffDef {
     /// the middle.
     #[serde(default = "middle")]
     pub at: [f32; 3],
+    /// Emit only if the burst centre is in empty air (no block or fluid).
+    #[serde(default)]
+    pub air_only: bool,
 }
 
 fn middle() -> [f32; 3] {
@@ -404,6 +407,25 @@ pub struct AnimationDef {
     /// second.
     #[serde(default)]
     pub scroll: f32,
+    /// Pulse the brightness and move the top of the textured model.
+    #[serde(default)]
+    pub flicker: Option<FlickerDef>,
+}
+
+/// Per-block motion in the voxel shader. Use on a free tip with room to move.
+#[derive(Deserialize, JsonSchema, Debug, Clone, Copy, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct FlickerDef {
+    /// Height in the block below which the model stays still and unmodified.
+    pub base: f32,
+    /// Height at which the motion and glow reach full strength, above base.
+    pub tip: f32,
+    /// Maximum displacement along each axis in blocks, 0 to 0.25.
+    pub motion: f32,
+    /// Maximum added brightness as a multiple of the texture, 0 to 4.
+    pub glow: f32,
+    /// Main oscillations per second, above 0 and up to 10.
+    pub rate: f32,
 }
 
 /// One grayscale image and what colors it: a material, or a palette given
@@ -1816,6 +1838,13 @@ pub struct ParticlesDef {
     /// off, or white if it's no block they come off.
     #[serde(default)]
     pub colors: Vec<String>,
+    /// Show at full brightness. On a luminous block with no colours listed,
+    /// use the block's light colour.
+    #[serde(default)]
+    pub unlit: bool,
+    /// Seconds per sideways swing and tumble, 0.25 to 10. Omit for straight flight.
+    #[serde(default)]
+    pub flutter: Option<f32>,
     /// How far from the middle they start, each way, in blocks.
     #[serde(default)]
     pub spread: f32,

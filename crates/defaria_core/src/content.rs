@@ -388,6 +388,8 @@ pub struct Animation {
     pub blend: bool,
     /// Blocks a second it scrolls along a flowing fluid's faces, 0 or more.
     pub scroll: f32,
+    /// Optional movement and brightness of the top of the model.
+    pub flicker: Option<schema::FlickerDef>,
 }
 
 #[derive(Debug, Clone, PartialEq)]

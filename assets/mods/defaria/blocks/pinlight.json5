@@ -2,6 +2,7 @@
   name: "Pinlight",
   description: "Press into yellow dye, or into Glow Paste for a Wick Lantern",
   tags: ["glow"],
+  gives_off: { particles: "pollen", every: 5.5, at: [0.5, 0.75, 0.5] },
   light: [8, 6, 2],
   // Which way it's turned: the way you look as you plant it, and any way
   // in the wild (`features/`).

@@ -1,0 +1,5 @@
+{
+  count: 2, unlit: true,
+  colors: ["#7bffff", "#14deff"],
+  spread: 0.055, speed: 0.45, lift: 0.64, gravity: 1.05, life: 0.34, size: 0.041,
+}

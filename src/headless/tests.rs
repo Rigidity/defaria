@@ -34,6 +34,7 @@ mod mining;
 mod mod_reload;
 mod mod_transfer;
 mod multiplayer;
+mod particles;
 mod planets;
 mod player_save;
 mod portable;
