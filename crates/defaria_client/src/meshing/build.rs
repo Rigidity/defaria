@@ -67,7 +67,7 @@ use defaria_core::{
     },
     light::{ChunkLight, Light, part_full_dim},
     world::{
-        CHUNK_SIZE, Chunk, ChunkCoord, FLUID_STEPS, FluidTop, VoxelFluid, axis_of,
+        CHUNK_SIZE, Chunk, ChunkArray, ChunkCoord, FLUID_STEPS, FluidTop, VoxelFluid, axis_of,
         fluid_fall::{self, Fall, FallCell, Falls, SIDES, Shape},
         fluid_surface,
     },
@@ -164,30 +164,63 @@ impl Neighborhood {
             let offset = IVec3::new(i % 3, i / 3 % 3, i / 9) - IVec3::ONE;
             chunk(offset).map(|(c, l)| (c, l, colors(offset)))
         });
-        let size = IVec3::splat(CHUNK_SIZE as i32);
-        let middle = chunks[13].map(|(chunk, ..)| chunk);
-        let mut neighborhood = Self::with_steps(|pos| {
-            let offset = pos.div_euclid(size) + IVec3::ONE;
-            match chunks[(offset.x + offset.y * 3 + offset.z * 9) as usize] {
-                Some((chunk, light, extra)) => {
-                    let local = pos.rem_euclid(size);
-                    let fluid = (chunk.fluid_at(local), chunk.fluid_step_at(local));
-                    (
-                        chunk.at(local),
-                        Sample::at(light.at(local), extra, local),
-                        fluid,
-                    )
+        // A padded row runs through three chunks. Split its y and z
+        // once, then read consecutive x indices within each chunk.
+        let size = CHUNK_SIZE as i32;
+        let range = -MARGIN..size + MARGIN;
+        let mut neighborhood = Self::with_capacity();
+        for y in range.clone() {
+            for z in range.clone() {
+                let (offset, local) = ChunkCoord::split(IVec3::new(0, y, z));
+                let first = ((offset.0.y + 1) * 3 + (offset.0.z + 1) * 9) as usize;
+                let spans = [size - MARGIN..size, 0..size, 0..MARGIN];
+                for (i, span) in spans.into_iter().enumerate() {
+                    neighborhood.copy_span(chunks[first + i], local, span);
                 }
-                None => (BlockState::AIR, OPEN_SKY.into(), (None, 0)),
             }
-        });
-        if let Some(chunk) = middle {
+        }
+        if let Some((chunk, ..)) = chunks[13] {
             neighborhood.halves = chunk
                 .halves()
                 .map(|(index, halves)| (Chunk::position_of(index), halves))
                 .collect();
         }
         neighborhood
+    }
+
+    /// Append part of a row, starting from the chunk-local row origin.
+    fn copy_span(
+        &mut self,
+        source: Option<(&Chunk, &ChunkLight, Option<&Colors>)>,
+        local: IVec3,
+        span: std::ops::Range<i32>,
+    ) {
+        let Some((chunk, light, extra)) = source else {
+            for _ in span {
+                self.blocks.push(BlockState::AIR);
+                self.light.push(OPEN_SKY.into());
+                self.fluids.push((None, 0));
+            }
+            return;
+        };
+        let row = Chunk::index_of(local);
+        for x in span.clone() {
+            let index = row + x as usize;
+            self.blocks.push(chunk.get_index(index));
+            self.light
+                .push(Sample::at(light.get(index), extra, local.with_x(x)));
+        }
+        if matches!(chunk.fluid_layer(), ChunkArray::Uniform((kind, _)) if kind.is_air()) {
+            self.fluids
+                .extend(std::iter::repeat_n((None, 0), span.len()));
+        } else {
+            for x in span {
+                let pos = local.with_x(x);
+                let fluid = chunk.fluid_at(pos);
+                self.fluids
+                    .push((fluid, fluid.map_or(0, |_| chunk.fluid_step_at(pos))));
+            }
+        }
     }
 
     /// Finds the falls coming into the chunk from above, which are followed
@@ -527,24 +560,26 @@ impl Neighborhood {
     fn with_steps<L: Into<Sample>>(
         voxel: impl Fn(IVec3) -> (BlockState, L, (Option<VoxelFluid>, u16)),
     ) -> Self {
-        let mut blocks = Vec::with_capacity(PADDED.pow(3));
-        let mut light = Vec::with_capacity(PADDED.pow(3));
-        let mut fluids = Vec::with_capacity(PADDED.pow(3));
+        let mut neighborhood = Self::with_capacity();
         let range = -MARGIN..CHUNK_SIZE as i32 + MARGIN;
         for y in range.clone() {
             for z in range.clone() {
                 for x in range.clone() {
                     let (block, level, fluid) = voxel(IVec3::new(x, y, z));
-                    blocks.push(block);
-                    light.push(level.into());
-                    fluids.push(fluid);
+                    neighborhood.blocks.push(block);
+                    neighborhood.light.push(level.into());
+                    neighborhood.fluids.push(fluid);
                 }
             }
         }
+        neighborhood
+    }
+
+    fn with_capacity() -> Self {
         Self {
-            blocks,
-            light,
-            fluids,
+            blocks: Vec::with_capacity(PADDED.pow(3)),
+            light: Vec::with_capacity(PADDED.pow(3)),
+            fluids: Vec::with_capacity(PADDED.pow(3)),
             halves: HashMap::new(),
             drawn: None,
             falls: HashMap::new(),
