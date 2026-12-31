@@ -108,13 +108,19 @@ impl MeshTask {
     }
 }
 
+/// Only use the uniform representation as proof. A dense layer that
+/// happens to be empty can still go through the normal mesh builder.
+fn empty_chunk(chunk: &Chunk) -> bool {
+    matches!(chunk.voxels(), ChunkArray::Uniform(block) if block.is_air())
+        && matches!(chunk.fluid_layer(), ChunkArray::Uniform((kind, _)) if kind.is_air())
+}
+
 /// Light changes normally reach one voxel into a neighbouring mesh.
 /// A wall facing an opaque pool also sees openings one step beyond
 /// the fluid in front. Check just that border.
 fn lights_pool_wall(content: &Content, pool: &Chunk, wall: &Chunk, side: IVec3) -> bool {
     if matches!(pool.fluid_layer(), ChunkArray::Uniform((kind, _)) if kind.is_air())
-        || (matches!(wall.voxels(), ChunkArray::Uniform(block) if block.is_air())
-            && matches!(wall.fluid_layer(), ChunkArray::Uniform((kind, _)) if kind.is_air()))
+        || empty_chunk(wall)
     {
         return false;
     }
@@ -167,6 +173,8 @@ pub(crate) fn remesh_changed_chunks(
         Ref<ChunkLight>,
         Has<Meshed>,
         Has<AwaitingNeighbours>,
+        Has<Mesh3d>,
+        Has<MeshTask>,
     )>,
     mut completed: RemovedComponents<AwaitingNeighbours>,
     map: Res<ChunkMap>,
@@ -262,10 +270,21 @@ pub(crate) fn remesh_changed_chunks(
         let Some(entity) = map.get(coord) else {
             continue;
         };
-        let Ok((_, _, _, _, meshed, awaiting)) = chunks.get(entity) else {
+        let Ok((_, _, chunk, _, meshed, awaiting, drawn, building)) = chunks.get(entity) else {
             continue;
         };
         if awaiting {
+            continue;
+        }
+        // Neighbours and tints still depend on this chunk. Only skip its
+        // own work, and leave clearing any old geometry to show_meshes.
+        if empty_chunk(&chunk) && !drawn && !parts.contains(entity) {
+            if building {
+                commands.entity(entity).remove::<MeshTask>();
+            }
+            if !meshed {
+                commands.entity(entity).insert(Meshed);
+            }
             continue;
         }
         if meshed && !background.contains(&coord) {
