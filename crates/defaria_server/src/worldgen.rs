@@ -3859,6 +3859,27 @@ mod tests {
     }
 
     #[test]
+    fn fixed_site_reserves_the_whole_overlapping_hut() {
+        let mut planet = planet_of(fixture().structure("fixture:hut").unwrap().clone(), 1);
+        let seed = TerrainSettings::default().seed;
+        let terrain = Terrain::new(seed, &planet);
+        let huts = terrain.structures(IVec2::splat(-64), IVec2::splat(63));
+        let hut = &huts[0];
+        let corner = hut.min.xz();
+        assert!(terrain.structures(corner, corner).contains(hut));
+        // Overlap only the opposite corner. A query that cannot see the
+        // cistern still has to reject the entire random structure.
+        let far = hut.min + hut.size - IVec3::ONE;
+        planet.sites.push((
+            far,
+            std::sync::Arc::new(fixture().structure("fixture:cistern").unwrap().clone()),
+        ));
+        let reserved = Terrain::new(seed, &planet);
+        assert!(reserved.structures(corner, corner).is_empty());
+        assert_eq!(reserved.structures(far.xz(), far.xz()).len(), 1);
+    }
+
+    #[test]
     fn fixed_site_crosses_chunks_and_keeps_its_fluid() {
         let planet = fixture()
             .planets
