@@ -290,6 +290,9 @@ impl Terrain {
     /// at that point alone: only over the sea's level and under land,
     /// where caves are dry (see `caves`).
     fn far_cave(&self, column: &FarColumn, pos: IVec3) -> bool {
+        if let Some(network) = &self.galleries {
+            return network.far_mouth(pos, column.band.floor());
+        }
         let (Some(carver), Band::Land { height, .. }) = (&self.carver, column.band) else {
             return false;
         };

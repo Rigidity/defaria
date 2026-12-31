@@ -4381,7 +4381,7 @@ grow on floors and ceilings at `chance`. From `below` blocks under sea
 level, a room can have a one-block-deep pool of `fluid` at `pool_chance`
 and patches of solid `deposit`, colored by local strata, around its
 center. `richness` sets the chance per eligible voxel at full depth, with
-45% of it at sea level. Pools start with counted fluid and never refill
+45% of it at sea level. Pools use the planet’s `sea.fill` for their initial level and never refill
 themselves. Optional `fringe` grows on the bank at `fringe_chance` or
 around the center if no fluid is configured. Probabilities are 0–1.
 

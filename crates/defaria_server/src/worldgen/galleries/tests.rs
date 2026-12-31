@@ -49,14 +49,6 @@ fn caves_keep_varying_and_pools_are_closed_even_on_seams() {
                     }
                     let h = &net.def.habitats[region];
                     let p = j.pos;
-                    if seed == TerrainSettings::default().seed && (0..=6).contains(&layer) {
-                        eprintln!(
-                            "cell {x} {layer} {z} {:?} type {} pool roll {:.2}",
-                            p,
-                            region,
-                            roll(j.key.rotate_left(43))
-                        );
-                    }
                     let mut water = 0;
                     let mut moss = 0;
                     let mut ore = 0;
@@ -179,12 +171,21 @@ fn walk_from_daylight_past_the_old_limit_and_back() {
             }
         }
     }
+    assert!(!mouths.is_empty());
     mouths.sort_by_key(|p| (p.xz() - spawn).length_squared());
     eprintln!(
         "{} mouths {:?}",
         mouths.len(),
         mouths.iter().step_by(4).take(15).collect::<Vec<_>>()
     );
+    // Start at the nearest opening, not the easiest one in the search area.
+    let network = terrain.galleries.as_ref().unwrap();
+    for &p in &mouths {
+        let column = terrain.column_at(p.x, p.z);
+        assert!(network.far_mouth(p, column.band.floor()), "{p}");
+        assert!(!terrain.blocks.is_cover(at(p + IVec3::Y)), "{p}");
+    }
+    mouths.truncate(1);
     let mut previous = HashMap::new();
     let mut queue = VecDeque::new();
     for p in mouths {
@@ -196,7 +197,7 @@ fn walk_from_daylight_past_the_old_limit_and_back() {
         if p.y < deepest.y {
             deepest = p;
         }
-        if p.y <= -134 || previous.len() > 180_000 {
+        if p.y <= -134 || previous.len() > 240_000 {
             break;
         }
         for dir in [IVec3::X, IVec3::Z, IVec3::NEG_X, IVec3::NEG_Z] {
@@ -231,4 +232,37 @@ fn walk_from_daylight_past_the_old_limit_and_back() {
         path.iter().step_by(10).collect::<Vec<_>>()
     );
     assert!(deepest.y <= -134, "{deepest}");
+}
+
+#[test]
+fn relocated_spawn_and_shorelines_keep_their_roof() {
+    let planet = |id: &str| fixture().planets.iter().find(|p| p.id == id).unwrap();
+    let mut coast = planet("fixture:rugged").clone();
+    coast.galleries = planet("fixture:underground").galleries.clone();
+    let terrain = Terrain::new(TerrainSettings::default().seed, &coast);
+    let center = terrain.clearing_center();
+    assert_ne!(
+        center,
+        crate::spawn::Start::default().feet.floor().as_ivec3().xz()
+    );
+    let network = terrain.galleries.as_ref().unwrap();
+    assert_eq!(network.spawn, center);
+    let mut at = generated(&terrain);
+    let mut wet = 0;
+    for x in -32..=32 {
+        for z in -32..=32 {
+            let p = center + IVec2::new(x, z);
+            let column = terrain.column_at(p.x, p.y);
+            if (p - center).as_vec2().length() < network.def.clearing as f32 {
+                assert!(!column.caves.unwrap().open);
+            }
+            if column.top < coast.sea.level {
+                wet += 1;
+                let bed = IVec3::new(p.x, column.top - 1, p.y);
+                assert_eq!(fixture().state(at(bed)).fluid_room, 0);
+                assert_eq!(at(bed + IVec3::Y), coast.sea.fluid);
+            }
+        }
+    }
+    assert!(wet > 0);
 }

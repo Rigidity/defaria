@@ -1,0 +1,42 @@
+# A wild orange flower outside the usual valley colors.
+camera 97.5 21.9 -17.55 180 -34
+settle
+wait 40
+screenshot target/scenarios/alderra-caves/wild-cinderbloom.png
+wait 1
+# New Alderra world, default seed 233808922. Look west down the
+# entrance, around the turn, then east across the first pool.
+camera 105 22.5 43.5 97 -39
+settle
+wait 12
+screenshot target/scenarios/alderra-caves/entrance.png
+wait 1
+hotbar 1 wick_lantern
+camera 83.5 4 48.5 136 -25
+settle
+wait 12
+screenshot target/scenarios/alderra-caves/descent.png
+wait 1
+camera 41.5 -11 50.5 -57 -12
+settle
+wait 12
+fluids 42 -15 41 52 -12 51
+screenshot target/scenarios/alderra-caves/velvet-moss.png
+wait 1
+hotbar 1 none
+wait 120
+fluids 42 -15 41 52 -12 51
+screenshot target/scenarios/alderra-caves/ringcaps.png
+wait 1
+# Amber light from above the Volcanite, then a dry shelf
+# beside a very different pool. Only the light sources that grow here.
+camera 196.5 -137.75 132.5 -62 10
+settle
+wait 12
+screenshot target/scenarios/alderra-caves/lamproots.png
+wait 1
+camera 105.5 -205.8 104.5 -120 -12
+settle
+wait 12
+screenshot target/scenarios/alderra-caves/brindle.png
+wait 1

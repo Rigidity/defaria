@@ -12,6 +12,9 @@ remove .galleries.habitats[0].hanging
 set .galleries.habitats[0].fluid.block "stone"
 errors some
 undo
+set .galleries.habitats[0].plant.block "lamproot"
+errors some
+undo
 set .galleries.drop 0
 errors some
 undo

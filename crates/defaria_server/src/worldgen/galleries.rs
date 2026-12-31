@@ -20,7 +20,7 @@ pub(super) struct Network {
     sea: i32,
     regions: Vec<density::Field>,
     rough: Perlin,
-    spawn: IVec2,
+    pub(super) spawn: IVec2,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -195,7 +195,7 @@ impl Network {
                     at,
                     Cut {
                         floor,
-                        roof: (j.pos.y + height).max(floor + 3),
+                        roof: (j.pos.y + height).max(floor + 3).min(self.sea - 2),
                         region,
                         room: Some(j),
                     },
@@ -222,8 +222,8 @@ impl Network {
         let (min, max) = (axes(min), axes(max));
         if max.x < p.x.min(q.x)
             || min.x > p.x.max(q.x)
-            || min.y > p.y.max(q.y) + 31
-            || max.y < p.y.min(q.y) - 31
+            || min.y > p.y.max(q.y) + 44
+            || max.y < p.y.min(q.y) - 44
         {
             return;
         }
@@ -234,8 +234,15 @@ impl Network {
         for x in min.x.max(p.x.min(q.x))..=max.x.min(p.x.max(q.x)) {
             let t = (x - p.x) as f32 / (q.x - p.x) as f32;
             let turn = (t * std::f32::consts::PI).sin();
-            let cross =
+            let mut cross =
                 (q.y - p.y) as f32 * t + turn * bend + (t * std::f32::consts::TAU).sin() * wave;
+            // Fan the ramp away from the arm underneath it before they
+            // diverge vertically. Otherwise their shared landing can
+            // become a one-way drop where their roofs separate.
+            if b.pos.y > self.sea && t < 0.5 {
+                let fan = (t * std::f32::consts::TAU).sin();
+                cross += (bend + wave).signum() * 13. * fan * fan;
+            }
             let center = p.y + cross.round() as i32;
             // Leave a landing around each junction, especially the banks.
             let grade = if b.pos.y > self.sea {
@@ -295,8 +302,22 @@ impl Network {
         );
     }
 
+    /// Distant land samples one point in each coarse cell. Like its
+    /// surface, sample this column alone, without building a chunk plan.
+    pub(super) fn far_mouth(&self, at: IVec3, floor: i32) -> bool {
+        if !(self.sea..self.sea + 48).contains(&at.y) || at.y >= self.roof(at.xz(), floor) {
+            return false;
+        }
+        let mut open = false;
+        self.visit(at.xz(), at.xz(), self.sea, self.sea + 48, true, |_, cut| {
+            open |= (cut.floor..cut.roof).contains(&at.y)
+        });
+        open
+    }
+
     pub(super) fn carve(
         &self,
+        terrain: &Terrain,
         chunk: &mut Chunk,
         plan: &Plan,
         origin: IVec3,
@@ -328,6 +349,9 @@ impl Network {
                 }
             },
         );
+        // Eligibility belongs to the entire pool, never just this
+        // chunk's part of it.
+        let mut basins = HashMap::new();
         for (i, cuts) in columns.iter_mut().enumerate() {
             if cuts.is_empty() {
                 continue;
@@ -378,14 +402,17 @@ impl Network {
                     let distance = (at - j.pos.xz()).as_vec2().length();
                     let depth = self.sea - j.pos.y;
                     let n = self.noise(at, j.pos.y);
-                    let bank = distance + n * 2.;
+                    let bank = distance + n * 2.5;
                     let basin = h.fluid.filter(|_| {
                         depth >= h.below as i32
                             && roll(j.key.rotate_left(43)) < h.pool_chance
                             && distance <= 7.
-                            && !occupied(plan, j.pos)
+                            && *basins
+                                .entry(j.pos)
+                                .or_insert_with(|| room_for_basin(terrain, plan, j.pos))
                     });
-                    let wet = basin.filter(|_| distance <= 4. && bank < 3.6);
+                    let waterline = 2.8 + roll(j.key.rotate_left(31)) * 1.3;
+                    let wet = basin.filter(|_| distance <= 4. && bank < waterline);
                     let mut floor = h.floor;
                     if let Some(ore) = h.deposit
                         && depth >= h.below as i32
@@ -399,8 +426,14 @@ impl Network {
                     if let Some(pos) = local(cut.floor - 1) {
                         if let Some(fluid) = wet {
                             chunk.set_at(pos, BlockState::AIR);
-                            chunk.fill_fluid_at(pos, fluid);
-                        } else {
+                            chunk.start_fluid_at(
+                                pos,
+                                VoxelFluid::of(fluid, terrain.blocks.sea.fill),
+                                FULL_FLUID,
+                            );
+                        } else if distance <= 7. || floor != h.floor || n > -0.08 {
+                            // Thin the mantle into patches on the outer
+                            // ledges, leaving some of the host rock visible.
                             let block = if floor == h.floor {
                                 floor
                             } else {
@@ -430,8 +463,19 @@ impl Network {
 
 /// A plan sees the entire basin and its rim. An older pool in the way
 /// wins, even when it's across the chunk boundary.
-fn occupied(plan: &Plan, center: IVec3) -> bool {
-    plan.pools.iter().any(|pool| {
+fn room_for_basin(terrain: &Terrain, plan: &Plan, center: IVec3) -> bool {
+    let column = terrain.column_at(center.x, center.z);
+    if column.caves.unwrap().gallery_roof <= center.y {
+        return false;
+    }
+    if terrain
+        .settled(center.xz() - 5, center.xz() + 5)
+        .iter()
+        .any(|site| site.min.y <= center.y + 1 && site.min.y + site.size.y > center.y - 2)
+    {
+        return false;
+    }
+    !plan.pools.iter().any(|pool| {
         pool.fluid.iter().chain(&pool.air).any(|p| {
             let d = (*p - center).abs();
             d.y <= 3 && d.x.max(d.z) <= 5

@@ -95,7 +95,12 @@ struct TerrainBlocks {
 }
 
 impl TerrainBlocks {
-    fn new(planet: &Planet, biomes: Option<&Biomes>, features: &[&Features]) -> Self {
+    fn new(
+        planet: &Planet,
+        biomes: Option<&Biomes>,
+        features: &[&Features],
+        generator: u32,
+    ) -> Self {
         let grow = features
             .iter()
             .flat_map(|features| &features.trees)
@@ -111,6 +116,7 @@ impl TerrainBlocks {
             cover_states: features
                 .iter()
                 .flat_map(|f| &f.covers)
+                .filter(|c| c.since_generator <= generator)
                 .flat_map(|c| &c.blocks)
                 .copied()
                 .chain(
@@ -128,7 +134,13 @@ impl TerrainBlocks {
                 })
                 .collect(),
             covers: (features.iter())
-                .flat_map(|features| features.covers.iter().enumerate())
+                .flat_map(|features| {
+                    features
+                        .covers
+                        .iter()
+                        .filter(|c| c.since_generator <= generator)
+                        .enumerate()
+                })
                 .map(|(nth, cover)| {
                     let salt = salt(cover.biome, COVER_SALT) ^ nth_cover_salt(nth);
                     (cover.clone(), salt)
@@ -265,14 +277,11 @@ impl Terrain {
             }
             Shape::Masses(masses) => (Density::masses(seed, masses), i32::MAX),
         };
-        let mut blocks = TerrainBlocks::new(planet, biomes, &features);
+        let mut blocks = TerrainBlocks::new(planet, biomes, &features, generator);
         if let Some(network) = &galleries {
             blocks.cover_states.extend(network.growth());
         }
-        blocks
-            .covers
-            .retain(|(cover, _)| cover.since_generator <= generator);
-        Self {
+        let mut terrain = Self {
             seed,
             forests: forests(seed, planet.shape.height(), &features),
             cave_cover: planet
@@ -329,7 +338,19 @@ impl Terrain {
             blocks,
             grounds: Cache::new(GROUNDS_KEPT),
             plans: Cache::new(PLANS_KEPT),
+        };
+        // Finding a dry start only needs heights, which are independent
+        // of caves. If it moved, rebuild any cached mouths around it.
+        if terrain.galleries.is_some() {
+            let center = terrain.clearing_center();
+            if let Some(network) = &mut terrain.galleries
+                && network.spawn != center
+            {
+                network.spawn = center;
+                terrain.grounds = Cache::new(GROUNDS_KEPT);
+            }
         }
+        terrain
     }
 
     /// The biome of a `masses` column at `(x, z)`, which has none of the
@@ -916,6 +937,7 @@ impl Terrain {
                 } else if !column.steep
                     && is_solid(y - 1)
                     && !carved(y - 1)
+                    && !(y == column.top && column.caves.is_some_and(|c| c.open))
                     && let Some(cover) = if y >= self.rock_line {
                         // Exposed strata can support different ground cover.
                         let below = pos(y - 1);
@@ -1132,7 +1154,7 @@ impl Terrain {
             let mut chunk = Chunk::filled(section.at(self.blocks.ground.rock, origin));
             self.put_veins(&mut chunk, &plan.ground, origin, &section);
             if let Some(network) = &self.galleries {
-                network.carve(&mut chunk, &plan, origin, &section);
+                network.carve(self, &mut chunk, &plan, origin, &section);
             }
             self.put_pools(&mut chunk, &plan, origin, &section);
             self.put_rocks(&mut chunk, &plan, origin, &section);
@@ -1165,7 +1187,7 @@ impl Terrain {
         // into the ground anyway.
         self.put_veins(&mut chunk, &plan.ground, origin, &section);
         if let Some(network) = &self.galleries {
-            network.carve(&mut chunk, &plan, origin, &section);
+            network.carve(self, &mut chunk, &plan, origin, &section);
         }
         // Pools in the ground and its veins, before the trees, which
         // stand clear of them.
@@ -2484,7 +2506,7 @@ mod tests {
         };
         assert!(dirt(soil.default_state()));
         let planet = content.planet().unwrap();
-        let blocks = TerrainBlocks::new(planet, None, &[]);
+        let blocks = TerrainBlocks::new(planet, None, &[], defaria_core::save::GENERATOR);
         assert!(dirt(blocks.ground.soil) && dirt(blocks.ground.top));
     }
 
@@ -3141,6 +3163,14 @@ mod tests {
                         let near = pos.xz().abs().max_element() < reach - 16;
                         let amount = match fills.get(&pos) {
                             Some(&fill) => fill,
+                            // Gallery basins are below the solid ground,
+                            // unlike the sea. They use the same freeboard.
+                            None if terrain.galleries.is_some()
+                                && pos.y < terrain.column_at(pos.x, pos.z).band.floor()
+                                && near =>
+                            {
+                                sea.fill
+                            }
                             None if fluid.kind == sea.fluid => of_the_sea(),
                             None => {
                                 assert!(!near, "{pos}: no pool's");

@@ -185,7 +185,7 @@
         bias: -0.16, deep: 0.24, width: 5.2, radius: 20, height: 14,
         floor: { block: "colored_sand", properties: { color: "black" } },
         fluid: { block: "lava" }, pool_chance: 0.82, below: 124,
-        fringe_chance: 0, hanging: { block: "lamproot" }, chance: 0.012,
+        fringe_chance: 0, hanging: { block: "lamproot" }, chance: 0.018,
         deposit: { block: "stone", properties: { ore: "brindle" } }, richness: 0.58,
       },
     ],

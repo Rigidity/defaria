@@ -899,8 +899,22 @@ fn bake_galleries(
             Ok(block)
         };
         let fringe = h.fringe.as_ref().map(plant).transpose()?;
-        if fringe.is_some_and(|block| !content.supports(block, floor)) {
-            return Err(format!("{at}.floor must support its fringe"));
+        let standing = h.plant.as_ref().map(plant).transpose()?;
+        let hanging = h.hanging.as_ref().map(plant).transpose()?;
+        use super::Direction::{Down, Up};
+        for (growth, side, on) in [
+            (fringe, Down, floor),
+            (standing, Down, floor),
+            (standing, Down, ground.rock),
+            (standing, Down, deposit.unwrap_or(floor)),
+            (hanging, Up, ground.rock),
+        ] {
+            if let Some(block) = growth
+                && (content.support_side(block).is_some_and(|s| s != side)
+                    || !content.supports(block, on))
+            {
+                return Err(format!("{at}: unsupported growth on {side:?} side"));
+            }
         }
         habitats.push(HabitatDef {
             width: h.width,
@@ -913,8 +927,8 @@ fn bake_galleries(
             deposit,
             fringe,
             fringe_chance: h.fringe_chance,
-            plant: h.plant.as_ref().map(plant).transpose()?,
-            hanging: h.hanging.as_ref().map(plant).transpose()?,
+            plant: standing,
+            hanging,
             chance: h.chance,
             pool_chance: h.pool_chance,
             richness: h.richness,
