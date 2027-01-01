@@ -1633,6 +1633,14 @@ pub mod tests {
             hold(&mut app, &[]);
             let pending = Motion::of(&body(&app, entity), &player(&app, entity));
             assert!(pending.buffered_jump > 0);
+            assert!(!pending.matches(&Motion {
+                jump_held: !pending.jump_held,
+                ..pending
+            }));
+            assert!(!pending.matches(&Motion {
+                buffered_jump: 0,
+                ..pending
+            }));
             let mut restored = Player::default();
             let mut copy = body(&app, entity);
             pending.put(&mut copy, &mut restored);
