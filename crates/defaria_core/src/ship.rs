@@ -63,6 +63,8 @@ pub enum Problem {
     TooHeavy(f32),
     /// There's life support for fewer than travel.
     LifeSupport { travellers: u32, room: u32 },
+    /// No free standing place for the pilot in an enclosed cabin.
+    NoStandingRoom,
 }
 
 /// A launch pad and its space, found by [`find`].

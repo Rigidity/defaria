@@ -592,6 +592,10 @@ pub fn problem_words(problem: &Problem) -> String {
         Problem::AtEdge => "The cabin is open at the edge of the pad's space, where nothing \
                             can close it: build it further in"
             .into(),
+        Problem::NoStandingRoom => {
+            "Leave two clear blocks, one above the other, for the pilot to stand in the cabin"
+                .into()
+        }
         Problem::NoThruster => "Nothing lifts it: add a thruster".into(),
         Problem::TooHeavy(over) => {
             format!(

@@ -138,7 +138,12 @@ pub fn check(world: &mut World, request: &Request) -> Result<Ready, &'static str
                 if layout.cabin.iter().any(|&p| ships.voxels.kept(p).is_some()) {
                     return Err("Part of the cabin needs a missing mod");
                 }
-                let report = ships.weigh(&content, &layout, pilot);
+                let (report, pilot_feet) = ships.weigh(&content, &layout, pilot);
+                let pilot_feet = pilot_feet.ok_or(if layout.cabin.is_empty() {
+                    "Ship not ready"
+                } else {
+                    "Leave two clear blocks to stand in inside the cabin"
+                })?;
                 let stats = report
                     .stats
                     .filter(|_| report.problems.is_empty())
@@ -152,31 +157,14 @@ pub fn check(world: &mut World, request: &Request) -> Result<Ready, &'static str
                 // Keep the cabin's occupants at their feet. Board the pilot
                 // from the controls into a free standing place, nearest the seat.
                 let mut aboard = Vec::new();
-                let mut taken = Vec::new();
                 for (entity, body, ..) in &ships.players {
                     let feet = (body.position + DVec3::Y * 0.01).floor().as_ivec3();
                     if entity == pilot || !layout.cabin.contains(&feet) {
                         continue;
                     }
                     boarding(entity).ok_or("A passenger isn't ready")?;
-                    taken.push(Aabb::standing(body.position, SIZE));
                     aboard.push((entity, body.position - origin.as_dvec3()));
                 }
-                let pilot_feet = layout
-                    .cabin
-                    .iter()
-                    .filter(|&&p| {
-                        [p, p + IVec3::Y].into_iter().all(|q| {
-                            ships.voxels.get_with_fluid(q) == Some((BlockState::AIR, None))
-                        }) && ships
-                            .voxels
-                            .get(p - IVec3::Y)
-                            .is_some_and(|s| !content.state(s).collision.is_empty())
-                    })
-                    .map(|&p| p.as_dvec3() + DVec3::new(0.5, 0., 0.5))
-                    .filter(|&p| !taken.iter().any(|b| b.intersects(&Aabb::standing(p, SIZE))))
-                    .min_by_key(|p| p.floor().as_ivec3().distance_squared(layout.blocks[0]))
-                    .ok_or("Leave two clear blocks to stand in inside the cabin")?;
                 aboard.push((pilot, pilot_feet - origin.as_dvec3()));
                 let fuel = defaria_core::ship::fuel_litres(trip.fuel);
                 Ok(Ready {
