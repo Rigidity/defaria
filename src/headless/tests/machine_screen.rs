@@ -622,6 +622,59 @@ fn a_forges_parts_are_on_one_line() {
     assert!(at.iter().all(|y| *y == at[0]), "{at:?}");
 }
 
+/// Two inputs, progress and a Take button push the tank onto a second
+/// row. Its capacity must be readable without scrolling the parts.
+#[test]
+fn a_wrapped_tank_shows_its_capacity() {
+    let content = test_content(&[(
+        "blocks/wet_furnace.json5",
+        r#"{ model: "fixture:cube", textures: { all: "fixture:machine_side" }, machine: {
+            slots: { input: 1, feed: 1, output: 1 },
+            tanks: { water: { capacity: 4, accepts: "fixture:water" } },
+            energy: { capacity: 10000, max_in: 1000 },
+            recipes: { tags: "smelting", inputs: ["input", "feed", "water"], outputs: ["output"] },
+        } }"#,
+    )]);
+    let mut app = test_game(Script::parse("camera 64.5 70.5 92.5 0 0\nwait 2").unwrap());
+    app.insert_resource(content);
+    settle(&mut app);
+    run_more(
+        &mut app,
+        "fill 60 66 84 68 74 92 air\n\
+         fill 64 70 89 64 70 89 test:wet_furnace\nwait 2\nhold MouseLeft 1\nwait 1",
+    );
+    open(&mut app);
+    for amount in ["0 L", "4,000 L"] {
+        if amount != "0 L" {
+            run_more(&mut app, "put 64 70 89 water 4 water\nwait 5");
+        }
+        for (width, height) in [(1280, 720), (800, 600)] {
+            let world = app.world_mut();
+            let mut windows = world.query::<&mut Window>();
+            windows
+                .single_mut(world)
+                .unwrap()
+                .resolution
+                .set_physical_resolution(width, height);
+            run_more(&mut app, "wait 5");
+            let world = app.world_mut();
+            let mut parts =
+                world.query_filtered::<(&ComputedNode, &UiGlobalTransform), With<MachineParts>>();
+            let mut labels = world
+                .query_filtered::<(&Text, &ComputedNode, &UiGlobalTransform), With<TankText>>();
+            let (panel, center) = parts.single(world).unwrap();
+            let (text, label, at) = labels.single(world).unwrap();
+            assert_eq!(text.0, format!("{amount}\nof 4,000 L"));
+            let extent = (at.translation - center.translation).abs() + label.size / 2.0;
+            assert!(
+                extent.cmple(panel.size / 2.0).all(),
+                "{width} {amount}: {extent} in {:?}",
+                panel.size
+            );
+        }
+    }
+}
+
 /// A machine with three big slot groups, wider together than the window,
 /// wraps them onto more lines: the whole screen stays in the window.
 #[test]
