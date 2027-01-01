@@ -455,6 +455,7 @@ fn submerged_patches_follow_strata_and_leave_banks_exposed() {
     let mut variants = std::collections::HashSet::new();
     let mut sand = 0;
     let mut banks = 0;
+    let mut wetlands = 0;
     for x in (-160..160).step_by(8) {
         for z in (-160..160).step_by(8) {
             let column = terrain.column_at(x, z);
@@ -472,13 +473,17 @@ fn submerged_patches_follow_strata_and_leave_banks_exposed() {
                 sediment
             } else {
                 sand += 1;
+                if column.surface_biome == 1 {
+                    wetlands += 1;
+                    assert_ne!(ground.bed, ground.shore);
+                }
                 ground.bed
             };
             assert_eq!(terrain.ground_voxel(p), expected, "{p}");
         }
     }
     assert!(
-        variants.len() >= 2 && sand > 0 && banks > 0,
+        variants.len() >= 2 && sand > 0 && banks > 0 && wetlands > 0,
         "{variants:?} {sand} {banks}"
     );
 }
