@@ -647,6 +647,62 @@ fn details_list(world: &mut World) -> Entity {
         .expect("what it takes")
 }
 
+/// Picking an unavailable way keeps it selected, with a visible way back
+/// to the one the player can make, even after reopening the inventory.
+#[test]
+fn a_remembered_way_leaves_the_available_way_in_reach() {
+    let content = test_content(&[
+        (
+            "items/thing.json5",
+            r#"{ name: "Thing", texture: "fixture:machine_side",
+            description: "A long description that would push the other way to make this item below the bottom of the details." }"#,
+        ),
+        (
+            "recipes/stone.json5",
+            r#"{ tags: "hand", inputs: [{ item: "fixture:stone" }],
+            outputs: [{ item: "test:thing" }], time: 1 }"#,
+        ),
+        (
+            "recipes/lamp.json5",
+            r#"{ tags: "hand", inputs: [{ item: "fixture:lamp", count: 100 }],
+            outputs: [{ item: "test:thing" }], time: 1 }"#,
+        ),
+    ]);
+    let mut app = test_game(Script::parse("camera 64.5 70 92.5 0 0\nwait 2").unwrap());
+    app.insert_resource(content);
+    open_crafting(&mut app);
+    let at = recipe_at(&mut app, "test:stone");
+    run_more(&mut app, &click("MouseLeft", at));
+    run_more(&mut app, "wait 4");
+    let choose = |app: &mut App, id: &str| {
+        let at = button_at(app, WayButton(id.into()));
+        run_more(app, &click("MouseLeft", at));
+        run_more(app, "wait 4");
+    };
+    choose(&mut app, "test:lamp");
+    run_more(&mut app, "hold KeyE 1\nwait 3\nhold KeyE 1\nwait 5");
+    let world = app.world_mut();
+    assert_eq!(
+        world.resource::<PickedRecipe>().current.as_deref(),
+        Some("test:lamp")
+    );
+    let list = details_list(world);
+    assert_eq!(max_scroll(world.get::<ComputedNode>(list).unwrap()), 0.0);
+    let hint = |world: &mut World| {
+        world
+            .query::<&Text>()
+            .iter(world)
+            .any(|t| t.0 == "other way ready")
+    };
+    assert!(hint(world));
+    choose(&mut app, "test:stone");
+    assert!(!hint(app.world_mut()));
+    assert_eq!(
+        app.world().resource::<PickedRecipe>().current.as_deref(),
+        Some("test:stone")
+    );
+}
+
 /// Three things a recipe takes all show, without scrolling, under what it
 /// makes with a description two lines long.
 #[test]

@@ -492,16 +492,16 @@ fn batch_variants(
     content: &Content,
     have: &BTreeMap<ItemState, u32>,
     recipe: &Recipe,
-    known: Known,
+    ways: &[&Recipe],
 ) -> Option<MakeVariants> {
-    if unique_output(content, recipe) || !known.allows(&recipe.id) {
+    if unique_output(content, recipe) || !ways.iter().any(|way| way.id == recipe.id) {
         return None;
     }
     let kind = content.item_state(single_input(recipe)?)?.item;
     let mut remaining = MAX_REQUEST;
     let mut batch = Vec::new();
     let mut seen = std::collections::BTreeSet::new();
-    for way in hand_ways(content, recipe, known) {
+    for way in ways {
         if way.file != recipe.file {
             continue;
         }
@@ -545,6 +545,8 @@ struct Details {
     variants: Vec<VariantRow>,
     needs: Vec<Needed>,
     batch: Option<MakeVariants>,
+    multiple_ways: bool,
+    other_way_ready: bool,
     most: u32,
     unique: bool,
     repair: bool,
@@ -563,6 +565,7 @@ impl Details {
     ) -> Self {
         let have = craftable_items(inventory);
         let most = most(content, inventory, &have, recipe, known);
+        let ways = hand_ways(content, recipe, known);
         Self {
             icon,
             makes: made_text(content, recipe, icon),
@@ -570,8 +573,13 @@ impl Details {
             time: seconds(recipe.ticks),
             weight: weight_text(content, recipe, icon),
             variants: variants(content, &have, recipe, known),
-            batch: batch_variants(content, &have, recipe, known),
+            batch: batch_variants(content, &have, recipe, &ways),
             needs: needs(content, &have, recipe, most > 0),
+            multiple_ways: ways.len() > 1,
+            other_way_ready: most == 0
+                && ways
+                    .iter()
+                    .any(|way| way.id != recipe.id && can_make(content, inventory, way, known)),
             most,
             unique: unique_output(content, recipe),
             repair: recipe.repair.is_some(),
@@ -583,6 +591,7 @@ impl Details {
     fn can_make(&self) -> String {
         match self.most {
             0 if self.mended => "nothing left to mend".to_owned(),
+            0 if self.other_way_ready => "other way ready".to_owned(),
             0 => "can't make it yet".to_owned(),
             most if most >= MAX_REQUEST => format!("enough for {MAX_REQUEST}+"),
             most => format!("enough for {most}"),
@@ -656,6 +665,7 @@ pub fn recipe_details(panel: &mut ChildSpawnerCommands, theme: &UiTheme) {
                     },
                 ));
                 list.spawn((
+                    Name::new("Ways to make it"),
                     WayRow::default(),
                     Node {
                         display: Display::None,
@@ -739,8 +749,8 @@ fn body(panel: &mut ChildSpawnerCommands, theme: &UiTheme, details: &Details) {
                     TextColor(theme.text),
                 ));
                 if let Some(about) = &details.about {
-                    // Two rows of choices need the space for both ingredients.
-                    if details.variants.len() > 1 {
+                    // Leave room for ingredients and the buttons to switch ways.
+                    if details.variants.len() > 1 || details.multiple_ways {
                         title.insert(Tooltip(about.clone()));
                     } else {
                         words.spawn(dim(about.clone()));
@@ -1077,9 +1087,7 @@ fn show_ways(
             .entity(entity)
             .despawn_related::<Children>()
             .with_children(|row| {
-                if !wanted.is_empty() {
-                    row.spawn(dim_label(&theme, "Ways to make it:"));
-                }
+                // Give the choices the full row, even with the batch button above.
                 for (id, name) in &wanted {
                     let mut way = row.spawn((WayButton(id.clone()), button(&theme, name.clone())));
                     way.insert(Node {
@@ -1202,7 +1210,8 @@ mod tests {
         );
         let have = craftable_items(&inventory);
         let one = [id("oak")].into();
-        assert!(batch_variants(&content, &have, recipe, Known::Only(&one)).is_none());
+        let ways = hand_ways(&content, recipe, Known::Only(&one));
+        assert!(batch_variants(&content, &have, recipe, &ways).is_none());
         let known = [id("oak"), id("birch"), "test:other".to_owned()].into();
         let details = Details::of(
             &content,
@@ -1240,7 +1249,8 @@ mod tests {
         assert_eq!(sent, [(id("oak"), 2), (id("birch"), 3)].into());
 
         let plenty = have.keys().map(|&item| (item, MAX_REQUEST - 1)).collect();
-        let batch = batch_variants(&content, &plenty, recipe, Known::Only(&known)).unwrap();
+        let ways = hand_ways(&content, recipe, Known::Only(&known));
+        let batch = batch_variants(&content, &plenty, recipe, &ways).unwrap();
         assert_eq!(batch.0.len(), 2);
         assert_eq!(batch.0.iter().map(|(_, n)| n).sum::<u32>(), MAX_REQUEST);
     }
