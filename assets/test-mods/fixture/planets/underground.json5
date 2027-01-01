@@ -46,7 +46,7 @@
   ],
   galleries: {
     spacing: 80, drop: 32, descent: 0.38, start: 24, exit_height: 24, entrances: 0.7, clearing: 20,
-    scale: 160, squash: 2, depth: 200, rift_chance: 0, arch_chance: 0.18, landmark_spacing: 160, relief_depths: [600, 1000], branch_chance: 0.35,
+    scale: 160, squash: 2, depth: 200, rift_depths: [24, 48], rift_chance: 0, arch_chance: 0.18, landmark_spacing: 160, relief_depths: [600, 1000], branch_chance: 0.35,
     habitats: [{
       min_depth: 0, channel_chance: 0, bias: 0, deep: 0, width: 4, radius: 15, height: 10,
       floor: { block: "stone" }, local_floor: true, fluid: { block: "water" }, pool_radius: 4, pool_chance: 1,

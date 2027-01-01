@@ -187,7 +187,7 @@
   // The bounded caves in shape are retained for generator 8 saves.
   galleries: {
     spacing: 112, drop: 46, descent: 0.38, start: 24, exit_height: 24, entrances: 0.66, clearing: 28,
-    scale: 172, squash: 1.85, depth: 360, rift_chance: 0.57, arch_chance: 0.18, landmark_spacing: 160,
+    scale: 172, squash: 1.85, depth: 360, rift_depths: [24, 48], rift_chance: 0.57, arch_chance: 0.18, landmark_spacing: 160,
     relief_depths: [80, 520], branch_chance: 0.28,
     habitats: [
       // Broad, low grottoes. The dense velvet on the dirt gives away water.

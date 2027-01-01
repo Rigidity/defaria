@@ -4527,7 +4527,10 @@ coordinates keep solid roofs.
 
 Optional `rift_chance` (0–1) cuts a ravine through some passages. Its
 probability scales with the square of the shallower end's fraction of
-`depth`, or the square root of its relief fraction if greater. Wall shelves vary in width and can end at a drop. Optional
+`depth`, or the square root of its relief fraction if greater. Set
+`rift_depths: [24, 48]` when enabling rifts. The two maximum drops
+(in blocks, 1–48, lower first) apply at full depth and full relief.
+Wall shelves vary in width and can end at a drop. Optional
 `arch_chance` (0–1) leaves a short rock arch across some lengthwise
 fissures, with open space beneath it. Entrance ramps stay intact.
 

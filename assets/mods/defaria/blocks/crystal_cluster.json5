@@ -5,5 +5,5 @@
   light: [5, 8, 11], support: { solid: true },
   hardness: 1.6, tool: { kind: "pickaxe", level: 2 }, weight: 1, fluid_room: 1,
   category: "natural", script: "crystal",
-  sounds: { break: "glass_break", place: "crystal", hit: "glass" },
+  sounds: { break: "glass_break", place: "crystal", hit: "glass", step: "stone_step" },
 }

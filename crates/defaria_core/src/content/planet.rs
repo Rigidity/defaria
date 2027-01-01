@@ -889,6 +889,12 @@ fn bake_galleries(
     check("galleries.clearing", def.clearing as f32, 0., MAX_HEIGHT)?;
     check("galleries.depth", def.depth, 1., MAX_HEIGHT)?;
     check("galleries.rift_chance", def.rift_chance, 0., 1.)?;
+    let [shallow, deep] = def.rift_depths;
+    if shallow > deep || deep > 48 || (def.rift_chance > 0. && shallow == 0) {
+        return Err(
+            "galleries.rift_depths must be ordered, at most 48 and positive for rifts".into(),
+        );
+    }
     check(
         "galleries.landmark_spacing",
         def.landmark_spacing as f32,
@@ -940,12 +946,12 @@ fn bake_galleries(
             block_state(&s.block, &s.properties, namespace, content)
                 .map_err(|e| format!("{at}: {e}"))
         };
-        if let Some(end) = h.max_depth {
-            if h.landmark_chance == 0. || end < h.min_depth || end as f32 > MAX_HEIGHT {
-                return Err(format!(
-                    "{at}.max_depth needs a landmark and a valid depth range"
-                ));
-            }
+        if let Some(end) = h.max_depth
+            && (h.landmark_chance == 0. || end < h.min_depth || end as f32 > MAX_HEIGHT)
+        {
+            return Err(format!(
+                "{at}.max_depth needs a landmark and a valid depth range"
+            ));
         }
         let roots = h.roots.as_ref().map(resolve).transpose()?;
         if let Some(root) = roots
@@ -1052,6 +1058,7 @@ fn bake_galleries(
         squash: def.squash,
         depth: def.depth,
         rift_chance: def.rift_chance,
+        rift_depths: def.rift_depths,
         arch_chance: def.arch_chance,
         landmark_spacing: def.landmark_spacing,
         relief_depths: def.relief_depths,

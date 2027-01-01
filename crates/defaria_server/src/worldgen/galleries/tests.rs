@@ -629,6 +629,7 @@ fn deep_bands_repeat_with_fresh_veins_across_vertical_chunk_faces() {
     let max = IVec2::splat(15);
     let mut at = generated(&terrain);
     let mut previous = Vec::new();
+    let mut clipped = 0;
     for band in [0, 1, 16000] {
         let high = planet.sea.level - 180 - band * 32;
         let mut starts = Vec::new();
@@ -640,6 +641,8 @@ fn deep_bands_repeat_with_fresh_veins_across_vertical_chunk_faces() {
             starts.push(vein.start.xz());
             for pos in vein.blocks {
                 if planet.sea.level - pos.y < 180 {
+                    assert_ne!(at(pos), planet.veins[0].vein.block);
+                    clipped += 1;
                     continue;
                 }
                 crosses |= pos.y.div_euclid(SIZE) != vein.start.y.div_euclid(SIZE);
@@ -650,6 +653,28 @@ fn deep_bands_repeat_with_fresh_veins_across_vertical_chunk_faces() {
         assert_ne!(previous, starts);
         previous = starts;
     }
+    assert!(clipped > 0);
+}
+
+#[test]
+fn shallow_vaults_never_cut_above_their_roofs() {
+    let planet = fixture()
+        .planets
+        .iter()
+        .find(|p| p.id == "fixture:underground")
+        .unwrap();
+    let mut net = Network::new(42, planet.galleries.as_ref().unwrap(), 12);
+    net.def.start = 20;
+    net.def.relief_depths = Some([0., 1.]);
+    net.def.habitats[0].radius = 20.;
+    net.def.habitats[0].height = 16.;
+    let j = net.junction(IVec3::new(0, 0, 4));
+    let mut cuts = 0;
+    net.room(j, j.pos.xz() - 72, j.pos.xz() + 72, &mut |_, cut| {
+        assert!(cut.floor < cut.roof);
+        cuts += 1;
+    });
+    assert!(cuts > 0);
 }
 
 #[test]

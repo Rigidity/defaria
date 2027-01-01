@@ -15,10 +15,8 @@ use defaria_core::{
 const SIZE: i32 = CHUNK_SIZE as i32;
 const MAX_PATH_HEIGHT: i32 = 20;
 const MAX_ROOM_HEIGHT: i32 = 24;
-const MAX_RIFT: i32 = 24;
 const VAULT_HEIGHT: i32 = 68;
 const CHASM_HEIGHT: i32 = 42;
-const CHASM_DEPTH: i32 = 48;
 const ROOT_REACH: i32 = 12;
 
 fn seal(radius: f32) -> i32 {
@@ -213,7 +211,7 @@ impl Network {
         let deep = d.relief_depths.is_some();
         let room_height = if deep { VAULT_HEIGHT } else { MAX_ROOM_HEIGHT };
         let path_height = if deep { CHASM_HEIGHT } else { MAX_PATH_HEIGHT };
-        let drop = if deep { CHASM_DEPTH } else { MAX_RIFT };
+        let drop = d.rift_depths[usize::from(deep)] as i32;
         let reach_up = room_height + Galleries::VERTICAL_JITTER;
         let first = ((top - high - drop - 8).div_euclid(d.drop) - 1).max(0);
         let last = if mouths_only {
@@ -390,11 +388,15 @@ impl Network {
                     } else {
                         rise
                     };
+                let roof = (j.pos.y + height).max(floor + 3).min(self.sea - 2);
+                if floor >= roof {
+                    continue;
+                }
                 emit(
                     at,
                     Cut {
                         floor,
-                        roof: (j.pos.y + height).max(floor + 3).min(self.sea - 2),
+                        roof,
                         region,
                         room: Some(j),
                     },
@@ -447,7 +449,8 @@ impl Network {
             && roll(key.rotate_left(5)) < self.def.rift_chance * (depth * depth).max(relief.sqrt());
         let longitudinal = rift && roll(key.rotate_left(49)) < relief;
         let path_height = MAX_PATH_HEIGHT as f32 + (CHASM_HEIGHT - MAX_PATH_HEIGHT) as f32 * relief;
-        let fall_depth = MAX_RIFT as f32 * depth + (CHASM_DEPTH - MAX_RIFT) as f32 * relief;
+        let [shallow, deep] = self.def.rift_depths;
+        let fall_depth = shallow as f32 * depth + (deep - shallow) as f32 * relief;
         let spans_rift = longitudinal && roll(key.rotate_left(23)) < self.def.arch_chance;
         let crossing = 0.37 + 0.26 * roll(key.rotate_left(36));
         let run = (q.x - p.x).abs() as f32 * slope;
@@ -716,7 +719,9 @@ impl Network {
                                 room_for_basin(terrain, plan, j.pos, seal(h.pool_radius))
                             })
                     });
-                    let shore = self.shore(j, delta, h.pool_radius, h.channel_chance, n);
+                    let shore = basin.map_or(f32::INFINITY, |_| {
+                        self.shore(j, delta, h.pool_radius, h.channel_chance, n)
+                    });
                     let wet = basin.filter(|_| shore < 0.);
                     // Broken patches follow the waterline, leaving bedrock
                     // exposed at inlets and wherever the floor falls away.

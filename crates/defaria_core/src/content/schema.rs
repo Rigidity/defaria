@@ -2047,6 +2047,10 @@ pub struct GalleriesDef<S = StateDef> {
     /// Chance of a broken crossing at full depth, rising from zero at sea level.
     #[serde(default)]
     pub rift_chance: f32,
+    /// Maximum falls in blocks at full depth and full relief, respectively.
+    /// Both must be 1–48, in ascending order, when rifts are enabled.
+    #[serde(default)]
+    pub rift_depths: [u32; 2],
     /// Chance of a transverse rock arch over a long fissure.
     #[serde(default)]
     pub arch_chance: f32,
