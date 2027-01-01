@@ -301,6 +301,7 @@ pub fn spawn_journal(commands: &mut Commands, theme: &UiTheme, key: String) {
 /// seen from then on.
 fn fill_list(
     mut commands: Commands,
+    actions: Actions,
     clues: Res<Clues>,
     content: Res<Content>,
     theme: Res<UiTheme>,
@@ -327,6 +328,13 @@ fn fill_list(
             let threads = threads(&log, &content);
             if threads.is_empty() {
                 list.spawn(dim_label(&theme, "Nothing found yet"));
+                if !content.clues_analysed.is_empty() {
+                    let key = actions.binding(Action::Use).label();
+                    list.spawn(dim_label(
+                        &theme,
+                        format!("Some items reveal clues. Hold one and use it ({key}) while aiming into open space."),
+                    ));
+                }
             }
             for (n, (thread, indices)) in threads.into_iter().enumerate() {
                 list.spawn(list_heading(&theme, thread, n == 0));
