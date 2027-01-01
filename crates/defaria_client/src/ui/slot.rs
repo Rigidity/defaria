@@ -33,6 +33,7 @@ impl Plugin for SlotPlugin {
     fn build(&self, app: &mut App) {
         app.register_type::<ItemSlot>()
             .register_type::<OwnTooltip>()
+            .register_type::<SlotNameShown>()
             .register_type::<SlotBadge>()
             .add_systems(
                 PostUpdate,
@@ -134,6 +135,12 @@ impl ItemSlot {
 #[derive(Component, Reflect, Debug, Clone, Copy, Default)]
 #[reflect(Component)]
 pub struct OwnTooltip;
+
+/// Spawned with a name beside its icon. Only show a tooltip if it adds
+/// information, so a name alone never covers the next choice.
+#[derive(Component, Reflect)]
+#[reflect(Component)]
+pub(crate) struct SlotNameShown;
 
 /// The icon inside an [`ItemSlot`].
 #[derive(Component, Debug, Clone, Copy)]
@@ -455,12 +462,21 @@ fn ring_gradient(fraction: f32, color: Color, track: Color) -> BorderGradient {
 /// Passes each changed slot's item to its icon, count and tooltip.
 fn show_slot_items(
     content: Res<Content>,
-    mut slots: Query<(&ItemSlot, &Children, &mut Tooltip, Has<OwnTooltip>), Changed<ItemSlot>>,
+    mut slots: Query<
+        (
+            &ItemSlot,
+            &Children,
+            &mut Tooltip,
+            Has<OwnTooltip>,
+            Has<SlotNameShown>,
+        ),
+        Changed<ItemSlot>,
+    >,
     mut icons: Query<&mut ItemIcon, With<SlotIcon>>,
     badges: Query<&Children, With<SlotBadge>>,
     mut counts: Query<&mut Text, With<SlotCount>>,
 ) {
-    for (slot, children, mut tooltip, own) in &mut slots {
+    for (slot, children, mut tooltip, own, named) in &mut slots {
         // Its name, property values and description.
         let mut text = match &slot.missing {
             Some(name) => missing_text(name),
@@ -468,6 +484,7 @@ fn show_slot_items(
                 .and_then(|item| content.item_tooltip(item))
                 .unwrap_or_default(),
         };
+        let item_text_len = text.len();
         if let Some(fluid) = slot.fluid.filter(|_| slot.item.is_some()) {
             text = format!("{text}\n{}", fluid.describe(&content));
         }
@@ -511,6 +528,16 @@ fn show_slot_items(
                 true => note.clone(),
                 false => format!("{text}\n{note}"),
             };
+        }
+        // The palette already includes the item's properties in its name.
+        // Keep the full tooltip for descriptions and extra slot details.
+        if named
+            && text.len() == item_text_len
+            && slot
+                .item
+                .is_some_and(|item| content.item_about(item).is_none())
+        {
+            text.clear();
         }
         if !own && tooltip.0 != text {
             tooltip.0 = text;
@@ -818,6 +845,39 @@ mod tests {
             BorderColor::all(theme.slot_hovered)
         );
         assert_eq!(moon(&mut app), Display::None);
+    }
+
+    #[test]
+    fn a_named_slot_only_shows_a_tooltip_for_extra_information() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(fixture().clone())
+            .init_resource::<UiTheme>()
+            .add_plugins(SlotPlugin);
+        let stone = fixture().default_item("fixture:stone").unwrap();
+        let slot = app
+            .world_mut()
+            .spawn((
+                item_slot(&UiTheme::default(), ItemSlot::item(stone)),
+                SlotNameShown,
+            ))
+            .id();
+        app.update();
+        assert!(app.world().get::<Tooltip>(slot).unwrap().0.is_empty());
+        app.world_mut().get_mut::<ItemSlot>(slot).unwrap().note = Some("Heavy".to_owned());
+        app.update();
+        assert_eq!(app.world().get::<Tooltip>(slot).unwrap().0, "Stone\nHeavy");
+
+        // A handle alone adds nothing, but the pickaxe has a description too.
+        for (id, empty) in [("fixture:wrench", true), ("fixture:pickaxe", false)] {
+            let item = fixture().default_item(id).unwrap();
+            *app.world_mut().get_mut::<ItemSlot>(slot).unwrap() = ItemSlot::item(item);
+            app.update();
+            assert_eq!(
+                app.world().get::<Tooltip>(slot).unwrap().0.is_empty(),
+                empty
+            );
+        }
     }
 }
 

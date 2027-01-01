@@ -1,0 +1,46 @@
+# Browse a color group in the base game, put two colors on the hotbar
+# and return to the same search. Run at 1280x720.
+# Run: cargo headless scenarios/creative-palette.txt --radius 4
+wait 5
+hold MouseLeft 1
+wait 3
+hold KeyE 1
+wait 5
+cursor 840 141
+wait 2
+hold MouseLeft 1
+wait 2
+type stained glass
+wait 5
+cursor 654 218
+wait 2
+hold MouseLeft 1
+wait 6
+cursor 600 355
+wait 4
+screenshot target/scenarios/creative-palette/1-glass.png
+wait 2
+
+cursor 939 234                   # bind the second color to slot 3
+wait 2
+hold Digit3 1
+wait 3
+cursor 731 234                   # drag the first color to slot 9
+wait 2
+press MouseLeft
+wait 2
+cursor 700 605
+wait 2
+cursor 864 684
+wait 2
+release MouseLeft
+wait 4
+inspect Hotbar
+cursor 685 182                   # Back to catalog
+wait 2
+hold MouseLeft 1
+wait 4
+cursor 600 355
+wait 3
+screenshot target/scenarios/creative-palette/2-back.png
+wait 2

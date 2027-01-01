@@ -6772,6 +6772,15 @@ cannot continue an excavated tunnel. A bit in the mesh tag shares the
 existing fade binding so this stays independent of the light at the eye.
 See scenarios/cave-edges.txt for a shaft and a long lit tunnel.
 
+## Creative shows matching variants in a named palette (2026-12-31)
+
+A catalog group opens on its own so players can compare colors and
+materials by name without hovering over each icon. Back keeps the search
+and scroll position. Editing the search starts a new catalog search.
+Names and properties come from the mods. The client lays out the slots
+and supplies “Back to catalog” and “View … variants” until the UI has a
+shared catalog of translatable strings.
+
 ## Portable power readouts
 
 The client formats joules, health, charge and the generic insufficient

@@ -248,6 +248,16 @@ fn e_opens_and_closes_the_inventory() {
     let theme = app.world().resource::<UiTheme>();
     let row = theme.slot_size + theme.slot_gap;
     assert_eq!(scrolled(&mut app), 2.0 * row);
+
+    // The palette starts at the top. Back brings the group to the same
+    // place under the pointer even after the short palette fit completely.
+    let planks = item(&app, "fixture:planks");
+    let at = group_at(&mut app, planks);
+    run_more(&mut app, &click("MouseLeft", at));
+    assert_eq!(scrolled(&mut app), 0.0);
+    back_to_catalog(&mut app);
+    assert_eq!(scrolled(&mut app), 2.0 * row);
+    assert_eq!(group_at(&mut app, planks), at);
     assert_eq!(active(&mut app), ActiveSlot(0));
 
     run_more(&mut app, "hold KeyE 1\nwait 3");
@@ -255,8 +265,79 @@ fn e_opens_and_closes_the_inventory() {
     assert_eq!(cursor(&mut app), CursorGrabMode::Locked);
 }
 
+fn back_to_catalog(app: &mut App) {
+    let mut labels = app.world_mut().query::<(&Text, &UiGlobalTransform)>();
+    let at = labels
+        .iter(app.world())
+        .find(|(text, _)| text.0 == "Back to catalog")
+        .unwrap()
+        .1
+        .translation;
+    run_more(app, &click("MouseLeft", at));
+}
+
+fn check_variant_labels(app: &mut App, variants: &[ItemState]) {
+    let mut labels = app.world_mut().query::<(&Text, &ChildOf)>();
+    for &variant in variants {
+        let name = app
+            .world()
+            .resource::<Content>()
+            .item_full_name(variant)
+            .unwrap();
+        assert!(
+            labels.iter(app.world()).any(|(label, parent)| {
+                label.0 == name
+                    && app
+                        .world()
+                        .get::<ListEntry>(parent.parent())
+                        .is_some_and(|entry| {
+                            entry.source == ListSource::Catalog && entry.stack.item == variant
+                        })
+            }),
+            "missing label for {name}"
+        );
+    }
+}
+
 #[test]
-fn creative_groups_expand_and_collapse_without_taking_an_item() {
+fn creative_tool_names_distinguish_handles_and_editing_search_exits_the_palette() {
+    let mut app = open_inventory();
+    let search = search_boxes(&mut app)[1];
+    run_more(&mut app, &click("MouseLeft", search));
+    run_more(&mut app, "type pickaxe\nwait 3");
+    let kind = app
+        .world()
+        .resource::<Content>()
+        .item("fixture:pickaxe")
+        .unwrap();
+    let variants = ["fixture:oak", "fixture:birch"].map(|wood| {
+        kind.state(&[("head", "fixture:iron"), ("handle", wood)])
+            .unwrap()
+    });
+    let at = group_at(&mut app, variants[0]);
+    run_more(&mut app, &click("MouseLeft", at));
+    check_variant_labels(&mut app, &variants);
+
+    run_more(&mut app, &click("MouseLeft", search));
+    run_more(&mut app, &"hold Backspace 1\nwait 1\n".repeat(7));
+    run_more(&mut app, "type mossy stone\nwait 3");
+    let moss = item(&app, "fixture:mossy_stone");
+    assert_eq!(entries_of(&mut app, ListSource::Catalog), vec![moss]);
+    let mut labels = app.world_mut().query::<(&Text, &ChildOf)>();
+    let back = labels
+        .iter(app.world())
+        .find(|(text, _)| text.0 == "Back to catalog")
+        .unwrap()
+        .1
+        .parent();
+    assert_eq!(
+        app.world().get::<Node>(back).unwrap().display,
+        Display::None
+    );
+}
+
+#[test]
+fn creative_groups_show_only_named_variants_without_taking_an_item() {
     let mut app = open_inventory();
     let catalog = ListSource::Catalog;
     let leaves = item(&app, "fixture:leaves");
@@ -268,13 +349,27 @@ fn creative_groups_expand_and_collapse_without_taking_an_item() {
     let before = inventory(&mut app);
     let at = group_at(&mut app, leaves);
     assert!(!entries_of(&mut app, catalog).contains(&leaves));
-    for open in [true, false] {
-        run_more(&mut app, &click("MouseLeft", at));
-        let visible = entries_of(&mut app, catalog);
-        assert!(variants.iter().all(|v| visible.contains(v) == open));
-        assert_eq!(inventory(&mut app).entries(), before.entries());
-        assert_eq!(group_at(&mut app, leaves), at);
-    }
+    run_more(&mut app, &click("MouseLeft", at));
+    let visible = entries_of(&mut app, catalog);
+    assert_eq!(visible.len(), variants.len());
+    assert!(variants.iter().all(|v| visible.contains(v)));
+    check_variant_labels(&mut app, &variants);
+    assert_eq!(inventory(&mut app).entries(), before.entries());
+
+    // The name itself is a hotbar target.
+    let at_name = entry_at(&mut app, catalog, variants[1]);
+    run_more(
+        &mut app,
+        &format!(
+            "cursor {} {}\nwait 2\nhold Digit9 1\nwait 2",
+            at_name.x, at_name.y
+        ),
+    );
+    assert_eq!(hotbar(&mut app).0[8], Some(variants[1]));
+    back_to_catalog(&mut app);
+    assert!(!entries_of(&mut app, catalog).contains(&leaves));
+    assert_eq!(group_at(&mut app, leaves), at);
+    assert_eq!(inventory(&mut app).entries(), before.entries());
     let search = search_boxes(&mut app)[1];
     run_more(&mut app, &click("MouseLeft", search));
     run_more(
@@ -284,6 +379,46 @@ fn creative_groups_expand_and_collapse_without_taking_an_item() {
     let matches = entries_of(&mut app, catalog);
     assert_eq!(matches.len(), 1);
     assert!(variants.contains(&matches[0]));
+}
+
+#[test]
+fn creative_palette_and_back_keep_the_search() {
+    let mut app = open_inventory();
+    let search = search_boxes(&mut app)[1];
+    run_more(&mut app, &click("MouseLeft", search));
+    run_more(&mut app, "type material:bl\nwait 3");
+    let glass = item(&app, "fixture:stained_glass");
+    let at = group_at(&mut app, glass);
+    let filtered = entries_of(&mut app, ListSource::Catalog);
+    run_more(&mut app, &click("MouseLeft", at));
+    let matches = entries_of(&mut app, ListSource::Catalog);
+    let content = app.world().resource::<Content>();
+    let kind = content.item_of(glass).unwrap();
+    assert_eq!(matches.len(), 2);
+    for color in ["fixture:black_glass", "fixture:blue_glass"] {
+        assert!(matches.contains(&kind.state(&[("color", color)]).unwrap()));
+    }
+    back_to_catalog(&mut app);
+    assert_eq!(group_at(&mut app, glass), at);
+    assert_eq!(entries_of(&mut app, ListSource::Catalog), filtered);
+}
+
+#[test]
+fn all_twelve_glass_colors_fit_in_the_palette() {
+    let mut app = open_inventory();
+    let glass = item(&app, "fixture:stained_glass");
+    let at = group_at(&mut app, glass);
+    run_more(&mut app, &click("MouseLeft", at));
+    assert_eq!(entries_of(&mut app, ListSource::Catalog).len(), 12);
+    let mut lists = app.world_mut().query::<(&ItemList, &ComputedNode)>();
+    let (_, list) = lists
+        .iter(app.world())
+        .find(|(list, _)| list.source == ListSource::Catalog)
+        .unwrap();
+    assert!(
+        list.content_size.y <= list.size.y,
+        "no scrolling needed for glass"
+    );
 }
 
 /// Clicks move items between the catalog and the inventory: one, a
