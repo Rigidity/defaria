@@ -6,7 +6,7 @@
   leaf_decay: 60,
   log_fluid: {
     fluid: { block: "water" }, fill: 0.125,
-    logs: { block: "log", when: { wood: "driftwillow", branch: ["none", "foot", "bole", "stem", "leader", "fork_north", "fork_west", "fork_south", "fork_east"] } },
+    logs: { block: "log", when: { axis: "y", wood: "driftwillow", branch: ["none", "foot", "bole", "stem", "leader", "fork_north", "fork_west", "fork_south", "fork_east"] } },
   },
   forms: [
     { script: "branching", weight: 7 },

@@ -1725,7 +1725,14 @@ mod trees {
             };
             for y in 0..4 {
                 let pos = STONE.with_y(y);
-                set(&mut app, pos, block("log"));
+                let state = if y == 3 {
+                    fixture()
+                        .block_state("fixture:log", &[("axis", "x")])
+                        .unwrap()
+                } else {
+                    block("log")
+                };
+                set(&mut app, pos, state);
                 chunk(&mut app).mark_log(pos, &stem);
             }
             hold(&mut app, tool("axe", "iron"));
@@ -1741,10 +1748,10 @@ mod trees {
                 let fluid = chunk(&mut app).fluid_at(pos);
                 if single && pos != STONE {
                     assert!(fluid.is_none());
-                    assert_eq!(at(&mut app, pos), block("log"));
+                    assert!(!at(&mut app, pos).is_air());
                 } else {
                     assert!(at(&mut app, pos).is_air());
-                    if grown_at.is_some() {
+                    if y == 3 || grown_at.is_some() {
                         assert!(fluid.is_none());
                         continue;
                     }
