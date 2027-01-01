@@ -3979,6 +3979,12 @@ pub struct PlayerDef {
     /// things up, in blocks, over 0 to 32.
     pub reach: f32,
     pub jump: JumpDef,
+    /// Peak height of short forward hops onto one-block steps, in blocks
+    /// (above 1 through 1.5). Enables carrying momentum up a ledge.
+    pub step_hop: Option<f32>,
+    /// Seconds to remember a jump pressed before landing (0 through 0.5).
+    #[serde(default)]
+    pub jump_buffer: f32,
     /// Collecting dropped items by walking near them. Left out, a player
     /// picks each up only by aiming at it and using it, which works either
     /// way.

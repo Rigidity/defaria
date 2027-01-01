@@ -5382,6 +5382,12 @@ same.
   they fall too: a high jump needs a short rise not to feel floaty, and
   a low hop one not to drift down from every ledge.
   Swimmers climb out of a fluid onto a side as high above it.
+- **`step_hop`** (optional, above 1 through 1.5 blocks) sets a lower jump
+  peak for forward jumps onto a nearby step with headroom. Never increases
+  the normal jump speed. Also preserves forward momentum against a riser
+  during ascent. Walking still steps up slabs only.
+- **`jump_buffer`** (0 to 0.5 seconds, default 0) remembers a fresh jump
+  press while falling, so a tap just before landing jumps once on contact.
 - **`pickup`**: collecting dropped items by walking near them: those
   within `reach` blocks of their body (over 0 to 32), with nothing solid
   in between, as much of each as they can carry. What they threw

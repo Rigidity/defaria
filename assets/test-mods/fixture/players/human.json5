@@ -10,6 +10,7 @@
   reach: 8,
   // Onto a block, not a block and a half.
   jump: { height: 1.3, rise: 0.30326 },
+  step_hop: 1.12, jump_buffer: 0.1,
   hand: {
     damage: 0.2,
     interval: 0.25,

@@ -1,0 +1,33 @@
+# A six-step climb under three blocks of headroom. Walking stops at the first riser.
+camera 64.5 102.7 68.5 0 0
+settle
+fill 60 100 46 70 100 70 stone
+fill 60 101 46 70 101 66 stone
+fill 60 102 46 70 102 65 stone
+fill 60 103 46 70 103 64 stone
+fill 60 104 46 70 104 63 stone
+fill 60 105 46 70 105 62 stone
+fill 60 106 46 70 106 61 stone
+fill 60 104 67 70 104 70 stone
+fill 60 105 66 70 105 66 stone
+fill 60 106 65 70 106 65 stone
+fill 60 107 64 70 107 64 stone
+fill 60 108 63 70 108 63 stone
+fill 60 109 62 70 109 62 stone
+fill 60 110 46 70 110 61 stone
+hold ShiftLeft 38
+wait 10
+press KeyW
+wait 35
+screenshot target/scenarios/stair-hops/1.png
+wait 1
+inspect Body
+hold Space 140
+screenshot target/scenarios/stair-hops/2.png
+wait 1
+inspect Body
+release KeyW
+wait 60
+screenshot target/scenarios/stair-hops/3.png
+wait 1
+inspect Body
