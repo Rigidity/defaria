@@ -25,15 +25,15 @@ wait 1
 # from what's left sets the field.
 open defaria/blocks/log.json5
 wait 3
-click 655 220   # the model's picker
+click 655 242   # the model's picker
 wait 2
-click 750 246   # its search box: the list stays open
+click 750 268   # its search box: the list stays open
 wait 2
-type cr
+type cross
 wait 2
 screenshot target/scenarios/editor/references/picker.png
 wait 1
-click 667 268   # cross
+click 667 290   # cross
 wait 2
 expect .model "cross"
 # Renaming from its window: the name field takes the typing, and Enter
