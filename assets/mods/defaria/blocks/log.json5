@@ -1,12 +1,15 @@
-// A tree trunk: bark on the sides, rings on the ends. `axis` is the
-// direction the trunk runs; the cube is turned so its ends face that way.
-// A placed log runs along the face it's placed against. Every wood is its
-// own item; the axis isn't part of the item.
+// Placed logs use the whole cube. Growing trees narrow from the roots
+// to the crown. Each sideways fork faces its matching elbow.
 {
   name: "{wood} Log",
   properties: {
     wood: { materials: "#wood", default: "sailwood" },
     axis: { values: ["y", "x", "z"], place: "face" },
+    branch: { values: [
+      "none", "foot", "bole", "stem", "leader",
+      "fork_north", "fork_west", "fork_south", "fork_east",
+      "arm_x", "arm_z", "elbow_north", "elbow_west", "elbow_south", "elbow_east", "shoot",
+    ], item: false },
   },
   model: "cube",
   textures: {
@@ -16,10 +19,29 @@
   variants: [
     { when: { axis: "x" }, rotate: [0, 0, 90] },
     { when: { axis: "z" }, rotate: [90, 0, 0] },
+    { when: { branch: "foot" }, model: "tree_foot" },
+    { when: { branch: "bole" }, model: "tree_bole" },
+    { when: { branch: "stem" }, model: "tree_stem" },
+    { when: { branch: "leader" }, model: "tree_leader" },
+    // Bark covers the shoulders and bends, including their upper surfaces.
+    { when: { branch: { not: ["none"] } },
+      textures: { end: { texture: "log_side", materials: { wood: "{wood}" } } } },
+    { when: { branch: ["fork_north", "fork_west", "fork_south", "fork_east"] }, model: "tree_fork" },
+    { when: { branch: ["elbow_north", "elbow_west", "elbow_south", "elbow_east"] }, model: "tree_elbow", name: "{wood} Branch" },
+    { when: { branch: ["arm_x", "arm_z"] }, model: "branch", name: "{wood} Branch" },
+    { when: { branch: "shoot" }, model: "tree_shoot", name: "{wood} Branch" },
+    { when: { branch: ["fork_west", "elbow_west", "arm_x"] }, rotate: [0, 90, 0] },
+    { when: { branch: ["fork_south", "elbow_south"] }, rotate: [0, 180, 0] },
+    { when: { branch: ["fork_east", "elbow_east"] }, rotate: [0, 270, 0] },
+  ],
+  drops: [
+    { when: { branch: ["none", "foot", "bole", "stem", "leader", "fork_north", "fork_west", "fork_south", "fork_east"] },
+      item: "log", properties: { wood: "{wood}" } },
+    { when: { branch: ["arm_x", "arm_z", "elbow_north", "elbow_west", "elbow_south", "elbow_east", "shoot"] },
+      item: "stick", properties: { wood: "{wood}" } },
   ],
   hardness: { materials: { wood: 1 } },
   weight: { materials: { wood: 1 } },
-  // Seconds it burns in a furnace.
   stats: { fuel: 15 },
   category: "natural",
 }

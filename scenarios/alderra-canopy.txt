@@ -1,0 +1,21 @@
+# Compare the same wood at the forest edge and above the crowns.
+# Run with --far 3 to include the eight-block canopy cells.
+time set noon
+weather clear 5000
+camera 43.5 24 100 140 5
+settle
+wait 130
+screenshot target/scenarios/alderra-canopy/edge.png
+wait 1
+camera 40 38 99 135 -21
+settle
+wait 130
+grain
+screenshot target/scenarios/alderra-canopy/crowns.png
+wait 1
+camera 88 65 40 135 -15
+settle
+wait 130
+grain
+screenshot target/scenarios/alderra-canopy/distant.png
+wait 1

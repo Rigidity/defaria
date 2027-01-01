@@ -63,13 +63,13 @@ settings for each are in `scripts/layers/`.
 | `log_side.png`, `log_top.png`, `log_top_bark.png` | Draft `plants/log-teal-scale-bark_1` in the art repo (Retro Diffusion `rd_craft__block`, request `646b04ef-be2a-42f4-b866-43d298af19e6`), converted to gray levels by `scripts/split-layers.py log_side` and `log_top`, the bark round the end marked by hand | 2026-12-25 |
 | `hushwood_log_side.png`, `hushwood_log_top.png`, `hushwood_log_top_bark.png` | Draft `plants/log-lilac-diamond-bark_1` in the art repo (Retro Diffusion `rd_craft__block`, request `82199906-93dd-4142-8d95-5530518ea285`), converted to gray levels by `scripts/split-layers.py hushwood_log_side` and `hushwood_log_top`, the bark round the end marked by hand | 2026-12-25 |
 | `paperthorn_log_side.png`, `paperthorn_log_top.png`, `paperthorn_log_top_bark.png` | Draft `plants/log-orange-peeling-bark_1` in the art repo (Retro Diffusion `rd_craft__block`, request `5c500a4f-f271-495f-bf46-adba61257e00`), converted to gray levels by `scripts/split-layers.py paperthorn_log_side` and `paperthorn_log_top`, the bark round the end marked by hand | 2026-12-25 |
-| `leaves.png` | Draft `plants/leaves-bluegreen-round_1` in the art repo (Retro Diffusion `rd_craft__texture`, request `4ebc7576-39a7-47e4-88ac-8bc0130c478e`), converted to gray levels by `scripts/split-layers.py leaves`, its darkest pixels cleared for the holes | 2026-12-25 |
+| `leaves` | `drafts/plants/leaves-rust-fans_4.png` | `e012f675-8e8f-4ba0-8a19-635f308f00c7` |
 | `wickwood_log_side.png`, `wickwood_log_top.png`, `wickwood_log_top_bark.png` | Draft `plants/log-frost-veined_2` in the art repo (Retro Diffusion `rd_craft__block`, request `2726fb83-7093-4b4a-9e50-f7fa8721717c`), converted to gray levels by `scripts/split-layers.py wickwood_log_side` and `wickwood_log_top`, the bark round the end marked by hand | 2026-12-28 |
-| `wickwood_leaves.png` | Draft `plants/leaves-violet-feathery_3` in the art repo (Retro Diffusion `rd_craft__texture`, request `8d055dd8-b238-41b5-badc-306c4bd66e58`), converted to gray levels by `scripts/split-layers.py wickwood_leaves`, its darkest pixels cleared for the holes | 2026-12-28 |
+| `wickwood_leaves` | `drafts/plants/leaves-violet-feathery_4.png` | `8d055dd8-b238-41b5-badc-306c4bd66e58` |
 | `wool.png` | Draft `materials/wool-fleece-curls_1` in the art repo (Retro Diffusion `rd_craft__texture`, request `a228193a-3328-4605-8c23-b8013743d9de`), converted to gray levels by `scripts/split-layers.py wool` | 2026-12-28 |
 | `items/dye_paste.png`, `items/dye_bowl.png` | Draft `materials/dye-wooden-bowl_2` in the art repo (Retro Diffusion `rd_craft__item`, request `1871cc00-c9c7-4f51-86d8-cf710e8156e2`), split and converted to gray levels by `scripts/split-layers.py dye` | 2026-12-28 |
-| `hushwood_leaves.png` | Draft `plants/leaves-orange-teal-veins_2` in the art repo (Retro Diffusion `rd_craft__texture`, request `c8d39e31-9b0c-4265-8fc3-16bf47d0127c`), converted to gray levels by `scripts/split-layers.py hushwood_leaves`, its darkest pixels cleared for the holes | 2026-12-25 |
-| `paperthorn_leaves.png` | Draft `plants/leaves-teal-round_1` in the art repo (Retro Diffusion `rd_craft__texture`, request `40722dfc-7fa4-4fa4-85e9-eb4066a1a4a0`), converted to gray levels by `scripts/split-layers.py paperthorn_leaves`, its darkest pixels cleared for the holes | 2026-12-25 |
+| `hushwood_leaves` | `drafts/plants/leaves-bluegreen-round_3.png` | `4ebc7576-39a7-47e4-88ac-8bc0130c478e` |
+| `paperthorn_leaves` | `drafts/plants/leaves-deep-red-spiky_2.png` | `b7dba5ae-d931-4401-9619-2e183b6d4b7e` |
 | `items/stick.png` | Draft `materials/stick-side-twig_3` in the art repo (Retro Diffusion `rd_craft__item`, request `be01c437-54af-49c4-b2ca-e16bcd5c772b`), converted to gray levels by `scripts/split-layers.py stick`. Also the loose stick on the ground | 2026-12-27 |
 | `items/pickaxe_head.png`, `items/pickaxe_handle.png` | Draft `tools/metal-rock-pick-seagreen_2` in the art repo (Retro Diffusion `rd_craft__item`, request `f4362fa7-7c9e-4df5-8a56-90baffedae98`), split into layers and converted to gray levels by `scripts/split-layers.py pickaxe`. Every head material uses the one shape | 2026-12-23 |
 | `planks.png` | Draft `building/teal-orange-planks_2` in the art repo (Retro Diffusion `rd_craft__texture`, request `b8cd4103-cbb6-4fee-b709-c7b980c4d38b`), converted to gray levels by `scripts/split-layers.py planks` | 2026-12-25 |
@@ -159,7 +159,7 @@ in `scripts/layers/` convert each draft into its grayscale layers.
 | `driftwillow_sapling` | `drafts/plants/bent-sapling_2.png` | `0d30916d-c395-4040-b2e7-7c31c31be01d` |
 | `driftwillow_log_side` | `drafts/textures/ashen-bark-tile_1.png` | `5336f3a8-2f6d-4b25-8094-f9144be2c5c4` |
 | `driftwillow_log_top` | `drafts/textures/pale-rings-tile_1.png` | `a9024d92-b28d-4a54-ba0e-98da010710a8` |
-| `driftwillow_leaves` | `transparent/trailing-leaves-tile_1.png` | `635df18b-2eb3-4f0d-8713-b0b880008ea6` |
+| `driftwillow_leaves` | `drafts/plants/leaves-teal-round_3.png` | `40722dfc-7fa4-4fa4-85e9-eb4066a1a4a0` |
 | `driftwillow_planks` | `drafts/textures/pale-planks-tile_2.png` | `299081ed-d494-40ee-a7eb-51be77e8c120` |
 | `marsh_grass` | `drafts/textures/jade-turf_2.png` | `054c0449-de2f-4566-9e9c-d683af83fda8` |
 | `marsh_fringe` | `transparent/hanging-grass-tile_2.png` | `4c567cf0-9f10-425c-ac07-63b435871e5d` |

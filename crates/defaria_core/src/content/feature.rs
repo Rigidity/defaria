@@ -144,6 +144,14 @@ pub struct StructureFeature {
     pub turn: bool,
 }
 
+/// The matching natural logs and their finite yield in fluid units.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LogFluid {
+    pub logs: Vec<BlockState>,
+    pub fluid: BlockState,
+    pub amount: u16,
+}
+
 /// A tree feature: what it's made of and the forms it grows in.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Tree {
@@ -159,6 +167,7 @@ pub struct Tree {
     pub felling: Option<Felling>,
     /// Ticks until its last unsupported leaves fall; zero keeps them.
     pub leaf_decay: u32,
+    pub log_fluid: Option<LogFluid>,
     /// The script whose `on_fell` is called as it's felled.
     pub script: Option<String>,
     /// At least one.
@@ -538,7 +547,32 @@ fn bake_tree(id: &str, def: &TreeDef, namespace: &str, content: &Content) -> Res
         true => content.blocks[block].states().collect(),
         false => vec![state],
     };
+    let log_fluid = if let Some(spill) = &def.log_fluid {
+        let fluid = block_state(
+            &spill.fluid.block,
+            &spill.fluid.properties,
+            namespace,
+            content,
+        )
+        .map_err(|e| format!("log_fluid.fluid: {e}"))?;
+        if !content.state(fluid).is_fluid() {
+            return Err("log_fluid.fluid must name a fluid".into());
+        }
+        let logs = matcher::block_states(&spill.logs, namespace, content)
+            .map_err(|e| format!("log_fluid.logs: {e}"))?;
+        if !logs.iter().any(|&s| content.state(s).block == log_block) {
+            return Err("log_fluid.logs matches no logs of this tree".into());
+        }
+        Some(LogFluid {
+            logs,
+            fluid,
+            amount: bake_fill(Some(spill.fill)).map_err(|e| format!("log_fluid: {e}"))?,
+        })
+    } else {
+        None
+    };
     Ok(Tree {
+        log_fluid,
         logs: states(log, log_block),
         leaf_states: states(leaves, leaf_block),
         felling,

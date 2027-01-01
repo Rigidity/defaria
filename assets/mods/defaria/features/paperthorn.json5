@@ -5,6 +5,7 @@
   felling: { tool: "axe", cost: 0.4 },
   leaf_decay: 60,
   forms: [
+    { script: "branching", weight: 7 },
     { structure: "paperthorn", root: [5, 2] },
   ],
 }

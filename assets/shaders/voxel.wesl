@@ -93,6 +93,7 @@ struct Animation {
     rows: u32,
     glow: f32,
     rate: f32,
+    foliage: f32,
 };
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(3) var<storage, read> animations: array<Animation>;
@@ -645,7 +646,14 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     } else {
         // Still: one sample, where the face is. A fluid face's coordinates
         // run on past its block, so they wrap.
-        let snapped = pixel_art_uv(in.uv, size, texels_per_pixel);
+        var uv = in.uv;
+        if animation.foliage > 0.0 {
+            // Mirror on the horizontal axis only. Hanging tips stay down.
+            let cell = vec3<u32>(in.lit_voxel & vec3<i32>(31));
+            let seed = dot(vec3<f32>(cell), vec3<f32>(0.618034, 0.414214, 0.732051));
+            uv.x = select(uv.x, 1.0 - uv.x, fract(seed) < 0.5);
+        }
+        let snapped = pixel_art_uv(uv, size, texels_per_pixel);
         let wrapped = (in.face.y & WRAPS) != 0u;
         texel = sample_frame(select(snapped, fract(snapped), wrapped), frame, ddx, ddy);
     }
@@ -671,6 +679,21 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let light = select(surface_light(sky, block), vec3<f32>(AMBIENT), submerged);
     let occlusion = untwist(vec4<f32>(in.occlusion), vec4<f32>(in.occlusion_twist), in.corner).x;
     let ao = mix(OCCLUDED, 1.0, occlusion / 3.0);
+    if animation.foliage > 0.0 {
+        // Two scales of continuous tint across adjoining blocks. Periods
+        // divide the 32-block origin shift, including for distant tiles.
+        let p = fract(in.world_position / 32.0) * 6.2831853;
+        let variation = sin(dot(p, vec3<f32>(2.0, 1.0, 1.0))) * 0.6
+            + sin(dot(p, vec3<f32>(-1.0, 0.0, 3.0))) * 0.4;
+        let exposure = 0.17 * normal.y + 0.05 * normal.x + 0.04 * normal.z;
+        let tint = vec3<f32>(0.21, 0.11, -0.04) * variation + vec3<f32>(exposure);
+        texel = vec4<f32>(texel.rgb * (vec3<f32>(1.0) + animation.foliage * tint), texel.a);
+        // Small holes in a coarse cell represent gaps through several
+        // crowns. Close them gradually as the leaf pixels become subpixel.
+        let footprint = max(length(ddx * size), length(ddy * size));
+        let density = smoothstep(0.65, 2.8, footprint) * animation.foliage;
+        texel.a = mix(texel.a, 1.0, density * 0.47);
+    }
     var alpha = cut_out(texel.a);
     var color = texel.rgb * light * ao;
     if animation.rows > 0u && (in.face.y & WRAPS) == 0u {

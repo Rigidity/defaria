@@ -297,6 +297,7 @@ pub struct Texture {
     /// Whether a cut-out block's face shows it, so its mipmaps keep its
     /// share of solid pixels (see `block_texture`).
     pub cutout: bool,
+    pub foliage: f32,
     /// How it moves. Its images' frames (see `block_texture`) only show
     /// with one.
     pub animation: Option<Animation>,

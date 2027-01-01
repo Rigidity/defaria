@@ -6,5 +6,6 @@
   leaves: { block: "leaves", properties: { wood: "oak" } },
   felling: { tool: "axe", cost: 0.1 },
   leaf_decay: 60,
+  log_fluid: { fluid: { block: "water" }, fill: 0.125, logs: { block: "log", when: { axis: "y" } } },
   forms: [{ structure: "bent_oak", root: [5, 2] }],
 }

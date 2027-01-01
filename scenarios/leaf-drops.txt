@@ -45,7 +45,7 @@ camera 65.5 102.6 57.5 0 -5                 # at the Sailwood's trunk
 wait 20
 screenshot target/scenarios/leaf-drops/2-sailwood.png
 wait 1
-hold MouseLeft 240                          # fell it
+hold MouseLeft 1200                         # allow for a tall, branching crown
 wait 5
 inspect Inventory
 camera 65.5 103.6 63.5 0 -10

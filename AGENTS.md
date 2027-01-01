@@ -398,20 +398,50 @@ masters and in-game checks. Choose a musical character for each planet.
 
 ## Art
 
-Source new artwork from the Defaria art repo or generate it with Retro
-Diffusion. Check which drafts are already used in the game. Choose unused
-art unless sharing an existing texture is an especially good fit for what
-you're building. If you reuse one, explain why it fits. Follow any stricter
-instructions for the current task.
+Start by looking at the closest examples in the game. What should a
+player recognize at a glance? Keep the shape or pattern that communicates
+that identity. Change the details that communicate the difference. Apply
+this to all game and editor visuals, including prototypes and playtests.
+
+- **Same object, different material or color.** Follow the family's
+  existing design and use its palette or material slots. Osmar chunks,
+  ingots, dust and tools should look like their counterparts in other
+  metals. A new material alone doesn't call for an image override.
+- **Different things players need to tell apart.** Give them distinct
+  silhouettes, patterns or motion that survive a change of lighting.
+  Osmar needs its own ore pattern in rock. Soot Cap and Bittercap need
+  different growth shapes. Acid needs its own surface and animation.
+  Recoloring or retiming another subject's art isn't enough.
+- **Shared parts.** Reuse an identical casing, control or other component.
+  Give different machines recognizable working parts. A block can use
+  its own art for its inventory icon.
+
+Check each use separately. A shared category alone doesn't justify
+reuse, and a different name alone doesn't justify new art. Compare
+related visuals side by side in context before handing off.
+
+When new art is needed, choose unused art from the Defaria art repo or
+generate it with Retro Diffusion. Check the source against `scripts/layers/`,
+`assets/mods/defaria/images/SOURCES.md` and the actual texture and UI
+references. Check every layer and frame, including indirect references.
+If neither source is available, report the gap instead of substituting
+unrelated art.
 
 Match the game's art style. Before generating art, compare similar sprites
 at native resolution and in play. Match their scale, detail and contrast.
-For wild plants, favor fine stems, irregular clusters and open space between
-leaves. Avoid chunky, synthetic shapes that read like icons in the landscape.
-On crossed planes (`cross` and `low_cross`), keep the base and main bloom
-near the vertical centerline. The stem should grow mostly straight up so
-the two copies meet. Put asymmetry in leaves and small side buds. Check
-the result from the front and diagonally in the game.
+Design plants and fungi for their world model from the first draft. When
+selecting or prompting for art, ask for a natural upright side view, fine
+tapering stems, varied heights, irregular contours and clear gaps between
+leaves or caps. Reject chunky silhouettes, solid domes on thick trunks,
+heavy outlines, mirrored branches and oversized inventory-style icons.
+
+On `cross` and `low_cross`, root the main stem at the bottom center and
+grow upward along the planes' intersection. Keep the leading tip, bloom
+or cap above the root. Vary smaller shoots and leaves off axis. Leave
+enough air around them that the second plane doesn't fill the gaps.
+Before putting a draft into play, inspect the 16×16 silhouette and render
+it in a patch from the front and diagonally at walking distance. If it
+looks bulky, splits into two leaning plants or floats, revise it first.
 
 Block textures are 16×16 grayscale layer images (or vertical strips of
 16×16 animation frames) in a mod's `images/` folder

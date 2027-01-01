@@ -616,7 +616,7 @@ fn break_block(
         give_all(inventory, content, stacks).ok()?;
     }
     // The other half stays.
-    voxels.set(pos, content.without(whole, state));
+    remove_mined(content, voxels, pos, state, content.without(whole, state));
     harvest_resting(
         content,
         voxels,
@@ -629,6 +629,35 @@ fn break_block(
         commands,
     );
     Some(given)
+}
+
+/// Read ownership before removal clears it. A log item carries no tree
+/// membership, even if placed back in the same spot.
+pub(crate) fn remove_mined(
+    content: &Content,
+    voxels: &mut Voxels,
+    pos: IVec3,
+    state: BlockState,
+    remaining: BlockState,
+) -> bool {
+    let spill = voxels.tree_parts_at(pos).find_map(|(stem, log)| {
+        if !log || stem.grown_at.is_some() {
+            return None;
+        }
+        let defaria_core::content::Feature::Tree(tree) = content.feature(&stem.feature)? else {
+            return None;
+        };
+        tree.log_fluid
+            .as_ref()
+            .filter(|drop| drop.logs.contains(&state))
+    });
+    if !voxels.set(pos, remaining) {
+        return false;
+    }
+    if let Some(spill) = spill {
+        voxels.pour(pos, spill.fluid, spill.amount);
+    }
+    true
 }
 
 fn harvest_resting(

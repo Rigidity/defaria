@@ -878,7 +878,13 @@ impl Call<'_, '_, '_> {
                 drop_block(self.commands, self.content, pos, state, self.drop_rng);
             }
         }
-        self.voxels.set(pos, BlockState::AIR);
+        crate::mining::remove_mined(
+            self.content,
+            self.voxels,
+            pos,
+            block.parts()[0],
+            BlockState::AIR,
+        );
         self.drop_scheduled(pos);
         // As mining does: what rested on it breaks with it, giving what
         // it drops (`support` would break it for nothing, unless it

@@ -5829,7 +5829,12 @@ chunks are read, not every chunk a player has been near (all are saved
 as they unload), which doubled the time to settle on an explored world.
 Elsewhere the generator's cells have the trees and structures in them at
 levels 1 and 2 (a cell takes them where they fill an eighth of it, past
-level 1), and caves carved where they open to the sky. When a block
+level 1), and caves carved where they open to the sky. At level 3
+the cell above exposed dry ground can show a crown. It samples the
+planting cell at its centre, keeping a tree whose root falls within
+the distant cell and whose maximum crown radius is at least two blocks.
+It uses the forest seed and species rules with the coarse ground height
+and biome, without growing the tree or running its shape script. When a block
 changes in a column a client has (or one on its way to it), the column
 is made again once changes there have stopped for two seconds, and sent
 again; the client keeps drawing the old tile until the new one is
@@ -5856,7 +5861,7 @@ Builds higher than the generated land's top plus 32 blocks are cut off
 from afar, as the tiles of a column are only made over the generated
 band. A fluid moving doesn't remake a column, so a lake drained shows
 from afar once a block changes there. Ore, the cover and caves that don't open to the sky aren't drawn
-far off, nor trees and structures past level 2 (working them out for a
+far off, nor individual trees and structures past level 2 (working them out for a
 level 3 tile's 64 chunk columns took longer than the rest of the tile).
 Reading a built chunk that isn't loaded decodes it from its region, for
 each column of each level over it. A tile's

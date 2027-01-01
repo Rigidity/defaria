@@ -1,0 +1,5 @@
+// From the south, turning upwards. The leader above narrows to four pixels.
+{ boxes: [
+  { from: [0.3125, 0.3125, 0.3125], to: [0.6875, 0.6875, 1] },
+  { from: [0.375, 0.6875, 0.375], to: [0.625, 1, 0.625] },
+] }
