@@ -338,6 +338,8 @@ mod tests {
             flying: true,
             lift_airborne: false,
             lift_credit: 0,
+            jump_held: false,
+            buffered_jump: 0,
             lift_available: None,
             noclip: false,
             sneaking: false,

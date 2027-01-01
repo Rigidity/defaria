@@ -84,6 +84,8 @@ pub(super) static NO_PLANET: PlayerRules = PlayerRules {
         height: 1.0,
         rise: 0.3,
     },
+    step_hop: None,
+    jump_buffer: 0.,
     pickup: None,
     hand: HandDef {
         damage: 0.0,
@@ -142,6 +144,15 @@ pub(super) fn check_player(def: &PlayerRules) -> Result<(), String> {
             "`jump.rise` must be from {shortest} to {longest} seconds, not {}",
             def.jump.rise
         ));
+    }
+    if def
+        .step_hop
+        .is_some_and(|height| !(height > 1. && height <= 1.5))
+    {
+        return Err("`step_hop` must be above 1 through 1.5 blocks".into());
+    }
+    if !(0.0..=0.5).contains(&def.jump_buffer) {
+        return Err("`jump_buffer` must be 0 through 0.5 seconds".into());
     }
     if let Some(pickup) = def.pickup {
         if !(pickup.reach > 0.0 && pickup.reach <= MAX_REACH) {

@@ -245,6 +245,9 @@ pub struct Motion {
     pub flying: bool,
     pub lift_airborne: bool,
     pub lift_credit: u32,
+    /// Edge detection and time left for a tap just before landing, in physics ticks.
+    pub jump_held: bool,
+    pub buffered_jump: u8,
     pub lift_available: Option<u32>,
     pub noclip: bool,
     pub sneaking: bool,
@@ -273,6 +276,7 @@ impl Motion {
     /// with an eye height a player has.
     pub fn is_sane(&self) -> bool {
         self.lift_credit < crate::physics::STEP_HZ as u32
+            && self.buffered_jump <= (crate::physics::STEP_HZ / 2) as u8
             && within_world(self.feet)
             && self.velocity.is_finite()
             && self.velocity.length() <= MAX_TELEPORT_SPEED
@@ -295,6 +299,8 @@ impl Motion {
             flying: player.flying,
             lift_airborne: player.lift_airborne,
             lift_credit: player.lift_credit,
+            jump_held: player.jump_held,
+            buffered_jump: player.buffered_jump,
             lift_available: player.lift.map(|lift| lift.available),
             noclip: player.noclip,
             sneaking: player.sneaking,
@@ -314,6 +320,8 @@ impl Motion {
         player.flying = self.flying;
         player.lift_airborne = self.lift_airborne;
         player.lift_credit = self.lift_credit;
+        player.jump_held = self.jump_held;
+        player.buffered_jump = self.buffered_jump;
         if let (Some(lift), Some(available)) = (&mut player.lift, self.lift_available) {
             lift.available = available;
         }
@@ -336,6 +344,8 @@ impl Motion {
             && (self.feet.y + self.eye_height).floor() == (other.feet.y + other.eye_height).floor()
             && self.lift_airborne == other.lift_airborne
             && self.lift_credit == other.lift_credit
+            && self.jump_held == other.jump_held
+            && self.buffered_jump == other.buffered_jump
             && self.lift_available == other.lift_available
             && self.velocity.distance(other.velocity) <= MOTION_TOLERANCE
             && (self.eye_height - other.eye_height).abs() <= MOTION_TOLERANCE
@@ -472,6 +482,9 @@ pub struct Player {
     pub lift_cost: u32,
     /// Fractions of a joule already paid, in units of 1/STEP_HZ.
     pub lift_credit: u32,
+    /// Edge detection and time left for a tap just before landing, in physics ticks.
+    pub jump_held: bool,
+    pub buffered_jump: u8,
     /// A powered climb arms the emergency descent until landing.
     pub lift_airborne: bool,
     /// Flying through blocks: only while flying, and so only where it may
@@ -504,6 +517,8 @@ impl Default for Player {
             lift: None,
             lift_cost: 0,
             lift_credit: 0,
+            jump_held: false,
+            buffered_jump: 0,
             lift_airborne: false,
             noclip: false,
             sneaking: false,
@@ -603,6 +618,49 @@ pub fn step(
 ) {
     move_player(dt, look, controls, player, body, shapes, fluids, stats);
     ease_eye_height(dt, player);
+}
+
+/// Probe at the next riser using the normal step solver. If the player's
+/// back is still under the previous stair's ceiling, keep walking until
+/// the whole body can rise. A tap always launches immediately.
+enum StepAhead {
+    Jump,
+    Walk,
+    Hop,
+}
+
+fn step_ahead(body: &Body, wish: DVec3, shapes: &impl Shapes, pressed: bool) -> StepAhead {
+    let here = body.aabb();
+    let approach = physics::move_box(here, wish, 0., true, shapes);
+    if !approach.blocked.x && !approach.blocked.z {
+        return StepAhead::Jump;
+    }
+    let face = here.offset(approach.offset);
+    let probe = physics::move_box(face, wish * physics::MAX_STEP, 1., true, shapes);
+    if probe.offset.y <= body.step_height || probe.offset.dot(wish) <= 0. {
+        return StepAhead::Jump;
+    }
+    if !pressed
+        && approach.offset.dot(wish) > 1e-6
+        && physics::move_box(here, DVec3::Y, 0., true, shapes)
+            .blocked
+            .y
+    {
+        return StepAhead::Walk;
+    }
+    StepAhead::Hop
+}
+
+/// Invert the peak-height formula in JumpRules::launch at the current
+/// gravity. Only the takeoff speed changes, never gravity or fall speed.
+fn hop_speed(height: f64, gravity: f64) -> f64 {
+    let top = MOVE.terminal_speed;
+    let h = height * gravity / (top * top);
+    let mut u = (2. * h).sqrt();
+    for _ in 0..5 {
+        u -= (u - u.ln_1p() - h) * (1. + u) / u;
+    }
+    top * u
 }
 
 /// The step's movement: [`step`] but the eyes.
@@ -715,12 +773,46 @@ fn move_player(
         boost *= 1.0 - (1.0 - move_speed) * (depth * 2.0).min(1.0);
     }
     let mut velocity = body.velocity;
-    let launch = fluids.content.player_rules().jump.launch();
-    player.jumped = !player.flying && body.on_ground && jump && swim.is_none();
+    let rules = fluids.content.player_rules();
+    let launch = rules.jump.launch();
+    let pressed = jump && !player.jump_held;
+    player.jump_held = jump;
+    let on_foot = !player.flying && swim.is_none() && !player.swimming;
+    player.jumped = on_foot && body.on_ground && (jump || player.buffered_jump > 0);
+    player.buffered_jump = if !on_foot || player.jumped || player.lift_airborne {
+        0
+    } else if pressed && body.velocity.y < 0. {
+        (rules.jump_buffer * physics::STEP_HZ as f32).round() as u8
+    } else {
+        player.buffered_jump.saturating_sub(1)
+    };
+    let assist = rules.step_hop.filter(|_| {
+        on_foot
+            && !player.sneaking
+            && forward_input > 0.
+            && immersion.is_none()
+            && player.lift.is_none()
+    });
     if player.jumped {
-        velocity.y = launch.speed;
-        if player.sprinting {
-            velocity += forward * MOVE.sprint_jump_boost;
+        let step = if assist.is_some() && jump {
+            step_ahead(body, wish, shapes, pressed)
+        } else {
+            StepAhead::Jump
+        };
+        match (step, assist) {
+            (StepAhead::Walk, _) => player.jumped = false,
+            (StepAhead::Hop, Some(height)) => {
+                velocity.y = launch.speed.min(hop_speed(
+                    height as f64,
+                    launch.gravity * fluids.content.gravity(),
+                ));
+            }
+            _ => {
+                velocity.y = launch.speed;
+                if player.sprinting {
+                    velocity += forward * MOVE.sprint_jump_boost;
+                }
+            }
         }
     }
     let mut motion = DVec3::ZERO;
@@ -811,7 +903,19 @@ fn move_player(
         return;
     }
     let before = body.position;
-    body.advance(motion, velocity, shapes);
+    let collision = body.advance(motion, velocity, shapes);
+    // A riser still stops displacement. Keep only motion actively driven
+    // into it during ascent, capped at running speed so boosts cannot stack.
+    if assist.is_some() && body.velocity.y > 0. {
+        for (axis, stopped) in [(0, collision.blocked.x), (2, collision.blocked.z)] {
+            if stopped && velocity[axis] * wish[axis] > 0. {
+                body.velocity[axis] = velocity[axis].signum()
+                    * velocity[axis]
+                        .abs()
+                        .min(wish[axis].abs() * WALK.speed * boost);
+            }
+        }
+    }
     // Swimming up into a wall climbs it, and out over it as a jump would.
     let moved = body.position - before;
     let blocked = (moved.xz() - motion.xz()).length() > 1e-6;
@@ -1467,6 +1571,79 @@ pub mod tests {
         let [low, high] = JUMPS;
         assert_eq!([2, 3].map(|halves| gets_up(low, halves)), [true, false]);
         assert_eq!([4, 5].map(|halves| gets_up(high, halves)), [true, false]);
+    }
+
+    #[test]
+    fn successive_steps_keep_speed_with_headroom_and_stop_without_it() {
+        for clearance in [2, 3, 10] {
+            let mut app = app(IVec3::splat(8), FRAME, move |pos| {
+                let ground = 4 + (11 - pos.z).clamp(0, 6);
+                if pos.y < ground || pos.y >= ground + clearance {
+                    block("stone")
+                } else {
+                    BlockState::AIR
+                }
+            });
+            app.insert_resource(with_jump(2.25, 0.34));
+            let entity = spawn(&mut app, DVec3::new(8.5, 4., 12.5));
+            hold(&mut app, &[KeyCode::KeyW]);
+            run(&mut app, 0.8);
+            assert_eq!(body(&app, entity).position.y, 4.);
+            hold(&mut app, &[KeyCode::KeyW, KeyCode::Space]);
+            let mut first_peak: f64 = 0.;
+            let mut clearing_speed = None;
+            for i in 0..150 {
+                app.update();
+                let b = body(&app, entity);
+                if i < 18 {
+                    first_peak = first_peak.max(b.position.y);
+                }
+                if b.position.y >= 5. && b.position.z < 11.35 {
+                    clearing_speed.get_or_insert(-b.velocity.z);
+                }
+                if b.position.y >= 10. && b.position.z < 6. {
+                    break;
+                }
+            }
+            let b = body(&app, entity);
+            if clearance == 2 {
+                assert!(b.position.z >= 11.35 - 1e-6 && first_peak < 5.);
+            } else {
+                assert!(
+                    (5.05..5.16).contains(&first_peak),
+                    "{clearance} {first_peak}"
+                );
+                assert!(clearing_speed.unwrap() > 1.5);
+                assert!(
+                    b.position.z < 6. && b.position.y >= 10.,
+                    "{clearance} {b:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn pre_landing_tap_is_consumed_once_or_expires() {
+        for (feet, expected) in [(4.03, 1), (6., 0)] {
+            let mut app = app(IVec3::splat(8), FRAME, floor(4));
+            let entity = spawn(&mut app, DVec3::new(8.5, feet, 8.5));
+            app.world_mut().get_mut::<Body>(entity).unwrap().velocity.y = -1.;
+            hold(&mut app, &[KeyCode::Space]);
+            app.update();
+            hold(&mut app, &[]);
+            let pending = Motion::of(&body(&app, entity), &player(&app, entity));
+            assert!(pending.buffered_jump > 0);
+            let mut restored = Player::default();
+            let mut copy = body(&app, entity);
+            pending.put(&mut copy, &mut restored);
+            assert!(pending.matches(&Motion::of(&copy, &restored)));
+            let mut jumps = 0;
+            for _ in 0..80 {
+                app.update();
+                jumps += usize::from(player(&app, entity).jumped);
+            }
+            assert_eq!(jumps, expected);
+        }
     }
 
     /// Walking climbs a slab, then a block on from the slab (half a block
