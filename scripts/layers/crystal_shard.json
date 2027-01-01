@@ -1,0 +1,12 @@
+{
+  "source": "drafts/ores/lump-white-branching-crystal_3.png",
+  "layers": {
+    "items/crystal_shard": {
+      "key": "a",
+      "levels": [
+        0,
+        7
+      ]
+    }
+  }
+}

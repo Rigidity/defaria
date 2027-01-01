@@ -368,7 +368,12 @@ fn a_gallery_pool_keeps_only_the_water_left_in_it() {
     run_more(&mut app, "camera 47.5 -10 46.5 0 -89\nsettle\nwait 10\n");
     let pond = |app: &mut App| water_in(app, IVec3::new(42, -14, 41), IVec3::new(52, -14, 51));
     let start = pond(&mut app);
-    assert!(start >= 16 * FULL);
+    // The irregular shoreline can change the area. Check that the bucket
+    // targets a full cell with water directly across the chunk face.
+    for x in [47, 48] {
+        let cell = IVec3::new(x, -14, 46);
+        assert_eq!(water_in(&mut app, cell, cell), FULL);
+    }
     run_more(&mut app, "wait 60\n");
     assert_eq!(pond(&mut app), start);
     give(&mut app, empty(1));

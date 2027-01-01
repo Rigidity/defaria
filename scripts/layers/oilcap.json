@@ -1,0 +1,22 @@
+{
+  "source": "drafts/plants/home-ringed-cave-mushrooms_1.png",
+  "down": 2,
+  "note": "Separate the three caps, stagger their tips and taper the outer stalks toward the central stem. Leave small amber breaks under the soot.",
+  "layers": {
+    "oilcap": { "key": "c", "colors": ["#10207a", "#2747cb", "#00053e", "#152b9c"], "levels": [0, 5] },
+    "oilcap_gills": { "key": "g", "colors": ["#82ffda", "#01f4f2", "#fefffe"], "levels": [2, 6] },
+    "oilcap_stem": { "key": "s", "colors": ["#82bbac", "#5f9189", "#b3ead0"], "levels": [1, 5] }
+  },
+  "split": [
+    "................", "................", "................", ".......c-.......",
+    "......ccc-......", ".....ccccc-.....", ".....gccggc--...", "..-----ss--cc-..",
+    ".--cc--ss--ccc-.", ".-ccc--ss--ggc-.", "..cgg-.ss.-s--..", ".......ss..s-...",
+    ".......ss..s-...", ".......ss..s-...", "....ss.ss.ss-...", "....-..ss.s-...."
+  ],
+  "shades": [
+    "................", "................", "................", ".......4........",
+    "......542.......", ".....34211......", ".....213431.....", ".......42..42...",
+    "...42..31..531..", "..431..42..341..", "..142..42..3....", "....3..41..3....",
+    "....4..31..2....", "....3..32..2....", "....23.31.32....", ".....2.21.2....."
+  ]
+}

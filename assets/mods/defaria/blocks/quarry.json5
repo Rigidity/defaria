@@ -25,7 +25,7 @@
     slots: { output: 4 },
     drill: {
       blocks: [
-        { block: "stone", when: { ore: ["none", "brindle", "luma", "veyrite", "volcanite"] } },
+        { block: "stone", when: { ore: ["none", "brindle", "luma", "veyrite", "osmar", "volcanite"] } },
         "soil", "gravel", "petrified_wood",
       ],
       radius: 1, depth: 24, energy: 500,

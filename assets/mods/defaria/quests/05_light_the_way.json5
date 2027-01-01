@@ -1,7 +1,7 @@
 {
   line: "First steps",
   title: "Light the Way",
-  text: "A stick and a bundle of leaves make two torches.",
+  text: "A stick and a bundle of leaves make two torches. Mark the wall on your right going down. Follow the lights on your left to return.",
   goals: [
     { make: "torch", text: "Craft a torch" },
     { place: "torch", text: "Place a torch" },

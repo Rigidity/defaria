@@ -1,6 +1,6 @@
 {
   name: "Circuit",
-  description: "Pair with a casing in the press for a battery. Veyrite makes four circuits at once.",
+  description: "Pair with a casing in the press for a battery. Veyrite makes four with water or six with acid.",
   texture: "solar_panel_top",
   upright_in_hand: true,
   weight: 0.2,

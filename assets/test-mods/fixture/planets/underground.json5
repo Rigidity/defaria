@@ -41,14 +41,22 @@
     rock_line: 100,
     cliff: 4.5,
   },
+  features: [
+    { feature: "iron_ore", placement: { type: "depth", depth: [180, 211], repeat_below: true, cell: 16, count: 3, contained: true } },
+  ],
   galleries: {
     spacing: 80, drop: 32, descent: 0.38, start: 24, exit_height: 24, entrances: 0.7, clearing: 20,
-    scale: 160, squash: 2, depth: 200,
+    scale: 160, squash: 2, depth: 200, rift_depths: [24, 48], rift_chance: 0, arch_chance: 0.18, landmark_spacing: 160, relief_depths: [600, 1000], branch_chance: 0.35,
     habitats: [{
-      bias: 0, deep: 0, width: 4, radius: 15, height: 10,
-      floor: { block: "stone" }, fluid: { block: "water" }, pool_radius: 4, pool_chance: 1,
+      min_depth: 0, channel_chance: 0, bias: 0, deep: 0, width: 4, radius: 15, height: 10,
+      floor: { block: "stone" }, local_floor: true, fluid: { block: "water" }, pool_radius: 4, pool_chance: 1,
       fringe_chance: 0.42, fringe: { block: "mushroom" }, plant: { block: "loose_stone" }, hanging: { block: "hanging_mushroom" }, chance: 0.05,
       deposit: { block: "stone", properties: { ore: "iron" } }, richness: [0.16, 0.35], below: 0,
+    }, {
+      landmark_chance: 0.04, min_depth: 40, max_depth: 150, roots: { block: "log" },
+      bias: 0, deep: 0, width: 4, radius: 18, height: 16,
+      floor: { block: "stone" }, pool_radius: 4, pool_chance: 0,
+      fringe_chance: 0, chance: 0, richness: [0, 0], below: 0,
     }],
   },
 }

@@ -10,6 +10,7 @@ pub(super) struct Geology {
     noise: Noise3,
     region_scale: f32,
     deposit_weight: f32,
+    deep_deposit_weight: f32,
     intrusion_weight: f32,
     sea: f32,
     depth: f32,
@@ -46,6 +47,7 @@ impl Geology {
             depth: strata.depth,
             sea: sea as f32,
             deposit_weight: strata.deposit_weight,
+            deep_deposit_weight: strata.deep_deposit_weight,
             intrusion_weight: strata.intrusion_weight,
             fields,
         }
@@ -75,11 +77,12 @@ impl Geology {
         let n = self.noise;
         let p = (pos.as_vec3() + 0.5) * Vec3::new(1.0, n.squash, 1.0) / n.scale;
         let depth = ((self.sea - pos.y as f32) / self.depth).clamp(0., 1.);
+        let weight = self.deposit_weight.lerp(self.deep_deposit_weight, depth);
         self.fields.iter().zip(region).map(move |(f, base)| {
             let q = p + f.offset;
             let v = f.noise.fbm3(q.x, q.y, q.z, n.octaves);
             // Strong local peaks can break through even inside a region.
-            base + f.rock.deep * depth + v * (self.deposit_weight + self.intrusion_weight * v * v)
+            base + f.rock.deep * depth + v * (weight + self.intrusion_weight * v * v)
         })
     }
 

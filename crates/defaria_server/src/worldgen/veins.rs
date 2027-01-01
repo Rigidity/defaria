@@ -71,6 +71,9 @@ impl Lodes {
         &self,
         min: IVec2,
         max: IVec2,
+        sea: i32,
+        // Inclusive vertical window. Inspection without a window sees the first band.
+        window: Option<(i32, i32)>,
         height: impl Fn(i32, i32) -> i32,
         biome: impl Fn(i32, i32) -> u8,
     ) -> Vec<PlacedVein> {
@@ -81,9 +84,32 @@ impl Lodes {
         );
         for (kind, veins) in self.veins.iter().enumerate() {
             let cell = veins.cell;
-            for cx in low.x.div_euclid(cell)..=high.x.div_euclid(cell) {
-                for cz in low.y.div_euclid(cell)..=high.y.div_euclid(cell) {
-                    self.in_cell(kind, cx, cz, &height, &biome, &mut placed, min, max);
+            let (start, end) = veins.depth;
+            let period = end - start + 1;
+            let (first, last) = match window {
+                Some((bottom, top)) if veins.repeat_below => (
+                    (sea - start - top - VEIN_REACH).div_euclid(period).max(0),
+                    (sea - start - bottom + VEIN_REACH).div_euclid(period),
+                ),
+                _ => (0, 0),
+            };
+            for band in first..=last {
+                for cx in low.x.div_euclid(cell)..=high.x.div_euclid(cell) {
+                    for cz in low.y.div_euclid(cell)..=high.y.div_euclid(cell) {
+                        self.in_cell(
+                            kind,
+                            cx,
+                            cz,
+                            band,
+                            sea - band * period,
+                            window,
+                            &height,
+                            &biome,
+                            &mut placed,
+                            min,
+                            max,
+                        );
+                    }
                 }
             }
         }
@@ -97,6 +123,9 @@ impl Lodes {
         kind: usize,
         cx: i32,
         cz: i32,
+        band: i32,
+        datum: i32,
+        window: Option<(i32, i32)>,
         height: &impl Fn(i32, i32) -> i32,
         biome: &impl Fn(i32, i32) -> u8,
         placed: &mut Vec<PlacedVein>,
@@ -107,7 +136,8 @@ impl Lodes {
         let mut rng = self.seed
             ^ (kind as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
             ^ (cx as u32 as u64) << 32
-            ^ cz as u32 as u64;
+            ^ cz as u32 as u64
+            ^ (band as u64).wrapping_mul(0xD1B5_4A32_D192_ED03);
         splitmix64(&mut rng);
         let (whole, per_thousand) = veins.count;
         let count = whole + u32::from(below(&mut rng, 1000) < per_thousand);
@@ -130,11 +160,19 @@ impl Lodes {
             {
                 continue;
             }
+            let y = if veins.repeat_below {
+                datum - depth
+            } else {
+                height(x, z) - 1 - depth
+            };
+            if window.is_some_and(|(low, high)| y < low - VEIN_REACH || y > high + VEIN_REACH) {
+                continue;
+            }
             // A biome's, only where it starts in that biome.
             if veins.biome.is_some_and(|only| biome(x, z) != only) {
                 continue;
             }
-            let start = IVec3::new(x, height(x, z) - 1 - depth, z);
+            let start = IVec3::new(x, y, z);
             let vein = PlacedVein {
                 kind,
                 start,

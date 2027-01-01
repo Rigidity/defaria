@@ -1,0 +1,4 @@
+{
+  layers: [{ image: "acid", material: "acid" }],
+  animation: { frame_time: 0.7, blend: true, scroll: 0.65 },
+}

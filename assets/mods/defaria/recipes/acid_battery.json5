@@ -1,0 +1,11 @@
+{
+  tags: ["pressing"],
+  inputs: [
+    { item: "machine_casing" },
+    { item: "metal_dust", when: { metal: "luma" } },
+    { fluid: "acid", amount: 0.5 },
+    { energy: 2000 },
+  ],
+  outputs: [{ item: "battery" }],
+  time: 4,
+}

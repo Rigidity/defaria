@@ -1,0 +1,20 @@
+# Alderra's default seed. Take the same lantern to each junction.
+time set noon
+weather clear 3000
+hotbar 1 wick_lantern
+camera 50.5 -102 382.5 40 27
+settle
+wait 35
+screenshot target/scenarios/alderra-landmarks/roots.png
+wait 1
+camera 177.5 -235 -56.5 0 -24
+settle
+wait 35
+fluids 163 -244 -80 191 -239 -52
+screenshot target/scenarios/alderra-landmarks/grotto.png
+wait 1
+camera -64.5 -196 57.5 25 -14
+settle
+wait 35
+screenshot target/scenarios/alderra-landmarks/crystals.png
+wait 1

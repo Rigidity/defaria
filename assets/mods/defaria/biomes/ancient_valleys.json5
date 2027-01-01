@@ -32,9 +32,12 @@
     // A few survivors of a much taller forest among the stone spans.
     { feature: "rock_arch", placement: { type: "rocks", cell: 224, count: 0.5, clearing: 48 } },
     { feature: "fossil_stump", placement: { type: "rocks", cell: 160, count: 0.5, clearing: 48 } },
-    // Volcanite near the surface and Veyrite well below it.
-    { feature: "brindle_ore", placement: { type: "depth", depth: [6, 65], cell: 16, count: 5, contained: true } },
-    { feature: "veyrite_ore", placement: { type: "depth", depth: [54, 120], cell: 16, count: 5, contained: true } },
-    { feature: "volcanite_ore", placement: { type: "depth", depth: [3, 36], cell: 16, count: 9, contained: true } },
+    // Volcanite below the foothills and Veyrite well below it.
+    { feature: "brindle_ore", placement: { type: "depth", depth: [5, 23], cell: 16, count: 0.29, contained: true } },
+    { feature: "brindle_ore", placement: { type: "depth", depth: [24, 82], cell: 16, count: 1.78, contained: true } },
+    { feature: "veyrite_ore", placement: { type: "depth", depth: [112, 191], repeat_below: true, cell: 16, count: 0.16, contained: true } },
+    { feature: "veyrite_ore", placement: { type: "depth", depth: [192, 287], repeat_below: true, cell: 16, count: 2.1, contained: true } },
+    { feature: "volcanite_ore", placement: { type: "depth", depth: [5, 23], cell: 16, count: 1.01, contained: true } },
+    { feature: "volcanite_ore", placement: { type: "depth", depth: [24, 82], cell: 16, count: 6.1, contained: true } },
   ],
 }

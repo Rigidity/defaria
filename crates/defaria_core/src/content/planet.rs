@@ -246,6 +246,8 @@ pub struct PlanetBiome {
 /// `cell` blocks across, `count` in each, `depth` under the ground.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Veins {
+    /// Repeat below sea level in bands as tall as the depth range.
+    pub repeat_below: bool,
     /// Check depth and biome at each block, not only at the start.
     pub contained: bool,
     pub vein: Vein,
@@ -742,6 +744,7 @@ pub struct Strata {
     pub materials: Vec<(super::schema::RockRegionDef, Vec<BlockState>)>,
     pub region_scale: f32,
     pub deposit_weight: f32,
+    pub deep_deposit_weight: f32,
     pub intrusion_weight: f32,
     pub depth: f32,
 }
@@ -784,9 +787,14 @@ fn bake_strata(
             "strata region_scale and depth must be 1 to {MAX_HEIGHT}"
         ));
     }
-    if [def.deposit_weight, def.intrusion_weight]
-        .iter()
-        .any(|v| !(0.0..=16.0).contains(v))
+    let deep_deposit_weight = def.deep_deposit_weight.unwrap_or(def.deposit_weight);
+    if [
+        def.deposit_weight,
+        deep_deposit_weight,
+        def.intrusion_weight,
+    ]
+    .iter()
+    .any(|v| !(0.0..=16.0).contains(v))
     {
         return Err("strata deposit and intrusion weights must be 0 to 16".into());
     }
@@ -837,6 +845,7 @@ fn bake_strata(
         region_scale: def.region_scale,
         depth: def.depth,
         deposit_weight: def.deposit_weight,
+        deep_deposit_weight,
         intrusion_weight: def.intrusion_weight,
     })
 }
@@ -879,17 +888,43 @@ fn bake_galleries(
     check("galleries.descent", def.descent, 0., 1.)?;
     check("galleries.clearing", def.clearing as f32, 0., MAX_HEIGHT)?;
     check("galleries.depth", def.depth, 1., MAX_HEIGHT)?;
+    check("galleries.rift_chance", def.rift_chance, 0., 1.)?;
+    let [shallow, deep] = def.rift_depths;
+    if shallow > deep || deep > 48 || (def.rift_chance > 0. && shallow == 0) {
+        return Err(
+            "galleries.rift_depths must be ordered, at most 48 and positive for rifts".into(),
+        );
+    }
     check(
-        "galleries.habitats count",
-        def.habitats.len() as f32,
-        1.,
-        16.,
+        "galleries.landmark_spacing",
+        def.landmark_spacing as f32,
+        0.,
+        256.,
     )?;
+    check("galleries.arch_chance", def.arch_chance, 0., 1.)?;
+    check("galleries.branch_chance", def.branch_chance, 0., 1.)?;
+    if let Some([start, end]) = def.relief_depths {
+        check("galleries.relief_depths start", start, 0., MAX_HEIGHT)?;
+        check("galleries.relief_depths end", end, start + 1., MAX_HEIGHT)?;
+    } else if def.branch_chance > 0. {
+        return Err("galleries.branch_chance needs relief_depths".into());
+    }
+    if def.habitats.iter().map(|h| h.landmark_chance).sum::<f32>() > 1. {
+        return Err("galleries landmark chances must sum to at most 1".into());
+    }
+    if !def
+        .habitats
+        .iter()
+        .any(|h| h.min_depth == 0 && h.landmark_chance == 0.)
+    {
+        return Err("`galleries.habitats` needs at least one habitat at depth zero".into());
+    }
     noise3("galleries", def.scale, def.squash, 2)?;
     let mut habitats = Vec::new();
     for (i, h) in def.habitats.iter().enumerate() {
         let at = format!("galleries.habitats[{i}]");
         for (field, value, min, max) in [
+            ("landmark_chance", h.landmark_chance, 0., 1.),
             ("bias", h.bias, -1., 1.),
             ("deep", h.deep, -1., 1.),
             ("width", h.width, 3., 7.),
@@ -897,7 +932,9 @@ fn bake_galleries(
             ("height", h.height, 5., 16.),
             ("chance", h.chance, 0., 1.),
             ("pool_chance", h.pool_chance, 0., 1.),
-            ("pool_radius", h.pool_radius, 2., 4.),
+            ("pool_radius", h.pool_radius, 2., 12.),
+            ("channel_chance", h.channel_chance, 0., 1.),
+            ("min_depth", h.min_depth as f32, 0., MAX_HEIGHT),
             ("fringe_chance", h.fringe_chance, 0., 1.),
             ("richness[0]", h.richness[0], 0., 1.),
             ("richness[1]", h.richness[1], 0., 1.),
@@ -909,6 +946,22 @@ fn bake_galleries(
             block_state(&s.block, &s.properties, namespace, content)
                 .map_err(|e| format!("{at}: {e}"))
         };
+        if let Some(end) = h.max_depth
+            && (h.landmark_chance == 0. || end < h.min_depth || end as f32 > MAX_HEIGHT)
+        {
+            return Err(format!(
+                "{at}.max_depth needs a landmark and a valid depth range"
+            ));
+        }
+        let roots = h.roots.as_ref().map(resolve).transpose()?;
+        if let Some(root) = roots
+            && (content.state(root).collision.is_empty()
+                || content.state(root).is_fluid()
+                || content.block_of(root).has_block_entity()
+                || content.block_of(root).support.is_some())
+        {
+            return Err(format!("{at}.roots needs a solid standalone block"));
+        }
         let floor = resolve(&h.floor)?;
         let fluid = h.fluid.as_ref().map(resolve).transpose()?;
         let deposit = h.deposit.as_ref().map(resolve).transpose()?;
@@ -968,12 +1021,16 @@ fn bake_galleries(
             }
         }
         habitats.push(HabitatDef {
+            landmark_chance: h.landmark_chance,
+            max_depth: h.max_depth,
+            roots,
             width: h.width,
             height: h.height,
             radius: h.radius,
             bias: h.bias,
             deep: h.deep,
             floor,
+            local_floor: h.local_floor,
             fluid,
             deposit,
             fringe,
@@ -983,6 +1040,8 @@ fn bake_galleries(
             chance: h.chance,
             pool_chance: h.pool_chance,
             pool_radius: h.pool_radius,
+            min_depth: h.min_depth,
+            channel_chance: h.channel_chance,
             richness: h.richness,
             below: h.below,
         });
@@ -998,6 +1057,12 @@ fn bake_galleries(
         scale: def.scale,
         squash: def.squash,
         depth: def.depth,
+        rift_chance: def.rift_chance,
+        rift_depths: def.rift_depths,
+        arch_chance: def.arch_chance,
+        landmark_spacing: def.landmark_spacing,
+        relief_depths: def.relief_depths,
+        branch_chance: def.branch_chance,
         habitats,
     })
 }
@@ -1785,7 +1850,11 @@ fn bake_veins(
         ));
     }
     let whole = def.count.floor();
+    if def.repeat_below && high - low + 1 < 16 {
+        return Err("repeated vein bands must be at least 16 blocks tall".into());
+    }
     Ok(Veins {
+        repeat_below: def.repeat_below,
         contained: def.contained,
         vein,
         depth: (low, high),
@@ -2399,15 +2468,32 @@ mod tests {
         Content::from_mods(test_mods(&[("planets/mine.json5", text)]))
     }
 
-    #[test]
-    fn only_gallery_fringe_can_require_a_specific_substrate() {
+    fn fixture_galleries() -> crate::content::schema::GalleriesDef {
         let text = std::fs::read_to_string(
             crate::content::assets_dir().join("test-mods/fixture/planets/underground.json5"),
         )
         .unwrap();
-        let mut def: PlanetDef = json5::from_str(&text).unwrap();
+        let def: PlanetDef = json5::from_str(&text).unwrap();
+        def.galleries.unwrap()
+    }
+
+    #[test]
+    fn galleries_accept_more_than_sixteen_habitats_but_need_one() {
+        let mut galleries = fixture_galleries();
         let ground = fixture().planet().unwrap().ground;
-        let galleries = def.galleries.as_mut().unwrap();
+        galleries.habitats.resize(17, galleries.habitats[0].clone());
+        let baked = bake_galleries(&galleries, fixture(), "fixture", ground).unwrap();
+        assert_eq!(baked.habitats.len(), 17);
+
+        galleries.habitats.clear();
+        let error = bake_galleries(&galleries, fixture(), "fixture", ground).unwrap_err();
+        assert!(error.contains("at least one habitat"));
+    }
+
+    #[test]
+    fn only_gallery_fringe_can_require_a_specific_substrate() {
+        let ground = fixture().planet().unwrap().ground;
+        let galleries = &mut fixture_galleries();
         let bake = |g: &crate::content::schema::GalleriesDef| {
             bake_galleries(g, fixture(), "fixture", ground)
         };

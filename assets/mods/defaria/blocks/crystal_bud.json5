@@ -1,0 +1,9 @@
+{
+  name: "Crystal Bud",
+  description: "Leave it undisturbed to regrow a cluster.",
+  model: "crystal_bud", render: "cutout", textures: { all: "crystal_bud" },
+  light: [3, 4, 7], support: { solid: true },
+  hardness: 0.7, weight: 0.3, fluid_room: 1,
+  item: false, script: "crystal",
+  sounds: { break: "glass_break", hit: "glass", place: "crystal", step: "stone_step" },
+}

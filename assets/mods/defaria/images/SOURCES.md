@@ -93,6 +93,15 @@ settings for each are in `scripts/layers/`.
 | `water.png` | Drawn procedurally (a script since removed): a strip of 16 frames of two sets of slanted ripples crossing and drifting opposite ways, fully solid; the water material's palette carries its alpha | 2026-11-26 |
 | `items/metal_chunk.png` | Art repo draft `ores/lump-apricot-cubes_1` (Retro Diffusion `rd_craft__item`, request `2f790f53-1506-4dae-8186-33b42663b1e8`), converted by `scripts/split-layers.py metal_chunk` | 2026-12-25 |
 | `items/ingot.png` | Draft `materials/ingot-stamped-bar-silver_1` in the art repo (Retro Diffusion `rd_craft__item`, request `0db67555-53bf-43db-832f-e90677b9a0a0`), converted to gray levels by `scripts/split-layers.py ingot` | 2026-12-27 |
+| `acid.png` | Three frames from `drafts/fluids/green-acid_1.png` through `green-acid_3.png` (Retro Diffusion `rd_craft__texture`, request `bd7b6663-e919-4286-865f-b6d6a8093270`), stacked and converted by `scripts/split-layers.py acid` | 2027-01-01 |
+| `acidcap.png`, `acidcap_stem.png` | Bittercap from `drafts/plants/home-tiered-mushroom_1.png` (Retro Diffusion `rd_craft__item`, request `64a915aa-f430-4918-8c8f-ee99319a251a`), remapped and shaped with `scripts/split-layers.py acidcap` | 2027-01-01 |
+| `osmar_ore.png` | `drafts/ores/ore-ice-navy-shards_3.png` (Retro Diffusion `a693920a-328d-4dcb-9d93-334488fdb518`), split with `scripts/split-layers.py osmar_ore` | 2027-01-01 |
+| `items/osmar_vest.png` | `drafts/gear/suit-chest_4.png` (Retro Diffusion `f888e5c5-d4d0-483e-bf18-3f795a6b3ed1`), split with `scripts/split-layers.py osmar_vest` | 2027-01-01 |
+| `crystal_cluster.png` | `drafts/lighting/teal-crystal-cluster_2.png` (Retro Diffusion `07f2580d-0441-40e2-b878-37e002eaa548`), split with `scripts/split-layers.py crystal_cluster` | 2027-01-01 |
+| `crystal_core.png` | `drafts/ores/lump-lime-crystal_2.png` (Retro Diffusion `d84b0d6b-8069-48aa-a863-3f1d2b5f72e1`), split with `scripts/split-layers.py crystal_core` | 2027-01-01 |
+| `crystal_bud.png` | `drafts/lighting/teal-crystal-cluster_1.png` (Retro Diffusion `07f2580d-0441-40e2-b878-37e002eaa548`), split with `scripts/split-layers.py crystal_bud` | 2027-01-01 |
+| `items/crystal_shard.png` | `drafts/ores/lump-white-branching-crystal_3.png` (Retro Diffusion `ad434f49-5c94-4652-ae11-34105846b8b2`), split with `scripts/split-layers.py crystal_shard` | 2027-01-01 |
+| `oilcap.png`, `oilcap_gills.png`, `oilcap_stem.png` | Soot Cap from `drafts/plants/home-ringed-cave-mushrooms_1.png` (Retro Diffusion `rd_craft__item`, request `75ac5927-cf64-4015-8b1e-c6862bae564b`), trimmed into staggered caps on fine stems and split with `scripts/split-layers.py oilcap` | 2027-01-01 |
 | `lava.png` | Drawn by `scripts/lava-frames.py`: a strip of 16 frames of churning melt with a little dark crust, from noise that tiles and loops. Lava's texture | 2026-12-25 |
 | `oil.png` | A strip of 2 frames, the draft `fluids/oil-glossy-waves-more_2` in the art repo (Retro Diffusion `rd_craft__texture`, request `36af3f3c-f422-4ab4-b519-166a2c3d64dc`) and the same moved 2 pixels right and 5 down, wrapping round, converted to gray levels by `scripts/split-layers.py oil`. Oil's surface, provisional | 2026-12-28 |
 | `stone_furnace_front.png`, `stone_furnace_arch.png`, `stone_furnace_fire.png`, `stone_furnace_side.png`, `stone_furnace_posts.png`, `stone_furnace_top.png` | Draft `machines/carvedstone-smelter-arch_3` in the art repo (Retro Diffusion `rd_craft__block`, request `7f0649d2-7e52-4360-b719-fb1e5c48430a`), converted to gray levels by `scripts/split-layers.py stone_furnace_front stone_furnace_side stone_furnace_top`, the arch and firebox marked and the arch shaded by hand. The furnace, with the wooden posts split out of the same side draft on 2026-12-31 | 2026-12-25 |
@@ -203,8 +212,8 @@ changes colour when running.
 | `seep_refinery_front` | `drafts/machines/retort-porthole_3_front.png` | `6a6d84de-26cf-4077-bc97-446d14faac24` |
 | `glass_threads` | `drafts/plants/hanging-glass-threads_2.png` | `1bbf6922-b1c9-41cb-8370-8ec0b6b63277` |
 | `bellows` | `drafts/plants/bellows-fronds_{1,2}.png` | `fd07866b-4c5d-4f13-9d1a-fd723c178174` |
-| `ringcap`, `ringcap_stem` | `drafts/plants/home-ringed-cave-mushrooms_1.png`, lowered two pixels | `75ac5927-cf64-4015-8b1e-c6862bae564b` |
-| `lamproot` | `drafts/plants/home-glowing-cave-roots_3.png`, raised one pixel | `0e69515f-c845-454b-909a-acf1cbf6f1d0` |
+| `ringcap`, `ringcap_stem` | `drafts/plants/ice-clear-mushrooms_2.png`, lowered one pixel, caps and stems reshaped and shaded in `scripts/layers/ringcap.json` | `15352293-9528-42f5-a2fd-8a613b7283a4` |
+| `lamproot` | `drafts/plants/purple-pod-vine_3.png`, roots thinned and tips brightened in `scripts/layers/lamproot.json` | `6aee4490-0419-41c4-895c-83a1855e14ec` |
 
 ## Farming
 

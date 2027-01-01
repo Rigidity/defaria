@@ -4,9 +4,9 @@
 wait 3
 click 70 161   # Materials
 wait 2
-click 70 182   # the first material, Amber Seep
+click 70 182   # the first material, Acid
 wait 2
-expect-open defaria/materials/amber_seep.json5
+expect-open defaria/materials/acid.json5
 screenshot target/scenarios/editor/click/material.png
 wait 1
 print

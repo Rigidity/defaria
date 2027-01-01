@@ -27,8 +27,11 @@
       },
     },
     // Luma near the surface.
-    { feature: "brindle_ore", placement: { type: "depth", depth: [6, 65], cell: 16, count: 5, contained: true } },
-    { feature: "luma_ore", placement: { type: "depth", depth: [5, 46], cell: 16, count: 8, contained: true } },
-    { feature: "volcanite_ore", placement: { type: "depth", depth: [3, 36], cell: 16, count: 1.5, contained: true } },
+    { feature: "brindle_ore", placement: { type: "depth", depth: [5, 23], cell: 16, count: 0.29, contained: true } },
+    { feature: "brindle_ore", placement: { type: "depth", depth: [24, 82], cell: 16, count: 1.78, contained: true } },
+    { feature: "luma_ore", placement: { type: "depth", depth: [5, 23], cell: 16, count: 0.68, contained: true } },
+    { feature: "luma_ore", placement: { type: "depth", depth: [24, 82], cell: 16, count: 4.13, contained: true } },
+    { feature: "volcanite_ore", placement: { type: "depth", depth: [5, 23], cell: 16, count: 0.17, contained: true } },
+    { feature: "volcanite_ore", placement: { type: "depth", depth: [24, 82], cell: 16, count: 1.02, contained: true } },
   ],
 }

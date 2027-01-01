@@ -1,0 +1,11 @@
+{
+  tags: ["pressing"],
+  materials: { metal: "#metal" },
+  inputs: [
+    { item: "metal_chunk", when: { metal: "{metal}" }, count: 2 },
+    { fluid: "acid", amount: 0.5 },
+    { energy: 3000 },
+  ],
+  outputs: [{ item: "metal_dust", properties: { metal: "{metal}" }, count: 3 }],
+  time: 6,
+}

@@ -1,0 +1,4 @@
+{
+  layers: [{ image: "crystal_shard", palette: ["#24223d", "#374065", "#476b92", "#72afb9", "#c1edda"] }],
+  animation: { flicker: { rows: 13, glow: 0.24, rate: 0.28 } },
+}

@@ -27,7 +27,6 @@ use bevy::platform::collections::HashMap;
 use defaria_core::{
     content::{
         self, Biomes, BlockState, Cover, CoverKind, FULL_FLUID, Features, Planet, Sea, Shape,
-        VEIN_REACH,
     },
     perlin::splitmix64,
     world::{CHUNK_SIZE, Chunk, ChunkCoord, VoxelFluid},
@@ -543,13 +542,19 @@ impl Terrain {
         found
     }
 
-    /// Every vein that may reach into the columns from `min` to `max`,
+    /// The first band of veins reaching the columns from `min` to `max`,
     /// both included, in the order they're placed.
     #[cfg(any(test, feature = "test-support"))]
     pub fn veins(&self, min: IVec2, max: IVec2) -> Vec<PlacedVein> {
+        self.veins_between(min, max, None)
+    }
+
+    fn veins_between(&self, min: IVec2, max: IVec2, window: Option<(i32, i32)>) -> Vec<PlacedVein> {
         self.lodes.reaching(
             min,
             max,
+            self.blocks.sea.level,
+            window,
             |x, z| self.top(x, z),
             |x, z| self.column_at(x, z).biome,
         )
@@ -561,11 +566,16 @@ impl Terrain {
     #[cfg(any(test, feature = "test-support"))]
     pub fn voxel(&self, pos: IVec3) -> BlockState {
         let mut voxel = self.ground_voxel(pos);
-        for vein in self.veins(pos.xz(), pos.xz()) {
+        for vein in self.veins_between(pos.xz(), pos.xz(), Some((pos.y, pos.y))) {
             let veins = &self.lodes.veins()[vein.kind];
             if vein.blocks.contains(&pos)
                 && veins.vein.replaces(voxel)
-                && within_placement(veins, self.column_at(pos.x, pos.z), pos.y)
+                && within_placement(
+                    veins,
+                    self.column_at(pos.x, pos.z),
+                    pos.y,
+                    self.blocks.sea.level,
+                )
             {
                 voxel = self.section(pos).at(veins.vein.block, pos);
             }
@@ -1029,20 +1039,6 @@ impl Terrain {
         })
     }
 
-    /// The veins that may reach into a chunk column, by how deep they are
-    /// under its columns' tops.
-    fn veins_in(&self, ground: &Ground) -> Vec<PlacedVein> {
-        if self.lodes.is_empty() {
-            return Vec::new();
-        }
-        self.lodes.reaching(
-            ground.min(),
-            ground.max(),
-            |x, z| self.top(x, z),
-            |x, z| self.column_at(x, z).biome,
-        )
-    }
-
     /// The pools reaching into the columns from `min` to `max`, both
     /// included, in the order they're placed.
     fn pools_reaching(&self, min: IVec2, max: IVec2) -> Vec<PlacedPool> {
@@ -1286,10 +1282,11 @@ impl Terrain {
         section: &geology::Section<'_>,
     ) {
         let size = CHUNK_SIZE as i32;
-        for vein in self.veins_in(ground) {
-            if (vein.start.y - origin.y).abs() > size + VEIN_REACH {
-                continue;
-            }
+        for vein in self.veins_between(
+            ground.min(),
+            ground.max(),
+            Some((origin.y, origin.y + size - 1)),
+        ) {
             let placement = &self.lodes.veins()[vein.kind];
             let kind = &placement.vein;
             for &pos in &vein.blocks {
@@ -1302,6 +1299,7 @@ impl Terrain {
                         placement,
                         ground.columns[(local.z * size + local.x) as usize],
                         pos.y,
+                        self.blocks.sea.level,
                     )
                 {
                     chunk.set_at(local, section.at(kind.block, pos));
@@ -1486,10 +1484,14 @@ struct Fields {
 }
 
 /// Use the local column's own top, even where the vein meets a cliff.
-fn within_placement(veins: &content::Veins, column: Column, y: i32) -> bool {
+fn within_placement(veins: &content::Veins, column: Column, y: i32, sea: i32) -> bool {
     !veins.contained
         || (veins.biome.is_none_or(|b| b == column.biome)
-            && (veins.depth.0..=veins.depth.1).contains(&(column.top - 1 - y)))
+            && if veins.repeat_below {
+                sea - y >= veins.depth.0
+            } else {
+                (veins.depth.0..=veins.depth.1).contains(&(column.top - 1 - y))
+            })
 }
 
 /// A chunk column's ground: see [`Terrain::ground`].
