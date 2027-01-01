@@ -629,6 +629,7 @@ fn a_wrapped_tank_shows_its_capacity() {
     let content = test_content(&[(
         "blocks/wet_furnace.json5",
         r#"{ model: "fixture:cube", textures: { all: "fixture:machine_side" }, machine: {
+            ports: [{ faces: ["up"], network: "fixture:electric", role: "consume" }],
             slots: { input: 1, feed: 1, output: 1 },
             tanks: { water: { capacity: 4, accepts: "fixture:water" } },
             energy: { capacity: 10000, max_in: 1000 },
