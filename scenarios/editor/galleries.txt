@@ -3,6 +3,8 @@
 wait 3
 open defaria/planets/home.json5
 set .galleries.habitats[0].hanging { block: "lamproot" }
+# Use a drop that fits the shorter spacing before testing its limits.
+set .galleries.drop 32
 set .galleries.spacing 90
 # At 90 blocks of spacing, allow 72 minus 24 of depth and 4 of jitter.
 set .galleries.exit_height 44
@@ -21,8 +23,11 @@ expect .galleries.habitats[0].hanging.block "lamproot"
 remove .galleries.habitats[0].hanging
 set .galleries.habitats[0].pool_radius 2
 errors 0
-set .galleries.habitats[0].pool_radius 5
+set .galleries.habitats[0].pool_radius 12
+errors 0
+set .galleries.habitats[0].pool_radius 13
 errors some
+undo
 undo
 undo
 set .galleries.habitats[0].fluid.block "stone"
