@@ -313,3 +313,20 @@ fn the_pick_follows_its_item_to_another_row() {
     app.update();
     assert_eq!(picked(&app).as_deref(), Some("test:a"));
 }
+
+#[test]
+fn repair_search_matches_only_known_repairs_of_the_named_item() {
+    let content = fixture();
+    let query = ItemQuery::parse("pickaxe REPAIR material:stone");
+    let (groups, ..) = book(content, Known::All, &|_| false, &query);
+    assert_eq!(
+        ids(&groups),
+        [(
+            "hand".into(),
+            vec!["fixture:repair_pickaxe[rock=fixture:stone]".into()]
+        )]
+    );
+    let known = [STICKS.to_owned()].into();
+    let (groups, ..) = book(content, Known::Only(&known), &|_| false, &query);
+    assert!(groups.is_empty());
+}

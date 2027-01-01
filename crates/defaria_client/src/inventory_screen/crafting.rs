@@ -366,9 +366,15 @@ fn shown_recipes(
         );
         groups.entry(key).or_default().push((recipe, state));
     }
+    let repairs = filter.0.for_repairs();
     groups
         .into_iter()
-        .filter_map(|((_, kind, _), group)| {
+        .filter_map(|((_, kind, repair), group)| {
+            let query = if repair.is_some() {
+                &repairs
+            } else {
+                &filter.0
+            };
             let preferred = picked.for_item(kind);
             let variants = group
                 .iter()
@@ -377,7 +383,7 @@ fn shown_recipes(
                 .len();
             let matches = group
                 .iter()
-                .filter(|(_, state)| filter.0.matches_recipe(content, *state))
+                .filter(|(_, state)| query.matches_recipe(content, *state))
                 .map(|&(recipe, state)| {
                     let craftable =
                         status(content, inventory, have, recipe, known) != Craftable::No;
@@ -1547,6 +1553,18 @@ mod tests {
         assert_eq!(ids(make), [make]);
         let mend = "fixture:repair_pickaxe[rock=fixture:stone]";
         assert_eq!(ids(mend), [mend]);
+
+        let matching = |query| {
+            let filter = ListFilter(super::super::search::ItemQuery::parse(query));
+            shown_recipes(content, &filter, &inventory, &have, Known::All, &default())
+                .into_iter()
+                .map(|(entry, ..)| entry.recipe)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(matching("repair").len(), 2);
+        assert_eq!(matching("birch RePaIrS stone"), [mend]);
+        assert_eq!(matching("repair material:stone"), [mend]);
+        assert!(matching("repair category:missing").is_empty());
     }
 
     /// The way that's picked is the one its tile is for, whatever else its

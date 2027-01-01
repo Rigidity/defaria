@@ -268,6 +268,7 @@ pub fn book<'a>(
             None => files.push((recipe.template(), vec![recipe])),
         }
     }
+    let repair_query = query.for_repairs();
     let total = files.len();
     let mut groups: BTreeMap<(bool, String), Vec<Entry>> = BTreeMap::new();
     let mut known_files = 0;
@@ -285,6 +286,12 @@ pub fn book<'a>(
                     || items_of(recipe).any(|item| query.matches(content, item))
                     || fluids_of(recipe)
                         .any(|id| query.matches_plain_name(&fluid_name(content, id)))
+                    || recipe.repair.as_ref().is_some_and(|repair| {
+                        repair
+                            .items
+                            .iter()
+                            .any(|&item| repair_query.matches(content, item))
+                    })
             })
             .collect();
         let Some(&shown) = matching.first() else {
@@ -350,16 +357,13 @@ fn fluids_of(recipe: &Recipe) -> impl Iterator<Item = &str> {
     inputs.chain(outputs)
 }
 
-/// Every item a recipe takes, gives or mends.
+/// Every item a recipe takes or gives. Repairs also match their own label.
 fn items_of(recipe: &Recipe) -> impl Iterator<Item = ItemState> + '_ {
     let inputs = recipe.inputs.iter().flat_map(|input| match input {
         RecipeInput::Item { items, .. } => items.as_slice(),
         _ => &[],
     });
-    let repaired = recipe.repair.iter().flat_map(|repair| &repair.items);
-    (recipe.item_outputs().map(|output| output.item))
-        .chain(inputs.copied())
-        .chain(repaired.copied())
+    (recipe.item_outputs().map(|output| output.item)).chain(inputs.copied())
 }
 
 /// What a recipe takes or gives one of: its icon, if it's an item, and it

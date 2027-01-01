@@ -120,6 +120,14 @@ impl ItemQuery {
         self.categories.is_empty() && self.materials.is_empty() && self.matches_name(name)
     }
 
+    /// A repair is labeled “Repairs” followed by the item name. Only
+    /// the remaining words and filters need to match the item itself.
+    pub(crate) fn for_repairs(&self) -> Self {
+        let mut query = self.clone();
+        query.words.retain(|word| !"repairs".contains(word));
+        query
+    }
+
     /// The crafting grid groups item states, so allow searching for the
     /// values listed beside the name as well as those in the name itself.
     pub(super) fn matches_recipe(&self, content: &Content, item: ItemState) -> bool {
