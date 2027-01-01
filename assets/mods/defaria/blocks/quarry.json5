@@ -26,7 +26,7 @@
     drill: {
       blocks: [
         { block: "stone", when: { ore: ["none", "brindle", "luma", "veyrite", "volcanite"] } },
-        "soil", "shore_slate", "petrified_wood",
+        "soil", "gravel", "petrified_wood",
       ],
       radius: 1, depth: 24, energy: 500,
     },

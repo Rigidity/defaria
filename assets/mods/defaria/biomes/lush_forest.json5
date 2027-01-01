@@ -2,7 +2,6 @@
 {
   name: "Lush Forest",
   climate: { rugged: [0, 0.5] },
-  ground: { shore: { block: "shore_slate" } },
   features: [
     { feature: "foldleaf", placement: { type: "surface", chance: 0.032 } },
     { feature: "velvet_moss", placement: { type: "surface", chance: 0.024 } },

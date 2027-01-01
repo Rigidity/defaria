@@ -14,6 +14,7 @@
     depth: 3,
     rock: { block: "stone" },
     shore: { block: "soil", properties: { soil: "sand", turf: "none" } },
+    bed_patches: { sediment: { block: "cobblestone" }, scale: 21, threshold: 0.025 },
   },
   strata: {
     property: "rock", blocks: ["cobblestone"],

@@ -2888,6 +2888,19 @@ pub struct GroundDef {
     pub rock: StateDef,
     /// The top and the soil at the sea's edge and under it.
     pub shore: StateDef,
+    /// Patches of a second sediment below the waterline.
+    pub bed_patches: Option<BedPatchesDef>,
+}
+
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct BedPatchesDef<S = StateDef> {
+    /// Follows local strata when listed there.
+    pub sediment: S,
+    /// Typical patch scale in blocks.
+    pub scale: f32,
+    /// Noise threshold from -1 to 1. Higher gives less sediment.
+    pub threshold: f32,
 }
 
 /// A planet's `biomes`: the climate that picks among them, and which it
@@ -2992,6 +3005,8 @@ pub struct BiomeGroundDef {
     /// The top and the soil at the sea's edge and under it.
     #[serde(default)]
     pub shore: Option<StateDef>,
+    /// Underwater bed in place of this biome's shore, between patches.
+    pub bed: Option<StateDef>,
 }
 
 /// How a biome changes the planet's `land`.

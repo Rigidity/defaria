@@ -441,3 +441,44 @@ fn deposits_span_heights_and_match_on_both_sides_of_chunk_faces() {
         assert_eq!(seen.len(), strata.materials.len(), "Y {y}");
     }
 }
+
+#[test]
+fn submerged_patches_follow_strata_and_leave_banks_exposed() {
+    let mut planet = content::fixture()
+        .planets
+        .iter()
+        .find(|p| p.id == "fixture:regions")
+        .unwrap()
+        .clone();
+    planet.sea.level = 76;
+    let terrain = Terrain::new(42, &planet);
+    let mut variants = std::collections::HashSet::new();
+    let mut sand = 0;
+    let mut banks = 0;
+    for x in (-160..160).step_by(8) {
+        for z in (-160..160).step_by(8) {
+            let column = terrain.column_at(x, z);
+            let ground = terrain.blocks.ground_of(column.surface_biome);
+            if column.top > planet.sea.level || column.bare(column.top, terrain.rock_line) {
+                continue;
+            }
+            let p = IVec3::new(x, column.top - 1, z);
+            let expected = if column.top == planet.sea.level {
+                banks += 1;
+                ground.shore
+            } else if let Some(s) = terrain.bed_patch(p.xz()) {
+                let sediment = terrain.section(p).at(s, p);
+                variants.insert(sediment);
+                sediment
+            } else {
+                sand += 1;
+                ground.bed
+            };
+            assert_eq!(terrain.ground_voxel(p), expected, "{p}");
+        }
+    }
+    assert!(
+        variants.len() >= 2 && sand > 0 && banks > 0,
+        "{variants:?} {sand} {banks}"
+    );
+}

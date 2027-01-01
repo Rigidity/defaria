@@ -1,6 +1,6 @@
 # The editor uses a temporary copy. Leave out the opt-in, then put it back.
 wait 3
-open defaria/blocks/shell_wash.json5
+open defaria/blocks/silt_cracks.json5
 remove .surface_detail
 save
 errors 0

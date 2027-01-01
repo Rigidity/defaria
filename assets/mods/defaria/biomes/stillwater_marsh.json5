@@ -5,6 +5,7 @@
   ground: {
     top: { block: "soil", properties: { soil: "dirt", turf: "marsh_grass" } },
     shore: { block: "soil", properties: { soil: "dirt" } },
+    bed: { block: "soil", properties: { soil: "sand", turf: "none" } },
     depth: 4,
   },
   features: [

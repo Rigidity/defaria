@@ -107,11 +107,12 @@
     depth: 3,
     rock: { block: "stone", properties: { rock: "duskrock" } },
     shore: { block: "soil", properties: { soil: "sand", turf: "none" } },
+    bed_patches: { sediment: { block: "gravel" }, scale: 21, threshold: 0.025 },
   },
   // Rock bodies are broader than tall. Every material can occur at any depth.
   strata: {
     property: "rock",
-    blocks: ["loose_stone"],
+    blocks: ["loose_stone", "gravel"],
     region_scale: 1050, depth: 96,
     scale: 200, octaves: 2, squash: 2.5,
     deposit_weight: 0.28, intrusion_weight: 1,
@@ -199,7 +200,7 @@
       // Narrow passages open into tall fluted chambers. Find fuel here.
       {
         bias: 0.02, deep: 0, width: 3.4, radius: 11, height: 16,
-        floor: { block: "shore_slate" },
+        floor: { block: "gravel" },
         fringe_chance: 0, hanging: { block: "lamproot" }, chance: 0.026,
         pool_radius: 4, pool_chance: 0, below: 96,
         deposit: { block: "stone", properties: { ore: "volcanite" } }, richness: [0.153, 0.34],
@@ -236,12 +237,8 @@
     { feature: "loose_stone", placement: { type: "surface", chance: 0.01 } },
     { feature: "rattlebrush", placement: { type: "surface", chance: 0.004 } },
     { feature: "wild_cinderbloom", placement: { type: "surface", chance: 0.001, since_generator: 9 } },
-    // Last, on the exposed shore only. The tide leaves different traces
-    // on sand, broken slate and mud. Nothing displaces plants or finds.
-    { feature: "shell_wash", placement: { type: "surface", chance: 0.1, since_generator: 9 } },
-    { feature: "slate_flakes", placement: { type: "surface", chance: 0.085, since_generator: 9 } },
+    // Drying cracks on exposed marsh mud.
     { feature: "silt_cracks", placement: { type: "surface", chance: 0.145, since_generator: 9 } },
-    { feature: "shell_print", placement: { type: "surface", chance: 0.045, since_generator: 9 } },
   ],
   // Broad regions with a preference for low marshes and rugged valleys.
   biomes: {

@@ -1,0 +1,1 @@
+{ layers: [{ image: "gravel", material: "$rock", role: "natural" }] }

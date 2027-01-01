@@ -122,6 +122,7 @@ pub struct Planet {
     pub weather: Option<Climate>,
     pub ground: Ground,
     pub strata: Option<Strata>,
+    pub bed_patches: Option<super::schema::BedPatchesDef<BlockState>>,
     pub sea: Sea,
     /// Its `surface` placements, in the order it lists them.
     pub covers: Vec<Cover>,
@@ -168,6 +169,7 @@ pub struct Biome {
     pub soil: Option<BlockState>,
     pub depth: Option<i32>,
     pub shore: Option<BlockState>,
+    pub bed: Option<BlockState>,
     pub land: BiomeLand,
     /// What it places, beside what its planet does.
     pub features: Features,
@@ -316,6 +318,7 @@ pub struct Ground {
     pub depth: i32,
     pub rock: BlockState,
     pub shore: BlockState,
+    pub bed: BlockState,
 }
 
 /// A planet's seas.
@@ -1046,12 +1049,28 @@ pub fn bake_planet(
             def.ground.depth
         ));
     }
+    let shore = state("ground.shore", &def.ground.shore)?;
+    let bed_patches = if let Some(patch) = &def.ground.bed_patches {
+        if !(1.0..=MAX_HEIGHT).contains(&patch.scale) || !(-1.0..=1.0).contains(&patch.threshold) {
+            return Err(format!(
+                "ground.bed_patches needs scale 1 to {MAX_HEIGHT} and threshold -1 to 1"
+            ));
+        }
+        Some(super::schema::BedPatchesDef {
+            sediment: state("ground.bed_patches.sediment", &patch.sediment)?,
+            scale: patch.scale,
+            threshold: patch.threshold,
+        })
+    } else {
+        None
+    };
     let ground = Ground {
         top: state("ground.top", &def.ground.top)?,
         soil: state("ground.soil", &def.ground.soil)?,
         depth: def.ground.depth as i32,
         rock: state("ground.rock", &def.ground.rock)?,
-        shore: state("ground.shore", &def.ground.shore)?,
+        shore,
+        bed: shore,
     };
     let fluid = state("sea.fluid", &def.sea.fluid)?;
     if content.state(fluid).fluid.is_none() {
@@ -1227,6 +1246,7 @@ pub fn bake_planet(
         calendar,
         weather,
         ground,
+        bed_patches,
         strata,
         sea: Sea {
             fluid,
@@ -1381,6 +1401,7 @@ pub fn bake_biome(def: &BiomeDef, namespace: &str, content: &Content) -> Result<
         soil: state("ground.soil", &def.ground.soil)?,
         depth: def.ground.depth.map(|depth| depth as i32),
         shore: state("ground.shore", &def.ground.shore)?,
+        bed: state("ground.bed", &def.ground.bed)?,
         land: BiomeLand {
             height: height("land.height", land.height)?,
             hills: multiplier("land.hills", land.hills)?,
@@ -1499,6 +1520,7 @@ fn planet_biomes(
                     depth: biome.depth.unwrap_or(ground.depth),
                     rock: ground.rock,
                     shore: biome.shore.unwrap_or(ground.shore),
+                    bed: biome.bed.or(biome.shore).unwrap_or(ground.shore),
                 },
                 land: biome.land,
                 features: only_in(&biome.features, i as u8),

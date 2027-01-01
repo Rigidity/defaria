@@ -222,6 +222,16 @@ impl Terrain {
                                     region.get_or_init(|| g.region(&self.density, column.at)),
                                 )
                             })
+                        } else if top + 1 < sea {
+                            self.bed_patch(column.at).map_or(ground.bed, |s| {
+                                self.strata.as_ref().map_or(s, |g| {
+                                    g.distant(
+                                        s,
+                                        at,
+                                        region.get_or_init(|| g.region(&self.density, column.at)),
+                                    )
+                                })
+                            })
                         } else if top < sea {
                             ground.shore
                         } else if run == 0 {

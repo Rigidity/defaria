@@ -1,0 +1,6 @@
+{
+  "source": "drafts/terrain/ice-frozen-gravel_1.png",
+  "layers": {
+    "gravel": { "key": "g", "levels": [1, 6] }
+  }
+}
