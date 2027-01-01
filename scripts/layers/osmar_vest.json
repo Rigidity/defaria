@@ -1,0 +1,12 @@
+{
+  "source": "drafts/gear/suit-chest_4.png",
+  "layers": {
+    "items/osmar_vest": {
+      "key": "a",
+      "levels": [
+        1,
+        7
+      ]
+    }
+  }
+}

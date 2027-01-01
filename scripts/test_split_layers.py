@@ -5,6 +5,7 @@ import struct
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 import zlib
 from pathlib import Path
 
@@ -49,6 +50,18 @@ def split(rows, given):
 
 
 class Split(unittest.TestCase):
+    def test_animation_uses_the_frame_order_in_settings(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            with patch.multiple(split_layers, SETTINGS=root, ART=root):
+                split_layers.write_png(root / "a.png", image(*WOOD))
+                split_layers.write_png(root / "b.png", image(*METAL))
+                (root / "loop.json").write_text('{"source":["b.png","a.png"]}')
+                self.assertEqual(split_layers.load("loop")[0], image(*METAL) + image(*WOOD))
+                split_layers.write_png(root / "a.png", image(height=8))
+                with self.assertRaises(Problem):
+                    split_layers.load("loop")
+
     def test_grays_are_the_games(self):
         self.assertEqual([split_layers.gray(v) for v in range(8)], [0, 36, 73, 109, 146, 182, 219, 255])
 

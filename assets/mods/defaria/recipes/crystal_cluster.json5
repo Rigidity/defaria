@@ -1,0 +1,6 @@
+{
+  tags: ["hand"],
+  inputs: [{ item: "crystal_shard", count: 6 }],
+  outputs: [{ item: "crystal_cluster" }],
+  time: 2,
+}

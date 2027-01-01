@@ -1,0 +1,7 @@
+// Orchid metal for solar cells. Mine with a Brindle or Luma pickaxe or better.
+{
+  type: "vein",
+  block: { block: "stone", properties: { ore: "veyrite" } },
+  size: [4, 9],
+  replaces: { block: "stone", when: { ore: "none" } },
+}

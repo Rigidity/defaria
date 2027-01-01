@@ -1,0 +1,7 @@
+{
+  layers: [
+    { image: "oilcap_stem", palette: ["#423044", "#906071", "#d0a794"] },
+    { image: "oilcap", palette: ["#1e182b", "#342745", "#573d62", "#906282", "#c98a96"] },
+    { image: "oilcap_gills", palette: ["#5d2a39", "#bf583a", "#fa9952", "#ffdfa2"] },
+  ],
+}

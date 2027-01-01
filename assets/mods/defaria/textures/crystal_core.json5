@@ -1,0 +1,4 @@
+{
+  layers: [{ image: "crystal_core", palette: ["#381f37", "#73374e", "#ac565c", "#e28a72", "#ffd8a3"] }],
+  animation: { flicker: { rows: 16, glow: 0.32, rate: 0.42 } },
+}

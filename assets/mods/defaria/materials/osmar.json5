@@ -1,0 +1,12 @@
+{
+  name: "Osmar",
+  description: "Dense metal from 520 blocks below Alderra's sea and deeper. Makes durable tools, lava pipes and protective vests.",
+  tags: ["metal", "ore"],
+  palette: ["#10101e", "#232035", "#383750", "#504f6b", "#686c93", "#8995bb", "#bdcfee", "#eefaff"],
+  images: { ore: "osmar_ore" },
+  hardness: 3.1,
+  tool: { kind: "pickaxe", level: 2 },
+  weight: 7,
+  stats: { conductivity: 0.24, throughput: 1.2, max_temperature: 2050, tool_damage: 0.74, mining_damage: 0.68, tool_interval: 0.31, tool_level: 3, tool_durability: 2000, tool_heating: 0.11, tool_cooling: 0.85 },
+  sounds: { break: "metal_break", place: "metal", hit: "metal_hit", step: "stone_step" },
+}

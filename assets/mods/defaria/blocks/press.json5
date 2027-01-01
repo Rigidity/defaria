@@ -3,7 +3,7 @@
 // takes. Loading by hand works in either order.
 {
   name: "Press",
-  description: "Feed both top and back by tube. Add water by bucket or side pipe. Collect below.",
+  description: "Feed both top and back by tube. Add water or acid by bucket or side pipe. Collect below.",
   properties: {
     lit: ["false", "true"],
     facing: {
@@ -30,11 +30,11 @@
       { faces: ["left", "right"], network: "fluid", role: "input" },
       {
         faces: ["up"], network: "item", role: "input", slots: "input",
-        filter: ["ingot", "glass_threads", "silven_plate", "wire", "machine_casing", { item: "metal_dust", when: { metal: "brindle" } }],
+        filter: ["ingot", "metal_chunk", "glass_threads", "silven_plate", "wire", "machine_casing", { item: "metal_dust", when: { metal: "brindle" } }],
       },
       {
         faces: ["back"], network: "item", role: "input", slots: "feed",
-        filter: { not: ["ingot", "glass_threads", "silven_plate", "wire", "machine_casing", { item: "metal_dust", when: { metal: "brindle" } }] },
+        filter: { not: ["ingot", "metal_chunk", "glass_threads", "silven_plate", "wire", "machine_casing", { item: "metal_dust", when: { metal: "brindle" } }] },
       },
       { faces: ["down"], network: "item", role: "output", slots: "output" },
     ],
@@ -44,7 +44,7 @@
       feed: { count: 1, label: "Back" },
       output: 1,
     },
-    tanks: { water: { capacity: 4, accepts: "water" } },
+    tanks: { water: { capacity: 4, accepts: ["water", "acid"], label: "Water or Acid" } },
     recipes: { tags: "pressing", inputs: ["input", "feed", "water"], outputs: ["output"] },
     active_state: { lit: "true" },
     sound: "machine",

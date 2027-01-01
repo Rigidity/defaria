@@ -120,3 +120,5 @@ with the game. All were re-encoded as Ogg Vorbis at quality 0 except
 | `music/calm_theme.ogg` | `calm_theme.ogg` | pebonius, "calm theme" | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://opengameart.org/content/calm-theme |
 | `music/dungeon_ambience.ogg` | `dungeon002.ogg` | yd, "Dungeon Ambience" | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | https://opengameart.org/content/dungeon-ambience |
 | `music/ice_shine_bells.ogg` | `Ice-Shine-Bells_0.ogg` | hc, "Ice Shine Bells" | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) (also offered under [CC-BY 3.0](https://creativecommons.org/licenses/by/3.0/)) | https://opengameart.org/content/ice-shine-bells |
+
+`crystal.ogg` and `crystal_core.ogg` are original synthesized resonance effects made from decaying, slightly detuned partials.

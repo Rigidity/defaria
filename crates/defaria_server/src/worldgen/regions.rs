@@ -168,7 +168,12 @@ fn the_base_game_has_regional_deposits() {
                 if vein.start.xz().cmplt(min).any() || vein.start.xz().cmpgt(max).any() {
                     continue;
                 }
-                let block = terrain.lodes.veins()[vein.kind].vein.block;
+                let placement = &terrain.lodes.veins()[vein.kind];
+                // Compare regional veins separately from the shared deep seams.
+                if placement.biome.is_none() {
+                    continue;
+                }
+                let block = placement.vein.block;
                 let kind = ores.iter().position(|&b| b == block).unwrap();
                 for pos in vein.blocks {
                     if at(pos) != terrain.section(pos).at(block, pos) || !seen.insert(pos) {
@@ -177,7 +182,7 @@ fn the_base_game_has_regional_deposits() {
                     let col = terrain.column_at(pos.x, pos.z);
                     assert_eq!(col.biome as usize, region);
                     if kind == 2 {
-                        assert!(col.top - 1 - pos.y >= 54);
+                        assert!(terrain.blocks.sea.level - pos.y >= 112);
                     }
                     deposits[region][kind] += 1;
                 }
@@ -440,6 +445,33 @@ fn deposits_span_heights_and_match_on_both_sides_of_chunk_faces() {
         }
         assert_eq!(seen.len(), strata.materials.len(), "Y {y}");
     }
+}
+
+#[test]
+fn deep_weight_keeps_surface_and_changes_local_rock_below() {
+    let mut planet = content::fixture()
+        .planets
+        .iter()
+        .find(|p| p.id == "fixture:regions")
+        .unwrap()
+        .clone();
+    let weighted = Terrain::new(42, &planet);
+    let strata = planet.strata.as_mut().unwrap();
+    strata.deep_deposit_weight = strata.deposit_weight;
+    let uniform = Terrain::new(42, &planet);
+    let mut changed = 0;
+    for x in (-512..512).step_by(32) {
+        for z in (-512..512).step_by(32) {
+            let differs = |y| {
+                let p = IVec3::new(x, y, z);
+                let rock = planet.ground.rock;
+                weighted.section(p).at(rock, p) != uniform.section(p).at(rock, p)
+            };
+            assert!(!differs(32));
+            changed += usize::from(differs(-256));
+        }
+    }
+    assert!(changed > 0);
 }
 
 #[test]

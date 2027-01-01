@@ -179,6 +179,7 @@ fn depth_bias_grows_gradually_then_stops() {
         .find(|p| p.id == "fixture:underground")
         .unwrap();
     let mut def = planet.galleries.clone().unwrap();
+    def.habitats.truncate(1);
     def.depth = 100.;
     def.habitats[0].bias = 0.25;
     def.habitats[0].deep = 0.;
@@ -209,9 +210,10 @@ fn depth_bias_grows_gradually_then_stops() {
 #[test]
 fn caves_keep_varying_and_pools_are_closed_even_on_seams() {
     let base = Content::load(MODS_DIR);
-    let mut regions = [0; 3];
-    let mut pools = [0; 3];
-    let mut yields = [0; 3];
+    let habitats = &base.planet().unwrap().galleries.as_ref().unwrap().habitats;
+    let mut regions = vec![0; habitats.len()];
+    let mut pools = vec![0; habitats.len()];
+    let mut yields = vec![0; habitats.len()];
     let mut seams = 0;
     let mut marked = 0;
     let mut lights = [0; 2];
@@ -224,17 +226,19 @@ fn caves_keep_varying_and_pools_are_closed_even_on_seams() {
             for x in -1..=1 {
                 for z in -1..=1 {
                     let j = net.junction(IVec3::new(x, layer, z));
-                    let region = net.region(j.pos);
+                    let region = net.room_region(j);
                     if layer > 10 {
                         regions[region] += 1;
                     }
                     let h = &net.def.habitats[region];
                     let p = j.pos;
+                    assert!(net.sea - p.y >= h.min_depth as i32);
                     let mut water = 0;
                     let mut moss = 0;
                     let mut ore = 0;
-                    for dx in -8..=8 {
-                        for dz in -8..=8 {
+                    let radius = (h.pool_radius.ceil() as i32).max(8);
+                    for dx in -radius..=radius {
+                        for dz in -radius..=radius {
                             let pos = p + IVec3::new(dx, -1, dz);
                             let block = at(pos);
                             if base.state(block).fluid.is_some() {
@@ -242,6 +246,17 @@ fn caves_keep_varying_and_pools_are_closed_even_on_seams() {
                                     continue;
                                 }
                                 water += 1;
+                                // A sealed one-block plate above a vault
+                                // passes the leak check but floats in midair.
+                                if layer >= 6 {
+                                    for down in 1..=6 {
+                                        assert_eq!(
+                                            base.state(at(pos - IVec3::Y * down)).fluid_room,
+                                            0,
+                                            "thin floor under {pos} on seed {seed}"
+                                        );
+                                    }
+                                }
                                 seams += usize::from(
                                     pos.x.rem_euclid(SIZE) == 0 || pos.z.rem_euclid(SIZE) == 0,
                                 );
@@ -276,7 +291,7 @@ fn caves_keep_varying_and_pools_are_closed_even_on_seams() {
                                     here.y.div_euclid(SIZE) != support.y.div_euclid(SIZE),
                                 );
                             }
-                            if Some(at(pos + IVec3::Y)) == h.fringe {
+                            if region == 0 && Some(at(pos + IVec3::Y)) == h.fringe {
                                 assert!(base.supports(h.fringe.unwrap(), block));
                                 moss += 1;
                             }
@@ -308,9 +323,19 @@ fn caves_keep_varying_and_pools_are_closed_even_on_seams() {
     eprintln!("lights {lights:?}, vertical seams {growth_seams:?}, marked pools {marked}");
     assert!(growth_seams.into_iter().all(|n| n > 0));
     assert!(marked * 10 >= pools[0] * 9);
-    assert!(regions.into_iter().all(|n| n > 5));
+    for (i, h) in habitats.iter().enumerate() {
+        if h.landmark_chance > 0. {
+            continue;
+        }
+        assert!(regions[i] > 0, "missing habitat {i}");
+        if h.fluid.is_some() {
+            assert!(pools[i] > 0, "missing pools in {i}");
+        }
+        if h.deposit.is_some() {
+            assert!(yields[i] > 0, "missing ore in {i}");
+        }
+    }
     assert!(seams > 50 && pools[0] > 10 && pools[2] > 10);
-    assert!(yields[0] == 0 && yields[1] > 0 && yields[2] > 0);
 }
 
 #[test]
@@ -588,4 +613,266 @@ fn dry_fringe_only_grows_on_the_configured_floor() {
         }
     }
     assert!(fringe > 20);
+}
+
+#[test]
+fn deep_bands_repeat_with_fresh_veins_across_vertical_chunk_faces() {
+    let planet = fixture()
+        .planets
+        .iter()
+        .find(|p| p.id == "fixture:underground")
+        .unwrap();
+    let mut planet = planet.clone();
+    planet.galleries = None;
+    let terrain = Terrain::new(42, &planet);
+    let min = IVec2::splat(-16);
+    let max = IVec2::splat(15);
+    let mut at = generated(&terrain);
+    let mut previous = Vec::new();
+    for band in [0, 1, 16000] {
+        let high = planet.sea.level - 180 - band * 32;
+        let mut starts = Vec::new();
+        let mut crosses = false;
+        for vein in terrain.veins_between(min, max, Some((high - 31, high))) {
+            if !(high - 31..=high).contains(&vein.start.y) {
+                continue;
+            }
+            starts.push(vein.start.xz());
+            for pos in vein.blocks {
+                if planet.sea.level - pos.y < 180 {
+                    continue;
+                }
+                crosses |= pos.y.div_euclid(SIZE) != vein.start.y.div_euclid(SIZE);
+                assert_eq!(at(pos), planet.veins[0].vein.block);
+            }
+        }
+        assert!(crosses);
+        assert_ne!(previous, starts);
+        previous = starts;
+    }
+}
+
+#[test]
+fn rifts_break_deep_crossings_and_leave_entrances_intact() {
+    let planet = fixture()
+        .planets
+        .iter()
+        .find(|p| p.id == "fixture:underground")
+        .unwrap();
+    let mut net = Network::new(1, planet.galleries.as_ref().unwrap(), 0);
+    net.def.rift_chance = 1.;
+    for (height, end_height, key, drop) in
+        [(-400, -400, 1, 24), (-400, -400, 0, 24), (-24, 24, 1, 0)]
+    {
+        let origin = IVec3::new(0, height, 0);
+        let a = Junction { pos: origin, key };
+        let b = Junction {
+            pos: IVec3::new(80, end_height, 0),
+            key,
+        };
+        let mut floors = Vec::new();
+        net.path(
+            a,
+            b,
+            key,
+            IVec2::new(40, -32),
+            IVec2::new(40, 32),
+            &mut |_, cut| floors.push(cut.floor),
+        );
+        assert!(!floors.is_empty());
+        if drop > 0 {
+            assert!(floors.iter().any(|y| *y < height - 12));
+        } else {
+            assert!(floors.iter().any(|y| *y >= height));
+        }
+    }
+}
+
+#[test]
+fn exposed_seams_have_rock_borders_even_across_chunk_edges() {
+    let planet = fixture()
+        .planets
+        .iter()
+        .find(|p| p.id == "fixture:underground")
+        .unwrap();
+    let net = Network::new(42, planet.galleries.as_ref().unwrap(), planet.sea.level);
+    let mut edges = 0;
+    for i in -4..=4 {
+        let j = net.junction(IVec3::new(i, 3, 0));
+        for x in -18..=18 {
+            for z in -18..=18 {
+                let pos = j.pos.xz() + IVec2::new(x, z);
+                assert!(net.outcrop(j, pos, 15., 0.).is_none());
+                if net.outcrop(j, pos, 15., 1.) != Some(true) {
+                    continue;
+                }
+                for dir in [IVec2::X, IVec2::NEG_X, IVec2::Y, IVec2::NEG_Y] {
+                    let next = pos + dir;
+                    assert!(net.outcrop(j, next, 15., 1.).is_some());
+                    edges += usize::from(
+                        pos.div_euclid(IVec2::splat(SIZE)) != next.div_euclid(IVec2::splat(SIZE)),
+                    );
+                }
+            }
+        }
+    }
+    assert!(edges > 0);
+}
+
+#[test]
+fn fractured_vaults_grow_beyond_the_shallows_and_keep_level_banks() {
+    let planet = fixture()
+        .planets
+        .iter()
+        .find(|p| p.id == "fixture:underground")
+        .unwrap();
+    let mut net = Network::new(42, planet.galleries.as_ref().unwrap(), 0);
+    net.def.relief_depths = Some([80., 520.]);
+    assert_eq!(net.relief(-80), 0.);
+    assert_eq!(net.relief(-300), 0.5);
+    assert_eq!(net.relief(-1000), 1.);
+    let shape = |y| {
+        let j = Junction {
+            pos: IVec3::Y * y,
+            key: u64::MAX,
+        };
+        let mut area = 0;
+        let mut peak = 0;
+        let mut cliff = 0;
+        net.room(j, IVec2::splat(-80), IVec2::splat(80), &mut |at, c| {
+            area += 1;
+            peak = peak.max(c.roof - y);
+            cliff = cliff.max(c.floor - y);
+            if at.length_squared() <= bank_radius(net.def.habitats[c.region].pool_radius).pow(2) {
+                assert_eq!(c.floor, y);
+            }
+        });
+        (area, peak, cliff)
+    };
+    let shallow = shape(-64);
+    let deep = shape(-520);
+    assert!(deep.0 > shallow.0 * 2);
+    assert!(deep.1 > MAX_ROOM_HEIGHT && deep.1 <= VAULT_HEIGHT);
+    assert!(deep.2 > shallow.2);
+}
+
+#[test]
+fn long_rifts_have_no_center_strip_and_arch_over_open_air() {
+    let planet = fixture()
+        .planets
+        .iter()
+        .find(|p| p.id == "fixture:underground")
+        .unwrap();
+    let mut net = Network::new(1, planet.galleries.as_ref().unwrap(), 0);
+    net.def.rift_chance = 1.;
+    let a = Junction {
+        pos: IVec3::new(0, -1200, 0),
+        key: 0,
+    };
+    let b = Junction {
+        pos: IVec3::new(80, -1200, 0),
+        key: 0,
+    };
+    for arch in [false, true] {
+        net.def.arch_chance = if arch { 1. } else { 0. };
+        let mut slices = vec![Vec::new(); 81];
+        net.path(
+            a,
+            b,
+            0,
+            IVec2::new(0, -24),
+            IVec2::new(80, 24),
+            &mut |at, c| {
+                if at.x == 40 && at.y == -11 {
+                    assert!(c.floor < -1220);
+                }
+                slices[at.x as usize].push((at.y, c));
+            },
+        );
+        assert!(slices[40].iter().any(|(z, c)| *z == -11 && c.floor < -1220));
+        let mut spans = 0;
+        for slice in slices {
+            for pair in slice.windows(2) {
+                if pair[0].0 == pair[1].0 {
+                    assert!(pair[0].1.roof + 2 <= pair[1].1.floor);
+                    spans += 1;
+                }
+            }
+        }
+        assert_eq!(spans > 0, arch);
+    }
+}
+
+#[test]
+fn isolated_rooms_keep_the_approach_and_roots_stay_anchored() {
+    let mut planet = fixture()
+        .planets
+        .iter()
+        .find(|p| p.id == "fixture:underground")
+        .unwrap()
+        .clone();
+    let g = planet.galleries.as_mut().unwrap();
+    let h = &mut g.habitats[1];
+    g.landmark_spacing = 0;
+    h.landmark_chance = 1.;
+    let root = h.roots.unwrap();
+    let terrain = Terrain::new(17, &planet);
+    let net = terrain.galleries.as_ref().unwrap();
+    assert_eq!(net.room_region(net.junction(IVec3::ZERO)), 0);
+    assert_eq!(net.room_region(net.junction(IVec3::Y * 5)), 0);
+    let j = net.junction(IVec3::Y * 2);
+    assert_eq!(net.room_region(j), 1);
+    assert_eq!(net.region(j.pos), 0);
+    let mut at = generated(&terrain);
+    let mut strands = 0;
+    for x in -12..=12 {
+        for z in -12..=12 {
+            let p = j.pos + IVec3::new(x, 0, z);
+            for y in 0..=MAX_ROOM_HEIGHT {
+                let q = p + IVec3::Y * y;
+                if at(q) == root {
+                    assert!(y >= 4);
+                    let above = at(q + IVec3::Y);
+                    assert!(
+                        !fixture().state(above).collision.is_empty(),
+                        "detached at {q}"
+                    );
+                    strands += usize::from(above != root);
+                }
+            }
+        }
+    }
+    assert!(strands > 10);
+}
+
+#[test]
+fn same_landmarks_keep_their_distance_including_stacked_rooms() {
+    let planet = fixture()
+        .planets
+        .iter()
+        .find(|p| p.id == "fixture:underground")
+        .unwrap();
+    let mut def = planet.galleries.clone().unwrap();
+    def.habitats[1].landmark_chance = 1.;
+    def.habitats[1].min_depth = 0;
+    def.habitats[1].max_depth = None;
+    let net = Network::new(12, &def, 0);
+    let mut selected = Vec::new();
+    for x in -5..=5 {
+        for z in -5..=5 {
+            for y in 0..=10 {
+                let j = net.junction(IVec3::new(x, y, z));
+                assert_eq!(net.candidate(j), Some(1));
+                if net.room_region(j) == 1 {
+                    assert!(
+                        selected
+                            .iter()
+                            .all(|&p: &IVec3| (j.pos - p).length_squared() >= 160 * 160)
+                    );
+                    selected.push(j.pos);
+                }
+            }
+        }
+    }
+    assert!(selected.len() > 3);
 }

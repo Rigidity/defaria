@@ -3908,6 +3908,9 @@ strength at `depth` blocks below. Omitted weights on a rock are zero.
 
 Each rock also has a 3D field. Multiply its value by `deposit_weight`
 and its cube by `intrusion_weight`, then add both to the regional score.
+With optional `deep_deposit_weight` (0–16), the linear weight blends from
+`deposit_weight` at sea level to this value at `depth` and stays there.
+Larger values let local formations overtake surface geology underground.
 The cubic term emphasizes local extremes. The greatest score wins, with ties going
 to the first listed. Scores interpolate between chunk corners. Larger
 `scale` makes broader deposits, and `squash` above one makes them flatter.
@@ -4522,15 +4525,43 @@ steps even at maximum jitter, `drop + 8` must fit within 74% of
 spacing on planets with high plateaus. The sea and the `clearing` radius around the starting
 coordinates keep solid roofs.
 
-Give 1–16 habitats. Each scores its own 3D noise at a junction, plus
+Optional `rift_chance` (0–1) cuts a ravine through some passages. Its
+probability scales with the square of the shallower end's fraction of
+`depth`, or the square root of its relief fraction if greater. Wall shelves vary in width and can end at a drop. Optional
+`arch_chance` (0–1) leaves a short rock arch across some lengthwise
+fissures, with open space beneath it. Entrance ramps stay intact.
+
+Optional `relief_depths: [start, end]` blends from ordinary caves at
+`start` blocks below sea level to full relief at `end` (at least one
+block deeper). Vaults widen and rise, rock pillars and stepped shelves
+form outside pool banks, and some rifts run lengthwise between ledges.
+At full relief, rooms can reach 68 blocks high and rifts can drop 48
+blocks. With this setting, `branch_chance` (0–1, default 0) adds diagonal
+connections, scaling with the square root of the relief fraction.
+
+A habitat's optional `min_depth` delays it until that many blocks
+below sea level. Give at least one habitat available at depth zero. Each junction scores every habitat, so adding more
+increases generation work. Each score uses the habitat’s own 3D noise plus
 `bias` and a share of `deep` (both −1 to 1). The share rises from zero
 at sea level to one at `depth` blocks below it, then stays there.
 `scale` sets the noise size in blocks, `squash` its vertical compression.
 The highest score chooses the room. Passage half width (3–7) and vault
 height (5–16) blend along the path. Room `radius` (9–20) varies locally.
 
+A positive `landmark_chance` reserves a habitat for isolated rooms. At
+each junction one draw gives each landmark its configured share (sum at
+most 1). Outside its `min_depth` and optional inclusive `max_depth`, its
+share goes back to ordinary terrain. Optional `galleries.landmark_spacing`
+(0–256 blocks, default 0) keeps centers of the same landmark apart in
+three dimensions. Only candidates with the lowest seeded rank in range
+survive, so the final frequency can be lower than the draw chance. These rooms use their own radius,
+height and decoration. Approach tunnels use the ordinary habitat noise.
+Keep an ordinary habitat at depth zero. Optional `roots` names a solid
+standalone block for tapered clusters hanging from a chamber ceiling.
+
 Use full, watertight blocks for the `floor` and the terrain galleries pass
-through, including biome soil, shore, strata and veins. A pool relies on
+through, including biome soil, shore, strata and veins. With
+`local_floor: true`, the floor also follows local strata. A pool relies on
 the rock or soil just below its water. Partial blocks such as slabs can
 let water through or leave growth unsupported. The loader does not check
 every terrain substitution. Optional passable `plant` and `hanging`
@@ -4539,10 +4570,16 @@ or a `solid` support rule because their host can vary. Only the fringe
 can require a particular substrate. From `below` blocks under sea
 level, a room can have a one-block-deep pool of `fluid` at `pool_chance`
 and patches of solid `deposit`, colored by local strata, around its
-center. Set `pool_radius` to 2–4 blocks. It limits the irregular bank so
-at least one block of sealed rim remains. `richness` gives the chance per
-eligible voxel at sea level and at `depth`. Between the two it varies
-linearly. Pools use the planet’s `sea.fill` for their initial level and
+center. Set `pool_radius` to 2–12 blocks. Optional `channel_chance` (0–1) makes
+a share of basins winding channels across the chamber instead of lakes.
+Lakes and channels vary in orientation, bend and width. They recede
+where another gallery cuts into the bed or its neighbors within six
+blocks below the fluid, so a lower cavern can break up or remove a pool.
+`richness` gives the chance per eligible
+four-by-four area at sea level and at `depth`, varying linearly between
+them. Each seam exposes the
+local rock around its core. In habitats with deposits, floor cover stays
+on the level bank, clear of steep ledges and thin overhangs. Pools use the planet’s `sea.fill` for their initial level and
 never refill themselves. Optional `fringe` grows on the bank at `fringe_chance` or
 around the center if no fluid is configured. Probabilities are 0–1.
 
@@ -5051,7 +5088,13 @@ A planet places them with a `depth` placement in its `features`:
 }
 ```
 
-Set `contained: true` inside the placement to check **each block** against
+With `repeat_below: true`, the endpoints are depths below sea level.
+The inclusive band must be at least 16 blocks tall. A fresh set of veins
+generates in every band below the first, so [100, 131] repeats at
+132–163 and so on. With `contained`, the shallow boundary and the biome
+still constrain individual blocks. Internal band boundaries do not clip veins.
+
+For ordinary veins, set `contained: true` inside the placement to check **each block** against
 the depth range under its own column and, for a regional placement, the
 biome. Blocks outside either limit stay as they were. By default only
 the start is constrained.

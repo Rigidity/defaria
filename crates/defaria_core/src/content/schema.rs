@@ -2044,7 +2044,24 @@ pub struct GalleriesDef<S = StateDef> {
     pub squash: f32,
     /// Depth below sea level where habitat preference reaches its limit.
     pub depth: f32,
-    /// Independent overlapping distributions. At least one, at most 16.
+    /// Chance of a broken crossing at full depth, rising from zero at sea level.
+    #[serde(default)]
+    pub rift_chance: f32,
+    /// Chance of a transverse rock arch over a long fissure.
+    #[serde(default)]
+    pub arch_chance: f32,
+    /// Minimum distance in blocks between centers of matching landmarks,
+    /// including vertical distance. Zero through 256, zero disables it.
+    #[serde(default)]
+    pub landmark_spacing: u32,
+    /// Depths below sea level where fractured terrain begins and reaches full size.
+    /// Opens larger vaults, pillars, cliffs and taller passageways.
+    #[serde(default)]
+    pub relief_depths: Option<[f32; 2]>,
+    /// Chance of a diagonal branch at full relief, from 0 to 1.
+    #[serde(default)]
+    pub branch_chance: f32,
+    /// Independent overlapping distributions. Give at least one habitat.
     pub habitats: Vec<HabitatDef<S>>,
 }
 
@@ -2052,6 +2069,14 @@ pub struct GalleriesDef<S = StateDef> {
 #[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct HabitatDef<S = StateDef> {
+    /// When positive, reserve this habitat for isolated rooms. Its share
+    /// of junctions is independent of ordinary habitat noise.
+    #[serde(default)]
+    pub landmark_chance: f32,
+    /// Last eligible depth below sea level for a landmark.
+    pub max_depth: Option<u32>,
+    /// Solid block for clusters of hanging roots in the chamber.
+    pub roots: Option<S>,
     /// Added to this habitat's 3D noise everywhere, -1 to 1.
     pub bias: f32,
     /// Extra bias at depth, -1 to 1.
@@ -2064,6 +2089,9 @@ pub struct HabitatDef<S = StateDef> {
     pub height: f32,
     /// Exposed chamber floor.
     pub floor: S,
+    /// Apply the planet's strata to this floor as well as its deposits.
+    #[serde(default)]
+    pub local_floor: bool,
     /// Growth near the waterline or around a dry chamber's center.
     pub fringe: Option<S>,
     /// Chance of growth at each eligible bank position.
@@ -2078,11 +2106,17 @@ pub struct HabitatDef<S = StateDef> {
     pub fluid: Option<S>,
     /// Chance of a basin per chamber.
     pub pool_chance: f32,
-    /// Maximum pool radius in blocks, 2 to 4. A solid rim surrounds the pool.
+    /// Minimum depth below sea level for this habitat to appear.
+    #[serde(default)]
+    pub min_depth: u32,
+    /// Fraction of pools carved as meandering channels instead of lakes.
+    #[serde(default)]
+    pub channel_chance: f32,
+    /// Maximum pool radius in blocks, 2 to 12. A solid rim surrounds the pool.
     pub pool_radius: f32,
     /// Optional patches in the floor. Inherit the local host rock.
     pub deposit: Option<S>,
-    /// Share of eligible floor blocks in a patch at sea level and full depth.
+    /// Chance per eligible four-block square of a seam at sea level and full depth.
     pub richness: [f32; 2],
     /// Minimum distance under sea level for pools and deposits.
     pub below: u32,
@@ -2427,6 +2461,10 @@ pub struct PoolsPlacementDef {
 #[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct DepthPlacementDef {
+    /// Measure depth below sea level and repeat this band indefinitely below it.
+    /// Each band rolls fresh veins. Use a band at least 16 blocks tall.
+    #[serde(default)]
+    pub repeat_below: bool,
     /// Keep each block inside the depth range and, for a biome placement,
     /// in that biome. By default these limits apply only to the start.
     #[serde(default)]
@@ -2839,6 +2877,8 @@ pub struct StrataDef {
     pub region_scale: f32,
     /// Strength of secondary deposits relative to regional rock.
     pub deposit_weight: f32,
+    /// Strength of local rock at full depth. Omit to keep deposit_weight throughout.
+    pub deep_deposit_weight: Option<f32>,
     /// Extra strength of the strongest local deposits (cubic weight).
     pub intrusion_weight: f32,
     /// Blocks below sea level where the deep preference reaches full strength.

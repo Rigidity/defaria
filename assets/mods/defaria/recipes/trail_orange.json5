@@ -1,0 +1,6 @@
+{
+  tags: ["hand"],
+  inputs: [{ item: "stick" }, { item: "lamproot" }],
+  outputs: [{ item: "torch", properties: { color: "orange" }, count: 4 }],
+  time: 0.5,
+}

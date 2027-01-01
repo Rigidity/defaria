@@ -1,0 +1,5 @@
+{
+  palette: ["#344d12", "#61851b", "#7ca21b", "#9cc22b", "#bfdf44", "#e6fb8a"],
+  hardness: 0,
+  weight: 1.2,
+}

@@ -19,7 +19,7 @@
   strata: {
     property: "rock", blocks: ["cobblestone"],
     scale: 240, octaves: 2, squash: 2,
-    region_scale: 480, depth: 96, deposit_weight: 0.4, intrusion_weight: 1,
+    region_scale: 480, depth: 96, deposit_weight: 0.4, deep_deposit_weight: 1.5, intrusion_weight: 1,
     materials: [
       { material: "stone", bias: 0.03 },
       { material: "slate", deep: 0.05, river: 0.15 },

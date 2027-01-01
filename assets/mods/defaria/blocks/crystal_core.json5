@@ -1,0 +1,9 @@
+{
+  name: "Crystal Core",
+  description: "A warm pulse in the heart of a crystal chamber. Mine with a tier 3 pickaxe.",
+  model: "crystal_core", render: "cutout", textures: { all: "crystal_core" },
+  light: [12, 6, 8], support: { solid: true },
+  hardness: 3, tool: { kind: "pickaxe", level: 3 }, weight: 2, fluid_room: 1,
+  category: "natural", script: "crystal",
+  sounds: { break: "glass_break", place: "crystal_core", hit: "crystal_core" },
+}

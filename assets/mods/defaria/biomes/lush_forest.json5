@@ -29,8 +29,11 @@
       },
     },
     // Shallow Brindle for tools and machine casings.
-    { feature: "brindle_ore", placement: { type: "depth", depth: [6, 65], cell: 16, count: 12, contained: true } },
-    { feature: "luma_ore", placement: { type: "depth", depth: [5, 45], cell: 16, count: 1.5, contained: true } },
-    { feature: "volcanite_ore", placement: { type: "depth", depth: [3, 36], cell: 16, count: 5, contained: true } },
+    { feature: "brindle_ore", placement: { type: "depth", depth: [5, 23], cell: 16, count: 0.7, contained: true } },
+    { feature: "brindle_ore", placement: { type: "depth", depth: [24, 82], cell: 16, count: 4.27, contained: true } },
+    { feature: "luma_ore", placement: { type: "depth", depth: [5, 23], cell: 16, count: 0.13, contained: true } },
+    { feature: "luma_ore", placement: { type: "depth", depth: [24, 82], cell: 16, count: 0.77, contained: true } },
+    { feature: "volcanite_ore", placement: { type: "depth", depth: [5, 23], cell: 16, count: 0.55, contained: true } },
+    { feature: "volcanite_ore", placement: { type: "depth", depth: [24, 82], cell: 16, count: 3.39, contained: true } },
   ],
 }

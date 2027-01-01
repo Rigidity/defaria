@@ -1,0 +1,6 @@
+{
+  type: "vein",
+  block: { block: "stone", properties: { ore: "osmar" } },
+  size: [3, 7],
+  replaces: { block: "stone", when: { ore: "none" } },
+}

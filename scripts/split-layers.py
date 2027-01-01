@@ -32,7 +32,7 @@ Settings:
 
 - `source`: the color image, in the art repo (~/Documents/defaria-art, or
   the folder in $DEFARIA_ART). 16 pixels wide, and 16 tall or a strip of
-  16x16 frames.
+  16x16 frames. A list of paths stacks separate frames in order.
 - `down`: optional, how many pixels to move the image down, so that a plant
   drawn above the bottom edge stands on the ground. Negative moves up for hanging plants. What it moves off must
   be clear. `split` and `shades` are of the image once it's moved.
@@ -330,12 +330,21 @@ def load(name):
     if not path.exists():
         raise Problem(f"there's no {path.relative_to(ROOT)}")
     settings = json.loads(path.read_text())
-    if not isinstance(settings, dict) or not isinstance(settings.get("source"), str):
-        raise Problem("the settings need a `source`, the image's path")
-    source = ART / settings["source"]
-    if not source.exists():
-        raise Problem(f"there's no {source} (set DEFARIA_ART to the art repo's folder)")
-    return lower(read_png(source), settings.get("down", 0)), settings
+    paths = settings.get("source") if isinstance(settings, dict) else None
+    if isinstance(paths, str):
+        paths = [paths]
+    if not isinstance(paths, list) or not paths or not all(isinstance(p, str) and p for p in paths):
+        raise Problem("the settings need a `source`, a path or list of frame paths")
+    rows = []
+    for path in paths:
+        source = ART / path
+        if not source.exists():
+            raise Problem(f"there's no {source} (set DEFARIA_ART to the art repo's folder)")
+        frame = read_png(source)
+        if len(paths) > 1 and (len(frame) != SIZE or len(frame[0]) != SIZE):
+            raise Problem(f"{source} must be a single {SIZE}x{SIZE} frame")
+        rows.extend(frame)
+    return lower(rows, settings.get("down", 0)), settings
 
 
 def show(rows, settings):

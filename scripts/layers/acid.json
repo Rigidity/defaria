@@ -1,0 +1,10 @@
+{
+  "source": [
+    "drafts/fluids/green-acid_1.png",
+    "drafts/fluids/green-acid_2.png",
+    "drafts/fluids/green-acid_3.png"
+  ],
+  "layers": {
+    "acid": { "key": "a", "levels": [1, 7] }
+  }
+}

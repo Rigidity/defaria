@@ -1,0 +1,6 @@
+{
+  layers: [
+    { image: "acidcap_stem", palette: ["#4b4529", "#948349", "#e3d692"] },
+    { image: "acidcap", palette: ["#394324", "#6c8127", "#afc534", "#e7ec69", "#fff9b1"] },
+  ],
+}

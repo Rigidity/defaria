@@ -1,0 +1,5 @@
+{
+  name: "Crystal Shard",
+  description: "A sliver of blue light. Bind six into a new cluster.",
+  texture: "crystal_shard", category: "materials", weight: 0.2, upright_in_hand: true,
+}

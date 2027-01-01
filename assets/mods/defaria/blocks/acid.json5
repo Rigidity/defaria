@@ -1,0 +1,16 @@
+{
+  name: "Acid",
+  description: "Burns on contact. Pump into a Press for leaching, etching or batteries.",
+  tags: ["tankable"],
+  fluid: {
+    rate: 10, speed: 7, fall: 0.85, film: 0.08, ripple: 0.005,
+    move_speed: 0.4, view: { color: "#8ab726", distance: 3 },
+    sound: "water", temperature: 303,
+  },
+  double_sided: true,
+  textures: { all: "acid" },
+  light: [7, 11, 2],
+  weight: 1.2,
+  category: "natural",
+  contact: { damage: 12, death: "{player} dissolved in acid" },
+}

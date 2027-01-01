@@ -113,14 +113,14 @@
   strata: {
     property: "rock",
     blocks: ["loose_stone", "gravel"],
-    region_scale: 1050, depth: 96,
+    region_scale: 1050, depth: 520,
     scale: 200, octaves: 2, squash: 2.5,
-    deposit_weight: 0.28, intrusion_weight: 1,
+    deposit_weight: 0.28, deep_deposit_weight: 2.15, intrusion_weight: 1,
     materials: [
-      { material: "greystone", bias: 0.15 },
-      { material: "ivrel", bias: -0.1, inland: -0.52, river: 0.3, rugged: -0.35 },
-      { material: "roskar", bias: 0.03, inland: 0.28, erosion: 0.35, river: -0.2 },
-      { material: "duskrock", bias: -0.23, rugged: 0.95, deep: 0.22 },
+      { material: "greystone", bias: 0.15, deep: -0.21 },
+      { material: "ivrel", bias: -0.1, deep: 0.16, inland: -0.52, river: 0.3, rugged: -0.35 },
+      { material: "roskar", bias: 0.03, deep: 0.03, inland: 0.28, erosion: 0.35, river: -0.2 },
+      { material: "duskrock", bias: -0.23, rugged: 0.95, deep: 0.29 },
     ],
   },
   sea: {
@@ -183,15 +183,16 @@
     // Now and then a flat-topped plateau, 34 blocks over the plains.
     plateaus: { scale: 850, octaves: 1, threshold: 0.77, edge: 0.19, height: 34 },
   },
-  // Three overlapping underground habitats, independent of the surface.
+  // Overlapping underground habitats, independent of the surface.
   // The bounded caves in shape are retained for generator 8 saves.
   galleries: {
-    spacing: 80, drop: 32, descent: 0.38, start: 24, exit_height: 24, entrances: 0.68, clearing: 28,
-    scale: 172, squash: 1.85, depth: 420,
+    spacing: 112, drop: 46, descent: 0.38, start: 24, exit_height: 24, entrances: 0.66, clearing: 28,
+    scale: 172, squash: 1.85, depth: 360, rift_chance: 0.57, arch_chance: 0.18, landmark_spacing: 160,
+    relief_depths: [80, 520], branch_chance: 0.28,
     habitats: [
       // Broad, low grottoes. The dense velvet on the dirt gives away water.
       {
-        bias: 0.12, deep: -0.12, width: 4.5, radius: 16, height: 9,
+        bias: 0.12, deep: -0.24, width: 4.5, radius: 16, height: 9,
         floor: { block: "soil", properties: { soil: "dirt" } },
         fluid: { block: "water" }, pool_radius: 4, pool_chance: 0.94, below: 0,
         fringe_chance: 0.42, fringe: { block: "velvet_moss" }, plant: { block: "ringcap" }, chance: 0.034,
@@ -199,25 +200,91 @@
       },
       // Narrow passages open into tall fluted chambers. Find fuel here.
       {
-        bias: 0.02, deep: 0, width: 3.4, radius: 11, height: 16,
-        floor: { block: "gravel" },
+        bias: 0.02, deep: -0.04, width: 3.4, radius: 11, height: 16,
+        floor: { block: "gravel" }, local_floor: true,
         fringe_chance: 0, hanging: { block: "lamproot" }, chance: 0.026,
-        pool_radius: 4, pool_chance: 0, below: 96,
-        deposit: { block: "stone", properties: { ore: "volcanite" } }, richness: [0.153, 0.34],
+        pool_radius: 4, pool_chance: 0, below: 32,
+        deposit: { block: "stone", properties: { ore: "volcanite" } }, richness: [0.075, 0.32],
       },
       // Deep, wide vaults. Cross the dry shelves for exposed Brindle.
       {
-        bias: -0.16, deep: 0.24, width: 5.2, radius: 20, height: 14,
+        bias: -0.12, deep: 0.27, width: 5.2, radius: 20, height: 14,
         floor: { block: "colored_sand", properties: { color: "black" } },
-        fluid: { block: "lava" }, pool_radius: 4, pool_chance: 0.82, below: 124,
+        fluid: { block: "lava" }, pool_radius: 12, channel_chance: 0.47, pool_chance: 0.92, below: 95, min_depth: 78,
         fringe_chance: 0, hanging: { block: "lamproot" }, chance: 0.018,
-        deposit: { block: "stone", properties: { ore: "brindle" } }, richness: [0.261, 0.58],
+        deposit: { block: "stone", properties: { ore: "brindle" } }, richness: [0.06, 0.21],
+      },
+      // Soot caps and dark floors mark oil. Look for copper-blue Luma on the banks.
+      {
+        min_depth: 64, bias: -0.19, deep: 0.28, width: 3.6, radius: 17, height: 8,
+        floor: { block: "stone", properties: { rock: "duskrock" } },
+        fluid: { block: "oil" }, pool_radius: 9, pool_chance: 0.96, below: 64,
+        fringe_chance: 0.08, fringe: { block: "oilcap" }, chance: 0.01, plant: { block: "oilcap" }, hanging: { block: "lamproot" },
+        deposit: { block: "stone", properties: { ore: "luma" } }, richness: [0.05, 0.26],
+      },
+      // Pale stone and yellow-green fungi warn of acid. The richest rims hold Veyrite.
+      {
+        min_depth: 132, bias: -0.34, deep: 0.36, width: 3.1, radius: 15, height: 13,
+        floor: { block: "stone", properties: { rock: "ivrel" } },
+        fluid: { block: "acid" }, pool_radius: 8, channel_chance: 0.28, pool_chance: 0.97, below: 150,
+        fringe_chance: 0.12, fringe: { block: "acidcap" }, plant: { block: "acidcap" }, hanging: { block: "lamproot" }, chance: 0.016,
+        deposit: { block: "stone", properties: { ore: "veyrite" } }, richness: [0.01, 0.17],
+      },
+      // Hollow pockets of pale rock. A few warm cores among the cool points.
+      {
+        min_depth: 192, bias: -0.23, deep: 0.18, width: 3.2, radius: 10, height: 12,
+        floor: { block: "stone", properties: { rock: "ivrel" } },
+        pool_radius: 3, pool_chance: 0, below: 192,
+        plant: { block: "crystal_cluster" }, chance: 0.022,
+        fringe: { block: "crystal_core" }, fringe_chance: 0.006,
+        richness: [0, 0],
+      },
+      // The hottest faults. Leave room for raised ledges above the deep ore boundary.
+      {
+        min_depth: 600, bias: -0.21, deep: 0.25, width: 3.1, radius: 13, height: 15,
+        floor: { block: "gravel" }, local_floor: true,
+        fluid: { block: "lava" }, pool_radius: 8, channel_chance: 0.8, pool_chance: 0.8, below: 520,
+        fringe_chance: 0, hanging: { block: "lamproot" }, chance: 0.012,
+        deposit: { block: "stone", properties: { ore: "osmar" } }, richness: [0, 0.17],
+      },
+      // Isolated junctions only. Keep the approach tunnels in the local habitat.
+      {
+        landmark_chance: 0.01, min_depth: 192,
+        bias: 0, deep: 0, width: 4, radius: 20, height: 16,
+        floor: { block: "stone", properties: { rock: "ivrel" } },
+        plant: { block: "crystal_cluster" }, chance: 0.115,
+        fringe: { block: "crystal_core" }, fringe_chance: 0.009,
+        pool_radius: 9, pool_chance: 0, below: 0, richness: [0, 0],
+      },
+      {
+        landmark_chance: 0.01, min_depth: 40, max_depth: 360,
+        bias: 0, deep: 0, width: 4, radius: 18, height: 12,
+        floor: { block: "soil", properties: { soil: "dirt" } },
+        fluid: { block: "water" }, pool_radius: 12, pool_chance: 1, below: 0,
+        fringe: { block: "velvet_moss" }, fringe_chance: 0.7,
+        hanging: { block: "lamproot" }, chance: 0.034, richness: [0, 0],
+      },
+      {
+        landmark_chance: 0.01, max_depth: 125,
+        bias: 0, deep: 0, width: 4, radius: 16, height: 16,
+        floor: { block: "soil", properties: { soil: "dirt" } },
+        roots: { block: "log", properties: { wood: "driftwillow", branch: "stem" } },
+        hanging: { block: "lamproot" }, plant: { block: "ringcap" }, chance: 0.046,
+        pool_radius: 4, pool_chance: 0, below: 0, fringe_chance: 0, richness: [0, 0],
       },
     ],
   },
   // What's placed on the land: ore in the rock, pools of lava and oil,
   // rock formations, tufts of grass and loose stones on its top, and trees.
   features: [
+    // Larger seams under every region, with exposed deposits continuing below.
+    { feature: "deep_brindle", placement: { type: "depth", repeat_below: true, depth: [83, 178], cell: 16, count: 5.6, contained: true } },
+    { feature: "deep_volcanite", placement: { type: "depth", repeat_below: true, depth: [83, 178], cell: 16, count: 4.55, contained: true } },
+    { feature: "deep_luma", placement: { type: "depth", repeat_below: true, depth: [83, 178], cell: 16, count: 3.5, contained: true } },
+    { feature: "deep_veyrite", placement: { type: "depth", repeat_below: true, depth: [168, 263], cell: 16, count: 1.4, contained: true } },
+    { feature: "deep_veyrite", placement: { type: "depth", repeat_below: true, depth: [300, 395], cell: 16, count: 2.8, contained: true } },
+    // Veins can reach three blocks above their seed. Keep even the tips at depth 520.
+    { feature: "deep_osmar", placement: { type: "depth", repeat_below: true, depth: [523, 618], cell: 16, count: 2.1, contained: true } },
     // Shared pools, none within 96 blocks of
     // the start: pockets of lava deep down, about one in each 96-block
     // square, and now and then a small pool of it on the surface, about

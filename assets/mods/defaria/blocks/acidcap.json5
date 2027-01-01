@@ -1,0 +1,8 @@
+{
+  name: "Bittercap",
+  description: "Grows around acid pools. Press into Glow Paste.",
+  model: "cross", render: "cutout", textures: { all: "acidcap" },
+  light: [6, 8, 1], tags: ["glow"], support: { solid: true },
+  replaceable: true, fluid_room: 1, hardness: 0.05, weight: 0.05,
+  category: "natural", sounds: { all: "leaves", step: "soil_step" },
+}

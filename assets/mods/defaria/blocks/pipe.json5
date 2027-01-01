@@ -13,7 +13,7 @@
 // its faces are cut out.
 {
   name: "{metal} Pipe",
-  description: "Carries fluid. Use Brindle, Cindral or Finstone for lava.",
+  description: "Carries fluid. Use Brindle, Osmar, Cindral or Finstone for lava.",
   properties: {
     metal: { materials: ["#metal", "finstone"], default: "brindle" },
     connect: { connections: true },

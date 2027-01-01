@@ -1,0 +1,9 @@
+{
+  tags: ["hand"],
+  inputs: [
+    { item: "ingot", when: { metal: "osmar" }, count: 6 },
+    { item: "ribbon_grass", count: 8 },
+  ],
+  outputs: [{ item: "osmar_vest" }],
+  time: 3,
+}

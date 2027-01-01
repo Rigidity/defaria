@@ -1,0 +1,8 @@
+{
+  name: "Osmar Vest",
+  description: "Heavy overlapping plates halve contact damage from lava and acid.",
+  texture: "osmar_vest",
+  category: "tools",
+  weight: 11,
+  wear: { slots: ["torso"], adds: { contact_protection: 0.5 } },
+}
