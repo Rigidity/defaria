@@ -120,6 +120,41 @@ fn searching_narrows_the_book() {
 }
 
 #[test]
+fn searching_matches_fluid_inputs_and_outputs_by_name() {
+    let mut content = defaria_core::testing::test_content(&[(
+        "recipes/flow.json5",
+        r#"{ tags: "testing", inputs: [{ fluid: "fixture:water", amount: 1 }],
+              outputs: [{ fluid: "fixture:lava", amount: 1 }], time: 1 }"#,
+    )]);
+    let water = content.default_state("fixture:water").unwrap();
+    content.states[water.0 as usize].name = "Clear Spring".to_owned();
+    let known = BTreeSet::from(["test:flow".to_owned()]);
+    let finds = |text: &str| {
+        let (groups, ..) = book(
+            &content,
+            Known::Only(&known),
+            &|_| false,
+            &ItemQuery::parse(text),
+        );
+        ids(&groups)
+            .into_iter()
+            .flat_map(|(_, ids)| ids)
+            .collect::<Vec<_>>()
+    };
+    // The fixture's recipe burning lava isn't known.
+    assert_eq!(finds("LaV"), ["test:flow"]);
+    assert_eq!(finds("SPRING clear"), ["test:flow"]);
+    for text in [
+        "water",
+        "spring lava",
+        "lava category:tools",
+        "spring material:wood",
+    ] {
+        assert!(finds(text).is_empty(), "{text}");
+    }
+}
+
+#[test]
 fn groups_and_rows_read_well() {
     assert_eq!(group_name("hand"), "By hand");
     assert_eq!(group_name("smelting"), "Smelting");
