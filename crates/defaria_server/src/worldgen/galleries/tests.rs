@@ -629,7 +629,17 @@ fn deep_bands_repeat_with_fresh_veins_across_vertical_chunk_faces() {
     let max = IVec2::splat(15);
     let mut at = generated(&terrain);
     let mut previous = Vec::new();
-    let mut clipped = 0;
+    // The small seam sample can miss veins crossing the upper boundary.
+    // Search a wider area at just that height, then generate one such chunk.
+    let top = planet.sea.level - 180;
+    let span = IVec2::splat(256);
+    let tip = terrain
+        .veins_between(-span, span, Some((top, top)))
+        .into_iter()
+        .flat_map(|vein| vein.blocks)
+        .find(|pos| pos.y > top)
+        .expect("a raw vein should extend above the first band");
+    assert_ne!(at(tip), planet.veins[0].vein.block);
     for band in [0, 1, 16000] {
         let high = planet.sea.level - 180 - band * 32;
         let mut starts = Vec::new();
@@ -642,7 +652,6 @@ fn deep_bands_repeat_with_fresh_veins_across_vertical_chunk_faces() {
             for pos in vein.blocks {
                 if planet.sea.level - pos.y < 180 {
                     assert_ne!(at(pos), planet.veins[0].vein.block);
-                    clipped += 1;
                     continue;
                 }
                 crosses |= pos.y.div_euclid(SIZE) != vein.start.y.div_euclid(SIZE);
@@ -653,7 +662,6 @@ fn deep_bands_repeat_with_fresh_veins_across_vertical_chunk_faces() {
         assert_ne!(previous, starts);
         previous = starts;
     }
-    assert!(clipped > 0);
 }
 
 #[test]
@@ -686,29 +694,36 @@ fn rifts_break_deep_crossings_and_leave_entrances_intact() {
         .unwrap();
     let mut net = Network::new(1, planet.galleries.as_ref().unwrap(), 0);
     net.def.rift_chance = 1.;
-    for (height, end_height, key, drop) in
-        [(-400, -400, 1, 24), (-400, -400, 0, 24), (-24, 24, 1, 0)]
-    {
-        let origin = IVec3::new(0, height, 0);
-        let a = Junction { pos: origin, key };
+    for (height, end_height, key) in [(-400, -400, 1), (-1200, -1200, 0), (-24, 24, 1)] {
+        let a = Junction {
+            pos: IVec3::new(0, height, 0),
+            key,
+        };
         let b = Junction {
             pos: IVec3::new(80, end_height, 0),
             key,
         };
-        let mut floors = Vec::new();
-        net.path(
-            a,
-            b,
-            key,
-            IVec2::new(40, -32),
-            IVec2::new(40, 32),
-            &mut |_, cut| floors.push(cut.floor),
-        );
-        assert!(!floors.is_empty());
-        if drop > 0 {
-            assert!(floors.iter().any(|y| *y < height - 12));
+        let mut floors = |depths| {
+            net.def.rift_depths = depths;
+            let mut cuts = Vec::new();
+            net.path(
+                a,
+                b,
+                key,
+                IVec2::new(40, -32),
+                IVec2::new(40, 32),
+                &mut |_, cut| cuts.push(cut.floor),
+            );
+            assert!(!cuts.is_empty());
+            cuts
+        };
+        let standard = floors([24, 48]);
+        let short = floors([6, 12]);
+        if end_height > 0 {
+            assert_eq!(standard, short);
         } else {
-            assert!(floors.iter().any(|y| *y >= height));
+            assert!(standard.iter().min() < short.iter().min());
+            assert!(short.iter().all(|y| *y >= height - 12));
         }
     }
 }
