@@ -1,0 +1,11 @@
+{
+  name: "{rock} Gravel",
+  properties: { rock: { materials: "#rock", default: "greystone" } },
+  model: "cube",
+  textures: { all: { texture: "gravel", materials: { rock: "{rock}" } } },
+  // Loose enough to shovel like sand.
+  made_of: "sand",
+  hardness: 0.6,
+  weight: 1.7,
+  category: "natural",
+}

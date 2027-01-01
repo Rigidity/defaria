@@ -58,7 +58,7 @@ wait 1
 camera 96 20 104 180 -33
 settle
 wait 5
-screenshot target/scenarios/first-planet/shore_slate.png
+screenshot target/scenarios/first-planet/forest_shore.png
 wait 1
 camera 176 21 10 0 -30
 settle

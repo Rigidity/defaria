@@ -5,6 +5,7 @@
   ground: {
     top: { block: "soil", properties: { soil: "loam", turf: "grass" } },
     soil: { block: "soil", properties: { soil: "loam", turf: "none" } },
+    bed: { block: "soil", properties: { soil: "gravel", turf: "none" } },
   },
   land: { height: -8, hills: 0.4, rugged: 0.5, rivers: 2 },
   features: [

@@ -1,21 +1,21 @@
 # New Alderra, default seed. Each view is from eye height at the waterline.
-# The crosshair should pick the ground through any detail on it.
+# Clear sand on both coasts, with drying cracks only on the marsh mud.
 time set noon
 weather clear 900
 camera 118.35 13.6 89.5 156 -31
 settle
 wait 173
-screenshot target/scenarios/alderra-shores/shells.png
+screenshot target/scenarios/alderra-shores/meadow.png
 wait 1
 camera -107.5 13.6 123.65 7 -30
 settle
 wait 173
-screenshot target/scenarios/alderra-shores/slate.png
+screenshot target/scenarios/alderra-shores/forest.png
 wait 1
 camera -99.0 13.6 -539.8 124 -35
 settle
 wait 173
-screenshot target/scenarios/alderra-shores/fossil.png
+screenshot target/scenarios/alderra-shores/valleys.png
 wait 1
 camera 306.95 13.6 -26.65 -26 -34
 settle

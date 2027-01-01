@@ -3872,6 +3872,14 @@ is under [Hazards](#hazards), and its **`music`** under
 }
 ```
 
+Underwater, `ground.bed_patches` can mix a second sediment into the
+shore layer. For example, `bed_patches: { sediment: { block: "gravel" },
+scale: 21, threshold: 0.025 }` places patches where noise reaches the
+threshold (-1 to 1). Larger scales make broader patches. The patch covers
+the soil depth and follows local rock when its block is in `strata.blocks`.
+A biome can set `ground.bed` for the submerged material between patches.
+It defaults to that biome's shore. Exposed banks keep their shore block.
+
 An optional **`strata`** section beside `ground` places irregular bodies
 of rock across biome boundaries. Every material can occur at any height.
 

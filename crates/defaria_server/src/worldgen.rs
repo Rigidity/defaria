@@ -207,6 +207,10 @@ pub struct Terrain {
     blocks: TerrainBlocks,
     density: Density,
     strata: Option<geology::Geology>,
+    bed_patches: Option<(
+        content::schema::BedPatchesDef<BlockState>,
+        defaria_core::perlin::Perlin,
+    )>,
     /// The caves, if the planet has them.
     carver: Option<Carver>,
     galleries: Option<galleries::Network>,
@@ -284,6 +288,10 @@ impl Terrain {
         let mut terrain = Self {
             seed,
             forests: forests(seed, planet.shape.height(), &features),
+            bed_patches: planet
+                .bed_patches
+                .clone()
+                .map(|p| (p, defaria_core::perlin::Perlin::new(seed ^ 0xB3D0_15EA))),
             cave_cover: planet
                 .cave_cover
                 .map(|c| (c, defaria_core::perlin::Perlin::new(seed ^ 0xBED5_7E11))),
@@ -652,6 +660,14 @@ impl Terrain {
         found
     }
 
+    // The exposed bank keeps its surface details. Submerged sediment
+    // follows a single patch through the column, even across chunk seams.
+    fn bed_patch(&self, at: IVec2) -> Option<BlockState> {
+        let (patch, noise) = self.bed_patches.as_ref()?;
+        let p = (at.as_vec2() + 0.5) / patch.scale;
+        (noise.fbm(p.x, p.y, 3) >= patch.threshold).then_some(patch.sediment)
+    }
+
     fn make_ground(&self, column: IVec2) -> Ground {
         let size = CHUNK_SIZE as i32;
         let origin = column * size;
@@ -895,6 +911,7 @@ impl Terrain {
         // it's rock whatever's further up, so above `high` they're taken
         // to be that many.
         let mut run = depth + 1;
+        let patch = std::cell::OnceCell::new();
         for y in (y0..=high).rev() {
             let here = is_solid(y);
             if y < y1 {
@@ -927,6 +944,10 @@ impl Terrain {
                     let top = y + run;
                     if run > depth || column.bare(top + 1, self.rock_line) {
                         section.at(ground.rock, pos(y))
+                    } else if top + 1 < sea {
+                        patch
+                            .get_or_init(|| self.bed_patch(at))
+                            .map_or(ground.bed, |s| section.at(s, pos(y)))
                     } else if top < sea {
                         ground.shore
                     } else if run == 0 {

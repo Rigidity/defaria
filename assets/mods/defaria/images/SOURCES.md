@@ -52,7 +52,6 @@ settings for each are in `scripts/layers/`.
 | `torch_flame.png`, `torch_binding.png`, `torch_stick.png` | Draft `lighting/reed-torch-green-flame_4` in the art repo (Retro Diffusion `rd_craft__item`, request `f3072a41-bb64-463d-bf8e-24b2793e2ce8`), converted to gray levels by `scripts/split-layers.py torch` | 2026-12-28 |
 | `glass_frame.png`, `glass.png` | Draft `building/copper-edged-glass_2_top` in the art repo (Retro Diffusion `rd_craft__block`, request `f69d4770-1b62-41fc-adb9-726f015074f3`), converted to gray levels by `scripts/split-layers.py glass`. `glass_frame.png` is stained glass's too | 2026-12-28 |
 | `stained_glass.png` | Draft `building/copper-edged-glass_2_top` in the art repo (Retro Diffusion `rd_craft__block`, request `f69d4770-1b62-41fc-adb9-726f015074f3`), converted to gray levels by `scripts/split-layers.py stained_glass` | 2026-12-28 |
-| `shore_slate.png` | Draft `terrain/shore-slate-layered-side_2` in the art repo (Retro Diffusion `rd_craft__texture`, request `1fab8e5a-f639-42fa-8c13-62cb27721b1f`), converted to gray levels by `scripts/split-layers.py shore_slate` | 2026-12-28 |
 | `velvet_moss_low.png`, `velvet_moss_mid.png`, `velvet_moss_top.png` | Draft `plants/velvet-moss-scattered-mounds_2` in the art repo (Retro Diffusion `rd_craft__item`, request `25996d19-c82c-4824-8a23-9caf09ca6b71`), converted to gray levels by `scripts/split-layers.py` with each one's name. The whole image, its pixels of level 3 and up, and those of level 5 and up, for the slices the moss on the ground is stacked from | 2026-12-28 |
 | `items/velvet_moss.png` | Draft `plants/velvet-moss-cushions_3` in the art repo (Retro Diffusion `rd_craft__item`, request `02cf062e-154c-494a-ac50-3735d2ca4d05`), converted to gray levels by `scripts/split-layers.py velvet_moss`. The moss item's icon | 2026-12-28 |
 | `stone.png` | Draft `terrain/home-flecked-stone_2` in the art repo (Retro Diffusion `rd_craft__texture`, request `7b608c22-2883-4096-94c4-6f3e72266284`), converted to gray levels by `scripts/split-layers.py stone`. Also the loose stones, and what ore and moss are drawn over | 2026-12-27 |
@@ -137,10 +136,7 @@ fissures by colour so the local ground shows between them.
 
 | Layer settings | Source | Request |
 | --- | --- | --- |
-| `shell_print` | `drafts/terrain/barren-spiral-fossil-stone_2.png` | `61be31b6-7ee9-4092-9647-2d07367cffb0` |
-| `worn_shell` | `drafts/creature-items/spiral-shell_3.png` | `952be792-db5b-4d5d-8210-6c826a49ea1f` |
-| `slate_flakes` | `drafts/terrain/home-river-pebbles_1.png` | `6ec552a2-7d41-479f-9065-7e2390b00dbd` |
-| `shell_grit` | `drafts/terrain/home-shell-clay_2.png` | `f003f69c-c92d-4c7f-a065-96a5199bebe4` |
+| `gravel` | `drafts/terrain/ice-frozen-gravel_1.png` | `178e3725-fdeb-4810-a5f4-d9a8d273c796` |
 | `silt_cracks` | `drafts/terrain/barren-cracked-ground_2.png` | `1b092664-79c6-421d-8b9d-95720bdfcbba` |
 | `silt_forks` | `drafts/terrain/barren-cracked-ground_1.png` | `1b092664-79c6-421d-8b9d-95720bdfcbba` |
 
