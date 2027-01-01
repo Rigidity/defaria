@@ -11,7 +11,7 @@ pub mod flight;
 mod landing;
 pub use landing::Site;
 
-use bevy::{platform::collections::HashSet, prelude::*};
+use bevy::{math::DVec3, platform::collections::HashSet, prelude::*};
 
 use crate::{
     block_entity::BlockEntities,
@@ -22,13 +22,13 @@ use crate::{
     server::{Connection, SendSystems},
 };
 use defaria_core::{
-    content::{Content, FULL_FLUID},
+    content::{BlockState, Content, FULL_FLUID},
     inventory::Inventory,
     machine::{Slots, Tanks},
     net::ServerMessage,
-    physics::Body,
-    player::Player,
-    ship::{ShipReport, ShipStats, find},
+    physics::{Aabb, Body},
+    player::{Player, SIZE},
+    ship::{Problem, ShipReport, ShipStats, find},
     use_action::{UseAction, UseStep},
     world::Voxels,
     worn::Worn,
@@ -154,21 +154,26 @@ impl Ships<'_, '_> {
     /// and whoever is in its cabin flew it.
     pub fn report(&self, content: &Content, pos: IVec3, pilot: Entity) -> ShipReport {
         let layout = find(content, pos, |pos| self.voxels.get(pos));
-        self.weigh(content, &layout, pilot)
+        self.weigh(content, &layout, pilot).0
     }
 
+    /// The report and the nearest free place to board the pilot. Check
+    /// both together so the controls and launch agree on standing room.
     fn weigh(
         &self,
         content: &Content,
         layout: &defaria_core::ship::Layout,
         pilot: Entity,
-    ) -> ShipReport {
+    ) -> (ShipReport, Option<DVec3>) {
         let mut problems = layout.problems.clone();
         if layout.blocks.is_empty() {
-            return ShipReport {
-                problems,
-                ..default()
-            };
+            return (
+                ShipReport {
+                    problems,
+                    ..default()
+                },
+                None,
+            );
         }
 
         let mut stats = ShipStats {
@@ -252,12 +257,14 @@ impl Ships<'_, '_> {
                 }
             }
         }
+        let mut taken = Vec::new();
         for (entity, body, inventory, worn, crafting) in &self.players {
             // A little up, so standing on a floor isn't being in it.
-            let feet = (body.position + bevy::math::DVec3::Y * 0.01)
-                .floor()
-                .as_ivec3();
+            let feet = (body.position + DVec3::Y * 0.01).floor().as_ivec3();
             if entity == pilot || layout.cabin.contains(&feet) {
+                if entity != pilot {
+                    taken.push(Aabb::standing(body.position, SIZE));
+                }
                 stats.travellers += 1;
                 stats.carried += inventory.weight(content) + worn.weight(content);
                 if let Some(queue) = crafting {
@@ -269,13 +276,34 @@ impl Ships<'_, '_> {
             }
         }
 
+        let pilot_feet = layout
+            .cabin
+            .iter()
+            .filter(|&&p| {
+                [p, p + IVec3::Y]
+                    .into_iter()
+                    .all(|q| self.voxels.get_with_fluid(q) == Some((BlockState::AIR, None)))
+                    && self
+                        .voxels
+                        .get(p - IVec3::Y)
+                        .is_some_and(|s| !content.state(s).collision.is_empty())
+            })
+            .map(|&p| p.as_dvec3() + DVec3::new(0.5, 0., 0.5))
+            .filter(|&p| !taken.iter().any(|b| b.intersects(&Aabb::standing(p, SIZE))))
+            .min_by_key(|p| p.floor().as_ivec3().distance_squared(layout.blocks[0]));
+        if !layout.cabin.is_empty() && pilot_feet.is_none() {
+            problems.push(Problem::NoStandingRoom);
+        }
         let gravity = content.gravity() as f32;
         problems.extend(stats.problems(gravity));
-        ShipReport {
-            problems,
-            stats: Some(stats),
-            fuels: fuels.into_iter().map(str::to_owned).collect(),
-        }
+        (
+            ShipReport {
+                problems,
+                stats: Some(stats),
+                fuels: fuels.into_iter().map(str::to_owned).collect(),
+            },
+            pilot_feet,
+        )
     }
 }
 

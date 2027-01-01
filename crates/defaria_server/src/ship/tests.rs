@@ -126,6 +126,38 @@ fn entity_at(app: &App, pos: IVec3) -> Entity {
 }
 
 #[test]
+fn the_pilot_needs_a_free_standing_place_even_in_a_sealed_cabin() {
+    let mut app = app();
+    let (pilot, _client) = spawn_player(&mut app, [-0.5, 1.0, -0.5]);
+    // Fill the floor around the seat, leaving only one layer of air.
+    let floor = (1..=3)
+        .flat_map(|x| (1..=3).map(move |z| IVec3::new(x, 3, z)))
+        .filter(|&p| p != SEAT && p != CRATE && p != IVec3::new(3, 3, 3))
+        .map(|p| (p, VoxelBlock::One(block("planks"))))
+        .collect::<Vec<_>>();
+    set(&mut app, &floor);
+    assert_eq!(report(&mut app, pilot).problems, [Problem::NoStandingRoom]);
+
+    // A clear column beside the seat works too.
+    set(
+        &mut app,
+        &[(SEAT + IVec3::X, VoxelBlock::One(BlockState::AIR))],
+    );
+    assert!(report(&mut app, pilot).problems.is_empty());
+    let (passenger, _other) = spawn_player(&mut app, [3.5, 3.0, 2.5]);
+    assert!(
+        report(&mut app, pilot)
+            .problems
+            .contains(&Problem::NoStandingRoom)
+    );
+    assert!(
+        !report(&mut app, passenger)
+            .problems
+            .contains(&Problem::NoStandingRoom)
+    );
+}
+
+#[test]
 fn a_built_ship_adds_up() {
     let mut app = app();
     let (pilot, _client) = spawn_player(&mut app, [-0.5, 1.0, -0.5]);
