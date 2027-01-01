@@ -221,6 +221,7 @@ mod tests {
             template: "t".into(),
             layers: layers(&["still"]),
             cutout: false,
+            foliage: 0.,
             animation: None,
             connect: Some(Connect {
                 pieces: ConnectPieces::Layers(layers(images)),

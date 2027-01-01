@@ -344,6 +344,19 @@ impl Forests {
         (chance < self.density(x, z)).then_some((IVec2::new(x, z), rng))
     }
 
+    /// Sample the planting cell at the centre of a distant column. Use
+    /// the same seed and species selection without building any branches.
+    pub(super) fn canopy(&self, centre: IVec2, height: i32, size: i32) -> Option<BlockState> {
+        let (at, mut rng) = self.sprout(centre.div_euclid(IVec2::splat(self.trees.cell)))?;
+        if (at - centre + size / 2).as_uvec2().max_element() >= size as u32 {
+            return None;
+        }
+        let kind = self.kind(at.x, at.y, height, &mut rng)?;
+        let tree = &self.trees.grow[kind].tree;
+        // A small shrub would grow to fill an entire cell.
+        (tree.reach() * 4 >= size).then_some(tree.leaves)
+    }
+
     /// The tree rooted at `at`, sprouted with `rng`, if the ground there is
     /// the top. `top` is the height of the ground in a column, if it's
     /// the top, which is all trees grow on.

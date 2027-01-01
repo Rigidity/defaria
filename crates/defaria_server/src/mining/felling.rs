@@ -260,15 +260,11 @@ pub(super) fn fell_trees(
                     drop_item(&mut commands, rest, pos.as_dvec3() + 0.5, default());
                 }
             }
-            match aimed {
-                // The other half stays.
-                Some((whole, _)) if pos == hit.pos => {
-                    voxels.set(pos, content.without(whole, state));
-                }
-                _ => {
-                    voxels.set(pos, BlockState::AIR);
-                }
-            }
+            let remaining = match aimed {
+                Some((whole, _)) if pos == hit.pos => content.without(whole, state),
+                _ => BlockState::AIR,
+            };
+            remove_mined(&content, &mut voxels, pos, state, remaining);
             harvest_resting(
                 &content,
                 &mut voxels,

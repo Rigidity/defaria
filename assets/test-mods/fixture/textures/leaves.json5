@@ -1,5 +1,6 @@
 // Leaves of any wood, with holes in them. The `leaves` palette is the
 // wood's foliage.
 {
+  foliage: 0.85,
   layers: [{ image: "leaves", material: "$wood", role: "leaves" }],
 }

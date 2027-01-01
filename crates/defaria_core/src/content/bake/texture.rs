@@ -18,6 +18,7 @@ use crate::{
 
 /// A texture file, checked, with its inputs still to fill.
 pub(super) struct Template {
+    foliage: f32,
     layers: Vec<LayerTemplate>,
     animation: Option<Animation>,
     connect: Option<ConnectTemplate>,
@@ -147,9 +148,15 @@ pub(super) fn template(
     if tagged > 0 && tagged < inputs.len() {
         return Err("a texture's inputs are all `$name` or all `#tag`, not both".into());
     }
+    if !(0.0..=1.0).contains(&def.def.foliage)
+        || (def.def.foliage > 0. && def.def.connect.is_some())
+    {
+        return Err("foliage must be 0 to 1 and cannot mirror a connected texture".into());
+    }
     let animation = def.def.animation.map(animation).transpose()?;
     Ok((
         Template {
+            foliage: def.def.foliage,
             layers,
             inputs,
             animation,
@@ -508,6 +515,7 @@ impl Textures {
             template: id.into(),
             layers,
             cutout: false,
+            foliage: template.foliage,
             animation: template.animation,
             connect,
         });

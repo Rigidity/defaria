@@ -1,11 +1,30 @@
 {
-  "source": "stillwater/transparent/trailing-leaves-tile_1.png",
+  "source": "drafts/plants/leaves-teal-round_3.png",
+  "note": "Open grouped gaps between leaf clusters, continuing across tile edges.",
+  "split": [
+    "...-....-----...",
+    "-..-...-----....",
+    "--.....-.-...-..",
+    "-.....--.-...-..",
+    "-.....-.--.....-",
+    "..-...-.-..-...-",
+    "..--....-..--..-",
+    "..---......--...",
+    "..---......-..-.",
+    "..--...-...-..-.",
+    "...-..---.....-.",
+    "-...---.-.....--",
+    "--..--..-......-",
+    ".--..-...-.....-",
+    "..--.....---....",
+    "...--....----..."
+  ],
   "layers": {
     "driftwillow_leaves": {
-      "key": "a",
+      "key": "l",
       "levels": [
-        1,
-        6
+        2,
+        5
       ]
     }
   }

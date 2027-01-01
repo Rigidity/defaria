@@ -1,0 +1,5 @@
+// A short flare at the ground. Widths throughout are in whole texels.
+{ boxes: [
+  { from: [0, 0, 0], to: [1, 0.3125, 1] },
+  { from: [0.0625, 0.3125, 0.0625], to: [0.9375, 1, 0.9375] },
+] }

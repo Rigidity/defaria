@@ -1,5 +1,6 @@
 // Leaves of any wood, with holes in them. These are Sailwood's: other woods
 // can have an image of their own (a material's `images`). The `leaves` palette is the wood's foliage.
 {
+  foliage: 0.9,
   layers: [{ image: "leaves", material: "#wood", role: "leaves" }],
 }

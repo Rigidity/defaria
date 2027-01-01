@@ -355,6 +355,10 @@ pub struct ItemSoundsDef {
 #[derive(Deserialize, JsonSchema, Debug, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct TextureDef {
+    /// Foliage shading strength (0 to 1). For standalone cutout cubes.
+    /// Mirrors faces, varies canopy tones and thickens distant foliage.
+    #[serde(default)]
+    pub foliage: f32,
     /// Bottom first.
     pub layers: Vec<LayerDef>,
     /// How it moves: needed when an image is a strip of frames.
@@ -3577,6 +3581,19 @@ pub struct StructurePartDef {
     pub value: crate::block_entity::Value,
 }
 
+/// Fluid released into the space left by a broken natural log.
+#[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct LogFluidDef {
+    /// Only matching logs of this tree release fluid.
+    #[schemars(extend("x-ref" = "blocks"))]
+    pub logs: MatcherDef,
+    /// The fluid block to release.
+    pub fluid: StateDef,
+    /// Blocks per log, above zero and at most one.
+    pub fill: f32,
+}
+
 /// A tree: a trunk and a crown of leaves, in one of its forms.
 #[derive(Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -3592,6 +3609,9 @@ pub struct TreeDef {
     /// Zero (the default) keeps them.
     #[serde(default)]
     pub leaf_decay: u32,
+    /// A finite spill from terrain logs. Placed and sapling-grown logs stay dry.
+    #[serde(default)]
+    pub log_fluid: Option<LogFluidDef>,
     /// The script whose `on_fell` is asked what happens as a player fells
     /// it, in the mod's `scripts/`. See "Felling trees" in
     /// `docs/scripting.md`.

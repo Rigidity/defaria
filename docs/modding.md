@@ -470,6 +470,14 @@ tagged texture makes and every animation frame after the first. A
 texture whose combinations don't fit is reported and left out; one whose
 frames don't fit shows only its first.
 
+### Foliage
+
+A standalone cutout texture for a leafy cube can set `foliage: 0.9`.
+The strength ranges from 0 (off by default) to 1. Positive values mirror
+some faces horizontally, vary the tint across nearby blocks, shade the
+underside and reduce small gaps at a distance. Connected textures need
+their edges to line up, so they cannot use this setting.
+
 ### Animation
 
 A texture whose images are strips of frames (see [Images](#images)) steps
@@ -4961,6 +4969,7 @@ leaf_decay: 60,
 | Field | Default | Meaning |
 |---|---|---|
 | `felling` | not felled | Lets one cut take the whole stem: see below. Normal mining rules and hit scripts still apply. |
+| `log_fluid` | none | A finite spill per matching tree log when mined, felled or destroyed. For example, `{ logs: "log", fluid: { block: "water" }, fill: 0.125 }`. `logs` is a block matcher, `fill` is in blocks (above 0 through 1). Only as much as fits flows out. Only terrain trees spill. Placed logs and sapling-grown trees stay dry. |
 | `leaf_decay` | `0` | World ticks (20 per second) for unsupported leaves to fall. 0 keeps them. |
 | `script` | none | The [script](#scripts) whose `on_fell` has the last word as the tree is felled: which logs come down, what that costs the tool and where they go, or that it stays up. See "Felling trees" in [scripting.md](scripting.md#felling-trees). |
 

@@ -1,0 +1,2 @@
+// Between the shoulder and the upturned end of longer limbs.
+{ boxes: [{ from: [0.3125, 0.3125, 0], to: [0.6875, 0.6875, 1] }] }

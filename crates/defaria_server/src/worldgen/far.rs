@@ -36,6 +36,10 @@ pub const FEATURE_SHARE: u32 = 8;
 /// tile's 64 or more chunk columns costs more than the rest of the tile.
 pub const FEATURE_LEVELS: u8 = 2;
 
+// One further level keeps a single layer of crowns on exposed ground.
+// Cost is bounded by the tile area even for dense, scripted forests.
+const CANOPY_LEVEL: u8 = FEATURE_LEVELS + 1;
+
 /// The most blocks trees and structures stand over the ground, for the
 /// heights a column's tiles are made between.
 const FEATURES_HIGH: i32 = 32;
@@ -226,6 +230,22 @@ impl Terrain {
                             ground.soil
                         };
                         chunk.set_at(local, state);
+                    } else if tile.level == CANOPY_LEVEL
+                        && open
+                        && !column.steep
+                        && middle(y - 1) >= sea
+                        && middle(y - 1) < self.rock_line
+                        && middle(y - 1) < column.band.ceiling()
+                        && solid(y - 1)
+                        && !self.far_cave(column, at - IVec3::Y * cell)
+                        && let Some(leaves) = self.forests.iter().find_map(|(forest, biome, _)| {
+                            if biome.is_some_and(|id| id != column.biome) {
+                                return None;
+                            }
+                            forest.canopy(column.at, at.y - cell / 2, cell)
+                        })
+                    {
+                        chunk.set_at(local, leaves);
                     } else if origin.y + y * cell < sea {
                         // Up to the sea's surface, at every level of detail,
                         // or the height it's drawn at under it.
@@ -570,7 +590,7 @@ mod tests {
             .map(|tree| tree.leaves)
             .collect();
         assert!(!leaves.is_empty());
-        for level in 2..=FEATURE_LEVELS {
+        for level in 2..=CANOPY_LEVEL {
             let cells = cells_around(&terrain, level);
             let leafy = (cells.iter())
                 .flat_map(|(_, cells)| (0..4096).map(|i| cells.at(Chunk::position_of(i))))

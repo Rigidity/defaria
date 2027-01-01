@@ -1710,6 +1710,57 @@ mod trees {
         assert_eq!(count(&mut app, item_for_block(fixture(), log).unwrap()), 1);
     }
 
+    #[test]
+    fn natural_logs_spill_once_even_when_felled_together() {
+        for (single, grown_at) in [(false, None), (true, None), (false, Some(100))] {
+            let mut app = app();
+            app.add_plugins(DurabilityPlugin);
+            let stem = Stem {
+                feature: "fixture:bent_oak".into(),
+                root: STONE - IVec3::Y,
+                height: 4,
+                hold: 2,
+                reach: 0,
+                grown_at,
+            };
+            for y in 0..4 {
+                let pos = STONE.with_y(y);
+                set(&mut app, pos, block("log"));
+                chunk(&mut app).mark_log(pos, &stem);
+            }
+            hold(&mut app, tool("axe", "iron"));
+            sneak(&mut app, single);
+            for _ in 0..2 {
+                click(&mut app, EVERY);
+                if at(&mut app, STONE).is_air() {
+                    break;
+                }
+            }
+            for y in 0..4 {
+                let pos = STONE.with_y(y);
+                let fluid = chunk(&mut app).fluid_at(pos);
+                if single && pos != STONE {
+                    assert!(fluid.is_none());
+                    assert_eq!(at(&mut app, pos), block("log"));
+                } else {
+                    assert!(at(&mut app, pos).is_air());
+                    if grown_at.is_some() {
+                        assert!(fluid.is_none());
+                        continue;
+                    }
+                    let fluid = fluid.unwrap();
+                    assert_eq!(fluid.kind, block("water"));
+                    assert_eq!(fluid.amount, 125);
+                }
+            }
+            chunk(&mut app).set_fluid_at(STONE, None, 1000);
+            set(&mut app, STONE, block("log"));
+            click(&mut app, EVERY);
+            assert!(at(&mut app, STONE).is_air());
+            assert!(chunk(&mut app).fluid_at(STONE).is_none());
+        }
+    }
+
     /// Every log of a stem felled drops by the axe in hand, not only the
     /// one hit.
     #[test]

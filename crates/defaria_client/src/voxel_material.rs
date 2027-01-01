@@ -703,6 +703,7 @@ mod tests {
                 "rows: u32,",
                 "glow: f32,",
                 "rate: f32,",
+                "foliage: f32,",
             ]
         );
         assert_eq!(fields.len(), block_texture::ANIMATION_WORDS);
@@ -1025,8 +1026,22 @@ mod tests {
         assert_eq!(words[start], 1);
         assert_eq!(
             &words[start + 6..start + block_texture::ANIMATION_WORDS],
-            &[7, 0.1_f32.to_bits(), 0.5_f32.to_bits()]
+            &[7, 0.1_f32.to_bits(), 0.5_f32.to_bits(), 0]
         );
+    }
+
+    #[test]
+    fn foliage_shading_only_reaches_opted_in_textures() {
+        let mut app = app();
+        built_texture(&mut app);
+        let words = table(&app);
+        let strength = |name| {
+            f32::from_bits(
+                words[fixture_texture(name) as usize * block_texture::ANIMATION_WORDS + 9],
+            )
+        };
+        assert_eq!(strength("leaves"), 0.85);
+        assert_eq!(strength("fern"), 0.0);
     }
 
     /// Hot reloading an animated image with a different number of frames

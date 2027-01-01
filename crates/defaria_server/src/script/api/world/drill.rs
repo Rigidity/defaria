@@ -51,7 +51,7 @@ impl Call<'_, '_, '_> {
         }
         // The chunk, slot and buffer are borrowed together. No script,
         // fallible call or deferred change between removal and payment.
-        if !self.voxels.set(at, BlockState::AIR) {
+        if !crate::mining::remove_mined(self.content, self.voxels, at, state, BlockState::AIR) {
             return Ok("unloaded");
         }
         let left = output.insert(self.content, stack);
