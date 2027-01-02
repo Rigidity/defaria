@@ -1406,6 +1406,31 @@ mod tests {
         }
     }
 
+    /// A power cell isn't used up a use at a time, so mending it says its health.
+    #[test]
+    fn a_mended_cell_says_its_health() {
+        let content = defaria_core::testing::test_content(&[
+            (
+                "items/cell.json5",
+                r#"{ name: "Cell", texture: "fixture:mushroom", hardness: 1, weight: 1, unique: true,
+                     category: "fixture:tools", stats: { cell_capacity: 1000 },
+                     tool: { kind: "axe", interval: 0.1, durability: 100, damage: 5 } }"#,
+            ),
+            (
+                "recipes/mend.json5",
+                r#"{ tags: "hand", inputs: [{ item: "fixture:stone" }], time: 1,
+                     repair: { item: "cell", share: 0.25 } }"#,
+            ),
+        ]);
+        let mut cell = ItemStack::one(content.default_item("test:cell").unwrap());
+        cell.data.wear = durability::most(&content, cell.item).unwrap() / 2;
+        let mut inventory = Inventory::new();
+        inventory.add(&content, cell);
+        let mend = content.recipe("test:mend").unwrap();
+        let rows = mended(&content, &inventory, mend, 1);
+        assert_eq!(rows[0].note, "50.0% to 75.0% health");
+    }
+
     /// However many times a server says something's to be mended, and however
     /// little each does, it's worked out at once.
     #[test]
