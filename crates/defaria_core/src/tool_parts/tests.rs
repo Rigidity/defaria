@@ -266,6 +266,12 @@ fn heat_and_data_cant_be_dodged() {
     let after = change(content, &inventory, None, &swap).unwrap();
     let kept = after.copy(tool).unwrap().data.table.clone();
     assert_eq!(kept, Some(table.into()));
+    // So what's shown of the part on it has none of that.
+    let wears = content
+        .wearing_part(after.copy(tool).unwrap().item)
+        .unwrap();
+    let on = part_on(content, inventory.copy(tool).unwrap(), wears).unwrap();
+    assert_eq!(on.data.table, None);
 }
 
 /// A loose part a script keeps data on isn't fitted, which would lose it:

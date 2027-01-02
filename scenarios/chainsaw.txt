@@ -1,6 +1,6 @@
 # Refill the log wall to keep cutting within reach through a full heat cycle.
 camera 41.5 102.56 38.5 0 0
-wait 5
+settle
 fill 30 100 10 52 100 46 stone
 fill 30 101 30 52 106 36 log
 give chainsaw 1
@@ -58,6 +58,6 @@ cursor 840 141
 hold MouseLeft 1
 type chainsaw
 wait 10
-cursor 652 192
+click Recipes: Chainsaw
 wait 30
 screenshot target/scenarios/chainsaw/inventory.png

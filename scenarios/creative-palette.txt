@@ -1,33 +1,35 @@
-# Browse a color group in the base game, put two colors on the hotbar
-# and return to the same search. Run at 1280x720.
+# An item of many colours in the creative catalog of the base game: one tile,
+# whose page has them all by name. Two are put on the hotbar, one by its key
+# and one dragged, and Back goes to the same search.
 # Run: cargo headless scenarios/creative-palette.txt --radius 4
 wait 5
 hold MouseLeft 1
 wait 3
 hold KeyE 1
 wait 5
-cursor 840 141
+cursor 840 141                   # the search box, at the top
 wait 2
 hold MouseLeft 1
 wait 2
 type stained glass
 wait 5
-cursor 654 218
-wait 2
-hold MouseLeft 1
+click Catalog: Stained Glass
 wait 6
-cursor 600 355
-wait 4
 screenshot target/scenarios/creative-palette/1-glass.png
 wait 2
-
-cursor 939 234                   # bind the second color to slot 3
+click Page: Red
+wait 6
+hold Digit3 1                    # nothing: the pointer's on the button
+wait 2
+point Page: Red Stained Glass    # the slot takes the hotbar's keys
 wait 2
 hold Digit3 1
 wait 3
-cursor 731 234                   # drag the first color to slot 9
+click Page: Blue
+wait 6
+point Page: Blue Stained Glass
 wait 2
-press MouseLeft
+press MouseLeft                  # drag it to slot 9
 wait 2
 cursor 700 605
 wait 2
@@ -36,11 +38,11 @@ wait 2
 release MouseLeft
 wait 4
 inspect Hotbar
-cursor 685 182                   # Back to catalog
+click Take 10
+wait 6
+screenshot target/scenarios/creative-palette/2-taken.png
 wait 2
-hold MouseLeft 1
+click Back
 wait 4
-cursor 600 355
-wait 3
-screenshot target/scenarios/creative-palette/2-back.png
+screenshot target/scenarios/creative-palette/3-back.png
 wait 2

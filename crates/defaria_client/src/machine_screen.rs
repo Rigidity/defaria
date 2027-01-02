@@ -54,10 +54,7 @@ use crate::{
     frame::{FrameTitle, RIGHT_COLUMNS, frame, frame_root},
     input::actions::Actions,
     inventory_screen::{
-        carried::{ItemUse, carried},
-        crafting::seconds,
-        gesture::amount_of as amount,
-        list::EntryClicks,
+        carried::carried, crafting::seconds, gesture::amount_of as amount, list::EntryClicks,
         screen::rule,
     },
     net::{FromServer, ToServer},
@@ -588,9 +585,7 @@ pub fn spawn_machine_screen(
         close: key,
         ..default()
     };
-    // Clicks go to the machine, not another list.
-    let left =
-        |half: &mut ChildSpawnerCommands| carried(half, theme, None, ItemUse::Put, SendsToMachine);
+    let left = |half: &mut ChildSpawnerCommands| carried(half, theme, SendsToMachine);
     let parts = |half: &mut ChildSpawnerCommands| {
         half.spawn((
             MachineParts,

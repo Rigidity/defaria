@@ -29,6 +29,25 @@ pub fn format_weights_apart(over: f32, under: f32) -> (String, String) {
         .unwrap_or_else(|| to(6))
 }
 
+/// Seconds, for people: tenths under ten.
+pub fn format_seconds(seconds: f32) -> String {
+    if seconds < 10.0 {
+        let text = format!("{seconds:.1}");
+        format!("{} s", text.trim_end_matches(".0"))
+    } else {
+        format!("{} s", seconds.round())
+    }
+}
+
+/// How many there are, where that's up to chance: "2", "1-3", "up to 3".
+pub fn format_range(least: u32, most: u32) -> String {
+    match least {
+        _ if least == most => most.to_string(),
+        0 => format!("up to {most}"),
+        _ => format!("{least}-{most}"),
+    }
+}
+
 /// How much energy, for people: joules, kilojoules or megajoules.
 pub fn format_energy(joules: u64) -> String {
     in_thousands(joules, "J")
@@ -54,6 +73,21 @@ fn in_thousands(amount: u64, unit: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn seconds_and_ranges_read_briefly() {
+        for (seconds, reads) in [
+            (0.5, "0.5 s"),
+            (3.0, "3 s"),
+            (9.94, "9.9 s"),
+            (12.3, "12 s"),
+        ] {
+            assert_eq!(format_seconds(seconds), reads);
+        }
+        for (least, most, reads) in [(2, 2, "2"), (0, 3, "up to 3"), (1, 3, "1-3")] {
+            assert_eq!(format_range(least, most), reads);
+        }
+    }
 
     /// Neither is rounded so that what's too heavy seems to fit, and they
     /// never read the same.

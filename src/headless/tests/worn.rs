@@ -4,10 +4,7 @@
 use bevy::{prelude::*, ui::UiGlobalTransform};
 use defaria_client::{
     dynamic_light::{DynamicLight, HeldItemLight, ReplicaHandLight},
-    inventory_screen::{
-        list::ItemList,
-        worn::{WearButton, WornSlot},
-    },
+    inventory_screen::{list::ItemList, page::view::Act, worn::WornSlot},
     ui::ItemSlot,
 };
 use defaria_core::{
@@ -23,7 +20,7 @@ use defaria_core::{
 };
 
 use super::inventory_screen::{
-    catalog_at, click, drag, hotbar_slot_at, mine_at, open_inventory, search_boxes,
+    act_at, catalog_at, click, drag, hotbar_slot_at, mine_at, open_inventory, search_boxes,
 };
 use crate::headless::{
     Multiplayer, Script, finish_saving, run_more, server, settle, test_game, test_multiplayer,
@@ -117,7 +114,7 @@ fn a_pack_is_put_on_and_off_with_the_mouse() {
 
     let pack = mine_at(&mut app, item(PACK));
     play(&mut app, click("MouseLeft", pack));
-    let wear = at::<WearButton>(&mut app);
+    let wear = act_at(&mut app, |act| matches!(act, Act::Wear(_)));
     play(&mut app, click("MouseLeft", wear));
     let (worn, inventory) = state(&mut app);
     assert_eq!(worn.0.keys().collect::<Vec<_>>(), ["back"]);

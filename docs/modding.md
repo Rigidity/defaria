@@ -3067,8 +3067,8 @@ parts: {
   that would have nowhere to go, and a tool that's [hot](#tools-that-heat-up)
   can't be changed until it's cold.
 
-Players do it with the **Parts** button by an item they've picked. Making a
-tool from new parts is a recipe like any other (`inputs: [{ item:
+Players do it on the item's page in the inventory, which shows what each
+part they carry would change before it's fitted. Making a tool from new parts is a recipe like any other (`inputs: [{ item:
 "drill_bit", … }, { item: "drill_body", … }]`), which makes the parts that
 are missing first; recipes never take a worn part.
 
@@ -3103,8 +3103,8 @@ wear: { slots: ["head"], light: [8, 12, 11] },
 An item that places a block, or a `fluid_container`, can't be worn yet.
 
 One item can do all of these, so a pack can have a lamp on it. Players put
-one on with the **Wear** button by an item they've picked, by dragging it to
-its place above what they carry, or by using it (right click) from the hand.
+one on with the **Wear** button on its page in the inventory, by dragging it
+to its place above what they carry, or by using it (right click) from the hand.
 A click takes it off, as does dragging it back, out of the inventory or onto
 a hotbar slot, which has it then. Putting on another swaps the two.
 
@@ -3488,13 +3488,8 @@ sees it once: one tile in the crafting list, one row in the recipe book
 and in a machine's list, with each way to make it on its page. A torch
 from leaves and a torch from charcoal are two files and one torch.
 
-For hand recipes, **Make all** uses the selected way. **Make all variants**
-appears when the player carries multiple eligible input states for one
-template making the same stackable item state. Each known way in that
-template for this result must consume a single, distinct state of the same
-ingredient, one per craft. For example, splitting ore in several rocks
-queues a job per rock, each returning the right stone. The button counts
-crafts, up to 1,000, before any random outputs are rolled.
+Made by hand, they're all used together: see
+[Crafting](#crafting).
 
 **Materials.** `materials` names materials the inputs and outputs use:
 the recipe is made once for each combination, with `{name}` in them
@@ -3597,17 +3592,26 @@ at least one. The screen groups recipes by the item they give first. A
 `+` marks an item with several known states. Shapes such as stairs and slabs
 are separate items, and a repair has its own slot while there's a worn tool.
 
-Click a slot to see what it takes. Each property that varies among known
-states gets a row of choices. Material swatches use the mod's palettes.
-A dim choice shows what it would take to make it. Where several recipes
-give the same state, choose among them under the ingredients. The slot
-remembers the choice for this world, starting with the first one the
-player can make. A search narrows the states first. **Can make** counts
-the item once if any matching recipe works.
+Click a slot for the page of what it makes: everything that making it takes
+and gives, what it's like in numbers, and how many to make. Each property
+that varies among known states gets a row of choices, by the names the mod
+gives its values, each with an icon of what it leads to. A dim one shows
+what it would take. The slot remembers the choice for this world, starting
+with the first one the player can make. A search narrows the states first.
+**Can make** counts the item once if any matching recipe works.
 
-Click the picked slot again to craft one. Right click crafts five and
-Shift crafts as many as possible, up to ten of a `unique` item, each of
-which is its own inventory entry.
+Recipes that give the same state are one result. The page makes it by all of
+them together, as many as the player carries enough for, and where there are
+several they choose which goes first. Clicking an ingredient leaves that
+alone and uses something else. So many recipes for one thing (chunks from
+every ore in every rock) need nothing of a mod to be made as one.
+
+Right click on a slot makes it five times and Shift as many as possible, up
+to ten of a `unique` item, each of which is its own inventory entry.
+
+Every item's page lists the recipes that make it and those that take it, by
+whom they're made, and a machine's those it makes. One recipe stands for the
+others of its file.
 
 Only recipes the player **knows** show and are made, as the recipe
 asked for or to make its ingredients. A recipe is known once the player

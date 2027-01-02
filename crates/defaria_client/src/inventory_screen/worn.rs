@@ -8,24 +8,22 @@
 //!   which has it then.
 //! - **Dragging** an entry, or a hotbar slot, onto a slot puts it on there
 //!   (`gesture`), those it doesn't go in fading meanwhile, and a **Wear**
-//!   button by the picked item ([`WearButton`], in `carried`) puts it on
+//!   button on the picked item's page ([`wearing`]) puts it on
 //!   wherever it goes. What was there comes off.
 //!
 //! What can't be done says why, by the same rules the server goes by
 //! (`defaria_core::worn`): the pack that all they carry needs says by how
 //! much it's too heavy without it.
 
-use bevy::{
-    picking::events::PointerClick, prelude::*, ui::InteractionDisabled, ui_widgets::Activate,
-};
+use bevy::{picking::events::PointerClick, prelude::*};
 
 use super::{
-    carried::{PickedItem, full_name, picked_stack},
     list::{ListSource, ListSystems, Owner, entry_slot},
+    page::view::Wear,
 };
 use crate::{
     net::ToServer,
-    ui::{ItemSlot, PointerTravel, Tooltip, UiTheme, item_slot},
+    ui::{ItemSlot, PointerTravel, UiTheme, item_slot},
 };
 use defaria_core::{
     content::Content,
@@ -40,15 +38,8 @@ pub struct WornPlugin;
 impl Plugin for WornPlugin {
     fn build(&self, app: &mut App) {
         app.register_type::<WornSlot>()
-            .register_type::<WearButton>()
             .add_observer(take_off)
-            .add_observer(wear_picked)
-            .add_systems(
-                Update,
-                (spawn_slots, show_worn, show_wear_button)
-                    .chain()
-                    .after(ListSystems),
-            );
+            .add_systems(Update, (spawn_slots, show_worn).chain().after(ListSystems));
     }
 }
 
@@ -68,12 +59,6 @@ pub struct WornSlot(pub String);
 /// The words beside a [`WornSlot`] that say what's in it.
 #[derive(Component, Debug, Clone)]
 struct WornName(String);
-
-/// The button that puts the picked item on, by it. Gone where it isn't worn.
-#[derive(Component, Reflect, Debug, Clone, Copy)]
-#[reflect(Component)]
-#[require(Tooltip)]
-pub struct WearButton;
 
 /// The row, to be filled with a slot for each place.
 pub fn worn_row(half: &mut ChildSpawnerCommands) {
@@ -209,9 +194,13 @@ fn show_worn(
         });
     }
     for (WornName(slot), mut text) in &mut names {
-        let name =
-            (worn.0.get(slot)).map_or("Nothing".to_owned(), |stack| full_name(&content, stack));
-        text.set_if_neq(Text(name));
+        // There's no room for what sets its kind apart, which is in the tooltip.
+        let name = worn.0.get(slot).map(|stack| {
+            (stack.data.missing_name())
+                .or_else(|| content.item_name(stack.item).map(str::to_owned))
+                .unwrap_or_default()
+        });
+        text.set_if_neq(Text(name.unwrap_or("Nothing".to_owned())));
     }
 }
 
@@ -245,71 +234,27 @@ fn take_off(
     }
 }
 
-/// Shows the button for what's worn, with what that does, and greys it,
-/// with why, while it can't be put on.
-fn show_wear_button(
-    mut commands: Commands,
-    content: Res<Content>,
-    picked: Res<PickedItem>,
-    player: Option<Single<(Ref<Inventory>, Ref<Worn>), With<LocalPlayer>>>,
-    mut buttons: Query<(
-        Entity,
-        Ref<WearButton>,
-        &mut Node,
-        &mut Tooltip,
-        Has<InteractionDisabled>,
-    )>,
-) {
-    let Some((inventory, worn)) = player.map(|player| player.into_inner()) else {
-        return;
-    };
-    let changed =
-        picked.is_changed() || inventory.is_changed() || worn.is_changed() || content.is_changed();
-    for (entity, button, mut node, mut tooltip, disabled) in &mut buttons {
-        if !changed && !button.is_added() {
-            continue;
-        }
-        let stack = picked_stack(&picked, &inventory)
-            .filter(|stack| worn::slot_for(&content, &worn, stack.item).is_some());
-        let display = match stack {
-            Some(_) => Display::Flex,
-            None => Display::None,
-        };
-        if node.display != display {
-            node.display = display;
-        }
-        let does = stack.and_then(|stack| content.wear_text(stack.item));
-        let why = stack.and_then(|stack| {
-            let stack = stack.clone();
-            let on = WearChange::PutOn { stack, slot: None };
-            why_not(&content, &inventory, &worn, &on)
-        });
-        match (why.is_some(), disabled) {
-            (true, false) => {
-                commands.entity(entity).insert(InteractionDisabled);
-            }
-            (false, true) => {
-                commands.entity(entity).remove::<InteractionDisabled>();
-            }
-            _ => {}
-        }
-        tooltip.set_if_neq(Tooltip(why.or(does).unwrap_or_default()));
-    }
-}
-
-fn wear_picked(
-    pressed: On<Activate>,
-    buttons: Query<(), With<WearButton>>,
-    picked: Res<PickedItem>,
-    player: Option<Single<&Inventory, With<LocalPlayer>>>,
-    mut to_server: MessageWriter<ToServer>,
-) {
-    if buttons.contains(pressed.entity)
-        && let Some(inventory) = player
-        && let Some(stack) = picked_stack(&picked, &inventory)
-    {
-        to_server.write(put_on(stack, None));
-    }
+/// What the button that puts `stack` on says, and whether it can, if it's
+/// something worn.
+pub fn wearing(
+    content: &Content,
+    inventory: &Inventory,
+    worn: &Worn,
+    stack: &ItemStack,
+) -> Option<Wear> {
+    worn::slot_for(content, worn, stack.item)?;
+    let stack = stack.clone();
+    let does = content.wear_text(stack.item);
+    let why = why_not(
+        content,
+        inventory,
+        worn,
+        &WearChange::PutOn { stack, slot: None },
+    );
+    Some(Wear {
+        able: why.is_none(),
+        says: why.or(does).unwrap_or_default(),
+    })
 }
 
 #[cfg(test)]

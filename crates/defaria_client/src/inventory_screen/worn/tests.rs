@@ -10,13 +10,10 @@ fn app(inventory: Inventory, worn: Worn) -> (App, Entity) {
     app.add_plugins(MinimalPlugins)
         .insert_resource(fixture().clone())
         .insert_resource(UiTheme::default())
-        .init_resource::<PickedItem>()
         .add_message::<ToServer>()
-        .add_observer(wear_picked)
-        .add_systems(Update, (spawn_slots, show_worn, show_wear_button).chain());
+        .add_systems(Update, (spawn_slots, show_worn).chain());
     let player = app.world_mut().spawn((LocalPlayer, inventory, worn)).id();
     (app.world_mut().commands().spawn(Node::default())).with_children(worn_row);
-    app.world_mut().spawn((WearButton, Node::default()));
     app.update();
     (app, player)
 }
@@ -113,51 +110,52 @@ fn the_wear_button_says_why_not() {
         .latest(one("fixture:satchel").item)
         .unwrap()
         .clone();
-    let (mut app, _) = app(inventory, worn);
-    app.insert_resource(PickedItem(Some(satchel)));
-    app.update();
-    app.update();
-    let world = app.world_mut();
-    let mut buttons = world.query::<(&WearButton, &Tooltip, Has<InteractionDisabled>)>();
-    let (_, tooltip, disabled) = buttons.single(world).unwrap();
-    assert!(disabled);
+    let wear = wearing(content, &inventory, &worn, &satchel).unwrap();
     // The stone (590) and the pack (2), of 540.
-    assert_eq!(
-        tooltip.0,
-        "Put down 52 weight to swap the Pack for the Satchel"
-    );
+    let says = "Put down 52 weight to swap the Pack for the Satchel";
+    assert_eq!((wear.able, wear.says.as_str()), (false, says));
 }
 
-/// The button's there for what's worn and nothing else, and asks for it to
-/// be put on.
+/// The button's there for what's worn and nothing else, and says what it
+/// does.
 #[test]
 fn the_wear_button_is_for_what_is_worn() {
+    let wear = |id: &str| wearing(fixture(), &Inventory::new(), &Worn::default(), &one(id));
+    assert_eq!(wear("fixture:stone"), None);
     let mut inventory = Inventory::new();
-    for id in ["fixture:lamp_cap", "fixture:stone"] {
-        inventory.add(fixture(), one(id));
-    }
-    let (mut app, _) = app(inventory, Worn::default());
-    let button = {
-        let world = app.world_mut();
-        let mut buttons = world.query_filtered::<Entity, With<WearButton>>();
-        buttons.single(world).unwrap()
-    };
-    let mut shown_for = |id: &str| {
-        app.insert_resource(PickedItem(Some(one(id))));
-        app.update();
-        let shown = app.world().get::<Node>(button).unwrap().display == Display::Flex;
-        if shown {
-            app.world_mut().trigger(Activate { entity: button });
-        }
-        let mut sent = app.world_mut().resource_mut::<Messages<ToServer>>();
-        let sent: Vec<_> = sent.drain().map(|ToServer(message)| message).collect();
-        (shown, sent)
-    };
-    assert_eq!(shown_for("fixture:stone"), (false, vec![]));
-    let put_on = WearChange::PutOn {
-        stack: one("fixture:lamp_cap"),
-        slot: None,
-    };
-    let asked = vec![ClientMessage::Wear(put_on)];
-    assert_eq!(shown_for("fixture:lamp_cap"), (true, asked));
+    inventory.add(fixture(), one("fixture:lamp_cap"));
+    let cap = wearing(
+        fixture(),
+        &inventory,
+        &Worn::default(),
+        &one("fixture:lamp_cap"),
+    )
+    .unwrap();
+    let does = fixture().wear_text(one("fixture:lamp_cap").item);
+    assert_eq!((cap.able, Some(cap.says)), (true, does));
+}
+
+/// What's worn is called by its name alone, which there's room for, and its
+/// tooltip, by its item, has the rest.
+#[test]
+fn whats_worn_is_named_briefly() {
+    let content = defaria_core::testing::test_content(&[(
+        "items/rig.json5",
+        r#"{ name: "Rig", texture: "fixture:thatch", hardness: 1, category: "fixture:tools",
+             properties: { strap: { name: "Strap", values: ["long", "short"] } },
+             wear: { slots: ["back"], adds: { max_weight: 10 } } }"#,
+    )]);
+    let rig = ItemStack::one(content.default_item("test:rig").unwrap());
+    let full = content.item_full_name(rig.item).unwrap();
+    assert!(full.len() > "Rig".len(), "{full}");
+    let (mut app, _) = app(
+        Inventory::new(),
+        Worn([("back".to_owned(), rig.clone())].into()),
+    );
+    app.insert_resource(content);
+    app.update();
+    let world = app.world_mut();
+    let mut names = world.query::<(&WornName, &Text)>();
+    let name = (names.iter(world)).find(|(WornName(slot), _)| slot == "back");
+    assert_eq!(name.unwrap().1.0, "Rig");
 }

@@ -12,26 +12,20 @@ hold KeyC 1                      # survival: no catalog
 wait 2
 hold KeyE 1                      # open the inventory
 wait 3
-cursor 252 328                   # pick the first stack
-wait 1
-hold MouseLeft 1
+click Inventory list: Dirt       # its page
 wait 3
 screenshot target/scenarios/trash/1-picked.png
 wait 1
-cursor 562 596                   # Trash: only asks
-wait 1
-hold MouseLeft 1
+click Page foot: Trash           # only asks
 wait 3
 screenshot target/scenarios/trash/2-asked.png
 wait 1
 hold Escape 1                    # back to the inventory, nothing lost
 wait 3
 inspect Inventory
-cursor 562 596
-wait 1
-hold MouseLeft 1
+click Page foot: Trash
 wait 2
-cursor 690 414                   # Trash 16, half of them
+point Trash prompt: Trash 16     # half of them
 wait 3
 screenshot target/scenarios/trash/3-half.png
 wait 1
@@ -44,12 +38,8 @@ cursor 252 458                   # the bucket, below the rest
 wait 1
 scroll -10
 wait 3
-cursor 252 480
-wait 1
-hold MouseLeft 1
-wait 1
-cursor 562 596
-wait 1
-hold MouseLeft 1
+click Inventory list: Bucket
+wait 3
+click Page foot: Trash
 wait 3
 screenshot target/scenarios/trash/5-a-full-bucket.png

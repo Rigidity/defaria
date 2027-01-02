@@ -10,8 +10,11 @@ scale: power only went along the ground, one thin wire slowed every machine
 on its network, nothing made what the player makes by hand, every crate
 took everything, and nothing in the world showed which way a line ran.
 
-**Decision.** All provisional, for the user to play and decide on
-(`assets/trial-mods/automation`):
+**Decision.** Provisional, for the user to play and decide on
+(`assets/trial-mods/automation`), but for three things they've settled
+(2027-01-02): each wire limits its own stretch, in the base game too; a
+block built through a cable leaves it up; and the trial's solar panels make
+200 W.
 
 - *Cables* (`conduit.spans`) are edges of the same networks wires make
   (`network/spans.rs`), so merging, splitting, freezing and saving are
@@ -40,7 +43,7 @@ took everything, and nothing in the world showed which way a line ran.
 **What's wrong with it.** The way power takes is the shortest with room,
 not what electricity does, and the arrows show one way of several that
 would do. A cable is drawn as one thing between two voxels, not the land it
-crosses, so a block put in its way later doesn't cut it. Fluid
+crosses, so nothing notices a block put in its way later. Fluid
 networks are still one tank limited by their slowest pipe. A chosen
 recipe's own parts aren't made for it: a Fabricator needs another for each
 step. Crates keep to kinds they've been shown, not tags.
@@ -54,6 +57,54 @@ field to type one in would do away with them.
 
 **When to revisit.** After the user has played the trial. What they keep
 moves into the base game with a recipe of its own; the rest goes.
+
+## Crafting asks for a result, which the client splits by recipe (2027-01-01)
+
+**Context.** Several hand recipes can make the same thing: a metal's chunks
+come out of its ore in any rock. Players think of the chunks, not of which
+ore they have how many of.
+
+**Decision.** An item's page uses every known recipe for exactly that item
+together, the one under **Use first** before the others, and says what all
+that takes and gives. A click on an ingredient leaves it alone. The client
+plans this (`inventory_screen::outcome`, with the server's own planner) and
+sends a `ClientMessage::Craft` for each recipe it takes, with the ingredients
+to `keep` (at most `MAX_KEEP`).
+
+**What's wrong with it.** Requests sent together aren't one job: if the
+second is refused (the queue's full), the first is still made. What an
+ingredient that's made first is made of is load order, but for what's kept.
+
+**What should replace it.** One request for a result, planned by the server.
+
+**When to revisit.** When a mod has many ways to make one thing, or players
+want the queue to show one job for it.
+
+## An item's page says its numbers in the engine's words (2027-01-01)
+
+**Context.** An item's page in the inventory shows what it's like in
+numbers, and beside what it would replace: a tool's speed with another part,
+a pipe beside the one that's carried.
+
+**Decision.** `inventory_screen::attributes` lists them in Rust: each is
+something the engine itself reads from an item's file (a tool's damage and
+heat, food, wear, a conduit's rate), with its name, its unit and which way is
+better. So another mod's items have them without saying anything, and none
+names a mod's content. A part's are those of the tool it goes on that another
+material there would change.
+
+**What's wrong with it.** The names can't be changed or translated by a mod,
+as the rest of the interface's words can't. A stat only a mod's scripts read
+isn't shown, nor can a mod hide a number or say that less is better. Some of
+what the engine reads is left out too: a machine's energy, tanks and speed,
+how softly a flight pack lands, and how far a tool's wear goes.
+
+**What should replace it.** A kind of file for stats, which says what one is
+called, its unit, which way is better and where it shows, for the engine's own
+stats as well.
+
+**When to revisit.** When a mod's item has a number of its own that players
+should compare, or with translations.
 
 ## Optional longer visual falloff (2026-12-30)
 
@@ -1607,9 +1658,9 @@ like the queue's weight prompt, cancellation and time labels, live in
 the client until the UI has a shared catalogue of translatable strings.
 
 **What's wrong with it.**
-- Which recipe makes a missing ingredient is load order, not the
-  player's choice: with two ways to make sticks, the first that works is
-  used, even if the player would rather keep its ingredients.
+- Which recipe makes a missing ingredient is load order: with two ways to
+  make sticks, the first that works is used, unless the player keeps its
+  ingredients on the page.
 - The planner is a depth-first search with a budget (12 deep, 20,000
   recipes tried a plan), not an optimiser: it can miss a plan that
   exists when the first ingredients it picks starve a later input.
@@ -1624,8 +1675,8 @@ the client until the UI has a shared catalogue of translatable strings.
 - The base game's torch (a stick and leaves) stands in until the game
   has a fuel to make one from.
 
-**What should replace it.** Recipe choice (a preferred recipe per item,
-or one the player picks from the tooltip), a saved queue, known
+**What should replace it.** A preferred recipe for each ingredient, a saved
+queue, known
 recipes kept per player, and conditions on hand recipes (a block within
 reach) once the content needs them.
 
@@ -6243,7 +6294,7 @@ between releases while worlds keep playing.
 it on the ground, where it lies for five minutes and is collected again
 by walking past.
 
-**Decision (provisional, for the designer).** The picked item's row in
+**Decision (provisional, for the designer).** A carried item's page on
 the inventory screen has a **Trash** button, apart from the ones that
 drop. It opens a prompt over the inventory
 (`defaria_client::inventory_screen::trash`) that shows the exact copies,
@@ -6257,8 +6308,7 @@ its data, how many, and how many the player had when asked.
   closes, and the server (`defaria_server::inventory::trash`) destroys
   none: on a slow connection the client may not know yet.
 - **A second click does nothing.** Once the prompt closes, by a button or
-  by itself, what was under it can't be clicked for half a second, since
-  in creative a click on an item throws one away.
+  by itself, what was under it can't be clicked for half a second.
 - **No undo.** A bin that holds the last thing trashed would need saving,
   or lose it on leaving, and would weigh something or nothing. The prompt
   is protection enough without state of its own.
@@ -6832,14 +6882,14 @@ cannot continue an excavated tunnel. A bit in the mesh tag shares the
 existing fade binding so this stays independent of the light at the eye.
 See scenarios/cave-edges.txt for a shaft and a long lit tunnel.
 
-## Creative shows matching variants in a named palette (2026-12-31)
+## Creative names every variant on its item's page (2026-12-31, 2027-01-01)
 
-A catalog group opens on its own so players can compare colors and
-materials by name without hovering over each icon. Back keeps the search
-and scroll position. Editing the search starts a new catalog search.
-Names and properties come from the mods. The client lays out the slots
-and supplies “Back to catalog” and “View … variants” until the UI has a
-shared catalog of translatable strings.
+Players compare colors and materials by name without hovering over each
+icon. That was a palette of a catalog group's own; now it's rows of named
+choices on the item's page, one for each property, as crafting has. Back
+keeps the search and scroll position. Names and properties come from the
+mods. The client supplies its own words, such as “Back” and “Made by”, until
+the UI has a shared catalog of translatable strings.
 
 ## Portable power readouts
 

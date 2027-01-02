@@ -30,8 +30,9 @@ use crate::{
 
 /// A change to the parts of a tool. Tools are named by
 /// [`ItemData::copy`], and loose parts as anything carried is
-/// ([`ItemStack::is`]).
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+/// ([`ItemStack::is`]). One with another copy is another change, however
+/// alike the two are.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub enum PartsChange {
     /// Fit `with` to `tool` as `part` of its parts (an index into
     /// `Content::parts`), and take off the one it has.
@@ -48,6 +49,34 @@ pub enum PartsChange {
         item: ItemState,
         parts: Vec<ItemStack>,
     },
+}
+
+impl PartialEq for PartsChange {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (
+                Self::Swap { tool, part, with },
+                Self::Swap {
+                    tool: on,
+                    part: at,
+                    with: other,
+                },
+            ) => (tool, part) == (on, at) && with.identical(other),
+            (Self::TakeApart { tool }, Self::TakeApart { tool: other }) => tool == other,
+            (
+                Self::Assemble { item, parts },
+                Self::Assemble {
+                    item: kind,
+                    parts: others,
+                },
+            ) => {
+                item == kind
+                    && parts.len() == others.len()
+                    && (parts.iter().zip(others)).all(|(part, other)| part.identical(other))
+            }
+            (Self::Swap { .. } | Self::TakeApart { .. } | Self::Assemble { .. }, _) => false,
+        }
+    }
 }
 
 /// Why a [`PartsChange`] can't be made.
@@ -135,7 +164,7 @@ fn swap(
     if !only_worn(content, entry) {
         return Err(Refused::HasData);
     }
-    let mut off = ItemStack::one(content.part(before.item, part).ok_or(Refused::DoesntFit)?);
+    let off = part_on(content, &before, part).ok_or(Refused::DoesntFit)?;
     let wears = content.parts(before.item)[part].wears;
     if item == before.item && (!wears || entry.data == before.data) {
         return Err(Refused::Same);
@@ -148,14 +177,26 @@ fn swap(
             if !only_worn(content, &before) {
                 return Err(Refused::HasData);
             }
-            off.data.table = after.data.table.take();
             after.data.table = on.data.table;
         }
-        off.data.wear = after.data.wear;
         after.data.wear = on.data.wear;
     }
     inventory.add(content, off);
     Ok(())
+}
+
+/// Part `index` of `tool`, as it is off it: as worn, and with its charge, if
+/// those are that part's.
+pub fn part_on(content: &Content, tool: &ItemStack, index: usize) -> Option<ItemStack> {
+    let mut part = ItemStack::one(content.part(tool.item, index)?);
+    if content.parts(tool.item)[index].wears {
+        part.data.wear = tool.data.wear;
+        // Anything else the tool has is its own.
+        if crate::portable::Cell::read(content, tool).is_some() {
+            part.data.table = tool.data.table.clone();
+        }
+    }
+    Some(part)
 }
 
 fn take_apart(
@@ -169,13 +210,8 @@ fn take_apart(
         return Err(Refused::HasData);
     }
     let mut off = Vec::new();
-    for (index, part) in content.parts(tool.item).iter().enumerate() {
-        let mut stack = ItemStack::one(content.part(tool.item, index).ok_or(Refused::DoesntFit)?);
-        if part.wears {
-            stack.data.table = tool.data.table.clone();
-            stack.data.wear = tool.data.wear;
-        }
-        off.push(stack);
+    for index in 0..content.parts(tool.item).len() {
+        off.push(part_on(content, &tool, index).ok_or(Refused::DoesntFit)?);
     }
     inventory.remove_copy(copy);
     for stack in off {

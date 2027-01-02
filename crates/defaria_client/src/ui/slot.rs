@@ -19,6 +19,7 @@ use bevy::{picking::hover::Hovered, prelude::*};
 
 use super::contents::contents_lines;
 use super::fluid::{bright_fluid_color, fluid_name, format_fluid};
+use super::format::format_energy;
 use super::{ItemIcon, Tooltip, UiTheme, UiWidgetSystems, icon::show_icons};
 use defaria_core::{
     content::{BlockState, Content, ItemBar, ItemState},
@@ -33,7 +34,6 @@ impl Plugin for SlotPlugin {
     fn build(&self, app: &mut App) {
         app.register_type::<ItemSlot>()
             .register_type::<OwnTooltip>()
-            .register_type::<SlotNameShown>()
             .register_type::<SlotBadge>()
             .add_systems(
                 PostUpdate,
@@ -83,6 +83,9 @@ pub struct ItemSlot {
     /// A last line for the tooltip: why it can't go where a click would put
     /// it.
     pub note: Option<String>,
+    /// What's in it is described beside it, so the tooltip, which would
+    /// cover that, is only the note.
+    pub explained: bool,
 }
 
 /// What a fluid container in a slot holds, to show.
@@ -136,12 +139,6 @@ impl ItemSlot {
 #[reflect(Component)]
 pub struct OwnTooltip;
 
-/// Spawned with a name beside its icon. Only show a tooltip if it adds
-/// information, so a name alone never covers the next choice.
-#[derive(Component, Reflect)]
-#[reflect(Component)]
-pub(crate) struct SlotNameShown;
-
 /// The icon inside an [`ItemSlot`].
 #[derive(Component, Debug, Clone, Copy)]
 struct SlotIcon;
@@ -193,13 +190,13 @@ pub fn durability_text(durability: Durability, part: Option<&str>) -> String {
     format!("Durability: {left} of {most}")
 }
 
+/// How much a power cell holds, as energy is written everywhere.
 pub fn charge_text(cell: defaria_core::portable::Cell) -> String {
-    let capacity = f64::from(cell.capacity) / 1000.;
-    if cell.charge < 100 {
-        format!("{} J / {capacity:.1} kJ", cell.charge)
-    } else {
-        format!("{:.1} / {capacity:.1} kJ", f64::from(cell.charge) / 1000.)
-    }
+    format!(
+        "{} of {}",
+        format_energy(u64::from(cell.charge)),
+        format_energy(u64::from(cell.capacity))
+    )
 }
 
 pub fn cell_description(cell: defaria_core::portable::Cell) -> String {
@@ -462,21 +459,12 @@ fn ring_gradient(fraction: f32, color: Color, track: Color) -> BorderGradient {
 /// Passes each changed slot's item to its icon, count and tooltip.
 fn show_slot_items(
     content: Res<Content>,
-    mut slots: Query<
-        (
-            &ItemSlot,
-            &Children,
-            &mut Tooltip,
-            Has<OwnTooltip>,
-            Has<SlotNameShown>,
-        ),
-        Changed<ItemSlot>,
-    >,
+    mut slots: Query<(&ItemSlot, &Children, &mut Tooltip, Has<OwnTooltip>), Changed<ItemSlot>>,
     mut icons: Query<&mut ItemIcon, With<SlotIcon>>,
     badges: Query<&Children, With<SlotBadge>>,
     mut counts: Query<&mut Text, With<SlotCount>>,
 ) {
-    for (slot, children, mut tooltip, own, named) in &mut slots {
+    for (slot, children, mut tooltip, own) in &mut slots {
         // Its name, property values and description.
         let mut text = match &slot.missing {
             Some(name) => missing_text(name),
@@ -484,7 +472,6 @@ fn show_slot_items(
                 .and_then(|item| content.item_tooltip(item))
                 .unwrap_or_default(),
         };
-        let item_text_len = text.len();
         if let Some(fluid) = slot.fluid.filter(|_| slot.item.is_some()) {
             text = format!("{text}\n{}", fluid.describe(&content));
         }
@@ -523,21 +510,14 @@ fn show_slot_items(
                 text = format!("{text}\n{line}");
             }
         }
+        if slot.explained {
+            text.clear();
+        }
         if let Some(note) = &slot.note {
             text = match text.is_empty() {
                 true => note.clone(),
                 false => format!("{text}\n{note}"),
             };
-        }
-        // The palette already includes the item's properties in its name.
-        // Keep the full tooltip for descriptions and extra slot details.
-        if named
-            && text.len() == item_text_len
-            && slot
-                .item
-                .is_some_and(|item| content.item_about(item).is_none())
-        {
-            text.clear();
         }
         if !own && tooltip.0 != text {
             tooltip.0 = text;
@@ -847,37 +827,29 @@ mod tests {
         assert_eq!(moon(&mut app), Display::None);
     }
 
+    /// A slot of what's described beside it has nothing more to say than
+    /// its note.
     #[test]
-    fn a_named_slot_only_shows_a_tooltip_for_extra_information() {
+    fn an_explained_slots_tooltip_is_only_its_note() {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
             .insert_resource(fixture().clone())
             .init_resource::<UiTheme>()
             .add_plugins(SlotPlugin);
         let stone = fixture().default_item("fixture:stone").unwrap();
+        let explained = ItemSlot {
+            explained: true,
+            ..ItemSlot::item(stone)
+        };
         let slot = app
             .world_mut()
-            .spawn((
-                item_slot(&UiTheme::default(), ItemSlot::item(stone)),
-                SlotNameShown,
-            ))
+            .spawn(item_slot(&UiTheme::default(), explained))
             .id();
         app.update();
-        assert!(app.world().get::<Tooltip>(slot).unwrap().0.is_empty());
+        assert_eq!(app.world().get::<Tooltip>(slot).unwrap().0, "");
         app.world_mut().get_mut::<ItemSlot>(slot).unwrap().note = Some("Heavy".to_owned());
         app.update();
-        assert_eq!(app.world().get::<Tooltip>(slot).unwrap().0, "Stone\nHeavy");
-
-        // A handle alone adds nothing, but the pickaxe has a description too.
-        for (id, empty) in [("fixture:wrench", true), ("fixture:pickaxe", false)] {
-            let item = fixture().default_item(id).unwrap();
-            *app.world_mut().get_mut::<ItemSlot>(slot).unwrap() = ItemSlot::item(item);
-            app.update();
-            assert_eq!(
-                app.world().get::<Tooltip>(slot).unwrap().0.is_empty(),
-                empty
-            );
-        }
+        assert_eq!(app.world().get::<Tooltip>(slot).unwrap().0, "Heavy");
     }
 }
 

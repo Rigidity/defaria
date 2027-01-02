@@ -10,6 +10,8 @@ use bevy::prelude::Reflect;
 
 pub const CHARGE: &str = "stored_joules";
 pub const CAPACITY: &str = "cell_capacity";
+/// What a tool draws from its cell while it works, in watts, as a stat of it.
+pub const WORK_WATTS: &str = "work_watts";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Cell {
@@ -106,7 +108,7 @@ pub fn spend(content: &Content, worn: &mut Worn, cost: u32) -> bool {
 }
 
 pub fn hit_cost(content: &Content, item: Option<ItemState>, seconds: f32) -> u32 {
-    item.and_then(|id| content.item_state(id)?.stat("work_watts"))
+    item.and_then(|id| content.item_state(id)?.stat(WORK_WATTS))
         .map_or(0, |watts| (watts * seconds).ceil() as u32)
 }
 
@@ -136,8 +138,14 @@ fn debit(watts: u32, credit: u32) -> (u32, u32) {
     (cost as u32, ((cost * hz) as i64 - needed) as u32)
 }
 
+/// The lift that what's worn gives.
 pub fn lift(content: &Content, worn: &Worn) -> Option<Lift> {
-    let (stack, cell) = supply(content, worn)?;
+    lift_of(content, supply(content, worn)?.0)
+}
+
+/// The lift `stack` gives once it's worn.
+pub fn lift_of(content: &Content, stack: &ItemStack) -> Option<Lift> {
+    let cell = Cell::read(content, stack)?;
     let state = content.item_state(stack.item)?;
     let watts = state.stat("lift_watts")? as u32;
     let lift = Lift {

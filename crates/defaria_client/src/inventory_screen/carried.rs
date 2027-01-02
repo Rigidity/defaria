@@ -1,7 +1,8 @@
-//! What the player carries, as the left half of every menu shows it: its
-//! weight, buttons to sort it and a box to search it, the items, and the
-//! one picked at the bottom, with buttons to drop it (or [`trash`](super::trash)
-//! it) or put it in the machine whose menu it is.
+//! What the player carries, as the left of every menu shows it: its weight,
+//! buttons to sort it and a box to search it, and the items. On the inventory
+//! screen ([`pack`]) what they wear is there too, and what's picked has a
+//! page of its own (`page`). In another menu ([`carried`]) it's at the bottom, with
+//! buttons to put it in the machine whose menu it is.
 //!
 //! - **Clicking** an item picks it, as well as whatever a click does there
 //!   (into a machine, one of it goes in).
@@ -19,23 +20,19 @@ use bevy::{
 };
 
 use super::{
-    list::{EntryClicks, ItemList, ListSource, ListSystems, Owner, item_list},
+    list::{EntryClicks, ItemList, ListSource, ListSystems, OpensPage, Owner, item_list},
+    page::{Page, draw::PageNodes},
     screen::{WeightBar, WeightLabel, heading, rule},
     search::SearchBox,
-    tool_parts::PartsButton,
-    trash::{ask_to_trash, trash_button},
-    worn::{WearButton, worn_row},
+    worn::worn_row,
 };
 use crate::{
-    frame::LEFT_COLUMNS,
+    frame::{LEFT_COLUMNS, dim_label},
     net::ToServer,
     session::GameState,
     settings::PlayerSettings,
     ui::format::format_weight,
-    ui::{
-        Bar, ItemIcon, Prominent, UiTheme, UiWidgetSystems, button, button_node, line_bar,
-        text_field,
-    },
+    ui::{Bar, ItemIcon, Prominent, UiTheme, UiWidgetSystems, button, line_bar, text_field},
 };
 use defaria_core::{
     content::Content,
@@ -51,10 +48,10 @@ impl Plugin for CarriedPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<PickedItem>()
             .register_type::<SortButton>()
-            .register_type::<ItemButton>()
+            .register_type::<PutButton>()
             .add_observer(pick_item)
             .add_observer(choose_sort)
-            .add_observer(use_picked)
+            .add_observer(put_picked)
             .add_systems(OnEnter(GameState::Playing), forget_pick)
             // After the screen spawns, so it opens showing the pick.
             .add_systems(Update, show_picked.after(ListSystems))
@@ -66,13 +63,21 @@ impl Plugin for CarriedPlugin {
 const SEARCH_WIDTH: f32 = 160.0;
 /// How tall a line of the picked item's row is, whatever it is.
 const PICKED_HEIGHT: f32 = 40.0;
-/// Between its lines, where its buttons are under it.
-const PICKED_GAP: f32 = 8.0;
 
 /// What the player picked of what they carry: a kind of item, or one copy
 /// of a unique one (as it was when it was picked).
-#[derive(Resource, Debug, Clone, Default, PartialEq)]
+#[derive(Resource, Debug, Clone, Default)]
 pub struct PickedItem(pub Option<ItemStack>);
+
+/// Two copies just alike aren't the same pick.
+impl PartialEq for PickedItem {
+    fn eq(&self, other: &Self) -> bool {
+        match (&self.0, &other.0) {
+            (Some(a), Some(b)) => a.identical(b),
+            (a, b) => a.is_none() && b.is_none(),
+        }
+    }
+}
 
 impl PickedItem {
     pub fn is(&self, stack: &ItemStack) -> bool {
@@ -80,20 +85,11 @@ impl PickedItem {
     }
 }
 
-/// What the picked item's buttons do with it.
-#[derive(Reflect, Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ItemUse {
-    /// Throw it into the world.
-    Drop,
-    /// Put it in the machine whose menu it is.
-    Put,
-}
-
-/// One of the picked item's buttons: for one of it, or for all.
+/// A button that puts the picked item in the machine whose menu it is: one
+/// of it, or all.
 #[derive(Component, Reflect, Debug, Clone, Copy, PartialEq, Eq)]
 #[reflect(Component)]
-pub struct ItemButton {
-    pub does: ItemUse,
+pub struct PutButton {
     pub all: bool,
 }
 
@@ -105,7 +101,7 @@ pub struct SortButton(pub SortItems);
 
 /// The row of the picked item, hidden while there's none.
 #[derive(Component, Debug, Clone, Copy)]
-struct PickedRow(ItemUse);
+struct PickedRow;
 
 /// What shows in its place then.
 #[derive(Component, Debug, Clone, Copy)]
@@ -120,21 +116,58 @@ struct PickedName;
 #[derive(Component, Debug, Clone, Copy)]
 struct PickedAmount;
 
-/// What the player carries, filling `half` of a menu's frame. Items go to
-/// `sends_to` when clicked, and `does` is what the picked one's buttons
-/// do. `extra` goes on the list's node.
-pub fn carried(
-    half: &mut ChildSpawnerCommands,
-    theme: &UiTheme,
-    sends_to: Option<ListSource>,
-    does: ItemUse,
-    extra: impl Bundle,
-) {
-    let dim = || (theme.text_font(), TextColor(theme.text_dim));
+/// What the player carries, filling `half` of a menu's frame, with the
+/// picked item and its buttons under it. `extra` goes on the list's node.
+pub fn carried(half: &mut ChildSpawnerCommands, theme: &UiTheme, extra: impl Bundle) {
+    weight(half, theme);
+    sorts_and_search(half, theme);
+    items(half, theme, extra);
+    half.spawn(rule(theme));
+    half.spawn(Node {
+        height: px(PICKED_HEIGHT),
+        flex_shrink: 0.0,
+        align_items: AlignItems::Center,
+        ..default()
+    })
+    .with_children(|bottom| {
+        bottom.spawn((PickedHint, dim_label(theme, "Click an item to pick it.")));
+        picked_row(bottom, theme);
+    });
+}
+
+/// What the player wears and carries, filling `half` of the inventory
+/// screen's frame. Clicking an item opens its page, and that's where what to
+/// do with it is.
+pub fn pack(half: &mut ChildSpawnerCommands, theme: &UiTheme) {
+    weight(half, theme);
+    worn_row(half);
+    sorts_and_search(half, theme);
+    items(half, theme, OpensPage);
+}
+
+/// The buttons that sort the items, and the box that searches them.
+fn sorts_and_search(half: &mut ChildSpawnerCommands, theme: &UiTheme) {
+    half.spawn(Node {
+        align_items: AlignItems::Center,
+        justify_content: JustifyContent::SpaceBetween,
+        ..default()
+    })
+    .with_children(|row| {
+        sorts(row, theme);
+        row.spawn((SearchBox, text_field(theme, SEARCH_WIDTH, "Search", 64)));
+    });
+}
+
+fn weight(half: &mut ChildSpawnerCommands, theme: &UiTheme) {
     half.spawn(heading(
         theme,
         "You carry",
-        (WeightLabel, Text::default(), dim()),
+        (
+            WeightLabel,
+            Text::default(),
+            theme.text_font(),
+            TextColor(theme.text_dim),
+        ),
     ));
     let empty = Bar {
         fraction: 0.0,
@@ -142,68 +175,43 @@ pub fn carried(
         vertical: false,
     };
     half.spawn((WeightBar, line_bar(theme, empty, percent(100))));
-    // Where there's room, and no machine to fill.
-    if does == ItemUse::Drop {
-        worn_row(half);
-    }
-    half.spawn(Node {
-        align_items: AlignItems::Center,
-        justify_content: JustifyContent::SpaceBetween,
+}
+
+fn sorts(parent: &mut ChildSpawnerCommands, theme: &UiTheme) {
+    let sorts = Node {
+        column_gap: px(16),
         ..default()
-    })
-    .with_children(|row| {
-        let sorts = Node {
-            column_gap: px(16),
-            ..default()
-        };
-        row.spawn(sorts).with_children(|sorts| {
-            for sort in SortItems::ALL {
-                sorts.spawn((
-                    SortButton(sort),
-                    Node {
-                        padding: UiRect::vertical(px(8)),
-                        ..default()
-                    },
-                    children![(Text::new(sort_name(sort)), dim(), Pickable::IGNORE)],
-                ));
-            }
-        });
-        row.spawn((SearchBox, text_field(theme, SEARCH_WIDTH, "Search", 64)));
-    });
-    let list = ItemList {
-        source: ListSource::Inventory(Owner::LocalPlayer),
-        sends_to,
     };
-    let extra = (Name::new("Inventory list"), extra);
-    item_list(half, theme, list, LEFT_COLUMNS, extra);
-    half.spawn(rule(theme));
-    let height = if buttons_under(does) {
-        2.0 * PICKED_HEIGHT + PICKED_GAP
-    } else {
-        PICKED_HEIGHT
-    };
-    half.spawn(Node {
-        height: px(height),
-        flex_shrink: 0.0,
-        align_items: AlignItems::Center,
-        ..default()
-    })
-    .with_children(|bottom| {
-        bottom.spawn((PickedHint, Text::new("Click an item to pick it."), dim()));
-        picked_row(bottom, theme, does);
+    parent.spawn(sorts).with_children(|sorts| {
+        for sort in SortItems::ALL {
+            sorts.spawn((
+                SortButton(sort),
+                Node {
+                    padding: UiRect::vertical(px(8)),
+                    ..default()
+                },
+                children![dim_label(theme, sort_name(sort))],
+            ));
+        }
     });
 }
 
-/// Whether the picked item's buttons are on a line of their own under its
-/// name, which there'd be no room left for beside them.
-fn buttons_under(does: ItemUse) -> bool {
-    does == ItemUse::Drop
+fn items(half: &mut ChildSpawnerCommands, theme: &UiTheme, extra: impl Bundle) {
+    let list = ItemList {
+        source: ListSource::Inventory(Owner::LocalPlayer),
+    };
+    item_list(
+        half,
+        theme,
+        list,
+        LEFT_COLUMNS,
+        (Name::new("Inventory list"), extra),
+    );
 }
 
 /// The picked item: its icon, name, and how many there are and what they
 /// weigh, then its buttons.
-fn picked_row(bottom: &mut ChildSpawnerCommands, theme: &UiTheme, does: ItemUse) {
-    let under = buttons_under(does);
+fn picked_row(bottom: &mut ChildSpawnerCommands, theme: &UiTheme) {
     let line = |width| Node {
         width,
         height: px(PICKED_HEIGHT),
@@ -213,18 +221,10 @@ fn picked_row(bottom: &mut ChildSpawnerCommands, theme: &UiTheme, does: ItemUse)
     };
     bottom
         .spawn((
-            PickedRow(does),
+            PickedRow,
             Node {
                 display: Display::None,
-                width: percent(100),
-                column_gap: px(8),
-                row_gap: px(PICKED_GAP),
-                flex_direction: if under {
-                    FlexDirection::Column
-                } else {
-                    FlexDirection::Row
-                },
-                ..default()
+                ..line(percent(100))
             },
         ))
         .with_children(|row| {
@@ -237,10 +237,14 @@ fn picked_row(bottom: &mut ChildSpawnerCommands, theme: &UiTheme, does: ItemUse)
                 .with_children(|about| picked_words(about, theme));
             let buttons = Node {
                 flex_shrink: 0.0,
-                ..line(if under { percent(100) } else { auto() })
+                ..line(auto())
             };
-            row.spawn(buttons)
-                .with_children(|buttons| picked_buttons(buttons, theme, does));
+            row.spawn(buttons).with_children(|row| {
+                row.spawn((PutButton { all: false }, button(theme, "Put 1")));
+                // What a machine's menu is for.
+                let all = PutButton { all: true };
+                row.spawn((all, Prominent, button(theme, "Put all")));
+            });
         });
 }
 
@@ -280,47 +284,6 @@ fn picked_words(about: &mut ChildSpawnerCommands, theme: &UiTheme) {
             TextColor(theme.text_dim),
         ));
     });
-    // For a tool or a part of one, where its parts can be shown.
-    about
-        .spawn((PartsButton, button(theme, "Parts")))
-        .insert(Node {
-            display: Display::None,
-            ..button_node(theme)
-        });
-}
-
-fn picked_buttons(row: &mut ChildSpawnerCommands, theme: &UiTheme, does: ItemUse) {
-    let verb = match does {
-        ItemUse::Drop => "Drop",
-        ItemUse::Put => "Put",
-    };
-    let one = ItemButton { does, all: false };
-    if does == ItemUse::Drop {
-        // First, where the way to use it is looked for.
-        row.spawn((WearButton, button(theme, "Wear"))).insert(Node {
-            display: Display::None,
-            ..button_node(theme)
-        });
-    }
-    row.spawn((one, button(theme, format!("{verb} 1"))));
-    let all = ItemButton { does, all: true };
-    let mut all = row.spawn((all, button(theme, format!("{verb} all"))));
-    match does {
-        // At the other end, so it isn't clicked by mistake for these.
-        ItemUse::Drop => {
-            let end = Node {
-                margin: UiRect::left(auto()),
-                ..default()
-            };
-            row.spawn(end).with_children(|end| {
-                end.spawn(trash_button(theme)).observe(ask_to_trash);
-            });
-        }
-        // What a machine's menu is for; throwing everything away isn't.
-        ItemUse::Put => {
-            all.insert(Prominent);
-        }
-    }
 }
 
 fn sort_name(sort: SortItems) -> &'static str {
@@ -336,13 +299,29 @@ fn forget_pick(mut picked: ResMut<PickedItem>) {
     picked.set_if_neq(PickedItem::default());
 }
 
-/// A click on an item the player carries picks it.
-fn pick_item(click: On<PointerClick>, clicks: EntryClicks, mut picked: ResMut<PickedItem>) {
+/// A click on an item the player carries picks it, and opens its page if the
+/// list it's in has one.
+fn pick_item(
+    click: On<PointerClick>,
+    clicks: EntryClicks,
+    parents: Query<&ChildOf>,
+    lists: Query<(), With<OpensPage>>,
+    scrolled: Option<Single<&ScrollPosition, With<PageNodes>>>,
+    mut picked: ResMut<PickedItem>,
+    mut page: ResMut<Page>,
+) {
     let Some(entry) = clicks.clicked(&click) else {
         return;
     };
-    if entry.source == ListSource::Inventory(Owner::LocalPlayer) && !picked.is(&entry.stack) {
-        picked.0 = Some(entry.stack.clone());
+    if entry.source == ListSource::Inventory(Owner::LocalPlayer) {
+        let mut above = parents.iter_ancestors(click.entity);
+        if above.any(|list| lists.contains(list)) {
+            let scrolled = scrolled.map_or(Vec2::ZERO, |scrolled| scrolled.0);
+            page.open_carried(&picked, scrolled);
+        }
+        if !picked.is(&entry.stack) {
+            picked.0 = Some(entry.stack.clone());
+        }
     }
 }
 
@@ -399,24 +378,6 @@ pub(super) fn full_name(content: &Content, stack: &ItemStack) -> String {
         .unwrap_or_default()
 }
 
-/// Leave room beside Parts by putting the extra properties with the weight.
-fn picked_lines(content: &Content, stack: &ItemStack, does: ItemUse) -> (String, String) {
-    let full = full_name(content, stack);
-    let amount = amount_text(content, stack);
-    // On a machine, Put buttons use the right side of both lines.
-    if buttons_under(does)
-        && stack.data.missing.is_none()
-        && content
-            .item_of(stack.item)
-            .is_some_and(|item| !item.parts.is_empty())
-        && let Some(name) = content.item_name(stack.item)
-        && let Some(extra) = full.strip_prefix(name).filter(|s| !s.is_empty())
-    {
-        return (name.to_owned(), format!("{}  {amount}", extra.trim()));
-    }
-    (full, amount)
-}
-
 /// The player's stack of the kind picked, if they still have any.
 pub(super) fn picked_stack<'a>(
     picked: &PickedItem,
@@ -459,10 +420,7 @@ fn show_picked(
     for mut icon in &mut icons {
         icon.set_if_neq(ItemIcon(Some(stack.item)));
     }
-    let Some((row, _)) = rows.iter().next() else {
-        return;
-    };
-    let (name, amount) = picked_lines(&content, stack, row.0);
+    let (name, amount) = (full_name(&content, stack), amount_text(&content, stack));
     for mut text in &mut names {
         text.set_if_neq(Text(name.clone()));
     }
@@ -471,10 +429,10 @@ fn show_picked(
     }
 }
 
-/// The picked item's buttons ask the server to drop it or put it in.
-fn use_picked(
+/// The picked item's buttons ask the server to put it in.
+fn put_picked(
     pressed: On<Activate>,
-    buttons: Query<&ItemButton>,
+    buttons: Query<&PutButton>,
     picked: Res<PickedItem>,
     player: Option<Single<&Inventory, With<LocalPlayer>>>,
     mut to_server: MessageWriter<ToServer>,
@@ -486,15 +444,11 @@ fn use_picked(
         return;
     };
     let count = if button.all { stack.count } else { 1 };
-    let kind = stack.clone();
-    to_server.write(ToServer(match button.does {
-        ItemUse::Drop => ClientMessage::Drop(ItemStack { count, ..kind }),
-        ItemUse::Put => ClientMessage::Transfer(Transfer::IntoMachine {
-            kind,
-            count,
-            first: None,
-        }),
-    }));
+    to_server.write(ToServer(ClientMessage::Transfer(Transfer::IntoMachine {
+        kind: stack.clone(),
+        count,
+        first: None,
+    })));
 }
 
 #[cfg(test)]
@@ -502,41 +456,10 @@ mod tests {
     use super::*;
     use defaria_core::content::fixture;
 
-    #[test]
-    fn a_tools_extra_properties_go_with_its_weight() {
-        let content = fixture();
-        let stack = ItemStack::one(content.default_item("fixture:mallet").unwrap());
-        let (name, amount) = picked_lines(content, &stack, ItemUse::Drop);
-        assert_eq!(
-            picked_lines(content, &stack, ItemUse::Put).1,
-            amount_text(content, &stack)
-        );
-        assert_eq!(name, "Iron Mallet");
-        assert_eq!(
-            amount,
-            format!("(Handle: Oak)  {}", amount_text(content, &stack))
-        );
-    }
-
-    /// Only the inventory screen's row can trash: a machine's puts in.
-    #[test]
-    fn a_machines_menu_has_no_trash() {
-        for (does, trash) in [(ItemUse::Drop, 1), (ItemUse::Put, 0)] {
-            let mut world = World::new();
-            let theme = UiTheme::default();
-            (world.commands().spawn(Node::default()))
-                .with_children(|bottom| picked_row(bottom, &theme, does));
-            world.flush();
-            let mut names = world.query::<&Name>();
-            let found = names.iter(&world).filter(|name| name.as_str() == "Trash");
-            assert_eq!(found.count(), trash, "{does:?}");
-        }
-    }
-
     /// The picked item's row follows how many are left, and goes once
     /// there are none; its buttons ask for one or all.
     #[test]
-    fn the_picked_item_can_be_dropped() {
+    fn the_picked_item_can_be_put_in_a_machine() {
         let content = fixture();
         let stone = content.default_item("fixture:stone").unwrap();
         let mut inventory = Inventory::new();
@@ -546,12 +469,12 @@ mod tests {
             .insert_resource(content.clone())
             .init_resource::<PickedItem>()
             .add_message::<ToServer>()
-            .add_observer(use_picked)
+            .add_observer(put_picked)
             .add_systems(Update, show_picked);
         let player = app.world_mut().spawn((LocalPlayer, inventory)).id();
         let theme = UiTheme::default();
         (app.world_mut().commands().spawn(Node::default()))
-            .with_children(|bottom| picked_row(bottom, &theme, ItemUse::Drop));
+            .with_children(|bottom| picked_row(bottom, &theme));
         app.update();
         let shown = |app: &mut App| {
             let world = app.world_mut();
@@ -567,14 +490,19 @@ mod tests {
         assert_eq!(shown(&mut app), Some(format!("7, weigh {weight}")));
 
         let world = app.world_mut();
-        let mut buttons = world.query::<(Entity, &ItemButton)>();
+        let mut buttons = world.query::<(Entity, &PutButton)>();
         let buttons: Vec<_> = buttons.iter(world).map(|(e, b)| (e, b.all)).collect();
         for (entity, all) in buttons {
             app.world_mut().trigger(Activate { entity });
             let mut sent = app.world_mut().resource_mut::<Messages<ToServer>>();
             let sent: Vec<ClientMessage> = sent.drain().map(|ToServer(message)| message).collect();
             let count = if all { 7 } else { 1 };
-            assert_eq!(sent, [ClientMessage::Drop(ItemStack::new(stone, count))]);
+            let put = Transfer::IntoMachine {
+                kind: ItemStack::new(stone, 7),
+                count,
+                first: None,
+            };
+            assert_eq!(sent, [ClientMessage::Transfer(put)]);
         }
 
         let mut inventory = app.world_mut().get_mut::<Inventory>(player).unwrap();

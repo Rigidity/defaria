@@ -72,6 +72,8 @@
 //! | `hold <button> <frames>` | `press`, `wait <frames>`, `release`. |
 //! | `mouse <dx> <dy>` | Move the mouse by that many pixels this frame. |
 //! | `cursor <x> <y>` | Put the cursor at that pixel of the frame (0 0 is the top left), for pointing at UI. |
+//! | `point <words>` | Put the cursor in the middle of what says those words on screen: some text, such as a button's, or an item's slot, by its full name. It's what says just that, or else what starts with it or has it in it, whatever the case, and the first from the top of several. `point <place>: <words>` looks only in the part of the screen with that `Name`, if there is one (`point Recipes: Brindle Chunk`). The run fails if there's none in sight. Prefer it to `cursor`, which breaks when a layout changes. |
+//! | `click <words>` | `point <words>`, `wait 1`, `hold MouseLeft 1`. |
 //! | `scroll <lines>` | Turn the mouse wheel that many notches this frame: positive away from you (up), negative toward you. |
 //! | `screenshot <path.png>` | Save this frame as a PNG. |
 //! | `grain` | Print a texture-noise number for this frame (see below). |
@@ -189,6 +191,7 @@ mod capture;
 mod input;
 mod memory;
 mod pipelines;
+mod point;
 mod profile_report;
 mod runner;
 mod script;

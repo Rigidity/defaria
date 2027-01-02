@@ -37,7 +37,7 @@ use crate::{
     },
     quest_screen::list_heading,
     session::GameState,
-    ui::format::format_energy,
+    ui::format::{format_energy, format_range},
     ui::{
         ItemIcon, Mark, PickRow, UiScreen, UiTheme, fluid_name, format_fluid, mark, pick_row,
         row::{ROW_GAP, ROW_HEIGHT},
@@ -46,7 +46,8 @@ use crate::{
 };
 use defaria_core::{
     content::{
-        BlockState, Content, HAND, ItemState, MachineRecipes, Recipe, RecipeInput, RecipeOutput,
+        BlockState, Content, HAND, ItemOutput, ItemState, MachineRecipes, Recipe, RecipeInput,
+        RecipeOutput,
     },
     crafting::input_name,
     game_mode::GameMode,
@@ -248,6 +249,19 @@ impl Entry<'_> {
     }
 }
 
+/// Recipes by the file they're of, which are alike but for their materials,
+/// in the order they're loaded in.
+pub fn by_file<'a>(recipes: impl IntoIterator<Item = &'a Recipe>) -> Vec<Vec<&'a Recipe>> {
+    let mut files: Vec<Vec<&Recipe>> = Vec::new();
+    for recipe in recipes {
+        match (files.iter_mut()).find(|file| file[0].template() == recipe.template()) {
+            Some(file) => file.push(recipe),
+            None => files.push(vec![recipe]),
+        }
+    }
+    files
+}
+
 /// What the book lists: groups by who makes the recipes (`hand` first,
 /// then other tags by name), each the recipe files known, in load order,
 /// that take or give an item or fluid matching `query`. And how many recipe files
@@ -258,21 +272,12 @@ pub fn book<'a>(
     new: &dyn Fn(&str) -> bool,
     query: &ItemQuery,
 ) -> (Vec<(String, Vec<Entry<'a>>)>, usize, usize) {
-    let mut files: Vec<(&str, Vec<&Recipe>)> = Vec::new();
-    for recipe in &content.recipes {
-        match files
-            .iter_mut()
-            .find(|(file, _)| *file == recipe.template())
-        {
-            Some((_, recipes)) => recipes.push(recipe),
-            None => files.push((recipe.template(), vec![recipe])),
-        }
-    }
+    let files = by_file(&content.recipes);
     let repair_query = query.for_repairs();
     let total = files.len();
     let mut groups: BTreeMap<(bool, String), Vec<Entry>> = BTreeMap::new();
     let mut known_files = 0;
-    for (_, recipes) in &files {
+    for recipes in &files {
         let mine: Vec<&Recipe> = (recipes.iter().copied())
             .filter(|recipe| known.allows(&recipe.id))
             .collect();
@@ -366,12 +371,37 @@ fn items_of(recipe: &Recipe) -> impl Iterator<Item = ItemState> + '_ {
     (recipe.item_outputs().map(|output| output.item)).chain(inputs.copied())
 }
 
-/// What a recipe takes or gives one of: its icon, if it's an item, and it
-/// in words.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// What a recipe takes or gives one of, in words and, if it's an item, which
+/// it can be.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Part {
-    pub icon: Option<ItemState>,
     pub text: String,
+    /// Every item that it can be: the first is its icon.
+    pub items: Vec<ItemState>,
+    /// How many of them, where that's all there is to say.
+    pub count: Option<u32>,
+    /// How many otherwise, as it's said beside one: "1-3", "25%", "1, kept".
+    pub note: String,
+    /// The fluid it is, by its block's id.
+    pub fluid: Option<String>,
+}
+
+impl Part {
+    fn icon(&self) -> Option<ItemState> {
+        self.items.first().copied()
+    }
+}
+
+/// How many of an output there are, beside its icon, where that's up to
+/// chance.
+fn output_note(output: &ItemOutput) -> Option<String> {
+    let count = format_range(output.min, output.max);
+    let chance = || format!("{}%", (output.chance * 100.0).round());
+    match (output.chance < 1.0, output.max > 1) {
+        (false, _) => (output.min != output.max).then_some(count),
+        (true, false) => Some(chance()),
+        (true, true) => Some(format!("{count}, {}", chance())),
+    }
 }
 
 /// A way to make a recipe: who makes it so, what that takes and gives, and
@@ -385,33 +415,52 @@ pub struct Way {
     pub time: String,
 }
 
+impl Way {
+    /// Who makes it so.
+    pub fn who(&self) -> String {
+        match self.machines.as_slice() {
+            [] => "By hand".to_owned(),
+            machines => machines.join(", "),
+        }
+    }
+}
+
 /// What a recipe gives, or mends. The energy a machine makes of `fuel` is
 /// its own heat.
 fn gives(content: &Content, recipe: &Recipe, fuel: bool) -> Vec<Part> {
     let outputs = recipe.outputs.iter().map(|output| match output {
-        RecipeOutput::Item(output) => Part {
-            icon: Some(output.item),
-            text: output_text(content, output),
-        },
+        RecipeOutput::Item(output) => {
+            let note = output_note(output);
+            Part {
+                text: output_text(content, output),
+                items: vec![output.item],
+                count: note.is_none().then_some(output.max),
+                note: note.unwrap_or_default(),
+                fluid: None,
+            }
+        }
         RecipeOutput::Fluid { fluid, amount } => Part {
-            icon: None,
             text: format!("{} {}", format_fluid(*amount), fluid_name(content, fluid)),
+            fluid: Some(fluid.clone()),
+            ..default()
         },
         RecipeOutput::Energy(_) if fuel => Part {
-            icon: None,
             text: "stored heat".to_owned(),
+            ..default()
         },
         RecipeOutput::Energy(joules) => Part {
-            icon: None,
             text: format_energy(*joules),
+            ..default()
         },
     });
     let repairs = recipe.repair.iter().map(|repair| {
-        let item = repair.items.first().copied();
-        let name = item.and_then(|item| content.item_name(item));
+        let item = repair.items.first();
+        let name = item.and_then(|&item| content.item_name(item));
         Part {
-            icon: item,
             text: format!("Repairs {}", name.unwrap_or_default()),
+            items: repair.items.clone(),
+            note: format!("mended {}%", (repair.share * 100.0).round()),
+            ..default()
         }
     });
     outputs.chain(repairs).collect()
@@ -427,13 +476,20 @@ fn way(content: &Content, recipe: &Recipe, machine: Option<(&MachineRecipes, boo
             RecipeInput::Item { items, count, keep } => {
                 let kept = if *keep { ", not used up" } else { "" };
                 takes.push(Part {
-                    icon: items.first().copied(),
                     text: format!("{count} {}{kept}", input_name(content, items)),
+                    items: items.clone(),
+                    count: (!keep).then_some(*count),
+                    note: match *keep {
+                        true => format!("{count}, kept"),
+                        false => String::new(),
+                    },
+                    fluid: None,
                 });
             }
             RecipeInput::Fluid { fluid, amount } => takes.push(Part {
-                icon: None,
                 text: format!("{} {}", format_fluid(*amount), fluid_name(content, fluid)),
+                fluid: Some(fluid.clone()),
+                ..default()
             }),
             RecipeInput::Energy(_) => {}
         }
@@ -445,7 +501,7 @@ fn way(content: &Content, recipe: &Recipe, machine: Option<(&MachineRecipes, boo
             (true, false) => "Burning fuel".to_owned(),
             (false, _) => format_energy(cost),
         };
-        takes.push(Part { icon: None, text });
+        takes.push(Part { text, ..default() });
     }
     Way {
         machines: Vec::new(),
@@ -453,6 +509,19 @@ fn way(content: &Content, recipe: &Recipe, machine: Option<(&MachineRecipes, boo
         takes,
         time: seconds(machine.map_or(recipe.ticks, |(spec, _)| spec.ticks(recipe))),
     }
+}
+
+/// How the machine in `state` makes `recipe`, if it can.
+pub fn way_in(content: &Content, recipe: &Recipe, state: BlockState) -> Option<Way> {
+    let machine = content.machine(state)?;
+    if !content.can_run(machine, recipe) {
+        return None;
+    }
+    let by = (machine.recipes.as_ref()?, fuel_only(content, machine));
+    Some(Way {
+        machines: vec![machine_name(content, state)],
+        ..way(content, recipe, Some(by))
+    })
 }
 
 /// Every way to make `recipe`: by hand, then in each machine that can, those
@@ -463,19 +532,11 @@ pub fn ways(content: &Content, recipe: &Recipe) -> Vec<Way> {
         ways.push(way(content, recipe, None));
     }
     for block in &content.blocks {
-        let Some((state, machine, spec)) = (0..block.state_count).find_map(|offset| {
-            let state = BlockState(block.first_state + offset);
-            let machine = content.machine(state)?;
-            let spec = machine.recipes.as_ref()?;
-            (spec.tags.iter().any(|tag| recipe.tags.contains(tag))
-                && content.can_run(machine, recipe))
-            .then_some((state, machine, spec))
-        }) else {
+        let mut states =
+            (0..block.state_count).map(|offset| BlockState(block.first_state + offset));
+        let Some(mut way) = states.find_map(|state| way_in(content, recipe, state)) else {
             continue;
         };
-        let fuel = fuel_only(content, machine);
-        let mut way = way(content, recipe, Some((spec, fuel)));
-        way.machines.push(machine_name(content, state));
         let same = ways.iter_mut().find(|other| {
             !other.machines.is_empty()
                 && (&other.gives, &other.takes, &other.time) == (&way.gives, &way.takes, &way.time)
@@ -589,7 +650,7 @@ fn book_row(list: &mut ChildSpawnerCommands, theme: &UiTheme, content: &Content,
         pick_row(theme),
     ))
     .with_children(|row| {
-        row.spawn(icon(gives.iter().find_map(|part| part.icon)));
+        row.spawn(icon(gives.iter().find_map(Part::icon)));
         row.spawn((
             Text::new(text),
             theme.text_font(),
@@ -701,7 +762,7 @@ fn recipe_page(
     };
     let part = |page: &mut ChildSpawnerCommands, part: &Part, font: TextFont| {
         page.spawn(line()).with_children(|row| {
-            row.spawn(icon(part.icon));
+            row.spawn(icon(part.icon()));
             row.spawn((
                 Text::new(&part.text),
                 font,
@@ -720,15 +781,15 @@ fn recipe_page(
         && ways.iter().any(|(way, _)| way.gives != made)
     {
         made = vec![Part {
-            icon: Some(item),
+            items: vec![item],
             text: content.item_full_name(item).unwrap_or_default(),
+            ..default()
         }];
     }
     for given in &made {
         part(page, given, theme.title_font());
     }
-    let about =
-        (made.iter().find_map(|given| given.icon)).and_then(|item| content.item_about(item));
+    let about = (made.iter().find_map(Part::icon)).and_then(|item| content.item_about(item));
     if let Some(about) = about {
         page.spawn(dim_label(theme, about));
     }
@@ -739,16 +800,12 @@ fn recipe_page(
     }
     for (way, others) in &ways {
         page.spawn(rule(theme));
-        let who = match way.machines.as_slice() {
-            [] => "By hand".to_owned(),
-            machines => machines.join(", "),
-        };
         page.spawn(Node {
             justify_content: JustifyContent::SpaceBetween,
             ..line()
         })
         .with_children(|heading| {
-            heading.spawn(list_heading(theme, &who, true));
+            heading.spawn(list_heading(theme, &way.who(), true));
             heading.spawn(dim_label(theme, way.time.clone()));
         });
         for taken in &way.takes {

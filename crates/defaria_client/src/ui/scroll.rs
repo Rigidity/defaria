@@ -29,12 +29,17 @@ pub struct ScrollPlugin;
 impl Plugin for ScrollPlugin {
     fn build(&self, app: &mut App) {
         app.register_type::<Scrollable>()
+            .register_type::<ScrollsFor>()
             .register_type::<ShowChild>()
             .add_observer(scroll_with_wheel)
             .add_systems(
                 PostUpdate,
                 (
-                    (show_child, keep_scroll_in_range).chain(),
+                    // Once it's known what's hidden, as what shows in its
+                    // place may leave it another room.
+                    (show_child, keep_scroll_in_range)
+                        .chain()
+                        .after(VisibilitySystems::VisibilityPropagate),
                     // Before visibility is passed down, so a bar shows or
                     // hides on the frame its list changes size.
                     hide_idle_scrollbars.before(VisibilitySystems::VisibilityPropagate),
@@ -52,6 +57,12 @@ pub struct Scrollable {
     /// How far one notch of the wheel scrolls, in logical pixels.
     pub line: f32,
 }
+
+/// On a node that doesn't scroll: the wheel over it scrolls this other one,
+/// which it goes with.
+#[derive(Component, Reflect, Debug, Clone, Copy, PartialEq, Eq)]
+#[reflect(Component)]
+pub struct ScrollsFor(pub Entity);
 
 /// On a [`Scrollable`]: scrolls it, once, just as far as brings this child
 /// of its into view, as laid out this frame.
@@ -171,15 +182,17 @@ pub fn max_scroll(node: &ComputedNode) -> f32 {
 }
 
 /// The wheel scrolls the scrollable node it's over, or the one whose
-/// scrollbar it's over, and goes no further up.
+/// scrollbar or other part ([`ScrollsFor`]) it's over, and goes no further
+/// up.
 fn scroll_with_wheel(
     mut scroll: On<PointerScroll>,
     bars: Query<&Scrollbar>,
+    others: Query<&ScrollsFor>,
     mut nodes: Query<(&Scrollable, &mut ScrollPosition, &ComputedNode)>,
 ) {
-    let target = bars
-        .get(scroll.entity)
-        .map_or(scroll.entity, |bar| bar.target);
+    let bar = bars.get(scroll.entity).map(|bar| bar.target);
+    let other = others.get(scroll.entity).map(|other| other.0);
+    let target = bar.or(other).unwrap_or(scroll.entity);
     let Ok((scrollable, mut position, node)) = nodes.get_mut(target) else {
         return;
     };
@@ -195,9 +208,22 @@ fn scroll_with_wheel(
 
 /// The layout clamps what it shows but not the [`ScrollPosition`] itself;
 /// keep that in range too, so turning back the other way acts at once
-/// after the content shrinks.
-fn keep_scroll_in_range(mut nodes: Query<(&mut ScrollPosition, &ComputedNode), With<Scrollable>>) {
-    for (mut position, node) in &mut nodes {
+/// after the content shrinks. One that's hidden is left as it was, whatever
+/// room there is where it was, for when it shows again.
+fn keep_scroll_in_range(
+    mut nodes: Query<
+        (
+            &mut ScrollPosition,
+            &ComputedNode,
+            Option<&InheritedVisibility>,
+        ),
+        With<Scrollable>,
+    >,
+) {
+    for (mut position, node, visible) in &mut nodes {
+        if visible.is_some_and(|visible| !visible.get()) {
+            continue;
+        }
         let clamped = position.y.clamp(0.0, max_scroll(node));
         if clamped != position.y {
             position.y = clamped;
@@ -309,6 +335,16 @@ mod tests {
         assert_eq!(scrolled(&app, list), 20.0);
     }
 
+    /// Over a part that goes with the list, or something on it, too.
+    #[test]
+    fn the_wheel_over_what_goes_with_a_list_scrolls_it() {
+        let (mut app, list) = app();
+        let head = app.world_mut().spawn(ScrollsFor(list)).id();
+        let button = app.world_mut().spawn(ChildOf(head)).id();
+        turn(&mut app, button, MouseScrollUnit::Line, -1.0);
+        assert_eq!(scrolled(&app, list), 20.0);
+    }
+
     /// Over its scrollbar, the wheel scrolls what the bar scrolls.
     #[test]
     fn the_wheel_over_a_scrollbar_scrolls_its_target() {
@@ -356,6 +392,15 @@ mod tests {
             .unwrap()
             .content_size
             .y = 140.0;
+        // Not while it's hidden, when there may be more room where it is.
+        app.world_mut()
+            .entity_mut(list)
+            .insert(InheritedVisibility::HIDDEN);
+        app.update();
+        assert_eq!(scrolled(&app, list), 75.0);
+        app.world_mut()
+            .entity_mut(list)
+            .insert(InheritedVisibility::VISIBLE);
         app.update();
         assert_eq!(scrolled(&app, list), 20.0);
     }
