@@ -29,19 +29,14 @@ hold MouseLeft 1
 wait 2
 type red wool
 wait 6
-cursor 655 192
-wait 2
-hold MouseLeft 1
+click Recipes: Red Wool
 wait 4
 cursor 600 350
 wait 3
 screenshot target/scenarios/crafting-variants/red-wool.png
 wait 1
-cursor 671 528
-wait 2
-hold MouseLeft 1
+click Page foot: Make
 wait 6
-inspect RecipeCounts
 inspect Inventory
 screenshot target/scenarios/crafting-variants/queued.png
 wait 1

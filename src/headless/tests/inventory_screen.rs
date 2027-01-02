@@ -4,12 +4,16 @@
 use bevy::prelude::*;
 use defaria_client::inventory_screen::screen::*;
 use defaria_client::inventory_screen::{
-    carried::{ItemButton, PickedItem, SortButton},
+    carried::{PickedItem, SortButton},
+    catalog::CatalogPicks,
     list::{ItemList, ListSource, Owner},
+    page::{Looking, Page, Tab, draw::PageNodes, view::Act},
     search::SearchBox,
     trash::{TrashCount, TrashPrompt},
 };
-use defaria_client::ui::{UiScreen, UiTheme, format::format_weight};
+use defaria_client::ui::{
+    ItemSlot, Prominent, UiScreen, UiTheme, format::format_weight, scroll::max_scroll,
+};
 use defaria_core::inventory::Inventory;
 use defaria_core::{content::Content, player::LocalPlayer};
 
@@ -80,12 +84,54 @@ fn entry_at(app: &mut App, source: ListSource, item: ItemState) -> Vec2 {
         .translation
 }
 
+/// Where the catalog's tile for an item is, which shows this variant of it as
+/// if it was the last one picked on its page.
 pub(super) fn catalog_at(app: &mut App, item: ItemState) -> Vec2 {
-    if !entries_of(app, ListSource::Catalog).contains(&item) {
-        let at = group_at(app, item);
-        run_more(app, &click("MouseLeft", at));
-    }
+    let content = app.world().resource::<Content>().clone();
+    let world = app.world_mut();
+    world.resource_mut::<CatalogPicks>().pick(&content, item);
+    world.resource_mut::<Page>().close();
+    run_more(app, "wait 2");
     entry_at(app, ListSource::Catalog, item)
+}
+
+fn in_catalog(app: &App) -> bool {
+    matches!(app.world().resource::<Page>().at, Looking::Catalog(_))
+}
+
+/// Opens the page of something carried without a click, as it may be scrolled
+/// out of sight.
+pub(super) fn open_carried(app: &mut App, stack: ItemStack) {
+    app.insert_resource(PickedItem(Some(stack)));
+    (app.world_mut().resource_mut::<Page>()).open(Looking::Carried);
+}
+
+/// Where there's something to click on the page that does what `is` the one.
+pub(super) fn act_at(app: &mut App, is: impl Fn(&Act) -> bool) -> Vec2 {
+    button_at(app, is)
+}
+
+/// Clicks the first thing on the page that does what `is` the one.
+pub(super) fn act(app: &mut App, is: impl Fn(&Act) -> bool) {
+    let at = act_at(app, is);
+    run_more(app, &format!("{}\nwait 3", click("MouseLeft", at)));
+}
+
+/// The names of what there is to choose on the page, and whether each is
+/// what's chosen.
+fn choices(app: &mut App, is: impl Fn(&Act) -> bool) -> Vec<(String, bool)> {
+    let world = app.world_mut();
+    let mut options = world.query::<(&Act, &Children, Has<Prominent>)>();
+    let mut texts = world.query::<&Text>();
+    (options.iter(world))
+        .filter(|(act, ..)| is(act))
+        .map(|(_, children, chosen)| {
+            let name = children
+                .iter()
+                .find_map(|child| texts.get(world, child).ok());
+            (name.unwrap().0.clone(), chosen)
+        })
+        .collect()
 }
 
 fn group_at(app: &mut App, item: ItemState) -> Vec2 {
@@ -100,7 +146,7 @@ fn group_at(app: &mut App, item: ItemState) -> Vec2 {
         .query::<(&CatalogGroup, &UiGlobalTransform)>();
     groups
         .iter(app.world())
-        .find(|(group, _)| group.0 == key)
+        .find(|(group, _)| group.kind == key)
         .unwrap()
         .1
         .translation
@@ -249,13 +295,13 @@ fn e_opens_and_closes_the_inventory() {
     let row = theme.slot_size + theme.slot_gap;
     assert_eq!(scrolled(&mut app), 2.0 * row);
 
-    // The palette starts at the top. Back brings the group to the same
-    // place under the pointer even after the short palette fit completely.
+    // A page opens over it, and Back leads to it as it was.
     let planks = item(&app, "fixture:planks");
     let at = group_at(&mut app, planks);
     run_more(&mut app, &click("MouseLeft", at));
-    assert_eq!(scrolled(&mut app), 0.0);
-    back_to_catalog(&mut app);
+    assert!(in_catalog(&app));
+    act(&mut app, |act| *act == Act::Back);
+    assert_eq!(app.world().resource::<Page>().at, Looking::Nothing);
     assert_eq!(scrolled(&mut app), 2.0 * row);
     assert_eq!(group_at(&mut app, planks), at);
     assert_eq!(active(&mut app), ActiveSlot(0));
@@ -265,201 +311,260 @@ fn e_opens_and_closes_the_inventory() {
     assert_eq!(cursor(&mut app), CursorGrabMode::Locked);
 }
 
-fn back_to_catalog(app: &mut App) {
-    let mut labels = app.world_mut().query::<(&Text, &UiGlobalTransform)>();
-    let at = labels
-        .iter(app.world())
-        .find(|(text, _)| text.0 == "Back to catalog")
-        .unwrap()
-        .1
-        .translation;
-    run_more(app, &click("MouseLeft", at));
-}
-
-fn check_variant_labels(app: &mut App, variants: &[ItemState]) {
-    let mut labels = app.world_mut().query::<(&Text, &ChildOf)>();
-    for &variant in variants {
-        let name = app
-            .world()
-            .resource::<Content>()
-            .item_full_name(variant)
-            .unwrap();
-        assert!(
-            labels.iter(app.world()).any(|(label, parent)| {
-                label.0 == name
-                    && app
-                        .world()
-                        .get::<ListEntry>(parent.parent())
-                        .is_some_and(|entry| {
-                            entry.source == ListSource::Catalog && entry.stack.item == variant
-                        })
-            }),
-            "missing label for {name}"
-        );
-    }
-}
-
+/// An item that comes in several variants is one tile. Its page names every
+/// value of each thing that varies; choosing them changes only what's shown,
+/// and that variant is the one the tile, the hotbar and the buttons give.
 #[test]
-fn creative_tool_names_distinguish_handles_and_editing_search_exits_the_palette() {
+fn every_variant_is_chosen_by_name_on_the_page() {
     let mut app = open_inventory();
+    let content = app.world().resource::<Content>().clone();
+    let catalog = ListSource::Catalog;
+    let of = |app: &mut App| -> Vec<ItemState> {
+        let kind = content.item("fixture:pickaxe").unwrap();
+        let first = kind.first_state;
+        (entries_of(app, catalog).into_iter())
+            .filter(|item| (first..first + kind.state_count).contains(&item.0))
+            .collect()
+    };
     let search = search_boxes(&mut app)[1];
     run_more(&mut app, &click("MouseLeft", search));
     run_more(&mut app, "type pickaxe\nwait 3");
-    let kind = app
-        .world()
-        .resource::<Content>()
-        .item("fixture:pickaxe")
-        .unwrap();
-    let variants = ["fixture:oak", "fixture:birch"].map(|wood| {
-        kind.state(&[("head", "fixture:iron"), ("handle", wood)])
-            .unwrap()
-    });
-    let at = group_at(&mut app, variants[0]);
-    run_more(&mut app, &click("MouseLeft", at));
-    check_variant_labels(&mut app, &variants);
-
-    run_more(&mut app, &click("MouseLeft", search));
-    run_more(&mut app, &"hold Backspace 1\nwait 1\n".repeat(7));
-    run_more(&mut app, "type mossy stone\nwait 3");
-    let moss = item(&app, "fixture:mossy_stone");
-    assert_eq!(entries_of(&mut app, ListSource::Catalog), vec![moss]);
-    let mut labels = app.world_mut().query::<(&Text, &ChildOf)>();
-    let back = labels
-        .iter(app.world())
-        .find(|(text, _)| text.0 == "Back to catalog")
-        .unwrap()
-        .1
-        .parent();
-    assert_eq!(
-        app.world().get::<Node>(back).unwrap().display,
-        Display::None
-    );
-}
-
-#[test]
-fn creative_groups_show_only_named_variants_without_taking_an_item() {
-    let mut app = open_inventory();
-    let catalog = ListSource::Catalog;
-    let leaves = item(&app, "fixture:leaves");
-    let kind = app.world().resource::<Content>().item_of(leaves).unwrap();
-    let variants: Vec<_> = (kind.first_state..kind.first_state + kind.state_count)
-        .map(ItemState)
-        .collect();
-    assert!(variants.len() > 1);
+    let shown = of(&mut app);
+    assert_eq!(shown.len(), 1, "one tile");
     let before = inventory(&mut app);
-    let at = group_at(&mut app, leaves);
-    assert!(!entries_of(&mut app, catalog).contains(&leaves));
-    run_more(&mut app, &click("MouseLeft", at));
-    let visible = entries_of(&mut app, catalog);
-    assert_eq!(visible.len(), variants.len());
-    assert!(variants.iter().all(|v| visible.contains(v)));
-    check_variant_labels(&mut app, &variants);
-    assert_eq!(inventory(&mut app).entries(), before.entries());
+    let at = group_at(&mut app, shown[0]);
+    run_more(&mut app, &format!("{}\nwait 3", click("MouseLeft", at)));
+    let all = choices(&mut app, |act| matches!(act, Act::Catalog(_)));
+    let mut chosen: Vec<&str> = (all.iter())
+        .filter(|(_, chosen)| *chosen)
+        .map(|(name, _)| name.as_str())
+        .collect();
+    chosen.sort();
+    assert_eq!(chosen, ["Iron", "Oak"]);
+    for name in ["Copper", "Stone", "Birch", "Spruce"] {
+        assert!(all.iter().any(|(other, _)| other == name), "{all:?}");
+    }
 
-    // The name itself is a hotbar target.
-    let at_name = entry_at(&mut app, catalog, variants[1]);
+    let wanted = content.item("fixture:pickaxe").unwrap();
+    let state = |head, handle| wanted.state(&[("head", head), ("handle", handle)]).unwrap();
+    for (head, handle) in [
+        ("fixture:copper", "fixture:oak"),
+        ("fixture:copper", "fixture:birch"),
+    ] {
+        act(&mut app, |act| *act == Act::Catalog(state(head, handle)));
+    }
+    let birch = state("fixture:copper", "fixture:birch");
+    assert_eq!(inventory(&mut app).entries(), before.entries());
+    // Its slot there is an entry too, for the hotbar's keys.
+    let at = entry_at(&mut app, catalog, birch);
     run_more(
         &mut app,
-        &format!(
-            "cursor {} {}\nwait 2\nhold Digit9 1\nwait 2",
-            at_name.x, at_name.y
-        ),
+        &format!("cursor {} {}\nwait 2\nhold Digit9 1\nwait 2", at.x, at.y),
     );
-    assert_eq!(hotbar(&mut app).0[8], Some(variants[1]));
-    back_to_catalog(&mut app);
-    assert!(!entries_of(&mut app, catalog).contains(&leaves));
-    assert_eq!(group_at(&mut app, leaves), at);
-    assert_eq!(inventory(&mut app).entries(), before.entries());
+    assert_eq!(hotbar(&mut app).0[8], Some(birch));
+    act(&mut app, |act| matches!(act, Act::Take(_)));
+    assert_eq!(inventory(&mut app).count(birch), 1);
+    act(&mut app, |act| *act == Act::Back);
+    // (The page's own slot is still there, out of sight.)
+    assert!(of(&mut app).iter().all(|item| *item == birch));
+}
+
+/// Dropping the last of something closes its page, and the second click of a
+/// double click does nothing to the list that's there then. The wheel scrolls
+/// what's under it all the same.
+#[test]
+fn a_double_click_that_ends_a_page_stops_there() {
+    let mut app = open_inventory();
+    let stone = item(&app, "fixture:stone");
+    let one = ItemStack::new(stone, 1);
+    let world = crate::headless::server(&mut app);
+    let mut bags = world.query::<&mut Inventory>();
+    let mut bag = bags.single_mut(world).unwrap();
+    let all = bag.count(stone);
+    bag.remove(stone, all - 1);
+    run_more(&mut app, "wait 3");
+    let catalog = |app: &mut App| {
+        let world = app.world_mut();
+        let mut lists = world.query::<(&ItemList, &ScrollPosition)>();
+        let mut lists = lists.iter(world);
+        let (_, scroll) = lists
+            .find(|(list, _)| list.source == ListSource::Catalog)
+            .unwrap();
+        scroll.y
+    };
+    open_carried(&mut app, one);
+    run_more(&mut app, "wait 35");
+    let at = act_at(&mut app, |act| matches!(act, Act::Drop(_)));
+    // Over an entry of the catalog.
+    let world = app.world_mut();
+    let mut entries = world.query::<(&ListEntry, &ComputedNode, &UiGlobalTransform)>();
+    let under = (entries.iter(world))
+        .filter(|(entry, ..)| entry.source == ListSource::Catalog)
+        .any(|(_, node, place)| Rect::from_center_size(place.translation, node.size).contains(at));
+    assert!(under, "nothing's under the button");
+    let once = click("MouseLeft", at);
+    run_more(
+        &mut app,
+        &format!("{once}\nwait 3\nhold MouseLeft 1\nwait 2\nscroll -1\nwait 2"),
+    );
+    assert_eq!(app.world().resource::<Page>().at, Looking::Nothing);
+    assert!(catalog(&mut app) > 0.0);
+    run_more(&mut app, "wait 35\nhold MouseLeft 1\nwait 3");
+    assert!(in_catalog(&app));
+}
+
+/// A page's own slot is an entry of the catalog too, but a click on it stays
+/// where it is, tab and all.
+#[test]
+fn a_click_on_the_pages_own_slot_stays_there() {
+    let mut app = open_inventory();
     let search = search_boxes(&mut app)[1];
     run_more(&mut app, &click("MouseLeft", search));
-    run_more(
-        &mut app,
-        "type birch\nhold Space 1\nwait 1\ntype leaves\nwait 3",
-    );
-    let matches = entries_of(&mut app, catalog);
-    assert_eq!(matches.len(), 1);
-    assert!(variants.contains(&matches[0]));
+    run_more(&mut app, "type planks\nwait 3");
+    let planks = item(&app, "fixture:planks");
+    let at = group_at(&mut app, planks);
+    run_more(&mut app, &format!("{}\nwait 3", click("MouseLeft", at)));
+    act(&mut app, |act| *act == Act::Tab(Tab::Made));
+    let world = app.world_mut();
+    let mut slots =
+        world.query_filtered::<(Entity, &ListEntry, &UiGlobalTransform), Without<CatalogGroup>>();
+    let (_, _, at) = (slots.iter(world))
+        .find(|(_, entry, _)| entry.source == ListSource::Catalog)
+        .expect("the page's slot");
+    let at = at.translation;
+    run_more(&mut app, &format!("{}\nwait 3", click("MouseLeft", at)));
+    assert_eq!(app.world().resource::<Page>().tab, Tab::Made);
 }
 
+/// What's picked in the pack is marked there for as long as its page is open,
+/// and a tile of the catalog that's still there is the same one, which may be
+/// under the pointer.
 #[test]
-fn creative_palette_and_back_keep_the_search() {
+fn a_pick_is_marked_while_its_page_is_open() {
+    let mut app = open_inventory();
+    let stone = item(&app, "fixture:stone");
+    let marked = |app: &mut App| {
+        let world = app.world_mut();
+        let mut entries = world.query_filtered::<(&ListEntry, &ItemSlot), Without<CatalogGroup>>();
+        (entries.iter(world))
+            .filter(|(entry, _)| matches!(entry.source, ListSource::Inventory(_)))
+            .filter(|(entry, slot)| entry.stack.item == stone && slot.selected)
+            .count()
+    };
+    let at = mine_at(&mut app, stone);
+    assert_eq!(marked(&mut app), 0);
+    run_more(&mut app, &format!("{}\nwait 3", click("MouseLeft", at)));
+    assert_eq!(marked(&mut app), 1);
+    // The slot at the top of its page is as good as the one in the pack.
+    let world = app.world_mut();
+    let mut slots = world
+        .query_filtered::<(&ListEntry, &ItemSlot, &UiGlobalTransform), Without<CatalogGroup>>();
+    let (.., on_page) = (slots.iter(world))
+        .find(|(entry, slot, _)| entry.stack.item == stone && !slot.selected)
+        .expect("the page's slot");
+    let Vec2 { x, y } = on_page.translation;
+    run_more(
+        &mut app,
+        &format!("cursor {x} {y}\nwait 2\nhold Digit9 1\nwait 2"),
+    );
+    let world = app.world_mut();
+    let bar = world.query_filtered::<&Hotbar, With<LocalPlayer>>();
+    let bound = { bar }.single(world).unwrap().0[8];
+    assert_eq!(bound, Some(stone));
+    act(&mut app, |act| *act == Act::Back);
+    assert_eq!(marked(&mut app), 0);
+
+    let planks = item(&app, "fixture:planks");
+    let tile = |app: &mut App| {
+        let content = app.world().resource::<Content>().clone();
+        let kind = content.item_of(planks).unwrap().first_state;
+        let mut groups = app.world_mut().query::<(Entity, &CatalogGroup)>();
+        (groups.iter(app.world()))
+            .find(|(_, group)| group.kind == kind)
+            .unwrap()
+            .0
+    };
+    let before = tile(&mut app);
+    let search = search_boxes(&mut app)[1];
+    run_more(&mut app, &click("MouseLeft", search));
+    run_more(&mut app, "type plan\nwait 3");
+    assert_eq!(tile(&mut app), before);
+}
+
+/// A search finds variants by name: an item's tile is of one that matches,
+/// and how many do is on it. Its page has them all.
+#[test]
+fn a_search_finds_variants_in_the_catalog() {
     let mut app = open_inventory();
     let search = search_boxes(&mut app)[1];
     run_more(&mut app, &click("MouseLeft", search));
     run_more(&mut app, "type material:bl\nwait 3");
     let glass = item(&app, "fixture:stained_glass");
-    let at = group_at(&mut app, glass);
-    let filtered = entries_of(&mut app, ListSource::Catalog);
-    run_more(&mut app, &click("MouseLeft", at));
-    let matches = entries_of(&mut app, ListSource::Catalog);
-    let content = app.world().resource::<Content>();
+    let content = app.world().resource::<Content>().clone();
     let kind = content.item_of(glass).unwrap();
-    assert_eq!(matches.len(), 2);
-    for color in ["fixture:black_glass", "fixture:blue_glass"] {
-        assert!(matches.contains(&kind.state(&[("color", color)]).unwrap()));
-    }
-    back_to_catalog(&mut app);
-    assert_eq!(group_at(&mut app, glass), at);
-    assert_eq!(entries_of(&mut app, ListSource::Catalog), filtered);
-}
-
-#[test]
-fn all_twelve_glass_colors_fit_in_the_palette() {
-    let mut app = open_inventory();
-    let glass = item(&app, "fixture:stained_glass");
-    let at = group_at(&mut app, glass);
-    run_more(&mut app, &click("MouseLeft", at));
-    assert_eq!(entries_of(&mut app, ListSource::Catalog).len(), 12);
-    let mut lists = app.world_mut().query::<(&ItemList, &ComputedNode)>();
-    let (_, list) = lists
-        .iter(app.world())
-        .find(|(list, _)| list.source == ListSource::Catalog)
+    let (key, states) = (kind.first_state, kind.state_count);
+    let mut groups = app.world_mut().query::<(&CatalogGroup, &ListEntry)>();
+    let (group, entry) = (groups.iter(app.world()))
+        .find(|(group, _)| group.kind == key)
         .unwrap();
-    assert!(
-        list.content_size.y <= list.size.y,
-        "no scrolling needed for glass"
-    );
+    assert_eq!(group.count, 2);
+    let blues = ["fixture:black_glass", "fixture:blue_glass"]
+        .map(|color| kind.state(&[("color", color)]).unwrap());
+    assert!(blues.contains(&entry.stack.item));
+    let at = group_at(&mut app, glass);
+    run_more(&mut app, &format!("{}\nwait 3", click("MouseLeft", at)));
+    let all = choices(&mut app, |act| matches!(act, Act::Catalog(_)));
+    assert_eq!(all.len(), states as usize);
+    // They all fit, with what it's like.
+    let mut pages = app
+        .world_mut()
+        .query_filtered::<&ComputedNode, With<PageNodes>>();
+    let page = pages.single(app.world()).unwrap();
+    assert_eq!(max_scroll(page), 0.0);
+    // Back to what was found.
+    act(&mut app, |act| *act == Act::Back);
+    assert_eq!(group_at(&mut app, glass), at);
 }
 
-/// Clicks move items between the catalog and the inventory: one, a
-/// batch with Shift, a few with the right button; and back into the
-/// catalog, which throws them away.
+/// In the catalog a click only opens the page, where buttons take one, a few
+/// or many; a right click takes a few at once, and Shift many, without it.
+/// What's carried is never thrown away by a click.
 #[test]
-fn clicks_move_items_in_and_out() {
+fn clicks_take_items_from_the_catalog() {
     let mut app = open_inventory();
     let sand = soil(&app, "fixture:sand");
-    let glass = soil(&app, "fixture:gravel");
+    let gravel = soil(&app, "fixture:gravel");
     let start = inventory(&mut app).count(sand);
     let at = catalog_at(&mut app, sand);
-    run_more(&mut app, &click("MouseLeft", at));
-    assert_eq!(inventory(&mut app).count(sand), start + 1);
     run_more(&mut app, &click("MouseRight", at));
-    assert_eq!(inventory(&mut app).count(sand), start + 1 + CATALOG_HALF);
+    assert_eq!(inventory(&mut app).count(sand), start + CATALOG_HALF);
     run_more(&mut app, "press ShiftLeft\nwait 1");
     run_more(&mut app, &click("MouseLeft", at));
     run_more(&mut app, "release ShiftLeft\nwait 1");
-    let have = start + 1 + CATALOG_HALF + CATALOG_BATCH;
+    let have = start + CATALOG_HALF + CATALOG_BATCH;
     assert_eq!(inventory(&mut app).count(sand), have);
+    assert_eq!(app.world().resource::<Page>().at, Looking::Nothing);
 
-    // Something new shows up in the list.
-    let at = catalog_at(&mut app, glass);
-    run_more(&mut app, &click("MouseLeft", at));
-    assert_eq!(inventory(&mut app).count(glass), 1);
+    let at = catalog_at(&mut app, gravel);
+    run_more(&mut app, &format!("{}\nwait 3", click("MouseLeft", at)));
+    assert!(in_catalog(&app));
+    assert_eq!(inventory(&mut app).count(gravel), 0);
+    let mut had = 0;
+    for count in [1, CATALOG_HALF, CATALOG_BATCH] {
+        act(
+            &mut app,
+            |act| matches!(act, Act::Take(stack) if stack.count == count),
+        );
+        had += count;
+        assert_eq!(inventory(&mut app).count(gravel), had);
+    }
 
-    // From the inventory: one, half, then all, into the catalog.
-    let mine = mine_at(&mut app, sand);
-    run_more(&mut app, &click("MouseLeft", mine));
-    assert_eq!(inventory(&mut app).count(sand), have - 1);
-    run_more(&mut app, &click("MouseRight", mine));
-    let left = have - 1 - (have - 1).div_ceil(2);
-    assert_eq!(inventory(&mut app).count(sand), left);
-    let mine = mine_at(&mut app, sand);
-    run_more(&mut app, "press ShiftLeft\nwait 1");
-    run_more(&mut app, &click("MouseLeft", mine));
-    run_more(&mut app, "release ShiftLeft\nwait 1");
-    assert_eq!(inventory(&mut app).count(sand), 0);
-    // Out of sand: its hotbar slot stays, at 0.
-    assert_eq!(hotbar(&mut app).0[3], Some(sand));
+    for button in ["MouseLeft", "MouseRight"] {
+        let mine = mine_at(&mut app, sand);
+        run_more(&mut app, &format!("{}\nwait 2", click(button, mine)));
+        assert_eq!(inventory(&mut app).count(sand), have, "{button}");
+    }
+    assert_eq!(app.world().resource::<Page>().at, Looking::Carried);
 }
 
 /// The catalog gives a unique item one at a time, however it's asked for:
@@ -510,12 +615,33 @@ fn dragging_moves_items_and_fills_the_hotbar() {
     );
     let (from, to) = (catalog_at(&mut app, glass), my_list_at(&mut app));
     run_more(&mut app, &drag("MouseLeft", from, to));
-    assert_eq!(inventory(&mut app).count(glass), CATALOG_BATCH);
+    assert_eq!(inventory(&mut app).count(glass), 1);
+    run_more(&mut app, &drag("MouseRight", from, to));
+    assert_eq!(inventory(&mut app).count(glass), 1 + CATALOG_HALF);
+    let all = drag("MouseLeft", from, to);
+    run_more(
+        &mut app,
+        &format!("press ShiftLeft\n{all}\nrelease ShiftLeft\nwait 1"),
+    );
+    let have = 1 + CATALOG_HALF + CATALOG_BATCH;
+    assert_eq!(inventory(&mut app).count(glass), have);
+
+    // Back to the catalog: half of it, and then the rest. A hotbar slot that
+    // names it stays, so it's got again after.
+    run_more(&mut app, "wait 1");
+    let mine = mine_at(&mut app, glass);
+    run_more(&mut app, &drag("MouseRight", mine, from));
+    assert_eq!(inventory(&mut app).count(glass), have - have.div_ceil(2));
+    let mine = mine_at(&mut app, glass);
+    run_more(&mut app, &drag("MouseLeft", mine, from));
+    assert_eq!(inventory(&mut app).count(glass), 0);
+    run_more(&mut app, &drag("MouseLeft", from, to));
+    let have = 1;
 
     let slot_9 = hotbar_slot_at(&mut app, 8);
     run_more(&mut app, &drag("MouseLeft", from, slot_9));
     assert_eq!(hotbar(&mut app).0[8], Some(glass));
-    assert_eq!(inventory(&mut app).count(glass), CATALOG_BATCH);
+    assert_eq!(inventory(&mut app).count(glass), have);
 
     let (slot_1, slot_2) = (hotbar_slot_at(&mut app, 0), hotbar_slot_at(&mut app, 1));
     run_more(&mut app, &drag("MouseLeft", slot_1, slot_2));
@@ -575,7 +701,7 @@ fn a_drag_back_to_the_start_moves_nothing() {
             at.y + 1.0
         ),
     );
-    assert_eq!(inventory(&mut app).count(sand), start + 1);
+    assert!(in_catalog(&app));
 }
 
 /// Dragging hotbar slots: a right drag does nothing (not even away and
@@ -762,10 +888,10 @@ fn lists_stay_in_order_as_the_inventory_changes() {
     let (names, entities) = shown(&mut app, mine);
     assert_eq!(names, expected(&mut app));
 
-    // One more stone: same entities, same order.
+    // More stone: same entities, same order.
     let stone = item(&app, "fixture:stone");
     let at = catalog_at(&mut app, stone);
-    run_more(&mut app, &click("MouseLeft", at));
+    run_more(&mut app, &click("MouseRight", at));
     let (names, again) = shown(&mut app, mine);
     assert_eq!(names, expected(&mut app));
     assert_eq!(again, entities);
@@ -882,9 +1008,6 @@ fn searching_narrows_the_lists() {
     let mine = ListSource::Inventory(Owner::LocalPlayer);
     let all = entries_of(&mut app, catalog).len();
     let all_mine = entries_of(&mut app, mine).len();
-    let stone = item(&app, "fixture:stone");
-    let at = group_at(&mut app, stone);
-    run_more(&mut app, &click("MouseLeft", at));
     let [left, right] = search_boxes(&mut app);
     run_more(&mut app, &click("MouseLeft", right));
     run_more(&mut app, "type stone\nwait 2");
@@ -945,8 +1068,8 @@ fn searching_narrows_the_lists() {
     assert_eq!(entries_of(&mut app, catalog).len(), all);
 }
 
-/// In survival, clicking an item picks it, and its button drops one; the
-/// sort chosen, and the pick, are there the next time the screen opens.
+/// In survival, clicking an item opens its page, whose button drops one; the
+/// sort chosen is there the next time the screen opens.
 #[test]
 fn a_picked_item_is_dropped_and_the_sort_lasts() {
     let mut app = test_game(Script::parse("camera 64.5 70 92.5 0 0\nwait 2").unwrap());
@@ -960,7 +1083,10 @@ fn a_picked_item_is_dropped_and_the_sort_lasts() {
     let at = mine_at(&mut app, stone);
     run_more(&mut app, &click("MouseLeft", at));
     assert_eq!(inventory(&mut app).count(stone), before, "only picked");
-    let at = button_at(&mut app, |button: &ItemButton| !button.all);
+    let at = act_at(
+        &mut app,
+        |act| matches!(act, Act::Drop(one) if one.count == 1),
+    );
     run_more(&mut app, &click("MouseLeft", at));
     run_more(&mut app, "wait 2");
     assert_eq!(inventory(&mut app).count(stone), before - 1);
@@ -976,8 +1102,8 @@ fn a_picked_item_is_dropped_and_the_sort_lasts() {
         .collect();
     let mine = ListSource::Inventory(Owner::LocalPlayer);
     assert_eq!(shown(&mut app, mine).0, heaviest, "and no headings");
-    let picked = app.world().resource::<PickedItem>();
-    assert!(picked.0.as_ref().is_some_and(|stack| stack.item == stone));
+    // It opens on the list, whatever page was open.
+    assert_eq!(app.world().resource::<Page>().at, Looking::Nothing);
 }
 
 pub(super) fn trash_prompt(app: &mut App) -> Option<ItemStack> {
@@ -1064,6 +1190,8 @@ fn trashing_the_picked_item_has_to_be_confirmed() {
     assert_eq!(inventory(&mut app), before, "nothing's gone yet");
 
     run_more(&mut app, "hold KeyE 1\nwait 3");
+    let at = mine_at(&mut app, stone);
+    run_more(&mut app, &click("MouseLeft", at));
     let mut left = had;
     for count in [1, (had - 1).div_ceil(2)] {
         run_more(&mut app, &open);
@@ -1104,8 +1232,7 @@ fn trashing_a_filled_bucket_leaves_the_empty_one() {
     assert_eq!(had.len(), 2);
     let full = had.iter().find(|stack| stack.data.fluid.is_some());
     let full = full.unwrap().clone();
-    // Picked without a click: it's scrolled out of sight.
-    app.insert_resource(PickedItem(Some(full.clone())));
+    open_carried(&mut app, full.clone());
     run_more(&mut app, "wait 2");
     let at = named_at(&mut app, "Trash");
     run_more(&mut app, &click("MouseLeft", at));
@@ -1125,9 +1252,8 @@ fn trashing_a_filled_bucket_leaves_the_empty_one() {
     assert_eq!(buckets(&mut app), [ItemStack::one(bucket)]);
 }
 
-/// In creative, where a click on an item throws one away, clicking the
-/// prompt's button twice doesn't click the item that was under it. A
-/// while later it can be clicked again.
+/// Clicking the prompt's button twice doesn't click the item that was under
+/// it. A while later it can be clicked again.
 #[test]
 fn a_double_click_on_the_prompt_stops_there() {
     let mut app = open_inventory();
@@ -1139,7 +1265,9 @@ fn a_double_click_on_the_prompt_stops_there() {
         bag.add(&content, ItemStack::new(ItemState(index), 5));
     }
     let stone = item(&app, "fixture:stone");
-    app.insert_resource(PickedItem(Some(ItemStack::one(stone))));
+    run_more(&mut app, "wait 3");
+    let shown = inventory(&mut app).latest(stone).unwrap().clone();
+    open_carried(&mut app, shown.clone());
     run_more(&mut app, "wait 3");
     let before = inventory(&mut app);
     let at = named_at(&mut app, "Trash");
@@ -1158,8 +1286,10 @@ fn a_double_click_on_the_prompt_stops_there() {
     run_more(&mut app, &format!("{once}\n{once}\nwait 3"));
     assert_eq!(trash_prompt(&mut app), None);
     assert_eq!(inventory(&mut app), before);
+    let picked = |app: &App| app.world().resource::<PickedItem>().0.clone();
+    assert_eq!(picked(&app), Some(shown.clone()));
     run_more(&mut app, &format!("wait 35\n{once}\nwait 3"));
-    assert_ne!(inventory(&mut app), before);
+    assert_ne!(picked(&app), Some(shown));
 }
 
 /// On a slow connection, with another player there: what arrives while
@@ -1215,7 +1345,7 @@ fn trashing_on_a_delayed_connection_takes_only_what_was_confirmed() {
 }
 
 /// Where the one button `is` is true of is.
-fn button_at<B: Component>(app: &mut App, is: impl Fn(&B) -> bool) -> Vec2 {
+pub(super) fn button_at<B: Component>(app: &mut App, is: impl Fn(&B) -> bool) -> Vec2 {
     let mut buttons = app.world_mut().query::<(&B, &UiGlobalTransform)>();
     let mut found = buttons.iter(app.world()).filter(|(button, _)| is(button));
     found.next().expect("the button").1.translation
@@ -1444,8 +1574,9 @@ fn a_click_on_an_entry_that_changed_kind_does_nothing() {
         run_more(&mut app, "wait 3");
     }
     run_more(&mut app, &click("MouseLeft", at));
-    assert_eq!(inventory(&mut app).count(sand), STARTING_COUNT - 1);
-    assert!(app.world().resource::<PickedItem>().0.is_some());
+    assert_eq!(app.world().resource::<Page>().at, Looking::Carried);
+    let picked = app.world().resource::<PickedItem>().0.clone();
+    assert_eq!(picked.unwrap().item, sand);
 }
 
 /// More of the same kind arriving before letting go doesn't stop a click.
@@ -1461,7 +1592,9 @@ fn a_click_counts_when_more_of_its_kind_arrive() {
             at.x, at.y
         ),
     );
-    assert_eq!(inventory(&mut app).count(stone), STARTING_COUNT + 4);
+    assert_eq!(inventory(&mut app).count(stone), STARTING_COUNT + 5);
+    let picked = app.world().resource::<PickedItem>().0.clone();
+    assert_eq!(picked.unwrap().item, stone);
 }
 
 /// A drag takes what was pressed on, even if items arriving before the

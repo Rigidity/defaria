@@ -42,14 +42,14 @@ give stick 12
 wait 10
 screenshot target/scenarios/crafting-list/2-stone.png
 wait 1
-cursor 655 192                   # the list's first
-wait 2
-hold MouseLeft 1
+click Recipes: Cobbled Greystone # its page
 wait 5
-hold MouseRight 1                # five of it
+click Page foot: Make
 wait 8
 screenshot target/scenarios/crafting-list/3-picked.png
 wait 1
+click Back
+wait 3
 cursor 912 250                   # the tools, at the end
 wait 2
 scroll -40

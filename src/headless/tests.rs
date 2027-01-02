@@ -22,6 +22,7 @@ mod grave;
 mod identity;
 mod inventory_screen;
 mod item_bar;
+mod item_pages;
 mod joining;
 mod laid_item;
 mod light;
@@ -237,6 +238,14 @@ fn a_world_that_never_loads_fails_the_run() {
         }
     }
     panic!("the run never gave up");
+}
+
+/// Pointing at words that aren't on screen fails the run, rather than going on
+/// with the pointer somewhere else.
+#[test]
+fn pointing_at_nothing_fails_the_run() {
+    let (_, exit) = run_game("wait 1\npoint No such words\nwait 1\n");
+    assert!(exit.is_error());
 }
 
 /// Each `timing` covers the frames since the one before.

@@ -26,6 +26,8 @@ pub enum Command {
     Release(Button),
     MoveMouse(Vec2),
     Cursor(Vec2),
+    /// Puts the cursor on what says this on screen.
+    Point(String),
     Scroll(f32),
     Screenshot(PathBuf),
     Grain,
@@ -212,6 +214,25 @@ fn parse_line(line: &str, commands: &mut Vec<Command>) -> Result<(), String> {
                 parse_number(args[0])?,
                 parse_number(args[1])?,
             )));
+        }
+        "point" | "click" => {
+            let label = line.trim_start()[words[0].len()..].trim();
+            if label.is_empty() {
+                return Err(format!(
+                    "`{}` takes what something on screen says: {line}",
+                    words[0]
+                ));
+            }
+            commands.push(Command::Point(label.to_owned()));
+            if words[0] == "click" {
+                let left = Button::Mouse(MouseButton::Left);
+                commands.extend([
+                    Command::Wait(1),
+                    Command::Press(left),
+                    Command::Wait(1),
+                    Command::Release(left),
+                ]);
+            }
         }
         "scroll" => {
             expect(1)?;
@@ -424,6 +445,26 @@ mod tests {
             "mods a b",
             "mods test-mods\nmods mods",
         ] {
+            assert!(Script::parse(bad).is_err(), "{bad}");
+        }
+    }
+
+    /// `point` and `click` take all the words after them, a comment left out.
+    #[test]
+    fn pointing_takes_words() {
+        let script = Script::parse("point Page: Stone Pickaxe  # its slot\nclick Fit it").unwrap();
+        assert_eq!(
+            script.commands,
+            [
+                Command::Point("Page: Stone Pickaxe".into()),
+                Command::Point("Fit it".into()),
+                Command::Wait(1),
+                Command::Press(Button::Mouse(MouseButton::Left)),
+                Command::Wait(1),
+                Command::Release(Button::Mouse(MouseButton::Left)),
+            ]
+        );
+        for bad in ["point", "click"] {
             assert!(Script::parse(bad).is_err(), "{bad}");
         }
     }

@@ -1,0 +1,80 @@
+# The inventory's pages, in survival: what's known of something carried, what
+# a part would change before it's fitted, chunks made of two rocks' ore with
+# one set aside, and the recipes that make something and that it goes into,
+# from one thing to the next and back. Then the same in creative, of anything.
+# Run: cargo headless scenarios/item-pages.txt
+camera 64.5 90.7 92.5 0 0
+fill 60 88 84 68 96 96 air
+fill 60 88 84 68 88 96 stone
+settle
+give drill 1
+hotbar 1 drill
+wait 2
+wear 640
+give drill_bit[metal=luma] 1
+give drill_bit[metal=veyrite] 1
+give stone[rock=roskar,ore=brindle] 6
+give stone[rock=duskrock,ore=brindle] 2
+give stick 12
+give charcoal 14
+give ingot[metal=luma] 3
+hold KeyC 1                      # survival
+wait 5
+hold KeyE 1
+wait 5
+screenshot target/scenarios/item-pages/0-open.png
+wait 1
+click Inventory list: Brindle Drill
+wait 5
+screenshot target/scenarios/item-pages/1-carried.png
+wait 1
+click Page: Veyrite Drill Bit
+wait 5
+screenshot target/scenarios/item-pages/2-compared.png
+wait 1
+click Back
+wait 3
+click Recipes: Brindle Chunk
+wait 4
+click Page foot: All
+wait 4
+click Page: 2 Brindle Ore in Duskrock   # set aside
+wait 5
+screenshot target/scenarios/item-pages/3-making.png
+wait 1
+click Used in
+wait 5
+screenshot target/scenarios/item-pages/4-used-in.png
+wait 1
+click Made by
+wait 5
+screenshot target/scenarios/item-pages/5-made-by.png
+wait 1
+click Page: Brindle Ore
+wait 5
+screenshot target/scenarios/item-pages/6-the-ore.png
+wait 1
+click Back
+wait 3
+click Page head: Make
+wait 3
+click Page foot: Make
+wait 5
+screenshot target/scenarios/item-pages/7-queued.png
+wait 1
+hold KeyE 1
+wait 3
+hold KeyC 1                      # creative
+wait 5
+hold KeyE 1
+wait 5
+screenshot target/scenarios/item-pages/8-catalog.png
+wait 1
+click Catalog: Brindle Chunk
+wait 5
+screenshot target/scenarios/item-pages/9-variants.png
+wait 1
+click Used in
+wait 5
+screenshot target/scenarios/item-pages/10-all-recipes.png
+wait 1

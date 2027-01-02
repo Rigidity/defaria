@@ -46,7 +46,7 @@ wait 1
 # The headlamp off, and a lantern in the voxel behind the player's head.
 hold KeyE 1
 wait 6
-cursor 270 199
+point Worn: Wick Headlamp
 wait 3
 hold MouseLeft 1
 wait 6

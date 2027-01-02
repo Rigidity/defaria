@@ -1,6 +1,6 @@
 {
   name: "{cell} Cell",
-  description: "Charge in a Battery. Fit to a pack in Parts. Mend to restore capacity.",
+  description: "Charge in a Battery. Fits a pack. Mend to restore capacity.",
   properties: { cell: { materials: "#power_cells", default: "standard" } },
   texture: { texture: "power_cell", materials: { cell: "{cell}" } },
   category: "tools",

@@ -372,7 +372,7 @@ fn farming_survival_from_hand_crafting_to_second_harvest() {
                 let (mut bag, mut queue, known) = players.single_mut().unwrap();
                 for id in ["defaria:hoe", "defaria:watering_can"] {
                     assert_eq!(
-                        queue.request_known(&content, &mut bag, id, 1, Known::Only(&known.0)),
+                        queue.request_known(&content, &mut bag, id, 1, Known::Only(&known.0), &[]),
                         1
                     );
                 }

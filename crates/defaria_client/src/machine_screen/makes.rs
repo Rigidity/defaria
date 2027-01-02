@@ -25,7 +25,7 @@ use crate::{
         crafting::{KnownByServer, output_text},
         gesture::amount_of,
         list::ListSystems,
-        recipe_details::needs,
+        making::needs,
     },
     net::ToServer,
     recipe_book::book_known,
@@ -184,7 +184,7 @@ fn makes<'a>(content: &'a Content, machine: &Machine, known: Known) -> Vec<Vec<V
 /// How many times over `have` is enough for `recipe`'s items; none for one
 /// that takes no items.
 fn enough(content: &Content, have: &BTreeMap<ItemState, u32>, recipe: &Recipe) -> u32 {
-    let needs = needs(content, have, recipe, false);
+    let needs = needs(content, have, recipe);
     if needs.iter().any(|needed| needed.keep && !needed.enough()) {
         return 0;
     }
@@ -398,7 +398,7 @@ fn makes_row(
                 if way > 0 {
                     line.spawn(words("or".to_owned()));
                 }
-                let needs = needs(content, &BTreeMap::new(), recipes[0], false);
+                let needs = needs(content, &BTreeMap::new(), recipes[0]);
                 for (input, needed) in needs.iter().enumerate() {
                     if needed.count > 1 {
                         line.spawn(words(needed.count.to_string()));
@@ -462,7 +462,7 @@ fn show_enough(
         };
         // With several ways, which one it's for.
         let what = if row.ways.len() > 1 {
-            let taken = needs(&content, &have, recipe, false);
+            let taken = needs(&content, &have, recipe);
             let taken = taken.iter().filter(|needed| !needed.keep);
             let names: Vec<String> = taken.map(|needed| needed.name.clone()).collect();
             format!("{} ", names.join(" and "))
@@ -481,7 +481,7 @@ fn show_enough(
         let shown: Vec<Vec<Option<ItemState>>> = (row.ways.iter().take(WAYS_SHOWN))
             .map(|way| {
                 let of_way = best(&content, &have, &there, way.iter());
-                let needs = of_way.map(|(recipe, _)| needs(&content, &have, recipe, false));
+                let needs = of_way.map(|(recipe, _)| needs(&content, &have, recipe));
                 (needs.iter().flatten()).map(|needed| needed.icon).collect()
             })
             .collect();

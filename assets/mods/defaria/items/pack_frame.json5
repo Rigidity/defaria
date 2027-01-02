@@ -1,6 +1,6 @@
 {
   name: "Battery Pack Frame",
-  description: "Combine with a cell in Parts.",
+  description: "Put it together with a cell.",
   properties: { frame: { materials: ["brindle"] } },
   texture: "pack_frame",
   category: "tools",

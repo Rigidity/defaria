@@ -1,5 +1,5 @@
-//! Trash: destroying the picked item, on purpose. **Trash** in the picked
-//! item's row opens a small panel over the inventory that says what would
+//! Trash: destroying the picked item, on purpose. **Trash** at the
+//! bottom of a carried item's page opens a small panel over the inventory that says what would
 //! go, and only a button there destroys anything:
 //!
 //! - It's about exactly the copies picked, and as many as there were when
@@ -12,8 +12,8 @@
 //!   closes it too. None of them asks the server for anything.
 //! - Clicking twice does no more than once. The panel opens away from the
 //!   button that opened it, and what was under it can't be clicked at once
-//!   when it closes ([`SecondClick`]), by itself too, just as the player
-//!   clicks: in creative, a click on an item throws one away.
+//!   when it closes (`second_click`), by itself too, just as the player
+//!   clicks.
 //!
 //! The server does the destroying (`defaria_server::inventory::trash`).
 
@@ -23,6 +23,7 @@ use super::{
     carried::{PickedItem, amount_text, full_name, picked_stack},
     list::{ListSource, Owner, entry_slot},
     screen::InventoryScreen,
+    second_click::ignore_second_click,
 };
 use crate::{
     frame::{button_row, dim_label, panel, panel_root},
@@ -45,20 +46,12 @@ impl Plugin for TrashPlugin {
     fn build(&self, app: &mut App) {
         app.register_type::<TrashPrompt>()
             .register_type::<TrashCount>()
-            .register_type::<SecondClick>()
-            .add_systems(
-                Update,
-                (close_once_untrue, let_clicks_through).in_set(CloseScreens),
-            );
+            .add_systems(Update, close_once_untrue.in_set(CloseScreens));
     }
 }
 
 /// How tall the list of what's in an item gets before it scrolls.
 const INSIDE_HEIGHT: f32 = 200.0;
-
-/// How long after the first click a second one is still part of a double
-/// click, in seconds.
-const DOUBLE_CLICK: f32 = 0.5;
 
 /// The panel asking whether to trash these, on its root: despawning it
 /// closes it. It's a child of the inventory screen, and goes with it.
@@ -77,14 +70,7 @@ pub struct TrashPrompt {
 #[reflect(Component)]
 pub struct TrashCount(pub u32);
 
-/// Over the whole inventory, unseen, once the panel has closed or a tool's
-/// parts were changed (`tool_parts`), for as long as a second click may
-/// follow the first, or one meant for what was there still be on its way.
-#[derive(Component, Reflect, Debug, Clone)]
-#[reflect(Component)]
-pub struct SecondClick(Timer);
-
-/// The button in the picked item's row that opens the panel.
+/// The button on a carried item's page that opens the panel.
 pub fn trash_button(theme: &UiTheme) -> impl Bundle {
     (Name::new("Trash"), button(theme, "Trash"))
 }
@@ -227,7 +213,7 @@ fn counts_to_trash(count: u32) -> Vec<u32> {
 
 /// Everything in `stack` that goes with it, a line each, if it has
 /// something packed in it.
-fn also_inside(content: &Content, stack: &ItemStack) -> Vec<String> {
+pub fn also_inside(content: &Content, stack: &ItemStack) -> Vec<String> {
     (stack.data.packed.as_ref()).map_or_else(Vec::new, |packed| {
         contents_lines(content, &packed.about, usize::MAX)
     })
@@ -305,40 +291,7 @@ fn keep(
 /// one, do nothing.
 fn close(commands: &mut Commands, prompt: Entity, screen: &ChildOf) {
     commands.entity(prompt).try_despawn();
-    ignore_second_click(commands, screen.parent());
-}
-
-/// Has a second click on the inventory `screen`, or one still on its way, do
-/// nothing: what it was meant for has changed under it.
-pub(super) fn ignore_second_click(commands: &mut Commands, screen: Entity) {
-    let over = Node {
-        position_type: PositionType::Absolute,
-        width: percent(100),
-        height: percent(100),
-        ..default()
-    };
-    let timer = Timer::from_seconds(DOUBLE_CLICK, TimerMode::Once);
-    // Over the hotbar too, as the panel was.
-    let guard = (SecondClick(timer), over, GlobalZIndex(1));
-    // The screen may have closed too: a player who dies has nothing left,
-    // and gets the death screen.
-    commands
-        .entity(screen)
-        .queue_silenced(|mut screen: EntityWorldMut| {
-            screen.with_child(guard);
-        });
-}
-
-fn let_clicks_through(
-    time: Res<Time>,
-    mut commands: Commands,
-    mut guards: Query<(Entity, &mut SecondClick)>,
-) {
-    for (entity, mut guard) in &mut guards {
-        if guard.0.tick(time.delta()).is_finished() {
-            commands.entity(entity).try_despawn();
-        }
-    }
+    ignore_second_click(commands, screen.parent(), false, None);
 }
 
 /// Closes the panel once the player hasn't all it's about: some were used,
@@ -359,6 +312,7 @@ fn close_once_untrue(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::inventory_screen::second_click::{SecondClick, SecondClickPlugin};
     use defaria_core::content::{ItemState, fixture};
 
     #[test]
@@ -461,7 +415,7 @@ mod tests {
         let mut inventory = Inventory::new();
         inventory.add(content, ItemStack::new(bucket, 2));
         let mut app = App::new();
-        app.add_plugins((MinimalPlugins, TrashPlugin));
+        app.add_plugins((MinimalPlugins, TrashPlugin, SecondClickPlugin));
         let player = app.world_mut().spawn((LocalPlayer, inventory)).id();
         let screen = app.world_mut().spawn_empty().id();
         let guards = |app: &mut App| {

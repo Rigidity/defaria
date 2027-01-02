@@ -31,6 +31,7 @@ use super::{
     },
     input::{key_for, logical_key, pointer_target},
     pipelines::{PipelineStatus, share_pipeline_status},
+    point::Labels,
     script::{Button, Command, Script, ServerCommand},
     world_commands::apply_world_commands,
 };
@@ -260,6 +261,7 @@ fn run_script(
     frame: Option<Res<bevy::diagnostic::FrameCount>>,
     joining: Option<Res<ConnectStatus>>,
     mut connect_settings: Option<ResMut<crate::connecting::ConnectSettings>>,
+    labels: Labels,
 ) {
     let connecting = joining
         .as_ref()
@@ -409,6 +411,18 @@ fn run_script(
                 if let Some(input) = point(PointerAction::Move { delta }, position) {
                     pointer.write(input);
                 }
+            }
+            Command::Point(label) => {
+                let position = match labels.find(&label) {
+                    Ok(position) => position,
+                    Err(there) => {
+                        error!("nothing on screen says `{label}`, only {there:?}; giving up");
+                        exit.write(AppExit::error());
+                        runner.commands.clear();
+                        return;
+                    }
+                };
+                runner.commands.push_front(Command::Cursor(position));
             }
             Command::Scroll(lines) => {
                 mouse_wheel.write(MouseWheel {

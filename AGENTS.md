@@ -202,7 +202,9 @@ changes.
    comparable between runs with the same view and art), `inspect`, `fill`
    (set a box of voxels to a block, to build a test scene), `cursor` and
    `scroll` (point at and wheel over UI, such as the inventory; they drive
-   Bevy's picking as a real mouse does), `type` (type text into whatever
+   Bevy's picking as a real mouse does), `point` and `click` (the same, on
+   whatever says some words on screen, such as a button or an item's slot:
+   use these rather than `cursor`, whose pixels go stale), `type` (type text into whatever
    has the keyboard, such as a text field), `pour` (put an amount of a
    fluid in a voxel) and `fluids` (each fluid's total in a fixed box, or
    the chunks the camera's position loads, and in pipes and tanks, so two
@@ -771,7 +773,8 @@ relative path.
   is `HeadlessPlugin`, which steps through them a frame at a time and
   exits when they end; `input.rs` the keys, characters and pointer
   target that simulated input uses; `world_commands.rs` the commands
-  that act on this process directly (`camera`, `lookups`), while the
+  that act on this process directly (`camera`, `lookups`), `point.rs`
+  finding what says some words on screen (`point`, `click`), while the
   runner sends server commands (`fill`, `give`, `fluids`, ...) to the
   server and takes their replies; `capture.rs` the offscreen
   image, screenshots, `grain`, `timing` and `inspect`; `pipelines.rs`
@@ -845,7 +848,8 @@ relative path.
   player carries, always in the left one, is
   `inventory_screen::carried::carried`: sorted (the player's
   `sort_items` setting) and searched, with the picked item and its
-  buttons at the bottom. New menus use it too. A list to pick from is made
+  buttons at the bottom (the inventory screen has those on the item's page
+  instead). New menus use it too. A list to pick from is made
   of `ui::pick_row`s, on the left, with what's picked on the right. What needs less, such as
   the main menu's pages and the death screen, goes in a `panel`, the
   smaller one, with its buttons in a `button_row`.
@@ -910,8 +914,8 @@ relative path.
   their parts (an item's `parts`, baked in `content/item_parts.rs`), worked
   out on a copy of the inventory (`change`); `crates/defaria_server/src/tool_parts.rs`
   does what players ask (`ClientMessage::ChangeParts`), and
-  `crates/defaria_client/src/inventory_screen/tool_parts.rs` is the panel for
-  it, over the inventory screen's right half.
+  `crates/defaria_client/src/inventory_screen/tool_parts.rs` lists what each
+  part could be, for the page of a tool or a loose part (`carrying.rs`).
   `crates/defaria_core/src/tool_heat.rs`: tools that heat up as they work,
   hit more often hot, and vent once they overheat, such as the drill (a
   tool's `heat`): how hot each of a player's is (`ToolHeats`), which both
@@ -986,7 +990,21 @@ relative path.
   the mouse on lists and the hotbar (clicks, drags, binding the hotbar);
   `trash.rs` the prompt that destroys the picked item once it's
   confirmed (the server's `inventory/trash.rs` does it);
-  `screen.rs` the screen itself.
+  `second_click.rs` keeps a double click from doing more than one;
+  `screen.rs` the screen itself: what's carried on the left, and on the
+  right the list to pick from (what can be crafted, or the creative
+  catalog) or the page that opens over it. `page.rs` is that page, its state
+  and what clicks on it do (`Act`); `page/draw.rs` draws a `PageView`
+  (`page/view.rs`), which is only data, worked out by `carrying.rs` (something
+  carried: its parts, and what another would change), `making.rs`
+  (something to craft), `catalog.rs` (something from the catalog) or itself
+  (anything else). So a new thing to say about an item is a field or a
+  section of a `PageView`.
+  `attributes.rs` is what an item is like in numbers, and beside another;
+  `lookup.rs` the recipes that make something, use it, or that a machine
+  makes, which every page has tabs for (those the player knows, or in
+  creative all); `outcome.rs` plans making something by every way at once
+  and adds up just what that takes and gives (`Ledger`).
 - Items put down: `crates/defaria_server/src/laid_item.rs` puts the item in
   hand in the block a player's `lays` names (`UseStep::Lay`: Shift and right
   click, with one that places no block) and keeps it in its block entity
@@ -1352,8 +1370,9 @@ relative path.
   `CraftingQueue`, run on network ticks, with what it took given back
   on cancelling or saving; `crates/defaria_client/src/inventory_screen/crafting.rs`
   is the recipes and the queue on the inventory screen in survival, and
-  the queue's copy beside the hotbar, and `recipe_details.rs` beside it
-  what the picked recipe takes, with the buttons that make it.
+  the queue's copy beside the hotbar, and `making.rs` beside it the page of
+  what's picked there: what goes in, what comes out, how many, its variants,
+  and what to leave alone (`ClientMessage::Craft`'s `keep`).
 - `crates/defaria_server/src/fluid_network.rs` (and `crates/defaria_server/src/fluid_network/`): the fluid solver. A
   network is one shared tank (`FluidNet`, in a `NetworkMap`) moving fluid
   between machines' tanks by role, on network ticks (20 Hz); pumps and

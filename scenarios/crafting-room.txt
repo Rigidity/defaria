@@ -9,7 +9,7 @@ hold KeyC 1
 wait 2
 hold KeyE 1
 wait 5
-cursor 912 192
+point Recipes: Stone Pickaxe
 wait 3
 hold MouseRight 1
 wait 5

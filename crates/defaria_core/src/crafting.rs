@@ -36,6 +36,12 @@ pub const PLAN_BUDGET: u32 = 20_000;
 /// The most of a recipe one request asks for.
 pub const MAX_REQUEST: u32 = 1_000;
 
+/// The most jobs a queue holds; requests past it are dropped.
+pub const MAX_JOBS: usize = 64;
+
+/// The most kinds of item a request may ask to leave alone.
+pub const MAX_KEEP: usize = 64;
+
 /// Some of each of these item states.
 pub type Items = Vec<(ItemState, u32)>;
 
@@ -250,9 +256,18 @@ pub fn input_name(content: &Content, items: &[ItemState]) -> String {
     if names.iter().all(|name| name == first) {
         return (*first).to_owned();
     }
+    match shared_name(&names) {
+        Some(shared) => format!("any {shared}"),
+        None => format!("{first} or similar"),
+    }
+}
+
+/// The words that all of `names` start or end with, if there are any: "Axe",
+/// of a "Stone Axe" and an "Iron Axe".
+pub fn shared_name(names: &[&str]) -> Option<String> {
     let words: Vec<Vec<&str>> = names.iter().map(|n| n.split(' ').collect()).collect();
     let shortest = words.iter().map(Vec::len).min().unwrap_or(0);
-    let w = &words[0];
+    let w = words.first()?;
     let front = (0..shortest)
         .take_while(|&i| words.iter().all(|other| other[i] == w[i]))
         .count();
@@ -268,11 +283,7 @@ pub fn input_name(content: &Content, items: &[ItemState]) -> String {
         .chain(&w[w.len() - back..])
         .copied()
         .collect();
-    if shared.is_empty() {
-        format!("{first} or similar")
-    } else {
-        format!("any {}", shared.join(" "))
-    }
+    (!shared.is_empty()).then(|| shared.join(" "))
 }
 
 /// Works a plan out, a recipe at a time.
@@ -443,7 +454,8 @@ pub struct CraftView {
     pub id: u32,
     /// The first item listed by the requested recipe, or the tool to mend.
     pub item: ItemState,
-    /// The least and most of that item the remaining crafts can give.
+    /// The least and most of that item the remaining crafts can give, or how
+    /// many times it's mended.
     pub count: u32,
     pub max_count: u32,
     /// What the step being made now makes (the item, or an ingredient on

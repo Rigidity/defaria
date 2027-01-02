@@ -283,7 +283,7 @@ Wear either a Battery Pack or a Silven Jetpack in the backpack slot.
 Insert the pack or a loose cell into a powered Battery to recharge.
 Standard cells hold 100 kJ. Aurex, Prism Salt and polymer unlock 500 kJ
 High-Density cells. Check the tooltip for current charge and health.
-Unequip the pack and open Parts to swap cells. Repair a worn loose
+Take the pack off and click it to swap its cell. Repair a worn loose
 cell with Luma or Aurex to recover capacity.
 
 Both packs run drills and chainsaws. Only hits draw power. With the

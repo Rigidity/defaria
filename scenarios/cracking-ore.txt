@@ -1,5 +1,5 @@
 # Crack Brindle ore by hand in survival: each gives a chunk and the plain rock
-# it was in. The recipe shows both, then a batch of five fills the pack.
+# it was in. Its page says both, then a batch of five fills the pack.
 # Volcanite is split the same way.
 # Run: cargo headless scenarios/cracking-ore.txt
 camera 48.5 82.56 47.5 0 -20
@@ -21,13 +21,15 @@ hold MouseLeft 1
 wait 2
 type brindle chunk
 wait 8
-cursor 655 192
-wait 2
-hold MouseLeft 1
+click Recipes: Brindle Chunk
 wait 8
 screenshot target/scenarios/cracking-ore/1-recipe.png
 wait 1
-hold MouseRight 1
+click Back
+wait 3
+point Recipes: Brindle Chunk
+wait 1
+hold MouseRight 1                # five, without its page
 wait 90
 screenshot target/scenarios/cracking-ore/2-cracking.png
 wait 240
@@ -70,10 +72,8 @@ type volcanite
 wait 8
 give stone[ore=volcanite] 5
 wait 8
-cursor 655 192
-wait 2
-hold MouseLeft 1
-wait 8
+point Recipes: Volcanite
+wait 1
 hold MouseRight 1
 wait 8
 cursor 654 579                   # the range for the five still to split

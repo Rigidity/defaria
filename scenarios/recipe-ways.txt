@@ -29,9 +29,7 @@ hold MouseLeft 1
 wait 2
 type torch
 wait 8
-cursor 655 192
-wait 2
-hold MouseLeft 1
+click Recipes: Torch
 wait 8
 screenshot target/scenarios/recipe-ways/1-torch.png
 wait 1
