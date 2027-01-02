@@ -153,8 +153,6 @@ pub struct Page {
 #[derive(Debug, Clone, PartialEq)]
 struct Awaited {
     item: ItemState,
-    /// The tool that goes, if one does.
-    gone: Option<u64>,
     /// The copies there were already.
     before: BTreeSet<u64>,
 }
@@ -162,9 +160,6 @@ struct Awaited {
 impl Awaited {
     /// What there is to look at, if it's there.
     fn there<'a>(&self, inventory: &'a Inventory) -> Option<&'a ItemStack> {
-        if (self.gone).is_some_and(|gone| inventory.copy(gone).is_some()) {
-            return None;
-        }
         let new = |stack: &&ItemStack| {
             stack.item == self.item && (stack.data.copy).is_none_or(|c| !self.before.contains(&c))
         };
@@ -442,22 +437,21 @@ fn page_view(content: &Content, has: &Has, open: &mut Page) -> Option<PageView> 
 /// What to look at once `change` is made, if that's something else: the tool
 /// that was put together, or the part that wears of one that was taken apart.
 fn awaited(content: &Content, inventory: &Inventory, change: &PartsChange) -> Option<Awaited> {
-    let (item, gone) = match change {
+    let item = match change {
         PartsChange::Swap { .. } => return None,
         PartsChange::Assemble { item, parts } => {
             let items: Vec<ItemState> = parts.iter().map(|part| part.item).collect();
-            (content.assembled(*item, &items)?, None)
+            content.assembled(*item, &items)?
         }
         PartsChange::TakeApart { tool } => {
             let item = inventory.copy(*tool)?.item;
             let part = content.wearing_part(item).unwrap_or(0);
-            (content.part(item, part)?, Some(*tool))
+            content.part(item, part)?
         }
     };
     let copies = inventory.entries().iter().filter_map(|s| s.data.copy);
     Some(Awaited {
         item,
-        gone,
         before: copies.collect(),
     })
 }
