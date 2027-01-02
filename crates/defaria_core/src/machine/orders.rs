@@ -16,11 +16,6 @@ use crate::{
     inventory::ItemStack,
 };
 
-/// How many times a chosen recipe takes of each of its items tubes bring
-/// at most, so the next ones are there as it finishes one, and a fast
-/// supply of one kind doesn't fill the machine.
-pub const CRAFTS_AHEAD: u32 = 8;
-
 /// The most recipes, or kinds of item, one order names.
 pub const MAX_NAMED: usize = 256;
 
@@ -46,6 +41,9 @@ pub struct Keep {
     pub only: Option<Vec<ItemState>>,
     /// No more than this many of each kind.
     pub most: Option<u32>,
+    /// The names of other kinds it's kept to, which no mod has now: kept
+    /// for when it's back.
+    pub missing: Vec<String>,
 }
 
 /// A change a player asks for to a machine's [`Orders`].
@@ -129,10 +127,20 @@ impl Orders {
         match order {
             Order::Make(make) => {
                 let chooses = machine.recipes.as_ref().is_some_and(|spec| spec.choose);
-                let runs = |id: &String| {
-                    (content.recipe(id)).is_some_and(|recipe| content.can_run(machine, recipe))
+                if !chooses || make.len() > MAX_NAMED {
+                    return false;
+                }
+                // Each there is, once, and all of them ways to make the
+                // same.
+                let first = make.first().and_then(|id| content.recipe(id));
+                let fits = |(i, id): (usize, &String)| {
+                    (first.zip(content.recipe(id))).is_some_and(|(first, recipe)| {
+                        content.can_run(machine, recipe)
+                            && (i == 0 || first.makes_same(recipe))
+                            && !make[..i].contains(id)
+                    })
                 };
-                if !chooses || make.len() > MAX_NAMED || !make.iter().all(runs) {
+                if !make.iter().enumerate().all(fits) {
                     return false;
                 }
                 self.make.clone_from(make);
@@ -162,7 +170,9 @@ impl Orders {
                     kinds.truncate(MAX_NAMED);
                     kinds
                 });
-                self.keep.entry(index).or_default().only = only;
+                let keep = self.keep.entry(index).or_default();
+                keep.only = only;
+                keep.missing.clear();
             }
             Order::Most { group: index, most } => {
                 let Some(index) = group(*index) else {
@@ -227,7 +237,7 @@ impl Content {
     /// its way): `None` for as many as fit.
     ///
     /// Storage gets up to the `most` of each kind it's told. A machine
-    /// that makes a chosen recipe gets [`CRAFTS_AHEAD`] times what it
+    /// that makes a chosen recipe gets `recipes.ahead` times what it
     /// takes of each item, and none in the last empty slots while another
     /// of its items has none there yet, so they all find room.
     pub fn brings_up_to(
@@ -247,16 +257,14 @@ impl Content {
         if let Some(most) = orders.keep.get(&group).and_then(|keep| keep.most) {
             return Some(most.saturating_sub(held(&|item| item == stack.item)));
         }
-        if !chosen_input(machine, group) {
-            return None;
-        }
+        let chosen = (machine.recipes.as_ref()).filter(|_| chosen_input(machine, group))?;
         // Of several ways to make it, the one that lets in the most.
         let more = (orders.recipes(self, machine)).filter_map(|recipe| {
             let input = recipe.inputs.iter().position(|i| i.takes(stack.item))?;
             let RecipeInput::Item { count, keep, .. } = &recipe.inputs[input] else {
                 return None;
             };
-            let ahead = if *keep { 1 } else { CRAFTS_AHEAD };
+            let ahead = if *keep { 1 } else { chosen.ahead };
             let wanted = count
                 .saturating_mul(ahead)
                 .saturating_sub(held(&|item| recipe.inputs[input].takes(item)));
@@ -306,9 +314,9 @@ impl BlockEntityPart for Orders {
         for (index, keep) in &self.keep {
             let mut fields = BTreeMap::new();
             if let Some(only) = &keep.only {
-                let names = only
-                    .iter()
-                    .filter_map(|&item| content.saved_item_name(item));
+                let names = (only.iter())
+                    .filter_map(|&item| content.saved_item_name(item))
+                    .chain(keep.missing.iter().cloned());
                 fields.insert("only".to_string(), texts(names.collect()));
             }
             if let Some(most) = keep.most {
@@ -351,10 +359,15 @@ impl BlockEntityPart for Orders {
             if !spec.storage {
                 continue;
             }
+            let mut missing = Vec::new();
             let only = fields.get("only").map(|only| {
-                let mut kinds: Vec<ItemState> = (texts(only).iter())
-                    .filter_map(|name| content.saved_item(name))
-                    .collect();
+                let mut kinds = Vec::new();
+                for name in texts(only) {
+                    match content.saved_item(&name) {
+                        Some(item) => kinds.push(item),
+                        None => missing.push(name),
+                    }
+                }
                 kinds.sort();
                 kinds.dedup();
                 kinds
@@ -362,7 +375,11 @@ impl BlockEntityPart for Orders {
             let most = (fields.get("most"))
                 .and_then(Value::as_int)
                 .and_then(|most| u32::try_from(most).ok());
-            let keep = Keep { only, most };
+            let keep = Keep {
+                only,
+                most,
+                missing,
+            };
             if !keep.is_any() {
                 orders.keep.insert(index, keep);
             }
@@ -411,6 +428,10 @@ mod tests {
         let (assembler, slots) = machine("assembler");
         let mut orders = Orders::new(block("assembler"), content).unwrap();
         let sticks = recipe(item("fixture:stick"));
+        let same = |recipe: &Recipe| content.recipe(&sticks).unwrap().makes_same(recipe);
+        let other = (content.recipes.iter())
+            .find(|recipe| content.can_run(assembler, recipe) && !same(recipe))
+            .unwrap();
         let mut take = |order, machine, slots: &Slots| {
             orders
                 .take(&order, content, machine, Some(slots))
@@ -419,6 +440,8 @@ mod tests {
         for make in [
             vec!["fixture:none".to_owned()],
             vec![sticks.clone(); MAX_NAMED + 1],
+            vec![sticks.clone(); 2],
+            vec![sticks.clone(), other.id.clone()],
         ] {
             assert_eq!(take(Order::Make(make), assembler, &slots), None);
         }
@@ -453,6 +476,13 @@ mod tests {
         slots.0[0].slots[3] = Some(ItemStack::new(item("fixture:stone"), 2));
         let told = take(only, store, &slots).unwrap();
         assert_eq!(told.keep[&0].only, Some(vec![item("fixture:stone")]));
+        // Any again, still no more than so many of each.
+        let any = Order::Only {
+            group: 0,
+            kinds_in_it: false,
+        };
+        let told = take(any, store, &slots).unwrap();
+        assert_eq!((&told.keep[&0].only, told.keep[&0].most), (&None, Some(5)));
     }
 
     /// What a player's told it is there again after a save.
@@ -464,6 +494,8 @@ mod tests {
         let keep = Keep {
             only: Some(vec![stone]),
             most: Some(50),
+            // One whose mod isn't here is kept for when it is.
+            missing: vec!["gone:gem".into()],
         };
         orders.keep.insert(0, keep);
         let saved = orders.save(content);
@@ -493,6 +525,7 @@ mod tests {
     /// a few crafts' worth, and storage what it keeps.
     #[test]
     fn tubes_bring_what_was_asked_for() {
+        const AHEAD: u32 = 8;
         let content = fixture();
         let (assembler, mut slots) = machine("assembler");
         let (planks, stone) = (item("fixture:planks"), item("fixture:stone"));
@@ -509,9 +542,9 @@ mod tests {
         let stack = ItemStack::one(oak);
         let more =
             |slots: &Slots| content.brings_up_to(assembler, 0, &stack, Some(&orders), &slots.0[0]);
-        assert_eq!(more(&slots), Some(2 * CRAFTS_AHEAD));
+        assert_eq!(more(&slots), Some(2 * AHEAD));
         assert_eq!(orders.lacks(content, assembler, &slots), [(oak, 2)]);
-        slots.0[0].slots[0] = Some(ItemStack::new(oak, 2 * CRAFTS_AHEAD - 3));
+        slots.0[0].slots[0] = Some(ItemStack::new(oak, 2 * AHEAD - 3));
         assert_eq!(more(&slots), Some(3));
         assert!(orders.lacks(content, assembler, &slots).is_empty());
 
@@ -523,6 +556,7 @@ mod tests {
             Keep {
                 only: Some(vec![stone]),
                 most: Some(10),
+                ..default()
             },
         );
         assert!(content.brings(store, 0, stone, Some(&orders)));
@@ -531,5 +565,50 @@ mod tests {
         let stack = ItemStack::one(stone);
         let more = content.brings_up_to(store, 0, &stack, Some(&orders), &slots.0[0]);
         assert_eq!(more, Some(2));
+    }
+
+    /// A recipe of two things gets both, leaving the last slot for the one
+    /// that isn't there yet, and one thing it keeps of what it keeps.
+    #[test]
+    fn a_recipe_of_several_things_finds_room_for_each() {
+        let content = crate::testing::test_content(&[
+            (
+                "blocks/bench.json5",
+                r#"{ model: "fixture:cube", textures: { all: "fixture:crate_side" },
+                     machine: { slots: { input: 2, output: 1 },
+                                recipes: { tags: "bench", choose: true, ahead: 4 } } }"#,
+            ),
+            (
+                "recipes/thing.json5",
+                r#"{ tags: ["bench"], time: 1, outputs: [{ item: "fixture:glass" }],
+                     inputs: [{ item: "fixture:log", count: 30 },
+                              { item: "fixture:stone", keep: true }] }"#,
+            ),
+        ]);
+        assert!(content.errors.is_empty(), "{:?}", content.errors);
+        let state = content.default_state("test:bench").unwrap();
+        let machine = content.machine(state).unwrap();
+        let mut slots = Slots::new(state, &content).unwrap();
+        let orders = Orders {
+            make: vec!["test:thing".into()],
+            ..default()
+        };
+        let [log, stone] =
+            ["fixture:log", "fixture:stone"].map(|id| content.default_item(id).unwrap());
+        let more = |slots: &Slots, item| {
+            let stack = ItemStack::one(item);
+            content.brings_up_to(machine, 0, &stack, Some(&orders), &slots.0[0])
+        };
+        assert_eq!(
+            (more(&slots, log), more(&slots, stone)),
+            (Some(120), Some(1))
+        );
+        let size = slots.0[0].slot_size(&content, &ItemStack::one(log));
+        assert!(size < 120, "one slot doesn't hold them all");
+        slots.0[0].slots[0] = Some(ItemStack::new(log, size - 5));
+        assert_eq!(more(&slots, log), Some(5), "only onto those there");
+        assert_eq!(more(&slots, stone), Some(1));
+        slots.0[0].slots[1] = Some(ItemStack::one(stone));
+        assert_eq!(more(&slots, stone), Some(0), "it keeps the one");
     }
 }

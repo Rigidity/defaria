@@ -315,10 +315,13 @@ fn start(content: &Content, progress: &mut RecipeProgress, holdings: &mut Holdin
     let mut cost = 0;
     let mut reachable = false;
     let chosen = Arc::clone(&holdings.make);
-    for recipe in content.recipes_of(&progress.spec.tags) {
-        if progress.spec.choose && !chosen.contains(&recipe.id) {
-            continue;
-        }
+    let choose = progress.spec.choose;
+    let told = (chosen.iter().filter(|_| choose))
+        .filter_map(|id| content.recipe(id))
+        .filter(|recipe| recipe.runs_on(&progress.spec.tags));
+    let told: Vec<&Recipe> = told.collect();
+    let any = (!choose).then(|| content.recipes_of(&progress.spec.tags));
+    for recipe in told.into_iter().chain(any.into_iter().flatten()) {
         if !could_take(recipe, &progress.spec, holdings) {
             continue;
         }

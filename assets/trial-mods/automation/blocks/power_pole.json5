@@ -1,10 +1,10 @@
 // Carries power through the air, four times what a wire of its metal does:
-// a cable is strung to the nearest pole as it's placed, and with a wrench
-// from one to another. Wires and machines join its sides. Another pole on
+// a cable is strung to the nearest pole of each other line as it's placed,
+// and with a wrench from one to another. Wires and machines join its sides. Another pole on
 // it makes a mast, whose cables hang from the top.
 {
   name: "{metal} Power Pole",
-  description: "Strings a cable to the nearest pole. Use a wrench on two poles to add or take down a cable.",
+  description: "Strings a cable to the nearest pole of each line it isn't on yet. Use a wrench on two poles to add or take down a cable.",
   properties: {
     metal: { materials: "#metal", default: "defaria:luma" },
     connect: { connections: true },

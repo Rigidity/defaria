@@ -81,6 +81,10 @@ fn stores(offer: u64, room: u64, joint: usize) -> Placed {
     }
 }
 
+fn routed_freely(layout: &Layout, machines: &[Placed], share: impl Fn(u64) -> u64) -> Routed {
+    route(layout, machines, share, &mut u64::MAX.clone()).unwrap()
+}
+
 fn all(throughput: u64) -> u64 {
     throughput
 }
@@ -90,13 +94,13 @@ fn all(throughput: u64) -> u64 {
 fn a_thin_conduit_holds_back_only_what_is_past_it() {
     let layout = row(&[100, 100, 10, 100]);
     let machines = [gives(80, 0), takes(40, 1), takes(30, 3)];
-    let routed = route(&layout, &machines, all);
+    let routed = routed_freely(&layout, &machines, all);
     assert_eq!(routed.flow.taken, [0, 40, 10]);
     assert_eq!(routed.flow.given, [50, 0, 0]);
     assert_eq!(routed.held_back_at, [at(2)]);
     // Nothing to spare behind it: it isn't what's short.
     let machines = [gives(45, 0), takes(40, 1), takes(30, 3)];
-    let routed = route(&layout, &machines, all);
+    let routed = routed_freely(&layout, &machines, all);
     assert_eq!(routed.flow.consumed, 45);
     assert!(routed.held_back_at.is_empty());
 }
@@ -127,11 +131,11 @@ fn two_ways_round_add_up() {
         runs: vec![run(0, 1), run(0, 2), run(1, 3), run(2, 3), run(1, 4)],
         ..default()
     };
-    let routed = route(&layout, &[gives(50, 0), takes(20, 3)], all);
+    let routed = routed_freely(&layout, &[gives(50, 0), takes(20, 3)], all);
     assert_eq!(routed.flow.consumed, 20);
     // The one at 3 is served first (it needs less), and has to take the
     // way by 2 for there to be any left by 1.
-    let routed = route(&layout, &[gives(50, 0), takes(9, 3), takes(10, 4)], all);
+    let routed = routed_freely(&layout, &[gives(50, 0), takes(9, 3), takes(10, 4)], all);
     assert_eq!(routed.flow.taken, [0, 9, 10]);
     assert!(routed.held_back_at.is_empty());
 }
@@ -142,7 +146,7 @@ fn two_ways_round_add_up() {
 fn a_shortage_runs_the_smallest_first() {
     let layout = row(&[15, 15]);
     let machines = [gives(100, 0), takes(20, 1), takes(5, 1), takes(10, 1)];
-    let routed = route(&layout, &machines, all);
+    let routed = routed_freely(&layout, &machines, all);
     assert_eq!(routed.flow.taken, [0, 0, 5, 10]);
     // The first full one it meets: widening it shows the next.
     assert_eq!(routed.held_back_at, [at(0)]);
@@ -154,11 +158,11 @@ fn a_shortage_runs_the_smallest_first() {
 fn storage_covers_what_cant_get_past() {
     let layout = row(&[100, 10, 100]);
     let machines = [gives(50, 0), stores(30, 100, 2), takes(25, 2)];
-    let routed = route(&layout, &machines, all);
+    let routed = routed_freely(&layout, &machines, all);
     assert_eq!(routed.flow.taken[2], 25);
     assert_eq!((routed.flow.produced, routed.flow.discharged), (10, 15));
     assert!(routed.held_back_at.is_empty());
-    let routed = route(&layout, &[gives(50, 0), stores(30, 100, 2)], all);
+    let routed = routed_freely(&layout, &[gives(50, 0), stores(30, 100, 2)], all);
     assert_eq!((routed.flow.charged, routed.flow.given[1]), (10, 0));
 }
 
@@ -202,7 +206,7 @@ fn routing_never_makes_energy_or_overfills_a_conduit() {
         for placed in &mut machines {
             placed.member.demand += dice(5) * u64::from(placed.member.role == Role::Consumer);
         }
-        let Routed { flow, .. } = route(&layout, &machines, all);
+        let Routed { flow, .. } = routed_freely(&layout, &machines, all);
         assert_eq!(
             flow.given.iter().sum::<u64>(),
             flow.taken.iter().sum::<u64>(),
@@ -230,7 +234,14 @@ fn routing_never_makes_energy_or_overfills_a_conduit() {
                 (took.iter()).map(|(at, amount)| takes(*amount, at.first().copied().unwrap_or(0))),
             )
             .collect();
-        let refit = route(&layout, &again, all).flow;
+        let passed = flows(&layout, &gave, &took, all, WORK);
+        for (run, went) in layout.runs.iter().zip(&passed.runs) {
+            assert!(went.unsigned_abs() <= run.throughput, "round {round}");
+        }
+        for (joint, &went) in layout.joints.iter().zip(&passed.joints) {
+            assert!(went <= joint.throughput, "round {round}");
+        }
+        let refit = routed_freely(&layout, &again, all).flow;
         assert_eq!(
             refit.consumed,
             flow.taken.iter().sum::<u64>(),
@@ -238,7 +249,7 @@ fn routing_never_makes_energy_or_overfills_a_conduit() {
         );
 
         let members: Vec<Member> = machines.iter().map(|placed| placed.member).collect();
-        let free = route(&layout, &machines, |_| u64::MAX).flow;
+        let free = routed_freely(&layout, &machines, |_| u64::MAX).flow;
         let balanced = balance(&members, u64::MAX);
         assert_eq!(
             (free.consumed, free.produced, free.charged, free.discharged),
@@ -258,13 +269,39 @@ fn routing_never_makes_energy_or_overfills_a_conduit() {
 fn flows_say_what_went_through_each_conduit() {
     let layout = row(&[100, 100, 100, 100]);
     let joint = |at: usize| vec![at];
-    let flows = flows(
-        &layout,
-        &[(joint(0), 30), (joint(3), 5)],
-        &[(joint(1), 20), (joint(2), 15)],
+    let (gave, took) = (
+        vec![(joint(0), 30), (joint(3), 5)],
+        vec![(joint(1), 20), (joint(2), 15)],
     );
-    assert_eq!(flows.runs, [30, 10, -5]);
-    assert_eq!(flows.joints, [30, 30, 15, 5]);
+    // Whether it all fits everywhere or not.
+    for layout in [layout, row(&[100, 30, 15, 100])] {
+        let flows = flows(&layout, &gave, &took, all, WORK);
+        assert_eq!(flows.runs, [30, 10, -5]);
+        assert_eq!(flows.joints, [30, 30, 15, 5]);
+    }
+}
+
+/// Two thin wires side by side show what each carries, and one that's too
+/// much to work out still shows a way.
+#[test]
+fn flows_share_out_what_one_wire_wouldnt_carry() {
+    // 0 to 3 by 1 or by 2.
+    let mut layout = row(&[99, 10, 10, 99]);
+    layout.runs = [(0, 1), (0, 2), (1, 3), (2, 3)]
+        .map(|(a, b)| Run {
+            ends: [a, b],
+            between: Vec::new(),
+            throughput: u64::MAX,
+            slowest: Vec::new(),
+        })
+        .into();
+    let (gave, took) = (vec![(vec![0], 18)], vec![(vec![3], 18)]);
+    let shared = flows(&layout, &gave, &took, all, WORK);
+    assert_eq!(shared.runs, [10, 8, 10, 8]);
+    assert_eq!(shared.joints, [18, 10, 8, 18]);
+    let one_way = flows(&layout, &gave, &took, all, 1);
+    assert_eq!(one_way.joints[0], 18);
+    assert_eq!(one_way.joints[1] + one_way.joints[2], 18);
 }
 
 /// A network's conduits come down to where lines meet, end or have a
@@ -317,4 +354,38 @@ fn a_network_is_laid_out_by_its_joints() {
         face: Direction::West,
     };
     assert_eq!(layout.joint(lamp), Some(3));
+}
+
+/// A long line with a thousand machines past a thin stub takes little
+/// work, whether there's enough for them or not, and one that would take
+/// too much is given up on.
+#[test]
+fn a_big_line_takes_little_work() {
+    const MACHINES: usize = 1000;
+    // Machines all along it, each on its own stub, the first one thin.
+    let mut throughputs = vec![100_000; 2 * MACHINES];
+    throughputs[MACHINES] = 1;
+    let mut layout = row(&throughputs[..MACHINES]);
+    for (i, &throughput) in throughputs[MACHINES..].iter().enumerate() {
+        layout.joints.push(Joint {
+            pos: IVec3::new(i as i32, 1, 0),
+            throughput,
+        });
+        layout.runs.push(Run {
+            ends: [i, MACHINES + i],
+            between: Vec::new(),
+            throughput: u64::MAX,
+            slowest: Vec::new(),
+        });
+    }
+    let lamps = || (0..MACHINES).map(|i| takes(10, MACHINES + i));
+    for offer in [100, 9_000, 1_000_000] {
+        let machines: Vec<Placed> = [gives(offer, 0)].into_iter().chain(lamps()).collect();
+        let mut work = WORK;
+        let routed = route(&layout, &machines, all, &mut work).unwrap();
+        assert_eq!(routed.flow.consumed, offer.min(10 * MACHINES as u64 - 9));
+        assert!(WORK - work < 20_000, "{offer}: {} looks", WORK - work);
+        assert!(route(&layout, &machines, all, &mut 1_000).is_none());
+    }
+    assert_eq!(layout.weakest(), [IVec3::new(0, 1, 0)]);
 }

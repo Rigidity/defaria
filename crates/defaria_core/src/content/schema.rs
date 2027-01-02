@@ -1220,7 +1220,8 @@ pub struct MachineDef {
     /// Its item slots: how many in each named group, or `{ count, size,
     /// label }` for slots that hold more or less than 100, or a group its
     /// screen calls something else. `{ max_weight }` is a group limited by
-    /// weight alone, with as many slots as it needs.
+    /// weight alone, with as many slots as it needs. `storage: true` is a
+    /// group that only keeps items, which the player can tell what to keep.
     #[serde(default)]
     pub slots: BTreeMap<String, SlotGroupDef>,
     /// How many containers deep its slots go, itself included, 1 to 3: a
@@ -1273,8 +1274,8 @@ pub struct MachineDef {
     pub sound: Option<String>,
 }
 
-/// A group of a machine's slots: how many, or `{ count, size, label }`, or
-/// `{ max_weight, label }`.
+/// A group of a machine's slots: how many, or `{ count, size, label,
+/// storage }`, or `{ max_weight, label, storage }`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SlotGroupDef {
     pub count: Option<u32>,
@@ -1400,6 +1401,8 @@ pub struct MachineRecipesDef {
     /// Left out, 0.
     pub power: Option<u32>,
     pub choose: bool,
+    /// Left out, 1.
+    pub ahead: Option<u32>,
 }
 
 #[derive(Deserialize, JsonSchema, Debug, Clone)]
@@ -1423,11 +1426,14 @@ struct MachineRecipesSpec {
     #[serde(default)]
     power: Option<u32>,
     /// The player chooses on its screen what it makes, among the recipes
-    /// they know. It makes nothing else, takes in only what that needs,
-    /// and tubes bring it a few times that of each. Default false: it
-    /// makes whatever its inputs allow.
+    /// they know. It makes nothing else and takes in only what that needs.
+    /// Default false: it makes whatever its inputs allow.
     #[serde(default)]
     choose: bool,
+    /// With `choose`, how many times what it takes of each item tubes bring
+    /// it: over 1, the next is there as it finishes one. Default 1.
+    #[serde(default)]
+    ahead: Option<u32>,
 }
 
 /// `recipes/<name>.json5`: what a recipe takes and makes, and who makes
@@ -5488,6 +5494,7 @@ impl MachineRecipesDef {
             energy: None,
             power: None,
             choose: false,
+            ahead: None,
         }
     }
 }
@@ -5513,6 +5520,7 @@ impl Forms for MachineRecipesDef {
             energy: spec.energy,
             power: spec.power,
             choose: spec.choose,
+            ahead: spec.ahead,
         })
     }
 }

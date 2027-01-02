@@ -14,10 +14,10 @@ use crate::{
     fluid_network::FluidMoved,
     machine::{MachinePortRef, MachinePorts, Ports},
     network::{
-        Carried, ItemsSent, NetworkClock, NetworkId, NetworkLimits, Networks, Port,
+        Carried, ItemsSent, NetworkClock, NetworkId, NetworkLimits, Networks,
         energy::EnergyReport,
         item_rate,
-        routing::{Flows, Layout, Layouts, flows},
+        routing::{Ends, Flows, Layout, Layouts, WORK, flows},
     },
 };
 use defaria_core::{
@@ -40,6 +40,8 @@ const LINGERS: f32 = 3.0;
 /// how many rows of conduits at most, nearest first.
 const FAR: i32 = 48;
 const MOST_RUNS: usize = 256;
+/// How many turns and ends of rows one view has at most.
+const MOST_POINTS: usize = 4096;
 /// How much of what a line can carry counts as full.
 const NEARLY: f64 = 0.95;
 
@@ -102,6 +104,20 @@ fn show_lines(
     }
 }
 
+/// How much more a view has room for.
+struct Left {
+    runs: usize,
+    points: usize,
+}
+
+/// The parts of a row of conduits that are near `pos`, each with the ones
+/// it leaves by: a long row that only passes by isn't all sent.
+fn parts_near(path: &[IVec3], pos: IVec3) -> impl Iterator<Item = &[IVec3]> {
+    let near = move |at: &IVec3| (*at - pos).abs().max_element() <= FAR;
+    path.chunk_by(move |a, b| near(a) || near(b))
+        .filter(|part| part.len() > 1)
+}
+
 /// What's known of lines and which way things go along them.
 #[derive(SystemParam)]
 pub(crate) struct Lines<'w, 's> {
@@ -119,10 +135,6 @@ pub(crate) struct Lines<'w, 's> {
     carried: Query<'w, 's, &'static Carried>,
 }
 
-/// What machines give or take on a layout: the joints they're on and how
-/// much.
-type Ends = Vec<(Vec<usize>, u64)>;
-
 impl Lines<'_, '_> {
     fn has(&self, pos: IVec3) -> bool {
         self.networks.has(pos)
@@ -134,26 +146,8 @@ impl Lines<'_, '_> {
     pub(crate) fn through(&self, id: NetworkId, pos: IVec3) -> Option<u64> {
         let layout = self.layouts.get(&self.networks, &self.content, id)?;
         let (gave, took) = self.energy_ends(id, &layout);
-        Some(layout.through(&flows(&layout, &gave, &took), pos))
-    }
-
-    /// The joints of `layout` a machine's ports are on, those `which` are.
-    fn joints(
-        &self,
-        id: NetworkId,
-        layout: &Layout,
-        pos: IVec3,
-        which: impl Fn(&MachinePortRef) -> bool,
-    ) -> Vec<usize> {
-        (self.ports.on(id).iter())
-            .filter(|port| port.pos == pos && which(port))
-            .filter_map(|port| {
-                layout.joint(Port {
-                    pos: port.pos,
-                    face: port.face,
-                })
-            })
-            .collect()
+        let flows = flows(&layout, &gave, &took, |watts| watts, WORK);
+        Some(layout.through(&flows, pos))
     }
 
     /// What each machine on the power line `id` gave and took in the last
@@ -163,14 +157,17 @@ impl Lines<'_, '_> {
         let Some(report) = self.energy.networks.get(&id) else {
             return (gave, took);
         };
+        let ports = self.ports.on(id);
+        let gives = layout.joints_of(ports.iter().filter(|port| port.role.gives()));
+        let takes = layout.joints_of(ports.iter().filter(|port| port.role.takes()));
         for (pos, moved) in report.machines(self.clock.ticks) {
-            if moved.given > 0 {
-                let at = self.joints(id, layout, pos, |port| port.role.gives());
-                gave.push((at, moved.given));
-            }
-            if moved.got > 0 {
-                let at = self.joints(id, layout, pos, |port| port.role.takes());
-                took.push((at, moved.got));
+            for (amount, at, ends) in [
+                (moved.given, &gives, &mut gave),
+                (moved.got, &takes, &mut took),
+            ] {
+                if let Some(at) = at.get(&pos).filter(|_| amount > 0) {
+                    ends.push((at.clone(), amount));
+                }
             }
         }
         (gave, took)
@@ -183,25 +180,18 @@ impl Lines<'_, '_> {
         let outputs = (ports.iter()).any(|port| port.role.gives() && !port.role.takes());
         let gives = |port: &MachinePortRef| port.role.gives() && !(outputs && port.role.takes());
         let takes = |port: &MachinePortRef| port.role.takes() && !gives(port);
-        let machines = |which: &dyn Fn(&MachinePortRef) -> bool| -> Vec<IVec3> {
-            let mut machines: Vec<IVec3> = ports
-                .iter()
-                .filter(|port| which(port))
-                .map(|port| port.pos)
-                .collect();
-            machines.dedup();
+        let machines = |which: &dyn Fn(&MachinePortRef) -> bool| {
+            let joints = layout.joints_of(ports.iter().filter(|port| which(port)));
+            let mut machines: Vec<(IVec3, Vec<usize>)> = joints.into_iter().collect();
+            machines.sort_unstable_by_key(|(pos, _)| pos.to_array());
             machines
         };
         let (givers, takers) = (machines(&gives), machines(&takes));
-        let ends = |machines: &[IVec3], each: usize, which: &dyn Fn(&MachinePortRef) -> bool| {
-            (machines.iter())
-                .map(|&pos| (self.joints(id, layout, pos, which), each as u64))
-                .collect()
+        let (give, take) = (takers.len() as u64, givers.len() as u64);
+        let ends = |machines: Vec<(IVec3, Vec<usize>)>, each: u64| {
+            machines.into_iter().map(|(_, at)| (at, each)).collect()
         };
-        (
-            ends(&givers, takers.len(), &gives),
-            ends(&takers, givers.len(), &takes),
-        )
+        (ends(givers, give), ends(takers, take))
     }
 
     /// The lines on the block at `pos`.
@@ -217,7 +207,10 @@ impl Lines<'_, '_> {
         ids.dedup();
         let near = |at: IVec3| (at - pos).abs().max_element() <= FAR;
         let mut view = LineView::default();
-        let mut left = MOST_RUNS;
+        let mut left = Left {
+            runs: MOST_RUNS,
+            points: MOST_POINTS,
+        };
         for id in ids {
             let Some(line) = self.line(id, pos, &mut left) else {
                 continue;
@@ -239,8 +232,7 @@ impl Lines<'_, '_> {
             .map(|port| (port.pos, port.face as u8, port.network))
             .collect();
         for port in own.iter().flat_map(|ports| &ports.0) {
-            let Some(network) = (self.content.networks.iter()).position(|n| n.id == port.kind)
-            else {
+            let Some(network) = self.content.network(&port.kind) else {
                 continue;
             };
             if self.content.networks[network].color.is_none() {
@@ -259,9 +251,9 @@ impl Lines<'_, '_> {
         (view != LineView::default()).then_some(view)
     }
 
-    /// Network `id` as seen from `pos`, with at most `left` runs, which it
+    /// Network `id` as seen from `pos`, with at most what's `left`, which it
     /// uses up.
-    fn line(&self, id: NetworkId, pos: IVec3, left: &mut usize) -> Option<Line> {
+    fn line(&self, id: NetworkId, pos: IVec3, left: &mut Left) -> Option<Line> {
         let network = self.networks.get(id)?;
         // Only those whose mod says how they're marked.
         self.content.networks[network.kind()].color?;
@@ -305,11 +297,17 @@ impl Lines<'_, '_> {
         trouble.sort_by_key(|at| (at.distance_squared(pos), at.to_array()));
         trouble.dedup();
         trouble.truncate(MOST_RUNS);
-        let (gave, took) = match solver {
-            Solver::Energy => self.energy_ends(id, &layout),
-            Solver::Fluid | Solver::Item => self.even_ends(id, &layout),
+        let Flows { runs: went, .. } = match solver {
+            Solver::Energy => {
+                let (gave, took) = self.energy_ends(id, &layout);
+                flows(&layout, &gave, &took, |watts| watts, WORK)
+            }
+            // (Only which way, so as if they pass on anything.)
+            Solver::Fluid | Solver::Item => {
+                let (gave, took) = self.even_ends(id, &layout);
+                flows(&layout, &gave, &took, |_| u64::MAX, WORK)
+            }
         };
-        let Flows { runs: went, .. } = flows(&layout, &gave, &took);
         let mut runs: Vec<(i32, usize)> = (layout.runs.iter().enumerate())
             .filter_map(|(i, run)| {
                 let ends = run.ends.map(|end| layout.joints[end].pos);
@@ -320,25 +318,29 @@ impl Lines<'_, '_> {
             })
             .collect();
         runs.sort_unstable();
-        runs.truncate(*left);
-        *left -= runs.len();
+        let mut shown: Vec<(usize, LineRun)> = Vec::new();
+        for (_, i) in runs {
+            let run = &layout.runs[i];
+            let [from, to] = run.ends.map(|end| layout.joints[end].pos);
+            let path: Vec<IVec3> = std::iter::once(from)
+                .chain(run.between.iter().copied())
+                .chain([to])
+                .collect();
+            for part in parts_near(&path, pos) {
+                let path = turns(part);
+                if left.runs == 0 || left.points < path.len() {
+                    break;
+                }
+                left.runs -= 1;
+                left.points -= path.len();
+                let way = went[i].signum() as i8;
+                shown.push((i, LineRun { path, way }));
+            }
+        }
         // By where they are, so nothing's sent again as the player looks
         // along them.
-        runs.sort_unstable_by_key(|&(_, i)| i);
-        let runs = (runs.into_iter())
-            .map(|(_, i)| {
-                let run = &layout.runs[i];
-                let [from, to] = run.ends.map(|end| layout.joints[end].pos);
-                let path: Vec<IVec3> = std::iter::once(from)
-                    .chain(run.between.iter().copied())
-                    .chain([to])
-                    .collect();
-                LineRun {
-                    path: turns(&path),
-                    way: went[i].signum() as i8,
-                }
-            })
-            .collect();
+        shown.sort_by_key(|&(i, _)| i);
+        let runs = shown.into_iter().map(|(_, run)| run).collect();
         Some(Line {
             network: network.kind(),
             runs,

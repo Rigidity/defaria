@@ -42,7 +42,7 @@ pub(super) fn apply(
             // A survival player has machines make only what they know.
             if let Order::Make(make) = order
                 && mode.is_none_or(|mode| !mode.is_creative())
-                && known.is_some_and(|known| !make.iter().all(|id| known.0.contains(id)))
+                && known.is_none_or(|known| !make.iter().all(|id| known.0.contains(id)))
             {
                 continue;
             }
@@ -70,7 +70,8 @@ fn hand_back(
     inventory: &mut Inventory,
 ) {
     for &group in &spec.input_slots {
-        for slot in 0..slots.0[group].slots.len() {
+        let count = slots.0.get(group).map_or(0, |group| group.slots.len());
+        for slot in 0..count {
             let Some(there) = &slots.0[group].slots[slot] else {
                 continue;
             };

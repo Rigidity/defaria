@@ -5,12 +5,13 @@ use bevy::ecs::system::RunSystemOnce;
 
 use super::*;
 use crate::network::spans::PickedPole;
-use crate::server::looked_at::tests::{app, iron_wire, look_at, v};
+use crate::server::looked_at::tests::{app, app_in, iron_wire, look_at, look_at_height, v};
 use defaria_core::{
     content::{BlockState, Direction, PortRole, block, fixture},
     hotbar::{ActiveSlot, Hotbar},
     line_view::Cable,
     net::ClientLink,
+    testing::test_content,
 };
 
 /// Puts `item` in the player's hand, in creative.
@@ -90,6 +91,25 @@ fn a_line_shows_which_way_it_goes_and_where_its_full() {
     assert_eq!(shown(&mut app, &mut client, 300), Some(None));
 }
 
+/// Of a row that goes far off and comes back, only what's near is shown.
+#[test]
+fn a_long_row_is_shown_where_its_near() {
+    // East, north, and back west, 200 away.
+    let mut path: Vec<IVec3> = (0..200).map(|x| v(x, 0, 0)).collect();
+    path.extend((1..10).map(|z| v(199, 0, z)));
+    path.extend((0..200).rev().map(|x| v(x, 0, 10)));
+    let parts: Vec<(IVec3, IVec3)> = parts_near(&path, v(10, 0, 0))
+        .map(|part| (part[0], *part.last().unwrap()))
+        .collect();
+    assert_eq!(
+        parts,
+        [(v(0, 0, 0), v(59, 0, 0)), (v(59, 0, 10), v(0, 0, 10))]
+    );
+    // A cable from near to far is.
+    let cable = [v(40, 0, 0), v(64, 0, 0)];
+    assert_eq!(parts_near(&cable, v(0, 0, 0)).count(), 1);
+}
+
 /// Players hear of a cable once it's strung and once it's gone.
 #[test]
 fn players_are_told_of_cables() {
@@ -131,4 +151,148 @@ fn players_are_told_of_cables() {
         app.update();
     }
     assert_eq!(told(&mut client).unwrap(), []);
+}
+
+/// The one line in what's shown, of this kind of network.
+fn only_line(view: &LineView, kind: &str) -> Line {
+    let [line] = &view.lines[..] else {
+        panic!("{view:?}");
+    };
+    assert_eq!(fixture().networks[line.network].id, kind);
+    line.clone()
+}
+
+/// Every row that goes east or west goes east.
+fn goes_east(line: &Line) -> bool {
+    let goes = |run: &LineRun| (run.path.last().unwrap().x - run.path[0].x) * i32::from(run.way);
+    !line.runs.is_empty() && line.runs.iter().all(|run| goes(run) > 0)
+}
+
+/// Tubes are shown from what gives to what takes, and where an item's
+/// stuck in them.
+#[test]
+fn a_line_of_tubes_shows_which_way_it_goes_and_whats_stuck() {
+    let gold = [("frame", "fixture:gold")];
+    let gold = fixture().block_state("fixture:tube", &gold).unwrap();
+    for taker in ["crate", "store"] {
+        let taker_at = v(9, 4, 4);
+        let mut voxels = vec![(v(4, 6, 4), block("item_source")), (taker_at, block(taker))];
+        voxels.extend((4..10).map(|x| (v(x, 5, 4), gold)));
+        let (mut app, mut client) = app(voxels);
+        look_at_height(&mut app, &mut client, v(6, 5, 4), 0.5);
+        // What's built with shows lines too.
+        hold(&mut app, "fixture:tube");
+        let view = shown(&mut app, &mut client, 40).unwrap().unwrap();
+        let line = only_line(&view, "fixture:item");
+        assert!(line.moving);
+        assert!(goes_east(&line), "{line:?}");
+        let role = |pos| view.ports.iter().find(|port| port.pos == pos).unwrap().role;
+        assert_eq!(role(v(4, 6, 4)), PortRole::Output);
+        assert_eq!(role(taker_at), PortRole::Input);
+
+        app.world_mut()
+            .run_system_once(move |mut world: Voxels| {
+                assert!(world.set(taker_at, BlockState::AIR));
+            })
+            .unwrap();
+        for _ in 0..200 {
+            app.update();
+        }
+        look_at_height(&mut app, &mut client, v(6, 5, 4), 0.5);
+        let view = shown(&mut app, &mut client, 40).unwrap_or_else(|| {
+            let mut players = app.world_mut().query::<&Shown>();
+            players.single(app.world()).unwrap().said.clone()
+        });
+        let line = only_line(&view.unwrap(), "fixture:item");
+        assert!(!line.moving);
+        let mut carried = app.world_mut().query::<&Carried>();
+        let stuck: Vec<IVec3> = carried.iter(app.world()).map(|item| item.tube).collect();
+        assert!(!stuck.is_empty());
+        assert!(line.trouble.iter().all(|at| stuck.contains(at)));
+        assert!(!line.trouble.is_empty());
+    }
+}
+
+/// Pipes that carry all they can are marked at the slowest of them.
+#[test]
+fn a_line_of_pipes_shows_where_its_slowest() {
+    use defaria_core::machine::Tanks;
+    let pipe = |metal: &str| {
+        let metal = format!("fixture:{metal}");
+        fixture()
+            .block_state("fixture:pipe", &[("metal", &metal)])
+            .unwrap()
+    };
+    let (pump, slow) = (v(2, 4, 4), v(5, 4, 4));
+    let outlet = fixture().block_state("fixture:outlet", &[("facing", "east")]);
+    let mut voxels = vec![(pump, block("pump")), (v(9, 4, 4), outlet.unwrap())];
+    voxels.extend((3..9).map(|x| (v(x, 4, 4), pipe("copper"))));
+    voxels.push((slow, pipe("iron")));
+    let (mut app, mut client) = app(voxels);
+    look_at_height(&mut app, &mut client, v(4, 4, 4), 0.5);
+    hold(&mut app, "fixture:wrench");
+    let mut view = None;
+    for _ in 0..200 {
+        let entity = app.world().resource::<BlockEntities>().get(pump).unwrap();
+        let mut tanks = app.world_mut().get_mut::<Tanks>(entity).unwrap();
+        tanks.0[0].fill("fixture:water", 1000);
+        if let Some(Some(said)) = shown(&mut app, &mut client, 1) {
+            view = Some(said);
+        }
+    }
+    let line = only_line(&view.unwrap(), "fixture:fluid");
+    assert!(line.moving && goes_east(&line), "{line:?}");
+    assert_eq!(line.trouble, [slow]);
+}
+
+/// A kind of network whose mod gives it no `color` is marked nowhere.
+#[test]
+fn networks_without_a_color_arent_shown() {
+    let content = test_content(&[
+        (
+            "networks/plain.json5",
+            r#"{ name: "Plain", solver: "energy" }"#,
+        ),
+        (
+            "blocks/cord.json5",
+            r#"{ model: "fixture:cube", textures: { all: "fixture:crate_side" },
+                 properties: { connect: { connections: true } },
+                 conduit: { network: "plain", capacity: 0, throughput: 100 } }"#,
+        ),
+        (
+            "blocks/plug.json5",
+            r#"{ model: "fixture:cube", textures: { all: "fixture:crate_side" },
+                 machine: { ports: [{ faces: ["east", "up"], network: "plain", role: "produce" }],
+                            energy: { capacity: 100, generate: 20 } } }"#,
+        ),
+    ]);
+    let state = |id: &str| content.default_state(id).unwrap();
+    let mut voxels = vec![(v(2, 4, 4), state("test:plug"))];
+    voxels.extend((3..8).map(|x| (v(x, 4, 4), state("test:cord"))));
+    let (mut app, mut client) = app_in(content, voxels);
+    hold(&mut app, "fixture:wrench");
+    for pos in [v(5, 4, 4), v(2, 4, 4)] {
+        look_at(&mut app, &mut client, pos);
+        assert_eq!(shown(&mut app, &mut client, 40), None);
+    }
+}
+
+/// A player who puts the wrench away has no pole picked any more.
+#[test]
+fn putting_the_wrench_away_lets_go_of_the_pole() {
+    let at = v(3, 4, 4);
+    let (mut app, _client) = app(vec![(at, block("power_pole"))]);
+    let picked = |app: &mut App| {
+        let mut players = app.world_mut().query::<&PickedPole>();
+        players.single(app.world()).unwrap().0
+    };
+    hold(&mut app, "fixture:wrench");
+    let mut players = app.world_mut().query_filtered::<Entity, With<Connection>>();
+    let player = players.single(app.world()).unwrap();
+    (app.world_mut().entity_mut(player)).insert(PickedPole(Some(at)));
+    app.update();
+    assert_eq!(picked(&mut app), Some(at));
+    hold(&mut app, "fixture:stone");
+    app.update();
+    assert_eq!(picked(&mut app), None);
 }

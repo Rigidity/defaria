@@ -101,7 +101,9 @@ impl Plugin for NetworkCorePlugin {
                 Update,
                 (
                     // While a pole that's gone still has its cables.
-                    spans::lower_cables.before(NetworkSystems),
+                    spans::lower_cables
+                        .after(ConnectionSystems)
+                        .before(NetworkSystems),
                     spans::string_new_poles.after(NetworkSystems),
                     update_networks
                         .in_set(NetworkSystems)

@@ -907,3 +907,23 @@ fn a_network_in_a_far_patch_runs() {
     assert!(lit(&app, lamp));
     assert_eq!(report(&app, center).consumed(), 20);
 }
+
+/// A line that's too much to route shares out what its weakest conduits
+/// carry, and says it's them when something goes without.
+#[test]
+fn a_line_too_big_to_route_goes_by_its_weakest_conduits() {
+    use crate::network::routing::{Joint, Layout};
+    let joint = |x, throughput| Joint {
+        pos: IVec3::new(x, 0, 0),
+        throughput,
+    };
+    let mut layout = Layout::default();
+    layout.joints = vec![joint(0, 99), joint(1, 20), joint(2, 99)];
+    let routed = as_one(&[producer(50), consumer(15), consumer(30)], 20, &layout);
+    assert_eq!(routed.flow.taken, [0, 15, 5]);
+    assert_eq!(routed.held_back_at, [IVec3::new(1, 0, 0)]);
+    // Short of energy, not of a way there.
+    let routed = as_one(&[producer(10), consumer(15)], 20, &layout);
+    assert_eq!(routed.flow.taken, [0, 10]);
+    assert!(routed.held_back_at.is_empty());
+}

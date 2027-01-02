@@ -41,7 +41,10 @@ pub(in crate::server) fn app(voxels: Vec<(IVec3, BlockState)>) -> (App, ClientLi
     app_in(fixture().clone(), voxels)
 }
 
-fn app_in(content: Content, voxels: Vec<(IVec3, BlockState)>) -> (App, ClientLink) {
+pub(in crate::server) fn app_in(
+    content: Content,
+    voxels: Vec<(IVec3, BlockState)>,
+) -> (App, ClientLink) {
     let mut app = chunk_app(content, Duration::from_millis(10));
     // What streaming gives the solvers, which save what they hold.
     app.init_resource::<ChunksSaving>()
@@ -93,7 +96,7 @@ pub(in crate::server) fn look_at(
 }
 
 /// [`look_at`], but this far above the floor.
-fn look_at_height(
+pub(in crate::server) fn look_at_height(
     app: &mut App,
     client: &mut ClientLink,
     pos: IVec3,
@@ -220,6 +223,30 @@ fn a_line_says_what_holds_it_back() {
     }
     let line = wire(&mut app, &mut client, v(3, 4, 4));
     assert_eq!((line.state, line.limit), (LineState::Fine, 1000));
+}
+
+/// Two weak wires side by side both say what they carry: as much as they
+/// can, where one wouldn't do.
+#[test]
+fn wires_side_by_side_each_say_what_they_carry() {
+    let mut voxels = vec![(v(2, 4, 4), block("creative_generator"))];
+    voxels.extend((3..14).map(|x| (v(x, 4, 4), block("wire"))));
+    // Another way from 5 to 7.
+    let round = [v(5, 4, 5), v(5, 4, 6), v(7, 4, 6), v(7, 4, 5)];
+    voxels.extend(round.map(|pos| (pos, block("wire"))));
+    let weak = [v(6, 4, 4), v(6, 4, 6)];
+    voxels.extend(weak.map(|pos| (pos, iron_wire())));
+    for (y, z) in [(5, 4), (3, 4), (4, 3), (4, 5)] {
+        voxels.extend((8..14).map(|x| (v(x, y, z), block("powered_lamp"))));
+    }
+    let (mut app, mut client) = app(voxels);
+    for pos in weak {
+        let line = wire(&mut app, &mut client, pos);
+        assert_eq!((line.carried, line.limit), (170, 170), "{pos}");
+        assert_eq!(line.weakest.unwrap().0, pos);
+    }
+    let line = wire(&mut app, &mut client, v(4, 4, 4));
+    assert_eq!((line.carried, line.needed), (340, 480));
 }
 
 /// Stops the machine at `pos`, as when no player's near enough for it to

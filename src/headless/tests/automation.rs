@@ -243,6 +243,9 @@ fn a_machine_makes_what_its_told_on_its_screen() {
 
     // Nothing that isn't known, in survival.
     run_more(&mut app, "press Escape\nwait 1\nrelease Escape\nwait 2");
+    tell(&mut app, &sticks.id);
+    let told = std::slice::from_ref(&other.id);
+    assert_eq!(status(&app).1, told, "its screen's closed");
     let world = server(&mut app);
     for mut mode in world
         .query::<&mut defaria_core::game_mode::GameMode>()
@@ -256,4 +259,79 @@ fn a_machine_makes_what_its_told_on_its_screen() {
         .unwrap();
     tell(&mut app, &unknown.id);
     assert_eq!(status(&app).1, std::slice::from_ref(&other.id));
+}
+
+/// A click on a row of what a machine makes has it make that, and another
+/// click stops it; and the switch and buttons under storage's slots say
+/// what tubes bring it.
+#[test]
+fn a_machine_is_told_by_clicks_on_its_screen() {
+    use bevy::ui::UiGlobalTransform;
+    use defaria_client::machine_screen::{
+        keeping::{MostButton, OnlyToggle},
+        makes::MakesRow,
+    };
+
+    let mut app = test_game(Script::parse("camera 64.5 70.5 92.5 0 0\nwait 2").unwrap());
+    settle(&mut app);
+    run_more(
+        &mut app,
+        "fill 60 66 84 68 74 92 air\n\
+         fill 64 70 89 64 70 89 assembler\n\
+         wait 30\n\
+         hold MouseLeft 1\n\
+         wait 1\n\
+         hold MouseRight 1\n\
+         wait 5",
+    );
+    let pos = IVec3::new(64, 70, 89);
+    let orders = |app: &App| {
+        let world = server_world(app);
+        let entity = world.resource::<BlockEntities>().get(pos).unwrap();
+        world.get::<Orders>(entity).unwrap().clone()
+    };
+    let click = |app: &mut App, at: Vec2| {
+        let script = format!("cursor {} {}\nwait 1\nhold MouseLeft 1\nwait 3", at.x, at.y);
+        run_more(app, &script);
+    };
+    // The top one, which is in view.
+    let world = app.world_mut();
+    let mut rows = world.query::<(&MakesRow, &UiGlobalTransform)>();
+    let (row, at) = (rows.iter(world))
+        .map(|(row, at)| (row.clone(), at.translation))
+        .min_by(|(_, a), (_, b)| a.y.total_cmp(&b.y))
+        .unwrap();
+    click(&mut app, at);
+    let told: Vec<String> = row.recipes().cloned().collect();
+    assert!(!told.is_empty());
+    assert_eq!(orders(&app).make, told);
+    click(&mut app, at);
+    assert!(orders(&app).make.is_empty());
+
+    run_more(
+        &mut app,
+        "press Escape\nwait 1\nrelease Escape\nwait 2\n\
+         fill 64 70 89 64 70 89 store\n\
+         wait 5\n\
+         put 64 70 89 items 3 glass\n\
+         hold MouseRight 1\n\
+         wait 5",
+    );
+    let world = app.world_mut();
+    let mut toggles = world.query_filtered::<&UiGlobalTransform, With<OnlyToggle>>();
+    let only = toggles.single(world).unwrap().translation;
+    let mut buttons = world.query::<(&MostButton, &UiGlobalTransform)>();
+    let less = (buttons.iter(world))
+        .find(|(button, _)| !button.up)
+        .unwrap()
+        .1
+        .translation;
+    click(&mut app, only);
+    let glass = content(&app).default_item("fixture:glass").unwrap();
+    assert_eq!(orders(&app).keep[&0].only, Some(vec![glass]));
+    click(&mut app, less);
+    click(&mut app, less);
+    assert_eq!(orders(&app).keep[&0].most, Some(1000));
+    click(&mut app, only);
+    assert_eq!(orders(&app).keep[&0].only, None);
 }

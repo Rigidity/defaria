@@ -24,11 +24,11 @@ use crate::{
     origin::{Anchor, Origin},
     session::GameState,
     ui::UiTheme,
-    voxel_material::BlockTiles,
+    voxel_material::{BlockTiles, mean_color},
 };
 use defaria_core::{
     block_edit::crosshair_target,
-    content::{BlockState, Content, Spans},
+    content::{Content, Spans},
     light::{ChunkLight, Light, SkyLight},
     line_view::Cable,
     net::ServerMessage,
@@ -104,33 +104,34 @@ fn hear_of_cables(mut messages: MessageReader<FromServer>, mut strung: ResMut<St
     }
 }
 
-/// How a conduit in `state` holds cables, if it does.
-fn spans(content: &Content, state: BlockState) -> Option<Spans> {
-    content.conduit(state)?.spans
-}
-
 /// Where the ends of `cable` hang, in the world, and how: as the first
 /// says.
 fn ends(content: &Content, cable: &Cable) -> Option<([DVec3; 2], Spans)> {
     let [a, b] = cable.ends;
-    let (here, there) = (spans(content, a.1)?, spans(content, b.1)?);
-    let at = |pos: IVec3, spans: Spans| pos.as_dvec3() + spans.at.as_dvec3();
-    Some(([at(a.0, here), at(b.0, there)], here))
+    let (here, there) = (content.spans(a.1)?, content.spans(b.1)?);
+    Some(([here.hangs_at(a.0), there.hangs_at(b.0)], here))
 }
 
-/// The colour of a block: the middle of its textures' colours.
-fn color_of(content: &Content, tiles: &[Vec<u8>], state: BlockState) -> LinearRgba {
-    let texels = (content.state(state).faces.iter())
-        .filter_map(|face| tiles.get(face.layer as usize))
-        .flat_map(|tile| tile.as_chunks::<4>().0)
-        .filter(|texel| texel[3] > 127);
-    let (sum, count) = texels.fold((Vec3::ZERO, 0.0), |(sum, count), &[r, g, b, _]| {
-        let color = Color::srgb_u8(r, g, b).to_linear().to_vec3();
-        (sum + color, count + 1.0)
-    });
-    match count > 0.0 {
-        true => LinearRgba::from_vec3(sum / count),
-        false => LinearRgba::gray(0.3),
+impl Strung {
+    /// The points along the cable between the conduits at `from` and `to`,
+    /// if one's strung there.
+    pub fn between(
+        &self,
+        content: &Content,
+        origin: &Origin,
+        from: IVec3,
+        to: IVec3,
+    ) -> Option<Vec<Vec3>> {
+        let cable = (self.cables.iter()).find(|cable| {
+            let ends = cable.ends.map(|(pos, _)| pos);
+            ends == [from, to] || ends == [to, from]
+        })?;
+        let ([a, b], spans) = ends(content, cable)?;
+        let mut points = curve(origin.local(a), origin.local(b), spans.sag);
+        if cable.ends[0].0 == to {
+            points.reverse();
+        }
+        Some(points)
     }
 }
 
@@ -223,7 +224,8 @@ fn hang_cables(
                 (to - middle).as_vec3(),
                 spans.sag,
             );
-            let color = color_of(&content, &tiles.0, cable.ends[0].1);
+            let faces = &content.state(cable.ends[0].1).faces;
+            let color = mean_color(&tiles.0, faces.iter()).unwrap_or(LinearRgba::BLACK);
             entity.insert((
                 Mesh3d(meshes.add(tube(&points, spans.thickness, color))),
                 MeshMaterial3d(materials.add(StandardMaterial {
@@ -314,19 +316,24 @@ fn show_picked(
     let (Some(from), Some(eyes)) = (strung.picked, eyes) else {
         return;
     };
-    let Some(here) = voxels.get(from).and_then(|state| spans(&content, state)) else {
+    let spans = |pos: IVec3| content.spans(voxels.get(pos)?);
+    let Some(here) = spans(from) else {
         return;
     };
     let eyes = eyes.transform();
     let target = crosshair_target(&eyes, &content, &voxels)
-        .and_then(|hit| Some((hit.block, spans(&content, voxels.get(hit.block)?)?)))
-        .filter(|(pos, _)| *pos != from);
-    let start = from.as_dvec3() + here.at.as_dvec3();
-    let end = match target {
-        Some((pos, there)) => pos.as_dvec3() + there.at.as_dvec3(),
-        None => eyes.translation + eyes.forward().as_dvec3() * AHEAD,
+        .map(|hit| content.mast_top(hit.block, |pos| voxels.get(pos)))
+        .filter(|&pos| pos != from)
+        .and_then(|pos| Some((pos, spans(pos)?)));
+    let start = here.hangs_at(from);
+    let (end, reach) = match target {
+        Some((pos, there)) => (there.hangs_at(pos), here.reach_to(&there)),
+        None => (
+            eyes.translation + eyes.forward().as_dvec3() * AHEAD,
+            here.reach,
+        ),
     };
-    let color = match start.distance(end) <= here.reach.into() {
+    let color = match start.distance(end) <= reach.into() {
         true => theme.energy,
         false => theme.missing,
     };

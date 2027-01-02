@@ -83,11 +83,15 @@ pub fn shows_lines(
             .is_some_and(|block| content.conduit(block).is_some())
 }
 
-/// `path` with only its ends and where it turns.
+/// `path` with only its ends and where it turns. Each cable keeps both its
+/// ends, however straight they go on.
 pub fn turns(path: &[IVec3]) -> Vec<IVec3> {
     let mut out: Vec<IVec3> = Vec::new();
     for (i, &pos) in path.iter().enumerate() {
-        let straight = i > 0 && i + 1 < path.len() && pos - path[i - 1] == path[i + 1] - pos;
+        let straight = i > 0 && i + 1 < path.len() && {
+            let way = pos - path[i - 1];
+            way == path[i + 1] - pos && way.abs().element_sum() == 1
+        };
         if !straight {
             out.push(pos);
         }
@@ -107,5 +111,7 @@ mod tests {
         assert_eq!(turns(&path[..2]), path[..2]);
         assert_eq!(turns(&path[..1]), path[..1]);
         assert!(turns(&[]).is_empty());
+        let poles = [at(0, 0), at(8, 0), at(16, 0)];
+        assert_eq!(turns(&poles), poles);
     }
 }

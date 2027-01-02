@@ -14,6 +14,6 @@
     ],
     energy: { capacity: 1000, max_in: 500 },
     slots: { input: 4, output: 1 },
-    recipes: { tags: "hand", choose: true, power: 200 },
+    recipes: { tags: "hand", choose: true, ahead: 8, power: 200 },
   },
 }

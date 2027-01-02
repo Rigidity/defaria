@@ -133,6 +133,58 @@ fn a_masts_cables_hang_from_its_top() {
     assert_eq!(networks(&app).len(), 1);
 }
 
+/// Cables that wouldn't reach the lower one without going through the
+/// land go with the top of the mast.
+#[test]
+fn a_lowered_cable_goes_through_nothing() {
+    let mut app = app();
+    let (foot, far) = (v(4, 4, 4), v(12, 4, 4));
+    set(&mut app, &[(foot, pole()), (far, pole())]);
+    let tops = [foot, far].map(|pos| pos + IVec3::Y * 2);
+    for pos in [foot, far] {
+        set(&mut app, &[(pos + IVec3::Y, pole())]);
+        set(&mut app, &[(pos + IVec3::Y * 2, pole())]);
+    }
+    assert_eq!(cables(&app), [(tops[0], tops[1])]);
+    let wall: Vec<_> = (0..6).map(|y| (v(8, y, 4), block("stone"))).collect();
+    set(&mut app, &wall);
+    set(&mut app, &[(tops[1], BlockState::AIR)]);
+    // (From 7 above the ground to 6: still over it.)
+    assert_eq!(cables(&app), [(tops[0], tops[1] - IVec3::Y)]);
+    set(&mut app, &[(tops[0], BlockState::AIR)]);
+    set(&mut app, &[(tops[1] - IVec3::Y, BlockState::AIR)]);
+    assert_eq!(cables(&app), []);
+}
+
+/// A mast that goes up, or comes down, several poles at once keeps its
+/// cables, and a full one all of them.
+#[test]
+fn a_mast_grows_and_shrinks_several_poles_at_once() {
+    let mut app = app();
+    let (foot, far) = (v(4, 4, 4), v(12, 4, 4));
+    set(&mut app, &[(foot, pole()), (far, pole())]);
+    let [one, two] = [1, 2].map(|up| foot + IVec3::Y * up);
+    set(&mut app, &[(one, pole()), (two, pole())]);
+    assert_eq!(cables(&app), [(two, far)]);
+    set(&mut app, &[(two, BlockState::AIR), (one, BlockState::AIR)]);
+    assert_eq!(cables(&app), [(foot, far)]);
+}
+
+/// A cable that wouldn't reach the top of a mast that grew stays lower
+/// down, and a wrench takes it down by the tops all the same.
+#[test]
+fn a_wrench_takes_down_a_cable_left_on_a_lower_pole() {
+    let mut app = app();
+    let (foot, far) = (v(2, 4, 4), v(14, 4, 4));
+    set(&mut app, &[(foot, pole()), (far, pole())]);
+    set(&mut app, &[(foot + IVec3::Y, pole())]);
+    assert_eq!(cables(&app), [(foot, far)]);
+    let mut picked = None;
+    assert_eq!(use_on(&mut app, &mut picked, foot + IVec3::Y), Used::Picked);
+    assert_eq!(use_on(&mut app, &mut picked, far), Used::TakenDown);
+    assert_eq!(cables(&app), []);
+}
+
 /// With a wrench: picked, strung, taken down; and why not.
 #[test]
 fn a_wrench_strings_and_takes_down() {
@@ -151,11 +203,14 @@ fn a_wrench_strings_and_takes_down() {
         "{refused:?}"
     );
     assert_eq!(picked, Some(near));
-    let refused = use_on(&mut app, &mut picked, beyond);
-    assert!(matches!(
-        refused,
-        Used::Refused(Refused::TooFar { reach: 12, .. })
-    ));
+    // One that's too far is picked instead.
+    let used = use_on(&mut app, &mut picked, beyond);
+    assert!(
+        matches!(used, Used::PickedInstead { reach: 12, .. }),
+        "{used:?}"
+    );
+    assert_eq!(picked, Some(beyond));
+    picked = Some(near);
     let gap: Vec<_> = wall
         .iter()
         .map(|&(pos, _)| (pos, BlockState::AIR))
@@ -202,4 +257,26 @@ fn a_full_pole_takes_no_more() {
             most: 3
         })
     );
+}
+
+/// A mast that grows keeps the cable to a pole that's full: it's the same
+/// cable, moved up. With something in its new way, it stays where it was.
+#[test]
+fn a_mast_grows_towards_a_full_pole() {
+    for blocked in [false, true] {
+        let mut app = app();
+        let (foot, full) = (v(4, 4, 4), v(12, 4, 4));
+        for pos in [foot, full, v(20, 4, 4), v(12, 4, 12)] {
+            set(&mut app, &[(pos, pole())]);
+        }
+        assert_eq!(networks(&app).spans(full).len(), 3);
+        if blocked {
+            set(&mut app, &[(v(6, 5, 4), block("stone"))]);
+        }
+        set(&mut app, &[(foot + IVec3::Y, pole())]);
+        let end = if blocked { foot } else { foot + IVec3::Y };
+        assert!(cables(&app).contains(&(end, full)), "{:?}", cables(&app));
+        assert_eq!(networks(&app).spans(full).len(), 3);
+        assert_eq!(networks(&app).len(), 1);
+    }
 }

@@ -43,7 +43,7 @@ use crate::{
     block_texture,
     meshing::{ATTRIBUTE_FLOW, ATTRIBUTE_PACKED, ModelFaces},
 };
-use defaria_core::content::Content;
+use defaria_core::content::{BakedFace, Content};
 
 /// The most dynamic lights drawn at once: the ones nearest the camera.
 /// Must match `MAX_DYNAMIC_LIGHTS` in the shader.
@@ -77,6 +77,22 @@ impl Plugin for VoxelMaterialPlugin {
 /// the tiles changed.
 #[derive(Resource, Debug, Clone, Default)]
 pub struct BlockTiles(pub Vec<Vec<u8>>);
+
+/// The average colour of `tiles` on `faces`. None before they've loaded, or
+/// with no faces.
+pub fn mean_color<'a>(
+    tiles: &[Vec<u8>],
+    faces: impl Iterator<Item = &'a BakedFace>,
+) -> Option<LinearRgba> {
+    let mut sum = Vec4::ZERO;
+    for tile in faces.filter_map(|face| tiles.get(face.layer as usize)) {
+        for &[r, g, b, a] in tile.as_chunks::<4>().0 {
+            let color = Color::srgb_u8(r, g, b).to_linear().to_vec3();
+            sum += color.extend(1.0) * (f32::from(a) / 255.0);
+        }
+    }
+    (sum.w > 0.0).then(|| LinearRgba::from_vec3(sum.truncate() / sum.w))
+}
 
 /// The chunk material: samples the block texture (an array with one layer
 /// per [`Content`] texture) and lights it. Bindings must match

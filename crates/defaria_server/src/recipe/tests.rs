@@ -1177,3 +1177,24 @@ fn a_machine_makes_only_what_its_told() {
     machine.run(20);
     assert!(machine.slot("output").is_some(), "it goes on by itself");
 }
+
+/// What a machine's `recipes.power` uses of its energy: as much as that
+/// many watts for as long as the recipe takes; and with none, it makes
+/// nothing and uses nothing up.
+#[test]
+fn a_machines_own_power_is_paid_for() {
+    let planks = fixture().item("fixture:planks").unwrap();
+    let oak = planks.state(&[("wood", "fixture:oak")]).unwrap();
+    let mut machine = Held::new("assembler");
+    machine.holdings.make = std::sync::Arc::new(vec!["fixture:sticks[wood=fixture:oak]".into()]);
+    machine.put("input", oak, 2);
+    assert_eq!(machine.run(50), 0);
+    assert_eq!(machine.progress.status, RecipeStatus::NoEnergy);
+    assert_eq!(machine.slot("input").unwrap().count, 2);
+
+    machine.energy().stored = 1000;
+    machine.run(50);
+    assert_eq!(machine.slot("output").unwrap().count, 4);
+    // 200 W for half a second.
+    assert_eq!(machine.energy().stored, 900);
+}

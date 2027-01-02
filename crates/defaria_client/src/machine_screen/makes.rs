@@ -165,6 +165,8 @@ pub fn makes_section(
                 theme.text_font(),
                 TextColor(theme.text_dim),
                 Node {
+                    // As wide as the list, so a long one takes more lines.
+                    width: px(columns_width(theme, RIGHT_COLUMNS)),
                     min_height: px(theme.lines(1)),
                     flex_shrink: 0.0,
                     ..default()
@@ -323,7 +325,7 @@ fn list_makes(
             continue;
         };
         let mut rows = makes(&content, machine, known);
-        let any = rows.is_empty();
+        let none_known = rows.is_empty();
         rows.retain(|row| {
             filter.0.is_empty()
                 || (row.iter().flatten())
@@ -351,7 +353,7 @@ fn list_makes(
             .despawn_related::<Children>()
             .with_children(|list| {
                 if rows.is_empty() {
-                    let text = match any {
+                    let text = match none_known {
                         true => "Nothing you know of yet.",
                         false => "Nothing matches.",
                     };
@@ -792,7 +794,7 @@ fn show_chosen(
                 let lacks: Vec<String> = (lacks.iter())
                     .map(|&(item, count)| format!("{count} {}", name(item)))
                     .collect();
-                let text = format!("{} waits for {}", name(item), lacks.join(", "));
+                let text = format!("Waiting for {}", lacks.join(", "));
                 (text, theme.made_first)
             }
         }

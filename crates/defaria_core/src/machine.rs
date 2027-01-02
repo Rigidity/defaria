@@ -11,7 +11,7 @@ mod orders;
 mod parts;
 pub mod sides;
 
-pub use orders::{CRAFTS_AHEAD, Keep, MAX_NAMED, Order, Orders};
+pub use orders::{Keep, MAX_NAMED, Order, Orders};
 pub use parts::{
     Burning, EnergyBuffer, Load, MAX_KINDS, MAX_STATUS, MachineActive, MachineStatus, PausedFire,
     SLOT_SIZE, SlotGroup, Slots, Tank, Tanks, most_by_weight, too_deep,

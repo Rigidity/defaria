@@ -10,7 +10,7 @@ use bevy::{
     ui_widgets::{Activate, ValueChange},
 };
 
-use super::MachineScreen;
+use super::{MachineScreen, moving::disable};
 use crate::{
     net::ToServer,
     ui::{ItemIcon, Tooltip, UiTheme, button, button_node, format_count, set_toggle, toggle},
@@ -224,15 +224,7 @@ fn show_keeping(
     for (button, &MostButton { group, up }, disabled, mut tooltip) in &mut buttons {
         let most = keep(group).most;
         let off = stepped(most, up) == most;
-        match (off, disabled) {
-            (true, false) => {
-                commands.entity(button).insert(InteractionDisabled);
-            }
-            (false, true) => {
-                commands.entity(button).remove::<InteractionDisabled>();
-            }
-            _ => {}
-        }
+        disable(&mut commands, button, off, disabled);
         tooltip.set_if_neq(Tooltip("How many of each kind tubes stop at".to_owned()));
     }
     for (&MostText(group), mut text) in &mut numbers {

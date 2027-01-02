@@ -11,8 +11,8 @@ use bevy::{
 };
 
 use crate::{
-    crosshair::BlockOutlineSystems, fly_camera::FlyCameraSystems, net::FromServer, origin::Origin,
-    session::GameState, ui::UiTheme,
+    cables::Strung, crosshair::BlockOutlineSystems, fly_camera::FlyCameraSystems, net::FromServer,
+    origin::Origin, session::GameState, ui::UiTheme,
 };
 use defaria_core::{
     content::Content,
@@ -30,6 +30,8 @@ const ARM: f32 = 0.22;
 /// How far from the player marks are drawn, in blocks: further off they're
 /// specks.
 const MARKS_WITHIN: f32 = 32.0;
+/// The most marks along one row of conduits.
+const MOST_MARKS: usize = 1000;
 /// How wide a port's square is, and how long its arrow.
 const PORT: f32 = 0.5;
 const ARROW: f32 = 0.45;
@@ -89,29 +91,43 @@ fn hear_of_lines(mut messages: MessageReader<FromServer>, mut shown: ResMut<Show
     }
 }
 
-/// Where marks go along a path of this length, `time` seconds on.
-fn marks(length: f32, time: f32, moving: bool) -> impl Iterator<Item = f32> {
+/// Where marks are along a path, `time` seconds on, and which way it goes
+/// there: those within [`MARKS_WITHIN`] of `eye`, however long the path.
+fn marks(points: &[Vec3], eye: Vec3, time: f32, moving: bool) -> Vec<(Vec3, Vec3)> {
+    let apart = f64::from(APART);
     let first = match moving {
-        true => (time * SPEED).rem_euclid(APART),
-        false => APART / 2.0,
+        true => (f64::from(time) * f64::from(SPEED)).rem_euclid(apart),
+        false => apart / 2.0,
     };
-    (0..)
-        .map(move |i| first + i as f32 * APART)
-        .take_while(move |&at| at <= length)
-}
-
-/// Where `along` a path is, and which way it goes there.
-fn at(points: &[Vec3], along: f32) -> Option<(Vec3, Vec3)> {
-    let mut left = along;
+    let mut marks = Vec::new();
+    // How far along the path each stretch begins.
+    let mut before = 0.0;
     for ends in points.windows(2) {
         let length = ends[0].distance(ends[1]);
-        if left <= length && length > 0.0 {
-            let way = (ends[1] - ends[0]) / length;
-            return Some((ends[0] + way * left, way));
+        let Some(way) = (ends[1] - ends[0]).try_normalize() else {
+            continue;
+        };
+        // The part of it near the eye: either side of where it's nearest.
+        let to_eye = eye - ends[0];
+        let nearest = to_eye.dot(way);
+        let beside = (to_eye - way * nearest).length();
+        if beside < MARKS_WITHIN {
+            let half = (MARKS_WITHIN * MARKS_WITHIN - beside * beside).sqrt();
+            let (from, to) = ((nearest - half).max(0.0), (nearest + half).min(length));
+            let mut next = ((before + f64::from(from) - first) / apart).ceil().max(0.0);
+            loop {
+                let along = (first + next * apart - before) as f32;
+                // (One at its end is the next stretch's.)
+                if along >= to || along < from || marks.len() > MOST_MARKS {
+                    break;
+                }
+                marks.push((ends[0] + way * along, way));
+                next += 1.0;
+            }
         }
-        left -= length;
+        before += f64::from(length);
     }
-    None
+    marks
 }
 
 fn draw_lines(
@@ -120,6 +136,7 @@ fn draw_lines(
     content: Res<Content>,
     theme: Res<UiTheme>,
     shown: Res<ShownLines>,
+    strung: Option<Res<Strung>>,
     eyes: Option<Single<Eyes, With<LocalPlayer>>>,
     mut gizmos: Gizmos<LineShapes>,
 ) {
@@ -132,7 +149,20 @@ fn draw_lines(
             .and_then(|n| n.color)
             .unwrap_or(theme.text)
     };
-    let middle = |pos: IVec3| (pos - origin.offset()).as_vec3() + Vec3::splat(0.5);
+    let middle = |pos: IVec3| pos.saturating_sub(origin.offset()).as_vec3() + Vec3::splat(0.5);
+    // Along each cable as it hangs, and through the middles of the rest.
+    let points = |path: &[IVec3]| -> Vec<Vec3> {
+        let cable = |ends: &[IVec3]| {
+            let apart = ends[0].saturating_sub(ends[1]).as_vec3();
+            let far = apart.abs().max_element() > 1.0;
+            let strung = strung.as_ref().filter(|_| far)?;
+            strung.between(&content, &origin, ends[0], ends[1])
+        };
+        let first = path.first().map(|&pos| middle(pos));
+        let rest =
+            (path.windows(2)).flat_map(|ends| cable(ends).unwrap_or_else(|| vec![middle(ends[1])]));
+        first.into_iter().chain(rest).collect()
+    };
     for line in &view.lines {
         draw_line(
             &mut gizmos,
@@ -140,7 +170,7 @@ fn draw_lines(
             color(line.network),
             eye,
             time.elapsed_secs(),
-            &middle,
+            &points,
         );
         for &pos in &line.trouble {
             gizmos.cube(
@@ -150,6 +180,12 @@ fn draw_lines(
         }
     }
     for port in &view.ports {
+        // One nothing's joined to shows only on the sides that are seen, or
+        // those of a machine with one on every side would hide it.
+        let out = port.face.normal().as_vec3();
+        if !port.joined && (eye - middle(port.pos)).dot(out) < 0.5 {
+            continue;
+        }
         draw_port(&mut gizmos, port, color(port.network), middle(port.pos));
     }
 }
@@ -160,14 +196,14 @@ fn draw_line(
     color: Color,
     eye: Vec3,
     time: f32,
-    middle: &impl Fn(IVec3) -> Vec3,
+    along: &impl Fn(&[IVec3]) -> Vec<Vec3>,
 ) {
     let color = match line.moving {
         true => color,
         false => color.with_alpha(STILL),
     };
     for run in &line.runs {
-        let mut points: Vec<Vec3> = run.path.iter().map(|&pos| middle(pos)).collect();
+        let mut points = along(&run.path);
         gizmos.linestrip(points.iter().copied(), color);
         if run.way == 0 {
             continue;
@@ -175,17 +211,7 @@ fn draw_line(
         if run.way < 0 {
             points.reverse();
         }
-        let length = points
-            .windows(2)
-            .map(|ends| ends[0].distance(ends[1]))
-            .sum();
-        for mark in marks(length, time, line.moving) {
-            let Some((tip, way)) = at(&points, mark) else {
-                continue;
-            };
-            if tip.distance(eye) > MARKS_WITHIN {
-                continue;
-            }
+        for (tip, way) in marks(&points, eye, time, line.moving) {
             arrowhead(gizmos, tip, way, eye, color);
         }
     }
@@ -242,13 +268,33 @@ mod tests {
     #[test]
     fn marks_go_along_the_path_and_round_its_turns() {
         let points = [Vec3::ZERO, Vec3::X * 3.0, Vec3::new(3.0, 0.0, 4.0)];
-        assert_eq!(at(&points, 1.0), Some((Vec3::X, Vec3::X)));
-        assert_eq!(at(&points, 5.0), Some((Vec3::new(3.0, 0.0, 2.0), Vec3::Z)));
-        assert_eq!(at(&points, 8.0), None);
+        let marks = |time, moving| marks(&points, Vec3::ZERO, time, moving);
         // Still ones stay where they are; moving ones go forward.
-        let still = |time| marks(7.0, time, false).collect::<Vec<_>>();
-        assert_eq!(still(0.0), still(3.3));
-        let first = |time| marks(7.0, time, true).next().unwrap();
-        assert!(first(0.2) > first(0.1));
+        let still = [
+            (Vec3::X, Vec3::X),
+            (Vec3::X * 3.0, Vec3::Z),
+            (Vec3::new(3.0, 0.0, 2.0), Vec3::Z),
+        ];
+        let near = |a: &[(Vec3, Vec3)], b: &[(Vec3, Vec3)]| {
+            (a.iter().zip(b)).all(|(a, b)| a.0.distance(b.0) < 1e-4 && a.1 == b.1)
+        };
+        for time in [0.0, 3.3] {
+            let found = marks(time, false);
+            assert!(near(&found, &still), "{found:?}");
+        }
+        assert!(marks(0.2, true)[0].0.x > marks(0.1, true)[0].0.x);
+    }
+
+    /// However far a path goes, only what's near the eye takes time.
+    #[test]
+    fn marks_are_only_near_the_eye() {
+        let end = Vec3::X * 2e9;
+        let eye = Vec3::new(0.0, 3.0, 0.0);
+        let found = marks(&[-end, end], eye, 0.5, true);
+        assert!(found.len() <= 1 + (2.0 * MARKS_WITHIN / APART) as usize);
+        assert!(found.iter().all(|(at, _)| at.distance(eye) < 1000.0));
+        assert!(marks(&[end, end * 1.1], eye, 0.5, true).is_empty());
+        let found = marks(&[Vec3::ZERO, Vec3::X * 500.0], eye, 0.0, false);
+        assert!((15..=17).contains(&found.len()), "{found:?}");
     }
 }

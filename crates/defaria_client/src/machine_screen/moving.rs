@@ -110,7 +110,7 @@ fn show_take(
 }
 
 /// Turns a button off or on, if it isn't already (`disabled`).
-fn disable(commands: &mut Commands, button: Entity, off: bool, disabled: bool) {
+pub(super) fn disable(commands: &mut Commands, button: Entity, off: bool, disabled: bool) {
     match (off, disabled) {
         (true, false) => {
             commands.entity(button).insert(InteractionDisabled);

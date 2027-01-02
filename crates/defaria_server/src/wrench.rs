@@ -153,28 +153,29 @@ fn aimed_at(
 
 /// What the player's told of a wrench used on `pole`.
 fn words(used: Used, pole: String, name: impl Fn(BlockState) -> String) -> (String, String) {
-    let refused = "Can't string a cable";
-    let (heading, title) = match used {
-        Used::Picked => (
-            pole.as_str(),
-            "Use the wrench on another to string a cable".into(),
+    let refused = |why: String| format!("Can't string a cable: {why}");
+    let title = match used {
+        Used::Picked => "Use the wrench on another to string a cable".into(),
+        Used::PickedInstead { apart, reach } => format!(
+            "{} blocks from the last, and it reaches {reach}. This one's picked now",
+            apart.ceil()
         ),
-        Used::Dropped => (pole.as_str(), "Not picked any more".into()),
-        Used::Strung => (pole.as_str(), "Cable strung".into()),
-        Used::TakenDown => (pole.as_str(), "Cable taken down".into()),
-        Used::Refused(Refused::DontJoin) => (refused, "They don't join".into()),
-        Used::Refused(Refused::TooFar { apart, reach }) => (
-            refused,
-            format!("{} blocks apart, and it reaches {reach}", apart.ceil()),
-        ),
+        Used::Dropped => "Not picked any more".into(),
+        Used::Strung => "Cable strung".into(),
+        Used::TakenDown => "Cable taken down".into(),
+        Used::Refused(Refused::DontJoin) => refused("they don't join".into()),
+        Used::Refused(Refused::TooFar { apart, reach }) => refused(format!(
+            "{} blocks apart, and it reaches {reach}",
+            apart.ceil()
+        )),
         Used::Refused(Refused::Full { most, .. }) => {
-            (refused, format!("One of them holds {most} already"))
+            refused(format!("one of them holds {most} already"))
         }
         Used::Refused(Refused::InTheWay(_, state)) => {
-            (refused, format!("{} is in the way", name(state)))
+            refused(format!("{} is in the way", name(state)))
         }
     };
-    (heading.into(), title)
+    (pole, title)
 }
 
 /// Blocks or opens the face of the conduit that the wrench is aimed at

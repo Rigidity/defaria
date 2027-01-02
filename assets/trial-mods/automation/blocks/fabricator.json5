@@ -36,7 +36,7 @@
     ],
     energy: { capacity: 2000, max_in: 500 },
     slots: { input: 6, output: 2 },
-    recipes: { tags: "hand", choose: true, power: 250 },
+    recipes: { tags: "hand", choose: true, ahead: 8, power: 240 },
     active_state: { lit: "true" },
     sound: "defaria:machine",
   },

@@ -440,6 +440,7 @@ pub fn machines(facts: &Facts) -> Table {
     table.field(KIND, "machine.recipes.speed", "Recipe speed", "×");
     table.field(KIND, "machine.recipes.energy", "Recipe energy", "×");
     table.field(KIND, "machine.recipes.power", "Recipe power", "W");
+    table.field(KIND, "machine.recipes.ahead", "Brought ahead", "crafts");
     table.worked(
         "=draw",
         "Hungriest recipe",

@@ -62,16 +62,30 @@ fn pole<'a>(networks: &Networks, content: &'a Content, pos: IVec3) -> Option<(&'
     Some((conduit, conduit.spans?))
 }
 
-/// Where a cable hangs from at `pos`, in the world.
-fn hangs_at(pos: IVec3, spans: &Spans) -> DVec3 {
-    pos.as_dvec3() + spans.at.as_dvec3()
+/// How many more cables conduits are about to have (fewer, below 0), once
+/// the networks are next updated.
+#[derive(Debug, Default)]
+pub struct Pending(HashMap<IVec3, i32>);
+
+impl Pending {
+    fn add(&mut self, [a, b]: [IVec3; 2], more: i32) {
+        *self.0.entry(a).or_default() += more;
+        *self.0.entry(b).or_default() += more;
+    }
+
+    /// How many cables the conduit at `pos` will hold.
+    fn cables(&self, networks: &Networks, pos: IVec3) -> u32 {
+        let more = self.0.get(&pos).copied().unwrap_or(0);
+        (networks.spans(pos).len() as u32).saturating_add_signed(more)
+    }
 }
 
-/// Whether a cable can be strung between the conduits at `a` and `b`, each
-/// of which may have `spare` more than it holds now. What's in a chunk that
-/// isn't loaded isn't known to be in the way.
+/// Whether a cable can be strung between the conduits at `a` and `b`, once
+/// what's `pending` is done. What's in a chunk that isn't loaded isn't known
+/// to be in the way.
 pub fn can_string(
     networks: &Networks,
+    pending: &Pending,
     content: &Content,
     voxel: impl Fn(IVec3) -> Option<BlockState>,
     a: IVec3,
@@ -85,14 +99,14 @@ pub fn can_string(
     if a == b || !one.joins(other) {
         return Err(Refused::DontJoin);
     }
-    let (from, to) = (hangs_at(a, &here), hangs_at(b, &there));
+    let (from, to) = (here.hangs_at(a), there.hangs_at(b));
     let apart = from.distance(to) as f32;
-    let reach = here.reach.min(there.reach);
+    let reach = here.reach_to(&there);
     if apart > reach as f32 {
         return Err(Refused::TooFar { apart, reach });
     }
     for (pos, spans) in [(a, here), (b, there)] {
-        if networks.spans(pos).len() >= spans.most as usize {
+        if pending.cables(networks, pos) >= spans.most {
             return Err(Refused::Full {
                 pos,
                 most: spans.most,
@@ -125,40 +139,53 @@ fn is_top(networks: &Networks, content: &Content, pos: IVec3) -> bool {
 
 /// Whether the conduits at `a` and `b` (one on the other) are of one mast.
 fn on_mast(networks: &Networks, content: &Content, a: IVec3, b: IVec3) -> bool {
-    match (pole(networks, content, a), pole(networks, content, b)) {
-        (Some((one, _)), Some((other, _))) => one.joins(other),
-        _ => false,
-    }
+    let states = networks.state(a).zip(networks.state(b));
+    states.is_some_and(|(a, b)| content.same_mast(a, b))
 }
 
-/// What's built that changes which poles there are: `before` and `after`
-/// are the states a voxel had and has.
+/// The conduits under the one at `pos` on its mast, from the top down.
+fn under(networks: &Networks, content: &Content, pos: IVec3) -> Vec<IVec3> {
+    let down = |pos: &IVec3| {
+        let under = *pos - IVec3::Y;
+        on_mast(networks, content, *pos, under).then_some(under)
+    };
+    std::iter::successors(down(&pos), down).collect()
+}
+
+/// Whether `state` holds cables.
 fn holds(content: &Content, state: BlockState) -> bool {
-    (content.conduit(state)).is_some_and(|conduit| conduit.spans.is_some())
+    content.spans(state).is_some()
+}
+
+/// Whether the conduit at `pos` is on a mast with no cables at all.
+pub fn has_no_cables(networks: &Networks, content: &Content, pos: IVec3) -> bool {
+    let top = content.mast_top(pos, |at| networks.state(at));
+    pole(networks, content, pos).is_some()
+        && std::iter::once(top)
+            .chain(under(networks, content, top))
+            .all(|pos| networks.spans(pos).is_empty())
 }
 
 /// Before the networks lose a pole that's broken: if it was the top of a
-/// mast, its cables go to the one under it, those that reach.
+/// mast, its cables go to the highest left under it, those that reach.
 pub(super) fn lower_cables(
     mut edits: MessageReader<VoxelChanged>,
     content: Res<Content>,
     blocks: Blocks,
     mut networks: ResMut<Networks>,
 ) {
+    let mut pending = Pending::default();
     for edit in edits.read() {
         if !holds(&content, edit.before) || holds(&content, edit.after) {
             continue;
         }
-        let under = edit.pos - IVec3::Y;
-        // (The networks still have the one that's gone.)
-        if !on_mast(&networks, &content, edit.pos, under)
-            || blocks
-                .get(under)
-                .is_none_or(|state| !holds(&content, state))
-        {
-            continue;
+        // (The networks still have those that are gone.)
+        let left = under(&networks, &content, edit.pos)
+            .into_iter()
+            .find(|&pos| blocks.get(pos).is_some_and(|state| holds(&content, state)));
+        if let Some(to) = left {
+            move_cables(&mut networks, &mut pending, &content, &blocks, edit.pos, to);
         }
-        move_cables(&mut networks, &content, &blocks, edit.pos, under);
     }
 }
 
@@ -166,6 +193,7 @@ pub(super) fn lower_cables(
 /// that can be strung there. Returns whether any were.
 fn move_cables(
     networks: &mut ResMut<Networks>,
+    pending: &mut Pending,
     content: &Content,
     blocks: &Blocks,
     from: IVec3,
@@ -175,16 +203,15 @@ fn move_cables(
     let mut moved = false;
     for end in ends {
         // The cable it takes the place of makes room at the far end.
-        let fits = match can_string(networks, content, |pos| blocks.get(pos), to, end) {
-            Ok(()) => true,
-            Err(Refused::Full { pos, .. }) => pos == end,
-            Err(_) => false,
-        };
-        if fits {
+        pending.add([from, end], -1);
+        if can_string(networks, pending, content, |pos| blocks.get(pos), to, end).is_ok() {
             let networks = networks.bypass_change_detection();
             networks.unstring(from, end);
             networks.string(to, end);
+            pending.add([to, end], 1);
             moved = true;
+        } else {
+            pending.add([from, end], 1);
         }
     }
     moved
@@ -215,21 +242,22 @@ pub(super) fn string_new_poles(
     // Cables are strung on the next update: until then, the lines those
     // found here join count as one, and take up room at their ends.
     let mut joined = Joined::default();
-    let mut strung: HashMap<IVec3, u32> = HashMap::new();
+    let mut pending = Pending::default();
     for &pos in &new {
-        let under = pos - IVec3::Y;
-        if on_mast(&networks, &content, pos, under)
-            && move_cables(&mut networks, &content, &blocks, under, pos)
-        {
+        if !is_top(&networks, &content, pos) || !networks.spans(pos).is_empty() {
             continue;
         }
-        if !is_top(&networks, &content, pos) || !networks.spans(pos).is_empty() {
+        let mut took_over = false;
+        for under in under(&networks, &content, pos) {
+            took_over |= move_cables(&mut networks, &mut pending, &content, &blocks, under, pos);
+        }
+        if took_over {
             continue;
         }
         let Some((_, spans)) = pole(&networks, &content, pos) else {
             continue;
         };
-        let here = hangs_at(pos, &spans);
+        let here = spans.hangs_at(pos);
         let reach = f64::from(spans.reach);
         let mut near: Vec<(f64, IVec3)> = (networks.poles())
             .filter(|&other| other != pos)
@@ -254,20 +282,11 @@ pub(super) fn string_new_poles(
             if joined.find(own) == joined.find(line) || !is_top(&networks, &content, other) {
                 continue;
             }
-            let spare = |at: IVec3| {
-                pole(&networks, &content, at).is_some_and(|(_, spans)| {
-                    let more = strung.get(&at).copied().unwrap_or(0);
-                    networks.spans(at).len() as u32 + more < spans.most
-                })
-            };
-            if !spare(pos) || !spare(other) {
-                continue;
-            }
-            if can_string(&networks, &content, |at| blocks.get(at), pos, other).is_ok() {
+            let voxel = |at| blocks.get(at);
+            if can_string(&networks, &pending, &content, voxel, pos, other).is_ok() {
                 networks.bypass_change_detection().string(pos, other);
                 joined.join(own, line);
-                *strung.entry(pos).or_default() += 1;
-                *strung.entry(other).or_default() += 1;
+                pending.add([pos, other], 1);
             }
         }
     }
@@ -298,6 +317,11 @@ impl Joined {
 pub enum Used {
     /// It's picked: the next pole used is strung to it.
     Picked,
+    /// It's too far from the one picked before, so it's picked instead.
+    PickedInstead {
+        apart: f32,
+        reach: u32,
+    },
     /// The picked one was used again: none is now.
     Dropped,
     Strung,
@@ -312,7 +336,8 @@ pub struct PickedPole(pub Option<IVec3>);
 
 /// A wrench used on the pole at `pos` by a player who has `picked` one
 /// before or not: picks it, or strings or takes down the cable between the
-/// two. The top of the mast that `pos` is part of stands for it.
+/// two. The top of the mast that `pos` is part of stands for it, but a
+/// cable left lower down, where it still reached, comes down too.
 pub fn use_pole(
     networks: &mut ResMut<Networks>,
     content: &Content,
@@ -320,12 +345,7 @@ pub fn use_pole(
     picked: &mut Option<IVec3>,
     pos: IVec3,
 ) -> Used {
-    let top = |mut pos: IVec3, networks: &Networks| {
-        while !is_top(networks, content, pos) {
-            pos += IVec3::Y;
-        }
-        pos
-    };
+    let top = |pos: IVec3, networks: &Networks| content.mast_top(pos, |at| networks.state(at));
     let pos = top(pos, networks);
     // One that's gone since isn't picked any more.
     let from = (picked.take())
@@ -338,17 +358,34 @@ pub fn use_pole(
     if from == pos {
         return Used::Dropped;
     }
-    if networks.spans(from).contains(&pos) {
-        networks.bypass_change_detection().unstring(from, pos);
+    let mast = |top: IVec3| -> Vec<IVec3> {
+        std::iter::once(top)
+            .chain(under(networks, content, top))
+            .collect()
+    };
+    let (ours, theirs) = (mast(from), mast(pos));
+    let strung: Vec<(IVec3, IVec3)> = (ours.iter())
+        .flat_map(|&a| networks.spans(a).iter().map(move |&b| (a, b)))
+        .filter(|(_, b)| theirs.contains(b))
+        .collect();
+    if !strung.is_empty() {
+        for (a, b) in strung {
+            networks.bypass_change_detection().unstring(a, b);
+        }
         return Used::TakenDown;
     }
-    match can_string(networks, content, voxel, from, pos) {
+    match can_string(networks, &Pending::default(), content, voxel, from, pos) {
         Ok(()) => {
             networks.bypass_change_detection().string(from, pos);
             Used::Strung
         }
+        // They've gone on to somewhere else, or want a pole between.
+        Err(Refused::TooFar { apart, reach }) => {
+            *picked = Some(pos);
+            Used::PickedInstead { apart, reach }
+        }
         Err(why) => {
-            // Still picked, to try a nearer one.
+            // Still picked, to try another.
             *picked = Some(from);
             Used::Refused(why)
         }

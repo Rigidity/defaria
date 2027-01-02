@@ -661,3 +661,43 @@ fn cables_come_back_with_the_world() {
     set(&mut again, &[(at(10), BlockState::AIR)]);
     assert_eq!(cables(&again), []);
 }
+
+/// The cable between two poles of a mod that's gone for a while is there
+/// again with it.
+#[test]
+fn poles_no_mod_defines_come_back_with_their_cable() {
+    let folder = temp_folder("remembered-gone-poles");
+    let with = test_content(&[(
+        "blocks/pole.json5",
+        r#"{
+            name: "Pole", model: "fixture:cube", textures: { all: "fixture:crate_side" },
+            properties: { connect: { connections: true } },
+            conduit: { network: "fixture:electric", capacity: 0, throughput: 100,
+                       spans: { reach: 12 } },
+        }"#,
+    )]);
+    let pole = with.default_state("test:pole").unwrap();
+    let ends = [IVec3::new(2, 40, Z), IVec3::new(10, 40, Z)];
+    let cables = |app: &App| -> Vec<_> { app.world().resource::<Networks>().cables().collect() };
+    let exit = |mut app: App| {
+        app.world_mut().write_message(AppExit::Success);
+        app.update();
+    };
+    let mut app = app_with(with.clone(), Some(&folder), HOME);
+    set(&mut app, &ends.map(|pos| (pos - IVec3::Y, block("stone"))));
+    set(&mut app, &ends.map(|pos| (pos, pole)));
+    ticks(&mut app, 5);
+    assert_eq!(cables(&app), [(ends[0], ends[1])]);
+    exit(app);
+
+    // Without them, in land that's saved again.
+    let mut app = self::app(Some(&folder), HOME);
+    assert!(cables(&app).is_empty());
+    set(&mut app, &[(IVec3::new(5, 42, Z), block("stone"))]);
+    ticks(&mut app, 5);
+    exit(app);
+
+    let mut app = app_with(with, Some(&folder), HOME);
+    ticks(&mut app, 5);
+    assert_eq!(cables(&app), [(ends[0], ends[1])]);
+}

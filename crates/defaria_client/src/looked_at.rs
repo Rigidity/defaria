@@ -501,6 +501,16 @@ fn machine_lines(
             Supply::Enough if line.state == LineState::Stopped => {
                 lines.extend(why_short(content, theme, pos, line));
             }
+            // It needs none while it waits for something else, but would
+            // have none to start with.
+            Supply::Enough
+                if !makes_its_own
+                    && (of.energy.as_ref()).is_some_and(|energy| energy.stored == 0)
+                    && line.made == 0
+                    && line.stored == 0 =>
+            {
+                lines.push(status("No power on its line", theme.made_first));
+            }
             Supply::Enough => {}
         }
     }
@@ -630,13 +640,7 @@ fn why_short(content: &Content, theme: &UiTheme, from: IVec3, line: &PowerLine) 
 
 /// Which wire holds a line back, and where it is from `from`.
 fn weak_link(content: &Content, theme: &UiTheme, from: IVec3, line: &PowerLine) -> Option<Line> {
-    let text = part(
-        content,
-        from,
-        line.weakest?,
-        "This wire is full",
-        "Held back by",
-    );
+    let text = part(content, from, line.weakest?, "This is full", "Held back by");
     Some(Line::Status(text, theme.missing))
 }
 
@@ -659,6 +663,10 @@ fn part(
 /// How a power line is doing, looking at the wire at `pos`.
 fn wire_lines(content: &Content, theme: &UiTheme, pos: IVec3, line: &PowerLine) -> Vec<Line> {
     let mut lines = Vec::new();
+    if line.no_cables {
+        let says = "No cables: use a wrench on it, then on another";
+        lines.push(Line::Status(says.into(), theme.made_first));
+    }
     let mut color = theme.energy;
     match line.state {
         LineState::Fine => {}

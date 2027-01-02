@@ -73,7 +73,9 @@ use std::{
     sync::Arc,
 };
 
-use bevy::{asset::io::file::FileAssetReader, platform::collections::HashMap, prelude::*};
+use bevy::{
+    asset::io::file::FileAssetReader, math::DVec3, platform::collections::HashMap, prelude::*,
+};
 
 pub use bake::MAX_TILES;
 pub use climate::{
@@ -941,6 +943,18 @@ pub struct Spans {
     pub sag: f32,
 }
 
+impl Spans {
+    /// Where the cables of one at `pos` hang from, in the world.
+    pub fn hangs_at(&self, pos: IVec3) -> DVec3 {
+        pos.as_dvec3() + self.at.as_dvec3()
+    }
+
+    /// How far a cable to `other` reaches: as far as both do.
+    pub fn reach_to(&self, other: &Spans) -> u32 {
+        self.reach.min(other.reach)
+    }
+}
+
 impl Conduit {
     /// Whether it joins `other`: the same network kind and group.
     pub fn joins(&self, other: &Conduit) -> bool {
@@ -1585,6 +1599,35 @@ impl Content {
     /// What `state` carries, if it's a conduit.
     pub fn conduit(&self, state: BlockState) -> Option<&Conduit> {
         self.state(state).conduit.as_ref()
+    }
+
+    /// The cables `state` holds, if it's a conduit that does.
+    pub fn spans(&self, state: BlockState) -> Option<Spans> {
+        self.conduit(state)?.spans
+    }
+
+    /// Whether two conduits, one on the other, are of one mast: both hold
+    /// cables, and they join. Its cables hang from the top one.
+    pub fn same_mast(&self, a: BlockState, b: BlockState) -> bool {
+        match (self.conduit(a), self.conduit(b)) {
+            (Some(a), Some(b)) => a.spans.is_some() && b.spans.is_some() && a.joins(b),
+            _ => false,
+        }
+    }
+
+    /// The top of the mast that the conduit at `pos` is part of, where
+    /// `state_at` says what's there.
+    pub fn mast_top(
+        &self,
+        mut pos: IVec3,
+        state_at: impl Fn(IVec3) -> Option<BlockState>,
+    ) -> IVec3 {
+        while let (Some(here), Some(above)) = (state_at(pos), state_at(pos + IVec3::Y))
+            && self.same_mast(here, above)
+        {
+            pos.y += 1;
+        }
+        pos
     }
 
     /// What `state`'s block keeps loaded around its chunk, if it's a

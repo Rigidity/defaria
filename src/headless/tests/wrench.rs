@@ -435,3 +435,30 @@ fn a_wrench_strings_cables_between_poles() {
     click(&mut app, 70.5);
     assert_eq!(cables(&app), 1);
 }
+
+/// The whole game: mining the top of a mast hands its cables down.
+#[test]
+fn mining_the_top_of_a_mast_lowers_its_cables() {
+    use crate::headless::{run_more, server_world, settle};
+    let mut app = test_game(Script::parse("").unwrap());
+    settle(&mut app);
+    run_more(
+        &mut app,
+        "fill 50 66 84 74 76 96 air\n\
+         fill 56 70 88 56 72 88 power_pole\n\
+         fill 64 70 88 64 72 88 power_pole\n\
+         camera 56.5 72.5 91 0 0\n\
+         hold MouseLeft 1\n\
+         wait 5",
+    );
+    let cables = |app: &App| -> Vec<(IVec3, IVec3)> {
+        server_world(app).resource::<Networks>().cables().collect()
+    };
+    let (near, far) = (IVec3::new(56, 72, 88), IVec3::new(64, 72, 88));
+    assert_eq!(cables(&app), [(near, far)]);
+    run_more(&mut app, "hold MouseLeft 20\nwait 10");
+    let voxels = server_world(&app).resource::<Networks>().state(near);
+    assert_eq!(voxels, None, "the top's still there");
+    assert!(!cables(&app).is_empty(), "the line's cut");
+    assert_eq!(cables(&app), [(near - IVec3::Y, far)]);
+}

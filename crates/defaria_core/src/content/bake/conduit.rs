@@ -155,3 +155,50 @@ impl ConduitMix {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::content::test_mod;
+
+    /// What's wrong with a conduit's `spans`, or a network's `color`, is
+    /// said of its file.
+    #[test]
+    fn mistakes_in_spans_and_colors_are_reported() {
+        let errors = |solver: &str, color: &str, spans: &str| {
+            let network = format!(r#"{{ name: "Net", solver: "{solver}", color: "{color}" }}"#);
+            let pole = format!(
+                r#"{{ model: "quad", textures: {{ all: "a" }},
+                     properties: {{ connect: {{ connections: true }} }},
+                     conduit: {{ network: "net", capacity: 1, throughput: 1, spans: {{ {spans} }} }} }}"#
+            );
+            test_mod(&[
+                ("networks/net.json5", &network),
+                ("blocks/pole.json5", &pole),
+            ])
+            .errors
+        };
+        let good = "#ffd23f";
+        assert_eq!(errors("energy", good, "reach: 8"), [""; 0]);
+        for (solver, color, spans, file, error) in [
+            ("item", good, "reach: 8", "pole", "solver is `energy`"),
+            ("energy", good, "reach: 1", "pole", "`reach` is 1"),
+            ("energy", good, "reach: 65", "pole", "`reach` is 65"),
+            ("energy", good, "reach: 8, most: 0", "pole", "`most` is 0"),
+            ("energy", good, "reach: 8, most: 17", "pole", "`most` is 17"),
+            ("energy", good, "reach: 8, at: [0, 2, 0]", "pole", "`at` is"),
+            (
+                "energy",
+                good,
+                "reach: 8, thickness: 0",
+                "pole",
+                "`thickness`",
+            ),
+            ("energy", good, "reach: 8, sag: 0.6", "pole", "`sag` is 0.6"),
+            ("energy", "yellow", "reach: 8", "net", "color"),
+        ] {
+            let errors = errors(solver, color, spans);
+            let said = |e: &String| e.contains(&format!("{file}.json5")) && e.contains(error);
+            assert!(errors.iter().any(said), "{error}: {errors:?}");
+        }
+    }
+}

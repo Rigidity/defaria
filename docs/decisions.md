@@ -20,7 +20,9 @@ took everything, and nothing in the world showed which way a line ran.
   which replaces "capped by its weakest wire" below. While everything
   moved fits through the weakest conduit, which is nearly always, nothing's
   routed and the old rules give the answer; past that, the network is boiled
-  down to its joints and runs and solved by augmenting paths.
+  down to its joints and runs and solved by augmenting paths, all lines
+  together within a fixed amount of work a tick (`routing::WORK`). One that
+  would take more goes by its weakest wire, as it did before.
   This one is the engine's, so the base game has it too.
 - *A machine told what to make* (`recipes.choose`) and *storage told what
   to keep* (`storage`) go by one part, `Orders`, set on the machine's
@@ -37,7 +39,12 @@ networks are still one tank limited by their slowest pipe. A chosen
 recipe's own parts aren't made for it: a Fabricator needs another for each
 step. Crates keep to kinds they've been shown, not tags.
 Tubes still can't be told to go one way, and there's no signal to
-turn a machine off. Pumps use no power.
+turn a machine off. Pumps use no power. Scripts can't read or set what a
+machine's told (`Orders`), or string cables: a `machine.orders` table and a
+call for cables should come with the first script that wants them. The
+numbers a crate's **Up to** steps through (`STEPS` in
+`machine_screen/keeping.rs`) are the screen's, the same for every mod; a
+field to type one in would do away with them.
 
 **When to revisit.** After the user has played the trial. What they keep
 moves into the base game with a recipe of its own; the rest goes.

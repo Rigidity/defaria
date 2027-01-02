@@ -1049,8 +1049,7 @@ The `orders` block entity part is what a player has told a machine on its
 screen: `{ make: ["fixture:sticks[wood=fixture:oak]"], keep_0: { only:
 ["fixture:stone[...]"], most: 200 } }`. `make` has recipes' ids and
 `keep_<group>` what tubes bring a storage slot group, by its index. What's
-left out isn't said. A recipe no loaded mod has is kept; an item none has
-is left out.
+left out isn't said. Recipes and items no loaded mod has are kept.
 
 ## Saved fires
 

@@ -16,7 +16,7 @@
 //!   player has keep only some kinds ([`Keep::only`](defaria_core::machine::Keep)), then to other
 //!   storage's `input`s, and last to `store`s, so machines are fed first,
 //!   each kind goes to the storage it's for, and the rest takes what's
-//!   left ([`turn`]);
+//!   left ([`Turn`]);
 //! - round-robin: each move starts looking after the giver and the taker
 //!   the last one used, so items spread across every port that takes them;
 //! - through the ports' filters ([`ItemFilter`]): an output offers, and an
@@ -448,12 +448,44 @@ fn gather<'a>(
                 groups.len() - 1
             }
         };
-        let machine = content.machine(port.state);
-        endpoints.push(Endpoint {
+        endpoints.extend(Endpoint::of(content, port, orders, group));
+    }
+    (keys, groups, endpoints)
+}
+
+/// When a port gets its turn to take an item, the first here first: see the
+/// module's docs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Turn {
+    /// A machine that uses it.
+    Machine,
+    /// Storage that's told to keep only some kinds.
+    Kept,
+    /// Other storage, by an `input`.
+    Storage,
+    /// A `store`.
+    Store,
+}
+
+impl Turn {
+    const ALL: [Self; 4] = [Self::Machine, Self::Kept, Self::Storage, Self::Store];
+}
+
+impl<'a> Endpoint<'a> {
+    /// The end `port` is, on slot group `group` of those being routed.
+    /// `None` for a port with no slots.
+    fn of(
+        content: &'a Content,
+        port: &MachinePortRef,
+        orders: &'a Query<&Orders>,
+        group: usize,
+    ) -> Option<Self> {
+        let (entity, index) = (port.entity?, port.slots?);
+        Some(Self {
             group,
             role: port.role,
             filter: port.item_filter(content),
-            machine: machine.map(|machine| (machine, index)),
+            machine: content.machine(port.state).map(|machine| (machine, index)),
             orders: orders.get(entity).ok(),
             at: Some(PortAt {
                 machine: port.pos,
@@ -462,30 +494,9 @@ fn gather<'a>(
                 group: index,
             }),
             room: None,
-        });
+        })
     }
-    (keys, groups, endpoints)
-}
 
-/// When a port gets its turn to take an item, the lowest first: see the
-/// module's docs.
-pub fn turn(machine: &Machine, group: usize, role: PortRole, orders: Option<&Orders>) -> u8 {
-    let kept = orders
-        .and_then(|orders| orders.keep.get(&group))
-        .is_some_and(|keep| keep.only.is_some());
-    let storage = (machine.slots.get(group)).is_some_and(|group| group.storage);
-    match role {
-        _ if kept => 1,
-        PortRole::Store => LAST_TURN,
-        _ if storage => 2,
-        _ => 0,
-    }
-}
-
-/// The last [`turn`].
-const LAST_TURN: u8 = 3;
-
-impl Endpoint<'_> {
     /// Whether it lets `item` through, and its machine takes it there if it
     /// has room.
     fn accepts(&self, content: &Content, item: ItemState) -> bool {
@@ -494,12 +505,26 @@ impl Endpoint<'_> {
                 .is_none_or(|(machine, index)| content.brings(machine, index, item, self.orders))
     }
 
-    /// When it gets its turn to take an item ([`turn`]).
-    fn turn(&self) -> u8 {
-        match self.machine {
-            Some((machine, index)) => turn(machine, index, self.role, self.orders),
-            None if self.role == PortRole::Store => LAST_TURN,
-            None => 0,
+    /// When it gets its turn to take an item.
+    fn turn(&self) -> Turn {
+        let group = self.machine.map(|(_, index)| index);
+        let kept = (self.orders.zip(group))
+            .and_then(|(orders, group)| orders.keep.get(&group))
+            .is_some_and(|keep| keep.only.is_some());
+        let storage = (self.machine)
+            .and_then(|(machine, index)| machine.slots.get(index))
+            .is_some_and(|group| group.storage);
+        match self.role {
+            _ if kept => Turn::Kept,
+            PortRole::Store => Turn::Store,
+            // (Energy's aren't on an item network.)
+            PortRole::Input | PortRole::Output | PortRole::Produce | PortRole::Consume => {
+                if storage {
+                    Turn::Storage
+                } else {
+                    Turn::Machine
+                }
+            }
         }
     }
 
@@ -585,7 +610,7 @@ pub fn route_into(
     let takers: Vec<usize> = (0..endpoints.len())
         .filter(|&i| endpoints[i].role.takes())
         .collect();
-    let turns: Vec<u8> = takers.iter().map(|&t| endpoints[t].turn()).collect();
+    let turns: Vec<Turn> = takers.iter().map(|&t| endpoints[t].turn()).collect();
     let mut moves = Vec::new();
     if givers.is_empty() || takers.is_empty() {
         return moves;
@@ -637,7 +662,7 @@ pub fn route_into(
                 }) {
                     continue;
                 }
-                for now in 0..=LAST_TURN {
+                for now in Turn::ALL {
                     for t in 0..takers.len() {
                         let t = (cursor.taker + t) % takers.len();
                         let taker = &endpoints[takers[t]];

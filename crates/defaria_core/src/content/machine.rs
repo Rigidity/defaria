@@ -152,6 +152,8 @@ pub struct MachineRecipes {
     /// Whether the player chooses what it makes
     /// ([`Orders::make`](crate::machine::Orders)).
     pub choose: bool,
+    /// How many times what that takes of each item tubes bring at most.
+    pub ahead: u32,
 }
 
 impl Default for MachineRecipes {
@@ -166,6 +168,7 @@ impl Default for MachineRecipes {
             energy: 1.0,
             power: 0,
             choose: false,
+            ahead: 1,
         }
     }
 }
@@ -1104,6 +1107,13 @@ fn machine_recipes(
     if power > 0 && machine.energy.is_none() {
         return Err("machine `recipes.power` needs its `energy`: the buffer it's paid from".into());
     }
+    if def.ahead.is_some() && !def.choose {
+        return Err("machine `recipes.ahead` needs `choose: true`".into());
+    }
+    let ahead = def.ahead.unwrap_or(1);
+    if ahead == 0 {
+        return Err("machine `recipes.ahead` is 0; it must be at least 1".into());
+    }
     let (input_slots, input_tanks) = find(&def.inputs, "input")?;
     let (output_slots, output_tanks) = find(&def.outputs, "output")?;
     Ok(MachineRecipes {
@@ -1116,6 +1126,7 @@ fn machine_recipes(
         energy,
         power,
         choose: def.choose,
+        ahead,
     })
 }
 

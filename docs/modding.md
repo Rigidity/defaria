@@ -2494,9 +2494,10 @@ Every field is optional; `machine: {}` is a machine with nothing.
   nothing of energy, such as one made by hand (0 left out). With
   **`choose: true`** the player picks on its screen what it makes, among
   what they know how to make: it makes nothing else, takes in only what
-  that needs, and tubes bring it up to 8 times what one takes, so one
+  that needs, and tubes bring it up to **`ahead`** times what one takes
+  (at least 1, default 1), so the next is ready as it finishes one and one
   input can't crowd out another. `recipes: { tags: "hand", choose: true,
-  power: 250 }` is a machine that makes anything the player can.
+  ahead: 8, power: 250 }` is a machine that makes anything the player can.
 - **`filter`**, on an item port: the items it passes, a
   [matcher](#matching-blocks-and-items). An `input` with a filter takes
   only those from the network, and an `output` offers only those. Left

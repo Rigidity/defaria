@@ -37,9 +37,9 @@ use std::ops::AddAssign;
 use bevy::{platform::collections::HashMap, prelude::*};
 
 use super::{
-    Limits, NetworkId, NetworkLimits, Networks, Port,
+    Limits, NetworkId, NetworkLimits, Networks,
     last_second::LastSecond,
-    routing::{self, Layouts, Placed, Routed},
+    routing::{self, Layout, Layouts, Placed, Routed},
     tick::{NetworkClock, NetworkTick, on_network_tick},
 };
 use crate::machine::{MachinePorts, lit::Lit};
@@ -494,20 +494,23 @@ fn solve(
         .collect();
     ids.sort();
     report.networks.retain(|id, _| networks.get(*id).is_some());
+    let mut work = routing::WORK;
     for id in ids {
         let network = networks.get(id).unwrap();
         let limit = limits.0.get(&id).map(watts);
         // Each machine once, with every role its ports here have.
         let mut machines: Vec<(Entity, bool, bool)> = Vec::new();
         let mut places: HashMap<Entity, IVec3> = HashMap::new();
+        let mut known: HashMap<Entity, usize> = HashMap::new();
         for port in ports.on(id) {
             let Some(entity) = port.entity else { continue };
-            if places.insert(entity, port.pos).is_none() {
-                machines.push((entity, port.role.gives(), port.role.takes()));
-            } else if let Some(m) = machines.iter_mut().find(|m| m.0 == entity) {
-                m.1 |= port.role.gives();
-                m.2 |= port.role.takes();
-            }
+            places.insert(entity, port.pos);
+            let at = *known.entry(entity).or_insert_with(|| {
+                machines.push((entity, false, false));
+                machines.len() - 1
+            });
+            machines[at].1 |= port.role.gives();
+            machines[at].2 |= port.role.takes();
         }
         machines.retain(|m| buffers.contains(m.0));
         let entry = report.networks.entry(id).or_default();
@@ -577,25 +580,22 @@ fn solve(
                     let Some(layout) = layouts.get(&networks, &content, id) else {
                         continue;
                     };
-                    let joints = |entity: Entity, which: fn(PortRole) -> bool| -> Vec<usize> {
-                        (ports.on(id).iter())
-                            .filter(|port| port.entity == Some(entity) && which(port.role))
-                            .filter_map(|port| {
-                                layout.joint(Port {
-                                    pos: port.pos,
-                                    face: port.face,
-                                })
-                            })
-                            .collect()
+                    let on = |which: fn(PortRole) -> bool| {
+                        layout.joints_of(ports.on(id).iter().filter(|port| which(port.role)))
+                    };
+                    let (gives_at, takes_at) = (on(PortRole::gives), on(PortRole::takes));
+                    let joints = |of: &HashMap<IVec3, Vec<usize>>, entity: Entity| {
+                        of.get(&places[&entity]).cloned().unwrap_or_default()
                     };
                     let placed: Vec<Placed> = (machines.iter().zip(&members))
                         .map(|(&(entity, ..), &member)| Placed {
                             member,
-                            gives_at: joints(entity, PortRole::gives),
-                            takes_at: joints(entity, PortRole::takes),
+                            gives_at: joints(&gives_at, entity),
+                            takes_at: joints(&takes_at, entity),
                         })
                         .collect();
-                    routing::route(&layout, &placed, |watts| clock.share(watts))
+                    routing::route(&layout, &placed, |watts| clock.share(watts), &mut work)
+                        .unwrap_or_else(|| as_one(&members, clock.share(limit), &layout))
                 };
             let carried = flow.consumed + flow.charged;
             let mut unmet = 0;
@@ -652,6 +652,22 @@ fn solve(
                 entry.capacity += buffer.capacity;
             }
         }
+    }
+}
+
+/// Shares energy out on a line that's too much to route, as if all of it
+/// went through its weakest conduits, which carry `limit` this tick.
+fn as_one(members: &[Member], limit: u64, layout: &Layout) -> Routed {
+    let flow = balance(members, limit);
+    let unmet = (members.iter().zip(&flow.taken)).any(|(m, &taken)| taken < m.need.min(m.demand));
+    let full = flow.consumed + flow.charged >= limit;
+    Routed {
+        held_back_at: if unmet && full {
+            layout.weakest()
+        } else {
+            Vec::new()
+        },
+        flow,
     }
 }
 

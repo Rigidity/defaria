@@ -386,6 +386,7 @@ struct Loose {
     tanks: Option<Tanks>,
     energy: Option<EnergyBuffer>,
     burning: Option<Burning>,
+    orders: Option<Orders>,
 }
 
 impl Loose {
@@ -398,6 +399,7 @@ impl Loose {
             tanks: Tanks::new(state, content()),
             energy: EnergyBuffer::new(state, content()),
             burning: Burning::new(state, content()),
+            orders: Orders::new(state, content()),
         }
     }
 
@@ -424,7 +426,7 @@ impl Loose {
     fn alone(&mut self) -> Alone<'_> {
         let burns = content().machine(self.state).unwrap().burns.as_ref();
         Alone {
-            orders: None,
+            orders: self.orders.as_ref(),
             progress: self.progress.as_mut(),
             slots: self.slots.as_mut(),
             energy: self.energy.as_mut(),
@@ -669,5 +671,22 @@ fn stopping_as_a_chunk_loads_behind_keeps_the_missed_time() {
         let (_, slots, _) = parts(&app, POS);
         assert_eq!(slots.0[0].total(), 0, "{extra} frames: {slots:?}");
         assert_eq!(slots.0[1].total(), 5, "{extra} frames: {slots:?}");
+    }
+}
+
+/// A machine that's told what to make goes on with it, and one that isn't
+/// makes nothing.
+#[test]
+fn a_machine_catches_up_on_what_its_told_to_make() {
+    let planks = content().item("fixture:planks").unwrap();
+    let oak = planks.state(&[("wood", "fixture:oak")]).unwrap();
+    let mut machine = Loose::new("fixture:assembler");
+    machine.put("input", oak, 4);
+    machine.fill_energy();
+    let mut told = machine.clone();
+    told.orders.as_mut().unwrap().make = vec!["fixture:sticks[wood=fixture:oak]".into()];
+    for (machine, sticks) in [(&mut machine, 0), (&mut told, 8)] {
+        run_alone(content(), HOUR, machine.alone(), &mut 0);
+        assert_eq!(machine.count("output"), sticks);
     }
 }
