@@ -7,7 +7,7 @@ use defaria_client::inventory_screen::{
     carried::{ItemButton, PickedItem, SortButton},
     catalog::CatalogPicks,
     list::{ItemList, ListSource, Owner},
-    page::{Act, Looking, Page, PageNodes},
+    page::{Looking, Page, Tab, draw::PageNodes, view::Act},
     search::SearchBox,
     trash::{TrashCount, TrashPrompt},
 };
@@ -363,6 +363,29 @@ fn every_variant_is_chosen_by_name_on_the_page() {
     assert!(of(&mut app).iter().all(|item| *item == birch));
 }
 
+/// A page's own slot is an entry of the catalog too, but a click on it stays
+/// where it is, tab and all.
+#[test]
+fn a_click_on_the_pages_own_slot_stays_there() {
+    let mut app = open_inventory();
+    let search = search_boxes(&mut app)[1];
+    run_more(&mut app, &click("MouseLeft", search));
+    run_more(&mut app, "type planks\nwait 3");
+    let planks = item(&app, "fixture:planks");
+    let at = group_at(&mut app, planks);
+    run_more(&mut app, &format!("{}\nwait 3", click("MouseLeft", at)));
+    act(&mut app, |act| *act == Act::Tab(Tab::Made));
+    let world = app.world_mut();
+    let mut slots =
+        world.query_filtered::<(Entity, &ListEntry, &UiGlobalTransform), Without<CatalogGroup>>();
+    let (_, _, at) = (slots.iter(world))
+        .find(|(_, entry, _)| entry.source == ListSource::Catalog)
+        .expect("the page's slot");
+    let at = at.translation;
+    run_more(&mut app, &format!("{}\nwait 3", click("MouseLeft", at)));
+    assert_eq!(app.world().resource::<Page>().tab, Tab::Made);
+}
+
 /// A search finds variants by name: an item's tile is of one that matches,
 /// and how many do is on it. Its page has them all.
 #[test]
@@ -487,12 +510,21 @@ fn dragging_moves_items_and_fills_the_hotbar() {
     );
     let (from, to) = (catalog_at(&mut app, glass), my_list_at(&mut app));
     run_more(&mut app, &drag("MouseLeft", from, to));
-    assert_eq!(inventory(&mut app).count(glass), CATALOG_BATCH);
+    assert_eq!(inventory(&mut app).count(glass), 1);
+    run_more(&mut app, &drag("MouseRight", from, to));
+    assert_eq!(inventory(&mut app).count(glass), 1 + CATALOG_HALF);
+    let all = drag("MouseLeft", from, to);
+    run_more(
+        &mut app,
+        &format!("press ShiftLeft\n{all}\nrelease ShiftLeft\nwait 1"),
+    );
+    let have = 1 + CATALOG_HALF + CATALOG_BATCH;
+    assert_eq!(inventory(&mut app).count(glass), have);
 
     let slot_9 = hotbar_slot_at(&mut app, 8);
     run_more(&mut app, &drag("MouseLeft", from, slot_9));
     assert_eq!(hotbar(&mut app).0[8], Some(glass));
-    assert_eq!(inventory(&mut app).count(glass), CATALOG_BATCH);
+    assert_eq!(inventory(&mut app).count(glass), have);
 
     let (slot_1, slot_2) = (hotbar_slot_at(&mut app, 0), hotbar_slot_at(&mut app, 1));
     run_more(&mut app, &drag("MouseLeft", slot_1, slot_2));

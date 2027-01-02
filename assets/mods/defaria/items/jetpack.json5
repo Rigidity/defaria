@@ -1,6 +1,6 @@
 {
   name: "Silven Jetpack",
-  description: "Hold Jump in the air to thrust. Release to fall. Powers tools too. Charge in a Battery. Unequip to swap cells in Parts.",
+  description: "Hold Jump in the air to thrust. Release to fall. Powers tools too. Charge in a Battery. Take it off to swap its cell.",
   properties: {
     frame: { materials: ["silven"] },
     cell: { materials: "#power_cells", default: "standard" },

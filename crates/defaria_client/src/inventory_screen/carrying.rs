@@ -1,41 +1,38 @@
 //! Something the player carries, on the inventory screen's page: what it's
 //! like, and for a tool its parts, each with what else they carry that fits
 //! there. Clicking one shows, in the same numbers, what the tool would be
-//! like with it ([`Preview`]); only **Fit it** changes the tool.
+//! like with it (`Page::preview`); only **Fit it** changes the tool.
 //!
 //! For a part picked by itself it's the other way round: the tools it could
 //! go on, and what could be put together with it. What's offered is worked
 //! out by the server's own rules (`tool_parts`).
 
-use bevy::prelude::*;
+use bevy::utils::default;
 
 use super::{
     attributes::{Numbers, attributes, changes, compare, numbers},
     carried::{PickedItem, amount_text, full_name, picked_stack},
     list::entry_slot,
-    page::{Act, Foot, OWN, PageView, Section, SlotView},
+    page::view::{Act, Foot, OWN, PageView, Section, SlotView},
     tool_parts::{self, Offer, PartsView, part_on},
 };
 use crate::ui::ItemSlot;
 use defaria_core::{
     content::Content,
+    durability,
     inventory::{Inventory, ItemStack},
     tool_heat::ToolHeats,
     tool_parts::{PartsChange, change as changed_parts},
 };
 
-/// The change to the picked item's parts that the player's looking at, which
-/// isn't made yet.
-#[derive(Resource, Debug, Clone, Default, PartialEq)]
-pub struct Preview(pub Option<PartsChange>);
-
-/// The page of the picked item, or none once they have none left.
+/// The page of the picked item, with the change to its parts in `preview`,
+/// or none once they have none left.
 pub fn carried_page(
     content: &Content,
     inventory: &Inventory,
     heats: Option<&ToolHeats>,
     picked: &PickedItem,
-    preview: &mut ResMut<Preview>,
+    preview: &mut Option<PartsChange>,
 ) -> Option<PageView> {
     let stack = picked_stack(picked, inventory)?;
     let parts = PartsView::of(content, inventory, heats, stack);
@@ -47,11 +44,11 @@ pub fn carried_page(
             .any(|offer| offer.change.as_ref() == Some(change))
     };
     // What isn't offered any more isn't looked at either.
-    if preview.0.as_ref().is_some_and(|change| !offers(change)) {
-        preview.bypass_change_detection().0 = None;
+    if preview.as_ref().is_some_and(|change| !offers(change)) {
+        *preview = None;
     }
-    let shown = (preview.0.as_ref())
-        .and_then(|change| Some((change, changed(content, inventory, change)?)));
+    let shown =
+        (preview.as_ref()).and_then(|change| Some((change, changed(content, inventory, change)?)));
     let mut foot = Foot::Carried {
         count: stack.count,
         apart: None,
@@ -87,7 +84,10 @@ pub fn carried_page(
     Some(PageView {
         slot: entry_slot(content, OWN, stack),
         name: full_name(content, stack),
-        line: amount_text(content, stack),
+        line: match durability::is_broken(content, stack) {
+            true => format!("broken, {}", amount_text(content, stack)),
+            false => amount_text(content, stack),
+        },
         about: content.item_about(stack.item),
         numbers: match shown {
             Some((_, numbers)) => Some(numbers),
@@ -104,10 +104,10 @@ pub fn carried_page(
 fn part_section(
     content: &Content,
     section: tool_parts::Section,
-    preview: &Preview,
+    preview: &Option<PartsChange>,
     now: bool,
 ) -> Section {
-    let picked = |offer: &&Offer| now && offer.change.is_some() && offer.change == preview.0;
+    let picked = |offer: &&Offer| now && offer.change.is_some() && offer.change == *preview;
     let looked_at = section.offers.iter().find(picked);
     let named = looked_at.or(section.has.as_ref());
     let mut slots: Vec<SlotView> = (section.has.iter())
@@ -134,7 +134,13 @@ fn part_section(
             // Once it's picked its name's over it, and what it changes is
             // under it, which a tooltip would cover.
             explained: true,
-            note: (!picked(&offer)).then(|| format!("{}\n{}", offer.name, offer.note)),
+            note: (!picked(&offer)).then(|| {
+                let lines = [&offer.name, &offer.note].into_iter().chain(&offer.changes);
+                let said: Vec<&str> = (lines.map(String::as_str))
+                    .filter(|line| !line.is_empty())
+                    .collect();
+                said.join("\n")
+            }),
             ..entry_slot(content, OWN, &offer.stack)
         },
         act: (offer.change.clone().filter(|_| now)).map(Act::Preview),

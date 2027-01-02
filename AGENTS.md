@@ -773,7 +773,8 @@ relative path.
   is `HeadlessPlugin`, which steps through them a frame at a time and
   exits when they end; `input.rs` the keys, characters and pointer
   target that simulated input uses; `world_commands.rs` the commands
-  that act on this process directly (`camera`, `lookups`), while the
+  that act on this process directly (`camera`, `lookups`), `point.rs`
+  finding what says some words on screen (`point`, `click`), while the
   runner sends server commands (`fill`, `give`, `fluids`, ...) to the
   server and takes their replies; `capture.rs` the offscreen
   image, screenshots, `grain`, `timing` and `inspect`; `pipelines.rs`
@@ -991,12 +992,13 @@ relative path.
   confirmed (the server's `inventory/trash.rs` does it);
   `screen.rs` the screen itself: what's carried on the left, and on the
   right the list to pick from (what can be crafted, or the creative
-  catalog) or the page that opens over it. `page.rs` is that page: it draws
-  a `PageView`, which is only data, worked out by `carrying.rs` (something
+  catalog) or the page that opens over it. `page.rs` is that page, its state
+  and what clicks on it do (`Act`); `page/draw.rs` draws a `PageView`
+  (`page/view.rs`), which is only data, worked out by `carrying.rs` (something
   carried: its parts, and what another would change), `making.rs`
   (something to craft), `catalog.rs` (something from the catalog) or itself
-  (anything else), and a click on part of it is an `Act`. So a new thing to
-  say about an item is a field or a section of a `PageView`.
+  (anything else). So a new thing to say about an item is a field or a
+  section of a `PageView`.
   `attributes.rs` is what an item is like in numbers, and beside another;
   `lookup.rs` the recipes that make something, use it, or that a machine
   makes, which every page has tabs for (those the player knows, or in

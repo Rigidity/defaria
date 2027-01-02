@@ -2,7 +2,7 @@
 //! the client's inventory screen, and on the server that does it.
 
 use bevy::{prelude::*, ui::UiGlobalTransform};
-use defaria_client::inventory_screen::page::{Act, Looking, Page};
+use defaria_client::inventory_screen::page::{Looking, Page, view::Act};
 use defaria_core::{
     content::{ItemState, fixture},
     durability::is_broken,

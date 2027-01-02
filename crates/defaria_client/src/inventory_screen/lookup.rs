@@ -13,15 +13,20 @@ use bevy::prelude::*;
 
 use super::{
     list::entry_slot,
-    page::{Act, Cell, OWN, RecipeView, Tab},
+    making::needs,
+    page::{
+        Tab,
+        view::{Act, Cell, OWN, RecipeView},
+    },
 };
 use crate::{
     machine_screen::machine_name,
-    recipe_book::{Part, Way, ways},
+    recipe_book::{Part, Way, by_file, ways},
     ui::{ItemSlot, fluid_color},
 };
 use defaria_core::{
     content::{Content, HAND, ItemState, Recipe, RecipeInput},
+    crafting::craftable_items,
     inventory::{Inventory, ItemStack},
     recipe_knowledge::Known,
 };
@@ -68,15 +73,7 @@ impl<'a> Lookup<'a> {
             })
         };
         let files = |does: &dyn Fn(&Recipe) -> bool| {
-            let mut files: Vec<File> = Vec::new();
-            let does = (content.recipes.iter()).filter(|r| does(r) && known.allows(&r.id));
-            for recipe in does {
-                match (files.iter_mut()).find(|file| file[0].template() == recipe.template()) {
-                    Some(file) => file.push(recipe),
-                    None => files.push(vec![recipe]),
-                }
-            }
-            files
+            by_file((content.recipes.iter()).filter(|r| does(r) && known.allows(&r.id)))
         };
         Self {
             item,
@@ -140,16 +137,12 @@ impl<'a> Lookup<'a> {
         whole: &BTreeSet<String>,
         creative: bool,
     ) -> Vec<RecipeView> {
+        let have = craftable_items(inventory);
         let mut views = Vec::new();
         for file in self.files(tab) {
             let all = whole.contains(file[0].template());
             let ready = |recipe: &&&Recipe| {
-                (recipe.inputs.iter()).all(|input| match input {
-                    RecipeInput::Item { items, .. } => {
-                        items.iter().any(|&item| inventory.count(item) > 0)
-                    }
-                    RecipeInput::Fluid { .. } | RecipeInput::Energy(_) => true,
-                })
+                (needs(content, &have, recipe).iter()).all(|needed| needed.enough())
             };
             let shown: Vec<&Recipe> = match all {
                 true => file.clone(),
@@ -190,14 +183,17 @@ impl<'a> Lookup<'a> {
         let by_hand = way.machines.is_empty();
         debug_assert!(!by_hand || recipe.has_tag(HAND));
         RecipeView {
-            who: match by_hand {
-                true => "By hand".to_owned(),
-                false => way.machines.join(", "),
-            },
+            who: way.who(),
             takes: cells(&way.takes),
             gives: cells(&way.gives),
             time: way.time,
-            make: (by_hand && !creative).then(|| Act::SeeMaking(recipe.id.clone())),
+            make: (by_hand && !creative).then(|| {
+                let does = match recipe.repair {
+                    Some(_) => "Repair",
+                    None => "Make",
+                };
+                (does.to_owned(), Act::SeeMaking(recipe.id.clone()))
+            }),
             more: None,
         }
     }
@@ -305,9 +301,9 @@ mod tests {
         let mut inventory = Inventory::new();
         inventory.add(content, ItemStack::new(stone, 3));
         inventory.add(content, ItemStack::new(birch, 2));
-        let pickaxes = |whole: &[&str]| -> Vec<RecipeView> {
+        let pickaxes = |inventory: &Inventory, whole: &[&str]| -> Vec<RecipeView> {
             let whole = whole.iter().map(|&file| file.to_owned()).collect();
-            let views = lookup.views(content, &inventory, Tab::Used, &whole, false);
+            let views = lookup.views(content, inventory, Tab::Used, &whole, false);
             (views.into_iter())
                 .filter(|view| {
                     let makes = |id: &str| {
@@ -323,7 +319,7 @@ mod tests {
                 })
                 .collect()
         };
-        let one = pickaxes(&[]);
+        let one = pickaxes(&inventory, &[]);
         assert_eq!(one.len(), 1);
         let takes = |view: &RecipeView, item| {
             (view.takes.iter()).any(|cell| {
@@ -333,9 +329,17 @@ mod tests {
             })
         };
         assert!(takes(&one[0], birch), "{one:#?}");
+        // One stick of oak isn't enough, though it's first.
+        let oak = item("fixture:stick", &[("wood", "fixture:oak")]);
+        inventory.add(content, ItemStack::new(oak, 1));
+        let one = pickaxes(&inventory, &[]);
+        assert!(takes(&one[0], birch), "{one:#?}");
         let (text, act) = one[0].more.clone().unwrap();
         assert_eq!(text, format!("{} more like it", file.len() - 1));
         assert_eq!(act, Act::Whole("fixture:rock_pickaxe".to_owned()));
-        assert_eq!(pickaxes(&["fixture:rock_pickaxe"]).len(), file.len());
+        assert_eq!(
+            pickaxes(&inventory, &["fixture:rock_pickaxe"]).len(),
+            file.len()
+        );
     }
 }

@@ -29,6 +29,7 @@ pub struct ScrollPlugin;
 impl Plugin for ScrollPlugin {
     fn build(&self, app: &mut App) {
         app.register_type::<Scrollable>()
+            .register_type::<ScrollsFor>()
             .register_type::<ShowChild>()
             .add_observer(scroll_with_wheel)
             .add_systems(
@@ -52,6 +53,12 @@ pub struct Scrollable {
     /// How far one notch of the wheel scrolls, in logical pixels.
     pub line: f32,
 }
+
+/// On a node that doesn't scroll: the wheel over it scrolls this other one,
+/// which it goes with.
+#[derive(Component, Reflect, Debug, Clone, Copy, PartialEq, Eq)]
+#[reflect(Component)]
+pub struct ScrollsFor(pub Entity);
 
 /// On a [`Scrollable`]: scrolls it, once, just as far as brings this child
 /// of its into view, as laid out this frame.
@@ -171,15 +178,17 @@ pub fn max_scroll(node: &ComputedNode) -> f32 {
 }
 
 /// The wheel scrolls the scrollable node it's over, or the one whose
-/// scrollbar it's over, and goes no further up.
+/// scrollbar or other part ([`ScrollsFor`]) it's over, and goes no further
+/// up.
 fn scroll_with_wheel(
     mut scroll: On<PointerScroll>,
     bars: Query<&Scrollbar>,
+    others: Query<&ScrollsFor>,
     mut nodes: Query<(&Scrollable, &mut ScrollPosition, &ComputedNode)>,
 ) {
-    let target = bars
-        .get(scroll.entity)
-        .map_or(scroll.entity, |bar| bar.target);
+    let bar = bars.get(scroll.entity).map(|bar| bar.target);
+    let other = others.get(scroll.entity).map(|other| other.0);
+    let target = bar.or(other).unwrap_or(scroll.entity);
     let Ok((scrollable, mut position, node)) = nodes.get_mut(target) else {
         return;
     };
@@ -306,6 +315,16 @@ mod tests {
         let (mut app, list) = app();
         let child = app.world_mut().spawn(ChildOf(list)).id();
         turn(&mut app, child, MouseScrollUnit::Line, -1.0);
+        assert_eq!(scrolled(&app, list), 20.0);
+    }
+
+    /// Over a part that goes with the list, or something on it, too.
+    #[test]
+    fn the_wheel_over_what_goes_with_a_list_scrolls_it() {
+        let (mut app, list) = app();
+        let head = app.world_mut().spawn(ScrollsFor(list)).id();
+        let button = app.world_mut().spawn(ChildOf(head)).id();
+        turn(&mut app, button, MouseScrollUnit::Line, -1.0);
         assert_eq!(scrolled(&app, list), 20.0);
     }
 

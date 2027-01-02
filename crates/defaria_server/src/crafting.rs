@@ -33,8 +33,8 @@ use crate::{
 use defaria_core::{
     content::{Content, HAND, ItemState},
     crafting::{
-        CraftStep, CraftView, Items, MAX_KEEP, MAX_REQUEST, add, craftable_items, plan_known,
-        repairs_left, shown_item,
+        CraftStep, CraftView, Items, MAX_JOBS, MAX_KEEP, MAX_REQUEST, add, craftable_items,
+        plan_known, repairs_left, shown_item,
     },
     durability,
     game_mode::{GameMode, GameModeSystems},
@@ -44,8 +44,6 @@ use defaria_core::{
     recipe_knowledge::{Known, KnownRecipes},
 };
 
-/// The most jobs a queue holds; requests past it are dropped.
-pub const MAX_JOBS: usize = 64;
 /// The most steps a queue's jobs hold together; a request that would take
 /// it past this is dropped.
 pub const MAX_STEPS: usize = 10_000;

@@ -32,7 +32,7 @@ use bevy::{
 
 use super::{
     carried::PickedItem,
-    catalog::CatalogPicks,
+    catalog::{CatalogPicks, clicks},
     page::{Looking, Page},
     screen::InventoryScreen,
     search::ItemQuery,
@@ -106,10 +106,6 @@ pub enum ListSource {
 #[require(Hovered, HeldOrder)]
 pub struct ItemList {
     pub source: ListSource,
-    /// Where its items go when clicked (the screen's other list), if
-    /// anywhere. Dragged, they go to whichever other list they're dropped
-    /// on.
-    pub sends_to: Option<ListSource>,
 }
 
 /// On the one entry the catalog has for an item that comes in several
@@ -466,7 +462,11 @@ fn refresh_lists(
                             count: all.len(),
                         };
                         let slot = ItemSlot {
-                            note: Some(format!("{} variants", group.count)),
+                            note: Some(format!(
+                                "{} variants\n{}",
+                                group.count,
+                                clicks(&content, &stack)
+                            )),
                             ..entry_slot(&content, source, &stack)
                         };
                         // Its own again, if it's there, as it may be under
@@ -494,10 +494,12 @@ fn refresh_lists(
                         continue;
                     }
                 }
+                let note = of_catalog.then(|| clicks(&content, &stack));
                 let selected = !of_catalog && carried && picked.is(&stack);
                 let new_slot = ItemSlot {
                     selected,
                     explained: selected && with_page,
+                    note,
                     ..entry_slot(&content, source, &stack)
                 };
                 let entry = match spare_entries.next() {

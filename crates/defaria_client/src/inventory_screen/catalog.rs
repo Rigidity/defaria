@@ -12,7 +12,7 @@ use super::{
     attributes::numbers,
     gesture::CATALOG_HALF,
     list::{ListEntry, ListSource, entry_slot},
-    page::{Act, ByKind, Foot, PageView, Variant, choice_rows, has_line},
+    page::view::{Act, ByKind, Foot, PageView, Variant, choice_rows, has_line},
 };
 use defaria_core::{
     content::{Content, ItemState},
@@ -42,6 +42,15 @@ impl CatalogPicks {
             (content.item_of(first.item)).and_then(|kind| self.by_item.get(&kind.first_state));
         let last = last.and_then(|last| states.iter().find(|stack| stack.item == *last));
         Some(last.unwrap_or(first).clone())
+    }
+}
+
+/// What an entry's tooltip says takes some without opening its page.
+pub fn clicks(content: &Content, stack: &ItemStack) -> String {
+    let all = catalog_stack(content, stack.item);
+    match all.min(CATALOG_HALF) {
+        few if few == all => format!("Drag or right click: take {few}"),
+        few => format!("Drag: take 1, right click: {few}, Shift: {all}"),
     }
 }
 

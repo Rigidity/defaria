@@ -115,18 +115,12 @@ struct PickedName;
 #[derive(Component, Debug, Clone, Copy)]
 struct PickedAmount;
 
-/// What the player carries, filling `half` of a menu's frame. Items go to
-/// `sends_to` when clicked, and the picked one's buttons put it there.
-/// `extra` goes on the list's node.
-pub fn carried(
-    half: &mut ChildSpawnerCommands,
-    theme: &UiTheme,
-    sends_to: Option<ListSource>,
-    extra: impl Bundle,
-) {
+/// What the player carries, filling `half` of a menu's frame, with the
+/// picked item and its buttons under it. `extra` goes on the list's node.
+pub fn carried(half: &mut ChildSpawnerCommands, theme: &UiTheme, extra: impl Bundle) {
     weight(half, theme);
     sorts_and_search(half, theme);
-    items(half, theme, sends_to, extra);
+    items(half, theme, extra);
     half.spawn(rule(theme));
     half.spawn(Node {
         height: px(PICKED_HEIGHT),
@@ -147,7 +141,7 @@ pub fn pack(half: &mut ChildSpawnerCommands, theme: &UiTheme) {
     weight(half, theme);
     worn_row(half);
     sorts_and_search(half, theme);
-    items(half, theme, None, ());
+    items(half, theme, ());
 }
 
 /// The buttons that sort the items, and the box that searches them.
@@ -201,15 +195,9 @@ fn sorts(parent: &mut ChildSpawnerCommands, theme: &UiTheme) {
     });
 }
 
-fn items(
-    half: &mut ChildSpawnerCommands,
-    theme: &UiTheme,
-    sends_to: Option<ListSource>,
-    extra: impl Bundle,
-) {
+fn items(half: &mut ChildSpawnerCommands, theme: &UiTheme, extra: impl Bundle) {
     let list = ItemList {
         source: ListSource::Inventory(Owner::LocalPlayer),
-        sends_to,
     };
     item_list(
         half,

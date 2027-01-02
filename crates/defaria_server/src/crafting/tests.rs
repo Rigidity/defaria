@@ -644,6 +644,9 @@ fn whats_to_be_kept_isnt_used() {
     let too_many: Vec<ItemState> = (0..=MAX_KEEP as u32).map(|n| ItemState(n + 9000)).collect();
     assert_eq!(ask(&mut inventory, &too_many), 0);
     assert_eq!(inventory, before);
+    // As many as the client may ask for.
+    let mut asked = inventory.clone();
+    assert_eq!(ask(&mut asked, &too_many[1..]), 1);
     // Two sticks are all it needs, but keeping them has others made of a log.
     inventory.add(content, ItemStack::new(items.sticks, 2));
     assert_eq!(ask(&mut inventory, &[items.sticks]), 1);

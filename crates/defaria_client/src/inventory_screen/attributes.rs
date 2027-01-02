@@ -1,6 +1,6 @@
 //! What an item is like, in numbers: how fast a tool mines and how long it
-//! lasts, what food gives back, what a wire carries. Every menu that shows
-//! an item in full shows these ([`attributes`]), and two alike are compared
+//! lasts, what food gives back, what a wire carries. An item's page on the
+//! inventory screen shows these ([`attributes`]), and two alike are compared
 //! by them ([`compare`]): a tool with another part, or what's to be made
 //! with what the player carries.
 //!
@@ -8,14 +8,17 @@
 //! mod's tools, food and wires have them without saying anything.
 
 use defaria_core::{
-    content::{Content, FULL_FLUID, ItemState, Solver, ToolStats, title_case},
+    content::{Content, FULL_FLUID, ItemState, Solver, ToolStats},
+    crafting::input_name,
     durability,
     inventory::{Inventory, ItemStack},
     portable::{CAPACITY, Cell},
 };
 
 use crate::ui::format::{format_energy, format_power, format_weight};
-use crate::ui::format_fluid;
+use crate::ui::{fluid_name, format_fluid};
+
+use super::tool_parts::fitted_like;
 
 /// The one attribute everything has.
 const WEIGHT: &str = "Weight";
@@ -71,7 +74,8 @@ fn short(value: f32) -> String {
     text.trim_end_matches('0').trim_end_matches('.').to_owned()
 }
 
-/// What `stack` is like. What it weighs is last, and everything has that.
+/// What one of `stack` is like. What it weighs is last, and everything has
+/// that.
 pub fn attributes(content: &Content, stack: &ItemStack) -> Vec<Attribute> {
     use Better::{Less, More};
     let (Some(info), Some(item)) = (content.item_state(stack.item), content.item_of(stack.item))
@@ -80,7 +84,7 @@ pub fn attributes(content: &Content, stack: &ItemStack) -> Vec<Attribute> {
     };
     let mut all = Vec::new();
     if let Some(tool) = content.tool(stack.item) {
-        tool_attributes(&tool, &mut all);
+        tool_attributes(&tool, durability::is_broken(content, stack), &mut all);
     }
     if let Some(cell) = Cell::read(content, stack) {
         let charge = format!(
@@ -139,8 +143,15 @@ pub fn attributes(content: &Content, stack: &ItemStack) -> Vec<Attribute> {
         }
     }
     if let Some(capacity) = item.fluid_capacity {
-        let text = format_fluid(capacity);
-        all.push(Attribute::new("Holds", capacity as f32, text, More));
+        let most = format_fluid(capacity);
+        all.push(match &stack.data.fluid {
+            Some(held) => {
+                let text = format!("{} of {most}", format_fluid(held.amount));
+                let name = fluid_name(content, &held.fluid);
+                Attribute::new(name, held.amount as f32, text, More)
+            }
+            None => Attribute::new("Holds", capacity as f32, most, More),
+        });
     }
     if let Some(conduit) = info.block.and_then(|block| content.conduit(block)) {
         let carries = match content.networks[conduit.network].solver {
@@ -161,29 +172,30 @@ pub fn attributes(content: &Content, stack: &ItemStack) -> Vec<Attribute> {
         let value = f32::from(light);
         all.push(Attribute::new("Light", value, light.to_string(), More));
     }
-    all.push(Attribute::new(
-        WEIGHT,
-        info.weight,
-        format_weight(info.weight),
-        Less,
-    ));
+    let weight = stack.weight_each(content);
+    all.push(Attribute::new(WEIGHT, weight, format_weight(weight), Less));
     all
 }
 
-fn tool_attributes(tool: &ToolStats, all: &mut Vec<Attribute>) {
+/// A `broken` tool mines as a bare hand does, so how it would is only what
+/// it's like once it's mended: no better than another that works.
+fn tool_attributes(tool: &ToolStats, broken: bool, all: &mut Vec<Attribute>) {
     use Better::{Less, More};
     let speed = tool.damage / tool.interval;
-    all.push(Attribute::new("Mining speed", speed, short(speed), More));
-    if let Some(heat) = tool.heat {
-        let hot = speed * heat.speed;
-        all.push(Attribute::new("Speed once hot", hot, short(hot), More));
+    let hot = tool.heat.map(|heat| speed * heat.speed);
+    for (name, value) in [
+        ("Mining speed", Some(speed)),
+        ("Speed once hot", hot),
+        ("Tool level", Some(tool.level)),
+    ] {
+        let Some(value) = value else {
+            continue;
+        };
+        all.push(match broken {
+            true => Attribute::new(name, 0.0, format!("{} once mended", short(value)), More),
+            false => Attribute::new(name, value, short(value), More),
+        });
     }
-    all.push(Attribute::new(
-        "Tool level",
-        tool.level,
-        short(tool.level),
-        More,
-    ));
     if let Some(heat) = tool.heat {
         for (name, rate, better) in [
             ("Overheats after", heat.heating, More),
@@ -230,8 +242,11 @@ pub fn part_attributes(content: &Content, part: &ItemStack) -> Option<(String, V
                     .is_none_or(|other| other.text != attribute.text)
             })
     });
-    let id = &content.item_of(tool)?.id;
-    let name = title_case(id.split(':').next_back()?);
+    // Of any material: "any Axe" is an Axe.
+    let tool = content.item_of(tool)?;
+    let states = tool.first_state..tool.first_state + tool.state_count;
+    let name = input_name(content, &states.map(ItemState).collect::<Vec<_>>());
+    let name = name.strip_prefix("any ").unwrap_or(&name).to_owned();
     Some((name, own))
 }
 
@@ -264,7 +279,7 @@ pub fn numbers(content: &Content, inventory: &Inventory, stack: &ItemStack) -> O
                 rows: compare(&was, own),
             },
             None => Numbers {
-                title: format!("On a {tool}"),
+                title: format!("Fitted to: {tool}"),
                 rows: compare(&[], own),
             },
         });
@@ -291,24 +306,6 @@ pub fn numbers(content: &Content, inventory: &Inventory, stack: &ItemStack) -> O
             rows: compare(&[], own),
         },
     })
-}
-
-/// The part `tool` has where one of `part`'s kind goes, as worn as it is.
-fn fitted_like(content: &Content, tool: &ItemStack, part: ItemState) -> Option<ItemStack> {
-    let kind = content.item_state(part)?.item;
-    let parts = content.parts(tool.item);
-    let index = parts.iter().position(|place| place.item == kind)?;
-    part_on(content, tool, index)
-}
-
-/// Part `index` of `tool`, as worn as it is.
-pub fn part_on(content: &Content, tool: &ItemStack, index: usize) -> Option<ItemStack> {
-    let mut part = ItemStack::one(content.part(tool.item, index)?);
-    if content.parts(tool.item)[index].wears {
-        part.data.table = tool.data.table.clone();
-        part.data.wear = tool.data.wear;
-    }
-    Some(part)
 }
 
 /// What becomes of one thing as it changes: every attribute that does, first,
@@ -480,5 +477,39 @@ mod tests {
         assert_eq!(speed.was.as_ref(), Some(&was[0].text));
         let log = ItemStack::one(content.default_item("fixture:log").unwrap());
         assert_eq!(numbers(content, &inventory, &log), None);
+    }
+
+    /// A broken tool is no better for how it would be once it's mended.
+    #[test]
+    fn a_broken_tool_isnt_an_improvement() {
+        let content = fixture();
+        let pickaxe = |head| {
+            let values = [("head", head), ("handle", "fixture:oak")];
+            one("fixture:pickaxe", &values)
+        };
+        let (stone, mut iron) = (pickaxe("fixture:stone"), pickaxe("fixture:iron"));
+        iron.data.wear = durability::most(content, iron.item).unwrap();
+        let rows = compare(&attributes(content, &stone), attributes(content, &iron));
+        let speed = rows
+            .iter()
+            .find(|row| row.now.name == "Mining speed")
+            .unwrap();
+        assert!(speed.now.text.ends_with(" once mended"), "{speed:?}");
+        assert_eq!(speed.change, Change::Worse);
+    }
+
+    /// What's in something is among its numbers, and in what it weighs.
+    #[test]
+    fn a_bucket_says_whats_in_it() {
+        let content = fixture();
+        let mut bucket = one("fixture:bucket", &[]);
+        let weight = |all: &[Attribute]| all.last().unwrap().value;
+        let empty = attributes(content, &bucket);
+        assert!(empty.iter().any(|a| a.name == "Holds"), "{empty:?}");
+        bucket.data = defaria_core::inventory::model::ItemData::holding("fixture:water", 500);
+        let full = attributes(content, &bucket);
+        let water = full.iter().find(|a| a.name == "Water").unwrap();
+        assert!(water.text.starts_with("500 L of "), "{water:?}");
+        assert!(weight(&full) > weight(&empty));
     }
 }

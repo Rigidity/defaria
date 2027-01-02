@@ -249,6 +249,19 @@ impl Entry<'_> {
     }
 }
 
+/// Recipes by the file they're of, which are alike but for their materials,
+/// in the order they're loaded in.
+pub fn by_file<'a>(recipes: impl IntoIterator<Item = &'a Recipe>) -> Vec<Vec<&'a Recipe>> {
+    let mut files: Vec<Vec<&Recipe>> = Vec::new();
+    for recipe in recipes {
+        match (files.iter_mut()).find(|file| file[0].template() == recipe.template()) {
+            Some(file) => file.push(recipe),
+            None => files.push(vec![recipe]),
+        }
+    }
+    files
+}
+
 /// What the book lists: groups by who makes the recipes (`hand` first,
 /// then other tags by name), each the recipe files known, in load order,
 /// that take or give an item or fluid matching `query`. And how many recipe files
@@ -259,21 +272,12 @@ pub fn book<'a>(
     new: &dyn Fn(&str) -> bool,
     query: &ItemQuery,
 ) -> (Vec<(String, Vec<Entry<'a>>)>, usize, usize) {
-    let mut files: Vec<(&str, Vec<&Recipe>)> = Vec::new();
-    for recipe in &content.recipes {
-        match files
-            .iter_mut()
-            .find(|(file, _)| *file == recipe.template())
-        {
-            Some((_, recipes)) => recipes.push(recipe),
-            None => files.push((recipe.template(), vec![recipe])),
-        }
-    }
+    let files = by_file(&content.recipes);
     let repair_query = query.for_repairs();
     let total = files.len();
     let mut groups: BTreeMap<(bool, String), Vec<Entry>> = BTreeMap::new();
     let mut known_files = 0;
-    for (_, recipes) in &files {
+    for recipes in &files {
         let mine: Vec<&Recipe> = (recipes.iter().copied())
             .filter(|recipe| known.allows(&recipe.id))
             .collect();
@@ -367,18 +371,23 @@ fn items_of(recipe: &Recipe) -> impl Iterator<Item = ItemState> + '_ {
     (recipe.item_outputs().map(|output| output.item)).chain(inputs.copied())
 }
 
-/// What a recipe takes or gives one of: its icon, if it's an item, and it
-/// in words.
+/// What a recipe takes or gives one of, in words and, if it's an item, which
+/// it can be.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Part {
-    pub icon: Option<ItemState>,
     pub text: String,
-    /// Every item that it can be.
+    /// Every item that it can be: the first is its icon.
     pub items: Vec<ItemState>,
     /// How many of them, as it's said beside one: "2", "1-3", "25%".
     pub number: String,
     /// The fluid it is, by its block's id.
     pub fluid: Option<String>,
+}
+
+impl Part {
+    fn icon(&self) -> Option<ItemState> {
+        self.items.first().copied()
+    }
 }
 
 /// How many of an output there are, beside its icon.
@@ -406,12 +415,21 @@ pub struct Way {
     pub time: String,
 }
 
+impl Way {
+    /// Who makes it so.
+    pub fn who(&self) -> String {
+        match self.machines.as_slice() {
+            [] => "By hand".to_owned(),
+            machines => machines.join(", "),
+        }
+    }
+}
+
 /// What a recipe gives, or mends. The energy a machine makes of `fuel` is
 /// its own heat.
 fn gives(content: &Content, recipe: &Recipe, fuel: bool) -> Vec<Part> {
     let outputs = recipe.outputs.iter().map(|output| match output {
         RecipeOutput::Item(output) => Part {
-            icon: Some(output.item),
             text: output_text(content, output),
             items: vec![output.item],
             number: output_number(output),
@@ -432,10 +450,9 @@ fn gives(content: &Content, recipe: &Recipe, fuel: bool) -> Vec<Part> {
         },
     });
     let repairs = recipe.repair.iter().map(|repair| {
-        let item = repair.items.first().copied();
-        let name = item.and_then(|item| content.item_name(item));
+        let item = repair.items.first();
+        let name = item.and_then(|&item| content.item_name(item));
         Part {
-            icon: item,
             text: format!("Repairs {}", name.unwrap_or_default()),
             items: repair.items.clone(),
             number: format!("mended {}%", (repair.share * 100.0).round()),
@@ -455,7 +472,6 @@ fn way(content: &Content, recipe: &Recipe, machine: Option<(&MachineRecipes, boo
             RecipeInput::Item { items, count, keep } => {
                 let kept = if *keep { ", not used up" } else { "" };
                 takes.push(Part {
-                    icon: items.first().copied(),
                     text: format!("{count} {}{kept}", input_name(content, items)),
                     items: items.clone(),
                     number: match *keep {
@@ -624,7 +640,7 @@ fn book_row(list: &mut ChildSpawnerCommands, theme: &UiTheme, content: &Content,
         pick_row(theme),
     ))
     .with_children(|row| {
-        row.spawn(icon(gives.iter().find_map(|part| part.icon)));
+        row.spawn(icon(gives.iter().find_map(Part::icon)));
         row.spawn((
             Text::new(text),
             theme.text_font(),
@@ -736,7 +752,7 @@ fn recipe_page(
     };
     let part = |page: &mut ChildSpawnerCommands, part: &Part, font: TextFont| {
         page.spawn(line()).with_children(|row| {
-            row.spawn(icon(part.icon));
+            row.spawn(icon(part.icon()));
             row.spawn((
                 Text::new(&part.text),
                 font,
@@ -755,7 +771,7 @@ fn recipe_page(
         && ways.iter().any(|(way, _)| way.gives != made)
     {
         made = vec![Part {
-            icon: Some(item),
+            items: vec![item],
             text: content.item_full_name(item).unwrap_or_default(),
             ..default()
         }];
@@ -763,8 +779,7 @@ fn recipe_page(
     for given in &made {
         part(page, given, theme.title_font());
     }
-    let about =
-        (made.iter().find_map(|given| given.icon)).and_then(|item| content.item_about(item));
+    let about = (made.iter().find_map(Part::icon)).and_then(|item| content.item_about(item));
     if let Some(about) = about {
         page.spawn(dim_label(theme, about));
     }
@@ -775,16 +790,12 @@ fn recipe_page(
     }
     for (way, others) in &ways {
         page.spawn(rule(theme));
-        let who = match way.machines.as_slice() {
-            [] => "By hand".to_owned(),
-            machines => machines.join(", "),
-        };
         page.spawn(Node {
             justify_content: JustifyContent::SpaceBetween,
             ..line()
         })
         .with_children(|heading| {
-            heading.spawn(list_heading(theme, &who, true));
+            heading.spawn(list_heading(theme, &way.who(), true));
             heading.spawn(dim_label(theme, way.time.clone()));
         });
         for taken in &way.takes {

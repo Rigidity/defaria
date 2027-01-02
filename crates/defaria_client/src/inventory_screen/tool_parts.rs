@@ -6,7 +6,7 @@
 //! It's worked out with the same rules the server goes by
 //! (`defaria_core::tool_parts`), so nothing's offered that it would refuse.
 
-pub use super::attributes::part_on;
+use super::attributes::{attributes, changes};
 use defaria_core::{
     content::{Content, ItemState},
     durability,
@@ -45,8 +45,10 @@ pub struct Offer {
     /// together of it.
     pub stack: ItemStack,
     pub name: String,
-    /// How the tool would be with it, or how the part it has is.
+    /// How it is, or what of the tool with it isn't told by numbers.
     pub note: String,
+    /// What it would change of the tool, a line for each number.
+    pub changes: Vec<String>,
     /// `None` for what's there already.
     pub change: Option<PartsChange>,
 }
@@ -97,6 +99,7 @@ fn fitted(content: &Content, inventory: &Inventory, tool: &ItemStack) -> Vec<Sec
             has: Some(Offer {
                 name: name(content, &now),
                 note: condition(content, &now),
+                changes: Vec::new(),
                 stack: now,
                 change: None,
             }),
@@ -141,10 +144,24 @@ fn swap(
     let still = (shows.item == tool.item)
         .then(|| broken_until(content, after))
         .flatten();
+    // Broken by it, it does nothing, however fast it would be.
+    let broken = || {
+        let breaks = !durability::is_broken(content, tool);
+        (breaks && durability::is_broken(content, after)).then(|| "broken".to_owned())
+    };
+    let mut note = still.or_else(broken).unwrap_or_default();
+    let mut changes = Vec::new();
+    if note.is_empty() {
+        changes = difference(content, tool, after);
+        if changes.is_empty() {
+            note = "works the same".to_owned();
+        }
+    }
     Some(Offer {
         stack: shows.clone(),
         name: name(content, shows),
-        note: still.unwrap_or_else(|| difference(content, tool, after)),
+        note,
+        changes,
         change: Some(change),
     })
 }
@@ -223,6 +240,7 @@ fn loose(
                     stack: made.cloned().unwrap_or_else(|| ItemStack::one(tool)),
                     name: content.item_name(tool).unwrap_or_default().to_owned(),
                     note,
+                    changes: Vec::new(),
                     change: Some(change),
                 });
             }
@@ -271,50 +289,33 @@ fn broken_until(content: &Content, tool: &ItemStack) -> Option<String> {
     Some(format!("would be broken until its {part} is mended"))
 }
 
-/// How `after`, a tool with another part, differs from it `before`.
-fn difference(content: &Content, before: &ItemStack, after: &ItemStack) -> String {
-    if let Some(cell) = defaria_core::portable::Cell::read(content, after) {
-        return crate::ui::slot::cell_description(cell);
-    }
-    let mut says = Vec::new();
-    let worn = durability::durability(content, after);
-    if durability::durability(content, before) != worn {
-        says.push(condition(content, after));
-        // It does nothing, however fast it was.
-        if worn.is_some_and(|worn| worn.is_broken()) {
-            return says.concat();
-        }
-    }
-    if let (Some(was), Some(is)) = (content.tool(before.item), content.tool(after.item)) {
-        let speed = |tool: &defaria_core::content::ToolStats| tool.damage / tool.interval;
-        says.extend(more(speed(&was), speed(&is), "faster", "slower"));
-        if is.level > was.level {
-            says.push("for harder blocks".to_owned());
-        } else if is.level < was.level {
-            says.push("only for softer blocks".to_owned());
-        }
-        if let (Some(was), Some(is)) = (was.heat, is.heat) {
-            let heats = more(was.heating, is.heating, "faster", "slower");
-            says.extend(heats.map(|more| format!("heats {more}")));
-            let cools = more(was.cooling, is.cooling, "faster", "slower");
-            says.extend(cools.map(|more| format!("cools {more}")));
-        }
-    }
-    if says.is_empty() {
-        "works the same".to_owned()
-    } else {
-        says.join(", ")
-    }
+/// Each number of a tool's that differs in `after`, the tool with another
+/// part, from what it was `before`.
+fn difference(content: &Content, before: &ItemStack, after: &ItemStack) -> Vec<String> {
+    (changes(&attributes(content, before), attributes(content, after)).iter())
+        .filter_map(|row| {
+            let was = row.was.as_ref()?;
+            Some(format!("{}: {was} to {}", row.now.name, row.now.text))
+        })
+        .collect()
 }
 
-/// By how much `is` is `up` or `down` from `was`: `20% faster`.
-fn more(was: f32, is: f32, up: &str, down: &str) -> Option<String> {
-    let percent = ((is / was - 1.0) * 100.0).round();
-    if !percent.is_finite() || percent == 0.0 {
-        return None;
+/// The part `tool` has where one of `part`'s kind goes, as worn as it is.
+pub fn fitted_like(content: &Content, tool: &ItemStack, part: ItemState) -> Option<ItemStack> {
+    let kind = content.item_state(part)?.item;
+    let parts = content.parts(tool.item);
+    let index = parts.iter().position(|place| place.item == kind)?;
+    part_on(content, tool, index)
+}
+
+/// Part `index` of `tool`, as worn as it is.
+pub fn part_on(content: &Content, tool: &ItemStack, index: usize) -> Option<ItemStack> {
+    let mut part = ItemStack::one(content.part(tool.item, index)?);
+    if content.parts(tool.item)[index].wears {
+        part.data.table = tool.data.table.clone();
+        part.data.wear = tool.data.wear;
     }
-    let way = if percent > 0.0 { up } else { down };
-    Some(format!("{}% {way}", percent.abs()))
+    Some(part)
 }
 
 #[cfg(test)]

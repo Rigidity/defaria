@@ -215,4 +215,32 @@ mod tests {
         let batch = Batch::plan(&content, &have, &ways, Known::All, 1);
         assert_eq!(batch.parts.len(), 1);
     }
+
+    /// Two ways that take the same have only what there is of it between them.
+    #[test]
+    fn ways_share_what_there_is() {
+        let recipe = |takes: &str| {
+            format!(
+                r#"{{ tags: "hand", inputs: [{takes}], outputs: [{{ item: "fixture:glass" }}], time: 1 }}"#
+            )
+        };
+        let content = test_content(&[
+            (
+                "recipes/a.json5",
+                &recipe(r#"{ item: "fixture:lamp", count: 2 }, { item: "fixture:stone" }"#),
+            ),
+            (
+                "recipes/b.json5",
+                &recipe(r#"{ item: "fixture:lamp", count: 3 }"#),
+            ),
+        ]);
+        let item = |id: &str| content.default_item(&format!("fixture:{id}")).unwrap();
+        let have = Have::from([(item("lamp"), 9), (item("stone"), 2)]);
+        let ways = ["test:a", "test:b"].map(|id| content.recipe(id).unwrap());
+        let batch = Batch::plan(&content, &have, &ways, Known::All, 10);
+        let units: Vec<u32> = batch.parts.iter().map(|(_, plan)| plan.units).collect();
+        assert_eq!(units, [2, 1], "five lamps are left, which is once");
+        let ledger = Ledger::of(&content, &batch);
+        assert!(ledger.takes.contains(&(item("lamp"), 7)));
+    }
 }

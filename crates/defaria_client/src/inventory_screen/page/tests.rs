@@ -1,4 +1,4 @@
-use super::*;
+use super::{draw::page, view::Foot, *};
 use bevy::ui_widgets::Activate;
 use defaria_core::{content::fixture, tool_parts};
 
@@ -298,11 +298,11 @@ fn how_many_goes_by_steps() {
     assert_eq!(amount(&mut app), (1, 3));
     click(&mut app, |act| *act == Act::Amount(1));
     assert_eq!(amount(&mut app), (2, 3));
-    click(&mut app, |act| *act == Act::AmountAll);
+    click(&mut app, |act| *act == Act::AmountTo(3));
     assert_eq!(amount(&mut app), (3, 3));
     click(&mut app, |act| *act == Act::Amount(-1));
     assert_eq!(amount(&mut app), (2, 3));
-    click(&mut app, |act| matches!(act, Act::Make { .. }));
+    click(&mut app, |act| matches!(act, Act::Make(_)));
     let asks = ClientMessage::Craft {
         recipe: STICKS.to_owned(),
         count: 2,
@@ -318,7 +318,7 @@ fn a_held_button_stays() {
     let planks = ItemStack::new(oak("fixture:planks"), 7);
     let (mut app, player) = app(holding([planks.clone()]), GameMode::Survival);
     pick_recipe(&mut app, STICKS);
-    let (make, _) = acts(&mut app, |act| matches!(act, Act::Make { .. })).remove(0);
+    let (make, _) = acts(&mut app, |act| matches!(act, Act::Make(_))).remove(0);
     let mut state = PointerState::default();
     let key = (
         bevy::picking::pointer::PointerId::Mouse,
@@ -347,4 +347,175 @@ fn a_held_button_stays() {
     app.update();
     assert!(app.world().get_entity(make).is_err());
     assert!(matches!(view(&mut app).foot, Foot::Make { most: 2, .. }));
+}
+
+fn make(app: &App) -> MakeChoice {
+    app.world().resource::<Page>().make.clone()
+}
+
+/// How many to make and what to keep are of one page: what it leads to
+/// starts afresh, Back has them again, and so does opening it from the list
+/// start afresh.
+#[test]
+fn how_many_and_what_to_keep_are_a_pages_own() {
+    let planks = ItemStack::new(oak("fixture:planks"), 7);
+    let log = ItemStack::new(oak("fixture:log"), 2);
+    let (mut app, _) = app(holding([planks.clone(), log]), GameMode::Survival);
+    pick_recipe(&mut app, STICKS);
+    click(&mut app, |act| *act == Act::Amount(1));
+    click(&mut app, |act| *act == Act::Keep(planks.item));
+    let chosen = make(&app);
+    assert_eq!((chosen.amount, chosen.keep.len()), (2, 1));
+    click(&mut app, |act| *act == Act::Tab(Tab::Made));
+    click(&mut app, |act| *act == Act::See(planks.item));
+    assert_eq!(at(&app), (Looking::Making, Tab::About));
+    assert_eq!(make(&app), MakeChoice::default());
+    click(&mut app, |act| *act == Act::Back);
+    assert_eq!(at(&app), (Looking::Making, Tab::Made));
+    assert_eq!(make(&app).keep, chosen.keep);
+    pick_recipe(&mut app, STICKS);
+    assert_eq!((make(&app).amount, make(&app).keep.len()), (1, 0));
+}
+
+/// Nothing of one world's page is there in the next, whose items may have
+/// other numbers.
+#[test]
+fn another_world_starts_with_no_page() {
+    let planks = ItemStack::new(oak("fixture:planks"), 7);
+    let (mut app, _) = app(holding([planks.clone()]), GameMode::Survival);
+    (app.world_mut().resource_mut::<CatalogPicks>()).pick(fixture(), planks.item);
+    pick_recipe(&mut app, STICKS);
+    click(&mut app, |act| *act == Act::Keep(planks.item));
+    app.world_mut().run_schedule(OnEnter(GameState::Playing));
+    let world = app.world();
+    assert_eq!(*world.resource::<Page>(), Page::default());
+    assert_eq!(*world.resource::<PickedRecipe>(), PickedRecipe::default());
+    assert_eq!(*world.resource::<CatalogPicks>(), CatalogPicks::default());
+}
+
+/// A change that was only looked at isn't there any more once the page is
+/// left, by Back or for another.
+#[test]
+fn a_preview_goes_with_its_page() {
+    let metal = |id: &str, metal: &str| ItemStack::one(state(id, &[("metal", metal)]));
+    let saw = [("chain", "fixture:iron"), ("body", "fixture:iron")];
+    let saw = ItemStack::one(state("fixture:chainsaw", &saw));
+    let inventory = holding([saw, metal("fixture:saw_chain", "fixture:copper")]);
+    let (tool, part) = (
+        inventory.entries()[0].clone(),
+        inventory.entries()[1].clone(),
+    );
+    let (mut app, _) = app(inventory, GameMode::Survival);
+    let fits = |app: &mut App| matches!(view(app).foot, Foot::Fit { .. });
+    for leaves in [None, Some(part)] {
+        pick(&mut app, tool.clone());
+        assert!(!fits(&mut app));
+        click(&mut app, |act| matches!(act, Act::Preview(_)));
+        assert!(fits(&mut app));
+        match leaves {
+            None => drop(click(&mut app, |act| *act == Act::Back)),
+            Some(part) => pick(&mut app, part),
+        }
+        pick(&mut app, tool.clone());
+        assert!(!fits(&mut app), "it's as it is");
+    }
+}
+
+/// A recipe's own button opens the page it's made on, by it.
+#[test]
+fn a_recipe_leads_to_where_its_made() {
+    let planks = ItemStack::new(oak("fixture:planks"), 7);
+    let (mut app, _) = app(holding([planks.clone()]), GameMode::Survival);
+    pick(&mut app, planks);
+    click(&mut app, |act| *act == Act::Tab(Tab::Used));
+    click(
+        &mut app,
+        |act| matches!(act, Act::SeeMaking(id) if id == STICKS),
+    );
+    assert_eq!(at(&app), (Looking::Making, Tab::About));
+    let picked = app.world().resource::<PickedRecipe>();
+    assert_eq!(picked.current.as_deref(), Some(STICKS));
+}
+
+/// All of a file's recipes show once they're asked for, and one again.
+#[test]
+fn recipes_alike_show_and_hide() {
+    let stone = fixture().default_item("fixture:stone").unwrap();
+    let (mut app, _) = app(holding([ItemStack::new(stone, 3)]), GameMode::Survival);
+    pick(&mut app, ItemStack::new(stone, 3));
+    click(&mut app, |act| *act == Act::Tab(Tab::Used));
+    let count = |app: &mut App| view(app).recipes.len();
+    let one = count(&mut app);
+    let whole = click(&mut app, |act| matches!(act, Act::Whole(_)));
+    assert!(count(&mut app) > one);
+    click(&mut app, |act| *act == whole);
+    assert_eq!(count(&mut app), one);
+}
+
+/// With Shift the steps are of ten.
+#[test]
+fn shift_steps_by_ten() {
+    let planks = ItemStack::new(oak("fixture:planks"), 99);
+    let (mut app, _) = app(holding([planks]), GameMode::Survival);
+    app.init_resource::<ButtonInput<KeyCode>>();
+    pick_recipe(&mut app, STICKS);
+    click(&mut app, |act| *act == Act::Amount(1));
+    assert_eq!(make(&app).amount, 2);
+    (app.world_mut().resource_mut::<ButtonInput<KeyCode>>()).press(KeyCode::ShiftLeft);
+    click(&mut app, |act| *act == Act::Amount(1));
+    assert_eq!(make(&app).amount, 12);
+    click(&mut app, |act| *act == Act::Amount(-1));
+    assert_eq!(make(&app).amount, 2);
+}
+
+/// No more is kept than the server takes, or it would make nothing.
+#[test]
+fn only_so_much_is_kept() {
+    let planks = ItemStack::new(oak("fixture:planks"), 7);
+    let (mut app, _) = app(holding([planks.clone()]), GameMode::Survival);
+    pick_recipe(&mut app, STICKS);
+    let mut page = app.world_mut().resource_mut::<Page>();
+    (page.make.keep).extend((0..MAX_KEEP as u32).map(|n| ItemState(n + 90_000)));
+    app.update();
+    click(&mut app, |act| *act == Act::Keep(planks.item));
+    assert_eq!(make(&app).keep.len(), MAX_KEEP);
+}
+
+/// Nothing's made in creative, so there's no page to make it on.
+#[test]
+fn creative_has_no_page_to_make_things_on() {
+    let planks = ItemStack::new(oak("fixture:planks"), 7);
+    let (mut app, _) = app(holding([planks]), GameMode::Creative);
+    pick_recipe(&mut app, STICKS);
+    app.update();
+    assert_eq!(at(&app).0, Looking::Nothing);
+}
+
+/// With no room for more jobs there's nothing to click, and it's said why.
+#[test]
+fn a_full_queue_says_so() {
+    let planks = ItemStack::new(oak("fixture:planks"), 7);
+    let (mut app, _) = app(holding([planks.clone()]), GameMode::Survival);
+    pick_recipe(&mut app, STICKS);
+    let job = defaria_core::crafting::CraftView {
+        id: 0,
+        item: planks.item,
+        count: 1,
+        max_count: 1,
+        making: planks.item,
+        ticks: 0,
+        total: 1,
+        ticks_left: 1,
+        weight_to_free: None,
+        repair: false,
+    };
+    for (jobs, full) in [(MAX_JOBS, true), (MAX_JOBS - 1, false)] {
+        app.insert_resource(CraftQueue(vec![job.clone(); jobs]));
+        app.update();
+        let Foot::Make { make, says, .. } = view(&mut app).foot else {
+            panic!("it's made here");
+        };
+        assert_eq!(make.is_none(), full);
+        assert_eq!(says == "The queue is full.", full, "{says}");
+    }
 }

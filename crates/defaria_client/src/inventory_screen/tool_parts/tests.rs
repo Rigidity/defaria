@@ -73,12 +73,19 @@ fn a_tools_parts_are_listed_with_what_fits() {
         ("Iron Saw Chain", "broken")
     );
     assert_eq!(names(first), ["Copper Saw Chain", "Iron Saw Chain"]);
-    assert!(first.offers[0].note.contains("uses left"), "{first:#?}");
+    let changes = |offer: &Offer| offer.changes.join("\n");
+    assert!(
+        changes(&first.offers[0]).contains("Uses left: "),
+        "{first:#?}"
+    );
     // The body that's just like the one it has isn't one to change it for.
     assert_eq!(names(second), ["Copper Chainsaw Body"]);
-    let note = &second.offers[0].note;
-    assert!(note.contains("heats") && note.contains("cools"), "{note}");
-    assert!(!note.contains("uses"), "{note}");
+    let says = changes(&second.offers[0]);
+    assert!(
+        says.contains("Overheats after: ") && says.contains("Cools down in: "),
+        "{says}"
+    );
+    assert!(!says.contains("Uses"), "{says}");
     // All of it can be asked for as it says.
     for offer in first.offers.iter().chain(&second.offers) {
         let change = offer.change.as_ref().unwrap();
@@ -88,7 +95,8 @@ fn a_tools_parts_are_listed_with_what_fits() {
     // A broken one says that and no more.
     let copper = holding([saw(COPPER, IRON), chain(IRON, most)]);
     let shown_broken = view(&copper, None, 0).unwrap();
-    assert_eq!(shown_broken.sections[0].offers[0].note, "broken");
+    let broken = &shown_broken.sections[0].offers[0];
+    assert_eq!((broken.note.as_str(), broken.changes.len()), ("broken", 0));
     // While it's hot, nothing can be done, and it's said why.
     let mut heats = ToolHeats::default();
     heats.add(content, saw(IRON, IRON).item, 0.5);

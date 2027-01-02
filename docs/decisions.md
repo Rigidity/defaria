@@ -5,7 +5,7 @@ what should replace them. Newest first.
 
 ## An item's page says its numbers in the engine's words (2027-01-01)
 
-**Context.** Every menu that shows an item in full shows what it's like in
+**Context.** An item's page in the inventory shows what it's like in
 numbers, and beside what it would replace: a tool's speed with another part,
 a pipe beside the one that's carried.
 
@@ -6215,7 +6215,7 @@ between releases while worlds keep playing.
 it on the ground, where it lies for five minutes and is collected again
 by walking past.
 
-**Decision (provisional, for the designer).** The picked item's row in
+**Decision (provisional, for the designer).** A carried item's page on
 the inventory screen has a **Trash** button, apart from the ones that
 drop. It opens a prompt over the inventory
 (`defaria_client::inventory_screen::trash`) that shows the exact copies,
@@ -6229,8 +6229,7 @@ its data, how many, and how many the player had when asked.
   closes, and the server (`defaria_server::inventory::trash`) destroys
   none: on a slow connection the client may not know yet.
 - **A second click does nothing.** Once the prompt closes, by a button or
-  by itself, what was under it can't be clicked for half a second, since
-  in creative a click on an item throws one away.
+  by itself, what was under it can't be clicked for half a second.
 - **No undo.** A bin that holds the last thing trashed would need saving,
   or lose it on leaving, and would weigh something or nothing. The prompt
   is protection enough without state of its own.
@@ -6804,14 +6803,14 @@ cannot continue an excavated tunnel. A bit in the mesh tag shares the
 existing fade binding so this stays independent of the light at the eye.
 See scenarios/cave-edges.txt for a shaft and a long lit tunnel.
 
-## Creative shows matching variants in a named palette (2026-12-31)
+## Creative names every variant on its item's page (2026-12-31, 2027-01-01)
 
-A catalog group opens on its own so players can compare colors and
-materials by name without hovering over each icon. Back keeps the search
-and scroll position. Editing the search starts a new catalog search.
-Names and properties come from the mods. The client lays out the slots
-and supplies “Back to catalog” and “View … variants” until the UI has a
-shared catalog of translatable strings.
+Players compare colors and materials by name without hovering over each
+icon. That was a palette of a catalog group's own; now it's rows of named
+choices on the item's page, one for each property, as crafting has. Back
+keeps the search and scroll position. Names and properties come from the
+mods. The client supplies its own words, such as “Back” and “Made by”, until
+the UI has a shared catalog of translatable strings.
 
 ## Portable power readouts
 

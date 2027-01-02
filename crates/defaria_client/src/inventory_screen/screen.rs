@@ -25,8 +25,8 @@ use bevy::prelude::*;
 use super::{
     carried::pack,
     crafting::{crafting_section, queue_section, show_buttons, show_buttons_width},
-    list::{ItemList, ListSource, ListSystems, Owner, item_list},
-    page::{Page, Pane, page},
+    list::{ItemList, ListSource, ListSystems, item_list},
+    page::{Page, Pane, draw::page},
     search::SearchBox,
 };
 use crate::{
@@ -140,7 +140,6 @@ pub fn spawn_inventory(commands: &mut Commands, theme: &UiTheme, creative: bool,
             list.spawn((SearchBox, text_field(theme, width, hint, 64)));
             let catalog = ItemList {
                 source: ListSource::Catalog,
-                sends_to: Some(ListSource::Inventory(Owner::LocalPlayer)),
             };
             item_list(list, theme, catalog, RIGHT_COLUMNS, Name::new("Catalog"));
         } else {

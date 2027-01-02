@@ -1,5 +1,5 @@
-//! Trash: destroying the picked item, on purpose. **Trash** in the picked
-//! item's row opens a small panel over the inventory that says what would
+//! Trash: destroying the picked item, on purpose. **Trash** at the
+//! bottom of a carried item's page opens a small panel over the inventory that says what would
 //! go, and only a button there destroys anything:
 //!
 //! - It's about exactly the copies picked, and as many as there were when
@@ -13,7 +13,7 @@
 //! - Clicking twice does no more than once. The panel opens away from the
 //!   button that opened it, and what was under it can't be clicked at once
 //!   when it closes ([`SecondClick`]), by itself too, just as the player
-//!   clicks: in creative, a click on an item throws one away.
+//!   clicks.
 //!
 //! The server does the destroying (`defaria_server::inventory::trash`).
 
@@ -28,8 +28,8 @@ use crate::{
     frame::{button_row, dim_label, panel, panel_root},
     net::ToServer,
     ui::{
-        OverOtherScreens, Prominent, UiScreen, UiTheme, button, contents_lines, fluid_name,
-        format_fluid, item_slot, screen::CloseScreens, scroll_panel,
+        DRAG_DISTANCE, OverOtherScreens, Prominent, UiPointer, UiScreen, UiTheme, button,
+        contents_lines, fluid_name, format_fluid, item_slot, screen::CloseScreens, scroll_panel,
     },
 };
 use defaria_core::{
@@ -77,14 +77,20 @@ pub struct TrashPrompt {
 #[reflect(Component)]
 pub struct TrashCount(pub u32);
 
-/// Over the whole inventory, unseen, once the panel has closed or a tool's
-/// parts were changed (`tool_parts`), for as long as a second click may
+/// Over the whole inventory, unseen, once the panel has closed, or over the
+/// page once one has opened or a tool's parts were changed (`page`), for as long as a second click may
 /// follow the first, or one meant for what was there still be on its way.
 #[derive(Component, Reflect, Debug, Clone)]
 #[reflect(Component)]
-pub struct SecondClick(Timer);
+pub struct SecondClick {
+    timer: Timer,
+    /// Only while the pointer stays where it was: moved, it's for something
+    /// else.
+    still: bool,
+    at: Option<Vec2>,
+}
 
-/// The button in the picked item's row that opens the panel.
+/// The button on a carried item's page that opens the panel.
 pub fn trash_button(theme: &UiTheme) -> impl Bundle {
     (Name::new("Trash"), button(theme, "Trash"))
 }
@@ -305,12 +311,12 @@ fn keep(
 /// one, do nothing.
 fn close(commands: &mut Commands, prompt: Entity, screen: &ChildOf) {
     commands.entity(prompt).try_despawn();
-    ignore_second_click(commands, screen.parent());
+    ignore_second_click(commands, screen.parent(), false);
 }
 
 /// Has a second click on the inventory `screen`, or one still on its way, do
 /// nothing: what it was meant for has changed under it.
-pub(super) fn ignore_second_click(commands: &mut Commands, screen: Entity) {
+pub(super) fn ignore_second_click(commands: &mut Commands, screen: Entity, still: bool) {
     let over = Node {
         position_type: PositionType::Absolute,
         width: percent(100),
@@ -319,7 +325,12 @@ pub(super) fn ignore_second_click(commands: &mut Commands, screen: Entity) {
     };
     let timer = Timer::from_seconds(DOUBLE_CLICK, TimerMode::Once);
     // Over the hotbar too, as the panel was.
-    let guard = (SecondClick(timer), over, GlobalZIndex(1));
+    let guard = SecondClick {
+        timer,
+        still,
+        at: None,
+    };
+    let guard = (guard, over, GlobalZIndex(1));
     // The screen may have closed too: a player who dies has nothing left,
     // and gets the death screen.
     commands
@@ -332,10 +343,16 @@ pub(super) fn ignore_second_click(commands: &mut Commands, screen: Entity) {
 fn let_clicks_through(
     time: Res<Time>,
     mut commands: Commands,
+    pointer: UiPointer,
     mut guards: Query<(Entity, &mut SecondClick)>,
 ) {
+    let now = pointer.position();
     for (entity, mut guard) in &mut guards {
-        if guard.0.tick(time.delta()).is_finished() {
+        let from = guard.at.or(now);
+        guard.at = from;
+        // Before the pointer's first there, no click of its opened anything.
+        let moved = (from.zip(now)).is_none_or(|(from, now)| from.distance(now) > DRAG_DISTANCE);
+        if guard.timer.tick(time.delta()).is_finished() || (guard.still && moved) {
             commands.entity(entity).try_despawn();
         }
     }

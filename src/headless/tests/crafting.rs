@@ -7,13 +7,14 @@ use bevy::{prelude::*, ui::UiGlobalTransform};
 use defaria_client::inventory_screen::{
     crafting::{CraftQueue, QueueSlot, RecipeEntry, RecipeGrid, ShowButton, ShowRecipes},
     making::PickedRecipe,
-    page::{Act, Looking, Page, PageNodes},
+    page::{Looking, Page, Tab, draw::PageNodes, view::Act},
 };
 use defaria_client::ui::{Faded, Prominent, UiTheme, scroll::max_scroll};
 use defaria_core::{
     content::{Content, ItemState},
     hotbar::Hotbar,
-    inventory::Inventory,
+    inventory::{Inventory, ItemStack},
+    net::ClientMessage,
     player::LocalPlayer,
     testing::test_content,
 };
@@ -64,7 +65,7 @@ fn open_page(app: &mut App, id: &str) {
 }
 
 fn makes(act: &Act) -> bool {
-    matches!(act, Act::Make { .. })
+    matches!(act, Act::Make(_))
 }
 
 fn goes_to(id: &'static str) -> impl Fn(&Act) -> bool {
@@ -668,10 +669,15 @@ fn a_remembered_way_leaves_the_available_way_in_reach() {
     let world = app.world_mut();
     let mut acts = world.query::<&Act>();
     let make = acts.iter(world).find(|act| makes(act)).cloned();
-    let Some(Act::Make { by, .. }) = make else {
+    let Some(Act::Make(requests)) = make else {
         panic!("it can be made");
     };
-    assert_eq!(by, [("test:stone".to_owned(), 1)]);
+    let asks = ClientMessage::Craft {
+        recipe: "test:stone".to_owned(),
+        count: 1,
+        keep: Vec::new(),
+    };
+    assert_eq!(requests, [asks]);
 }
 
 /// Three things a recipe takes all show, without scrolling, under what it
@@ -726,4 +732,118 @@ fn the_first_walk_crafts_and_places_a_wick_lantern() {
     let (coord, local) = ChunkCoord::split(IVec3::new(64, 19, 81));
     let entity = world.resource::<ChunkMap>().get(coord).unwrap();
     assert_eq!(world.get::<Chunk>(entity).unwrap().at(local), block);
+}
+
+/// Two ways to make a thing take lamps, which there aren't enough of for
+/// both, and one takes stone too. What the page says it takes and gives is
+/// what happens, of every way, and so does a right click on the tile.
+#[test]
+fn what_every_way_takes_and_gives_is_what_it_said() {
+    let recipe = |takes: &str| {
+        format!(
+            r#"{{ tags: "hand", inputs: [{takes}],
+                  outputs: [{{ item: "test:thing", count: 2 }}], time: 0.1 }}"#
+        )
+    };
+    let content = test_content(&[
+        (
+            "items/thing.json5",
+            r#"{ name: "Thing", texture: "fixture:machine_side" }"#,
+        ),
+        (
+            "recipes/a.json5",
+            &recipe(r#"{ item: "fixture:lamp", count: 2 }, { item: "fixture:glass" }"#),
+        ),
+        (
+            "recipes/b.json5",
+            &recipe(r#"{ item: "fixture:lamp", count: 3 }"#),
+        ),
+    ]);
+    for by_page in [true, false] {
+        let mut app = test_game(Script::parse("camera 64.5 70 92.5 0 0\nwait 2").unwrap());
+        app.insert_resource(content.clone());
+        open_crafting(&mut app);
+        let of = |id: &str| content.default_item(id).unwrap();
+        let (lamp, thing) = (of("fixture:lamp"), of("test:thing"));
+        let server = crate::headless::server(&mut app);
+        let mut players =
+            server.query_filtered::<&mut Inventory, With<defaria_core::player::Player>>();
+        let mut mine = Inventory::new();
+        mine.add(&content, ItemStack::new(lamp, 9));
+        mine.add(&content, ItemStack::new(of("fixture:glass"), 1));
+        *players.single_mut(server).unwrap() = mine;
+        run_more(&mut app, "wait 5");
+        let tile = recipe_at(&mut app, "test:a");
+        if by_page {
+            open_page(&mut app, "test:a");
+            act(&mut app, |act| matches!(act, Act::AmountTo(_)));
+            let says = |app: &mut App, words: &str| {
+                let mut texts = app.world_mut().query::<&Text>();
+                texts.iter(app.world()).any(|text| text.0 == words)
+            };
+            for words in ["8 Lamp", "1 Glass", "6 Thing", "Make 6"] {
+                assert!(says(&mut app, words), "{words}");
+            }
+            act(&mut app, makes);
+        } else {
+            run_more(&mut app, &click("MouseRight", tile));
+        }
+        run_more(&mut app, "wait 60");
+        let after = inventory(&mut app);
+        assert_eq!(after.count(thing), 6, "by the page: {by_page}");
+        assert_eq!(after.count(lamp), 1);
+        assert_eq!(after.count(of("fixture:glass")), 0);
+    }
+}
+
+/// The second click of a double click on a tile isn't one on what the page
+/// that opened has there.
+#[test]
+fn a_double_click_only_opens_the_page() {
+    const PLANKS: &str = "fixture:planks[wood=fixture:oak]";
+    let mut app = crafting();
+    run_more(&mut app, "give log[wood=fixture:oak] 9\nwait 3");
+    open_page(&mut app, PLANKS);
+    let state = |app: &App| {
+        let world = app.world();
+        format!(
+            "{:?} {:?}",
+            world.resource::<Page>(),
+            world.resource::<PickedRecipe>()
+        )
+    };
+    let opened = state(&app);
+    let world = app.world_mut();
+    let mut acts = world.query::<(&Act, &ComputedNode, &UiGlobalTransform)>();
+    let changes = |act: &Act| match act {
+        Act::Recipe(id) => id != PLANKS,
+        act => matches!(act, Act::Keep(_) | Act::Tab(Tab::Made | Tab::Used)),
+    };
+    let there: Vec<Rect> = (acts.iter(world))
+        .filter(|(act, ..)| changes(act))
+        .map(|(_, node, at)| Rect::from_center_size(at.translation, node.size))
+        .collect();
+    act(&mut app, |act| *act == Act::Back);
+    // Its tile, moved under what there is to click on the page.
+    let world = app.world_mut();
+    let mut tiles = world.query::<(&RecipeEntry, &ComputedNode, &UiGlobalTransform, &mut Node)>();
+    let (_, node, at, mut style) = (tiles.iter_mut(world))
+        .find(|(entry, ..)| entry.recipe == PLANKS)
+        .unwrap();
+    let under = (there.iter().map(|rect| rect.center().y))
+        .max_by(f32::total_cmp)
+        .unwrap();
+    style.margin.top = px((under - at.translation.y) / node.inverse_scale_factor.recip());
+    run_more(&mut app, "wait 2");
+    let at = recipe_at(&mut app, PLANKS);
+    assert!(there.iter().any(|rect| rect.contains(at)), "{at} {there:?}");
+    let twice = "hold MouseLeft 1\nwait 3\nhold MouseLeft 1\nwait 3";
+    run_more(
+        &mut app,
+        &format!("cursor {} {}\nwait 2\n{twice}", at.x, at.y),
+    );
+    assert_eq!(state(&app), opened);
+    // A while later it's a click on what's there.
+    run_more(&mut app, "wait 35\nhold MouseLeft 1\nwait 3");
+    assert_ne!(state(&app), opened);
 }

@@ -563,8 +563,7 @@ pub fn spawn_machine_screen(
         close: key,
         ..default()
     };
-    // Clicks go to the machine, not another list.
-    let left = |half: &mut ChildSpawnerCommands| carried(half, theme, None, SendsToMachine);
+    let left = |half: &mut ChildSpawnerCommands| carried(half, theme, SendsToMachine);
     let parts = |half: &mut ChildSpawnerCommands| {
         half.spawn((
             MachineParts,

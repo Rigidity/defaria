@@ -1,6 +1,6 @@
 {
   name: "Battery Pack",
-  description: "Wear to power drills and chainsaws. Charge in a Battery. Unequip to swap cells in Parts.",
+  description: "Wear to power drills and chainsaws. Charge in a Battery. Take it off to swap its cell.",
   properties: {
     frame: { materials: ["brindle"] },
     cell: { materials: "#power_cells", default: "standard" },

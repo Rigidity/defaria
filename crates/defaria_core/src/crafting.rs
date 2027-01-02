@@ -36,6 +36,9 @@ pub const PLAN_BUDGET: u32 = 20_000;
 /// The most of a recipe one request asks for.
 pub const MAX_REQUEST: u32 = 1_000;
 
+/// The most jobs a queue holds; requests past it are dropped.
+pub const MAX_JOBS: usize = 64;
+
 /// The most kinds of item a request may ask to leave alone.
 pub const MAX_KEEP: usize = 64;
 

@@ -34,12 +34,14 @@ impl Labels<'_, '_> {
     /// Where the middle of what's called `label` is, in the frame's pixels.
     /// It's what says just that, whatever the case, or else what starts with
     /// it, or has it in it; the first of several. `place: label` looks only
-    /// in the node with that `Name`. What's scrolled out of sight doesn't
+    /// in the node with that `Name`, if there is one: an item's name may have
+    /// a colon in it too. What's scrolled out of sight doesn't
     /// count. Without any, it's what there is instead.
     pub fn find(&self, label: &str) -> Result<Vec2, Vec<String>> {
+        let place = |place: &str| self.names.iter().any(|name| name.as_str() == place);
         let (place, label) = match label.split_once(": ") {
-            Some((place, label)) => (Some(place), label),
-            None => (None, label),
+            Some((in_it, label)) if place(in_it) => (Some(in_it), label),
+            _ => (None, label),
         };
         let label = label.to_lowercase();
         let seen: Vec<(String, Vec2)> = (self.nodes.iter())
@@ -88,5 +90,79 @@ fn unclipped(clip: &CalculatedClip, point: Vec2) -> bool {
             clip.rect.contains(point)
         }),
         CalculatedClip::FullyClipped => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy::ecs::system::RunSystemOnce;
+    use defaria_core::content::{ItemState, fixture};
+
+    fn at(y: f32) -> impl Bundle {
+        let node = ComputedNode {
+            size: Vec2::splat(10.0),
+            ..default()
+        };
+        let middle = UiGlobalTransform::from_translation(Vec2::new(5.0, y));
+        (node, middle, InheritedVisibility::VISIBLE)
+    }
+
+    fn find(world: &mut World, label: &'static str) -> Option<f32> {
+        let found = world.run_system_once(move |labels: Labels| labels.find(label));
+        found.unwrap().ok().map(|at| at.y)
+    }
+
+    /// What says just the words is before what starts with them or has them
+    /// in it, wherever they are, and then it's the first from the top.
+    /// What's hidden or scrolled away isn't there.
+    #[test]
+    fn the_closest_words_are_found() {
+        let mut world = World::new();
+        let says = |words: &str, y| (Text::new(words), at(y));
+        world.spawn(says("An Axe", 10.0));
+        world.spawn(says("Axe head", 20.0));
+        world.spawn(says("axe", 40.0));
+        world.spawn(says("Axe", 30.0));
+        assert_eq!(find(&mut world, "Axe"), Some(30.0));
+        assert_eq!(find(&mut world, "axe h"), Some(20.0));
+        assert_eq!(find(&mut world, "an a"), Some(10.0));
+        assert_eq!(find(&mut world, "pick"), None);
+        let gone = world.spawn(says("Pick", 50.0)).id();
+        assert_eq!(find(&mut world, "pick"), Some(50.0));
+        world.entity_mut(gone).insert(CalculatedClip::FullyClipped);
+        assert_eq!(find(&mut world, "pick"), None);
+        world
+            .entity_mut(gone)
+            .remove::<CalculatedClip>()
+            .insert(InheritedVisibility::HIDDEN);
+        assert_eq!(find(&mut world, "pick"), None);
+    }
+
+    /// Words before a colon are a place only where something has that name:
+    /// the full name of an item has a colon in it as well.
+    #[test]
+    fn a_place_is_told_from_a_name_with_a_colon() {
+        let mut world = World::new();
+        world.insert_resource(fixture().clone());
+        let pickaxe = fixture().item("fixture:pickaxe").unwrap();
+        let of = |wood| {
+            let values = [("head", "fixture:stone"), ("handle", wood)];
+            let item: ItemState = pickaxe.state(&values).unwrap();
+            ItemSlot::item(item)
+        };
+        world.spawn((of("fixture:birch"), at(10.0)));
+        world.spawn((of("fixture:oak"), at(20.0)));
+        world
+            .spawn((Name::new("Page"), at(0.0)))
+            .with_child((of("fixture:oak"), at(30.0)));
+        let oak = "Stone Pickaxe (Handle: Oak)";
+        assert_eq!(find(&mut world, oak), Some(20.0));
+        let on_page = "Page: Stone Pickaxe (Handle: Oak)";
+        assert_eq!(find(&mut world, on_page), Some(30.0));
+        assert_eq!(
+            find(&mut world, "Page: Stone Pickaxe (Handle: Birch)"),
+            None
+        );
     }
 }

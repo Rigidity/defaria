@@ -1,17 +1,16 @@
 //! The mouse on item lists and the hotbar, with a screen open.
 //!
-//! Each list says where its items go ([`ItemList::sends_to`]), such as
-//! between the creative catalog and the player's inventory (there, moving
-//! items into the catalog throws them away):
+//! Items go from the creative catalog to the player's inventory (and moving
+//! them into the catalog throws them away):
 //!
 //! - **Left click** an entry of the catalog opens its page (`page`), which
 //!   takes some; **right click** takes some at once ([`CATALOG_HALF`]) and
 //!   **Shift** many ([`catalog_stack`]), with the list still there. A unique
 //!   item, such as a pickaxe, comes one at a time.
-//! - In a list that sends its items to another, **left click** moves one,
-//!   **Shift** all and **right click** half.
-//! - **Dragging** an entry onto the other list moves them all (half with
-//!   the right button).
+//! - **Dragging** an entry of the catalog to the inventory takes one, and as
+//!   many as a click does with the right button or **Shift**. Dragging one of
+//!   the inventory to the catalog throws them all away (half with the right
+//!   button).
 //! - **Dragging** an entry onto a hotbar slot puts its item there, as do the
 //!   **number keys** with the pointer over an entry.
 //! - **Dragging** a hotbar slot onto another swaps them; dropping it
@@ -155,13 +154,11 @@ fn move_items(
     })));
 }
 
-/// How many a click or drag moves of `entry`.
-fn amount(content: &Content, entry: &ListEntry, button: PointerButton, all: bool) -> u32 {
-    if entry.source != ListSource::Catalog {
-        return amount_of(entry.stack.count, button, all);
-    }
+/// How many of an entry of the catalog a click or drag takes: one, some with
+/// the right button, or many with Shift.
+fn taken(content: &Content, entry: &ListEntry, button: PointerButton, shift: bool) -> u32 {
     let stack = catalog_stack(content, entry.stack.item);
-    match (button, all) {
+    match (button, shift) {
         (PointerButton::Secondary, _) => stack.min(CATALOG_HALF),
         (_, true) => stack,
         _ => 1,
@@ -178,44 +175,34 @@ pub fn amount_of(count: u32, button: PointerButton, all: bool) -> u32 {
     }
 }
 
-/// Where `entry`'s list sends items: its parent's [`ItemList::sends_to`].
-fn sends_to(
-    entry: Entity,
-    parents: &Query<&ChildOf>,
-    lists: &Query<&ItemList>,
-) -> Option<ListSource> {
-    let list = parents.get(entry).ok()?.parent();
-    lists.get(list).ok()?.sends_to
-}
-
+/// A click on an entry of the catalog: one in its list takes some or opens
+/// its page, which its slot there has nowhere further to go from.
 fn click_entry(
     click: On<PointerClick>,
     keys: Res<ButtonInput<KeyCode>>,
     clicks: EntryClicks,
     content: Res<Content>,
     parents: Query<&ChildOf>,
-    lists: Query<&ItemList>,
+    lists: Query<(), With<ItemList>>,
     mut page: ResMut<Page>,
     mut picks: ResMut<CatalogPicks>,
     mut to_server: MessageWriter<ToServer>,
 ) {
-    let Some(entry) = clicks.clicked(&click) else {
+    let entry = clicks.clicked(&click);
+    let Some(entry) = entry.filter(|entry| entry.source == ListSource::Catalog) else {
         return;
     };
     let shift = crate::machine_screen::shift(&keys);
-    let count = amount(&content, entry, click.button, shift);
-    if entry.source == ListSource::Catalog {
-        if shift || click.button == PointerButton::Secondary {
-            let to = ListSource::Inventory(Owner::LocalPlayer);
-            move_items(&mut to_server, entry.source, to, &entry.stack, count);
-        } else {
-            picks.pick(&content, entry.stack.item);
-            page.open(Looking::Catalog);
-        }
-        return;
-    }
-    if let Some(to) = sends_to(click.entity, &parents, &lists) {
+    if shift || click.button == PointerButton::Secondary {
+        let count = taken(&content, entry, click.button, shift);
+        let to = ListSource::Inventory(Owner::LocalPlayer);
         move_items(&mut to_server, entry.source, to, &entry.stack, count);
+    } else if parents
+        .get(click.entity)
+        .is_ok_and(|up| lists.contains(up.parent()))
+    {
+        picks.pick(&content, entry.stack.item);
+        page.open(Looking::Catalog);
     }
 }
 
@@ -291,6 +278,7 @@ enum Target {
 /// A slot, list or panel may have children under the pointer.
 fn drop_on(
     drop: On<PointerDragDrop>,
+    keys: Res<ButtonInput<KeyCode>>,
     content: Res<Content>,
     slots: Query<&HotbarSlot>,
     lists: Query<&ItemList>,
@@ -344,8 +332,13 @@ fn drop_on(
         (Source::Entry(entry), Target::List(list)) => {
             drag.taken = true;
             if list != entry.source {
-                let all = drag.button == PointerButton::Primary;
-                let count = amount(&content, entry, drag.button, all);
+                let count = match entry.source {
+                    ListSource::Catalog => {
+                        let shift = crate::machine_screen::shift(&keys);
+                        taken(&content, entry, drag.button, shift)
+                    }
+                    _ => count(entry.stack.count),
+                };
                 move_items(&mut to_server, entry.source, list, &entry.stack, count);
             }
         }

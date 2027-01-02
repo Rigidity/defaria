@@ -41,7 +41,7 @@ use bevy::{
 
 use super::{
     list::{ListFilter, ListSystems},
-    making::{MakeChoice, PickedRecipe, needs, plan_outcome, requests},
+    making::{PickedRecipe, how_many, needs_by_hand, plan_outcome, requests},
     outcome::Have,
     page::{Looking, Page, PageSystems},
     screen::InventoryScreen,
@@ -367,8 +367,9 @@ pub fn hand_ways<'a>(content: &'a Content, recipe: &'a Recipe, known: Known) -> 
 }
 
 /// One tile per item definition and one per repair, in category and item
-/// order. Search narrows the states before choosing a representative. The
-/// count is for any matching way, the icon and fade for the exact pick.
+/// order. Search narrows the states before choosing a representative. Its
+/// fade is of every way to make that state, and whether it can be made of
+/// any state that matches.
 fn shown_recipes(
     content: &Content,
     filter: &ListFilter,
@@ -411,18 +412,20 @@ fn shown_recipes(
                 .map(|&(_, state)| state)
                 .collect::<std::collections::BTreeSet<_>>()
                 .len();
-            let matches = group
+            let matches: Vec<_> = group
                 .iter()
                 .filter(|(_, state)| query.matches_recipe(content, *state))
                 .map(|&(recipe, state)| {
                     let craftable =
                         status(content, inventory, have, recipe, known) != Craftable::No;
                     (recipe, state, craftable)
-                });
-            let mut can_make = false;
-            let (recipe, item, craftable) = matches
-                .inspect(|(_, _, can)| can_make |= *can)
+                })
+                .collect();
+            let can_make = matches.iter().any(|(.., can)| *can);
+            let &(recipe, item, _) = (matches.iter())
                 .min_by_key(|(recipe, _, can)| (Some(recipe.id.as_str()) != preferred, !can))?;
+            // By any way there is, as its page makes it.
+            let craftable = (matches.iter()).any(|(_, state, can)| *state == item && *can);
             let entry = RecipeEntry {
                 recipe: recipe.id.clone(),
                 ways: group.iter().filter(|(_, state)| *state == item).count(),
@@ -527,7 +530,8 @@ fn refresh_recipes(
                     continue;
                 };
                 let faded = content.recipe(&entry.recipe).is_none_or(|recipe| {
-                    status(&content, &inventory, &have, recipe, known) == Craftable::No
+                    let mut ways = hand_ways(&content, recipe, known).into_iter();
+                    ways.all(|way| status(&content, &inventory, &have, way, known) == Craftable::No)
                 });
                 if slot.faded != faded {
                     slot.faded = faded;
@@ -619,9 +623,9 @@ pub fn describe(content: &Content, inventory: &Inventory, recipe: &Recipe, known
         lines.push(if crafting::repairs_left(content, inventory, recipe) == 0 {
             "Nothing of yours to repair".to_owned()
         } else {
-            let missing: Vec<String> = needs(content, &have, recipe, false)
+            let missing: Vec<String> = needs_by_hand(content, &have, recipe, known)
                 .iter()
-                .filter(|needed| !needed.enough())
+                .filter(|needed| !needed.enough() && !needed.made_first)
                 .map(|needed| format!("{} {}", needed.count - needed.held, needed.name))
                 .collect();
             format!("Missing {}", missing.join(", "))
@@ -629,18 +633,16 @@ pub fn describe(content: &Content, inventory: &Inventory, recipe: &Recipe, known
         lines.push("Click to see what it takes".to_owned());
         return lines.join("\n");
     }
-    lines.push(if most >= MAX_REQUEST {
-        format!("Can make {MAX_REQUEST}+")
-    } else {
-        format!("Can make {most}")
-    });
-    let all = if unique_output(content, recipe) {
-        UNIQUE_BATCH.to_string()
-    } else {
-        "all".to_owned()
+    // As the page says it: how many there'd be, not how many times it's made.
+    let of = |batch| shown.map_or_else(String::new, |item| how_many(content, recipe, batch, item));
+    lines.push(format!("Can make {}", of(&all)));
+    let few = plan_outcome(content, inventory, recipe, known, &default(), CRAFT_BATCH);
+    let all = match unique_output(content, recipe) && most > UNIQUE_BATCH {
+        true => UNIQUE_BATCH.to_string(),
+        false => "all".to_owned(),
     };
     lines.push("Click to see what it takes".to_owned());
-    lines.push(format!("Right click: make {CRAFT_BATCH}, Shift: {all}"));
+    lines.push(format!("Right click: make {}, Shift: {all}", of(&few)));
     lines.join("\n")
 }
 
@@ -747,7 +749,6 @@ fn click_recipe(
     player: Option<Single<&Inventory, With<LocalPlayer>>>,
     mut page: ResMut<Page>,
     mut picked: ResMut<PickedRecipe>,
-    mut choice: ResMut<MakeChoice>,
     mut to_server: MessageWriter<ToServer>,
 ) {
     let Ok(entry) = entries.get(click.entity) else {
@@ -762,8 +763,6 @@ fn click_recipe(
     let unique = unique_output(&content, recipe);
     let Some(count) = craft_count(click.button, shift(&keys), unique) else {
         picked.pick(&content, &entry.recipe);
-        // What was to be kept out of something before isn't out of this.
-        *choice = MakeChoice::default();
         page.open(Looking::Making);
         return;
     };
@@ -1148,7 +1147,7 @@ mod tests {
             "Stone Pickaxe (Handle: Oak) (1 s)\n\
              Can make 2\n\
              Click to see what it takes\n\
-             Right click: make 5, Shift: 10"
+             Right click: make 2, Shift: all"
         );
         let text = describe(content, &Inventory::new(), pickaxe, Known::All);
         assert_eq!(
@@ -1360,9 +1359,10 @@ mod tests {
             tiles(&nothing, Some("test:b")),
             [("test:b".to_owned(), 2, 5, true)]
         );
+        // Of the way that's picked there's none, but of the other there is.
         assert_eq!(
             tiles(&lamps, Some("test:a")),
-            [("test:a".to_owned(), 2, 1, true)]
+            [("test:a".to_owned(), 2, 1, false)]
         );
 
         let recipe = content.recipe("test:a").unwrap();
@@ -1418,7 +1418,8 @@ mod tests {
         assert_eq!(tiles(&mut app), [("test:b".to_owned(), false)]);
         app.insert_resource(pick("test:a"));
         app.update();
-        assert_eq!(tiles(&mut app), [("test:a".to_owned(), true)]);
+        // There's nothing for that way, but its page makes it all the same.
+        assert_eq!(tiles(&mut app), [("test:a".to_owned(), false)]);
         let counts = |app: &App| *app.world().get::<RecipeCounts>(grid).unwrap();
         assert_eq!((counts(&app).can_make, counts(&app).all), (1, 1));
         app.world_mut().entity_mut(player).insert(Inventory::new());
@@ -1882,5 +1883,76 @@ mod tests {
         app.update();
         assert_eq!(tiles(&mut app), can);
         assert_eq!(app.world().get::<RecipeCounts>(grid), Some(&counts));
+    }
+
+    /// An open page has the queue's room only while nothing's in it.
+    #[test]
+    fn the_queue_makes_room_only_while_its_empty() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .init_resource::<Page>()
+            .init_resource::<CraftQueue>()
+            .add_systems(Update, show_queue_section);
+        let section = app.world_mut().spawn((QueueSection, Node::default())).id();
+        let stone = fixture().default_item("fixture:stone").unwrap();
+        for (at, jobs, shows) in [
+            (Looking::Nothing, vec![], true),
+            (Looking::Making, vec![], false),
+            (Looking::Making, vec![view(1, stone)], true),
+        ] {
+            app.world_mut().resource_mut::<Page>().open(at);
+            app.insert_resource(CraftQueue(jobs));
+            app.update();
+            let shown = app.world().get::<Node>(section).unwrap().display;
+            assert_eq!(shown == Display::Flex, shows, "{at:?}");
+        }
+    }
+
+    /// Under the pointer too, a tile only fades once no way is left.
+    #[test]
+    fn a_hovered_tile_fades_once_no_way_is_left() {
+        let recipe = |takes: &str| {
+            format!(
+                r#"{{ tags: "hand", inputs: [{{ item: "fixture:{takes}" }}],
+                      outputs: [{{ item: "fixture:bucket" }}], time: 1 }}"#
+            )
+        };
+        let content = defaria_core::testing::test_content(&[
+            ("recipes/a.json5", &recipe("bluebell")),
+            ("recipes/b.json5", &recipe("lamp")),
+            (
+                "recipes/c.json5",
+                &recipe("glass").replace("bucket", "wrench"),
+            ),
+        ]);
+        let item = |id: &str| content.default_item(&format!("fixture:{id}")).unwrap();
+        let both = ["test:a", "test:b", "test:c"].map(str::to_owned).into();
+        let mut inventory = Inventory::new();
+        for id in ["bluebell", "lamp", "glass"] {
+            inventory.add(&content, ItemStack::new(item(id), 1));
+        }
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(content.clone())
+            .init_resource::<UiTheme>()
+            .insert_resource(KnownByServer(Some(both)))
+            // So what's shown changes, and is held.
+            .insert_resource(ShowRecipes::CanMake)
+            .init_resource::<PickedRecipe>()
+            .add_systems(Update, refresh_recipes);
+        let player = app.world_mut().spawn((LocalPlayer, inventory)).id();
+        let grid = app.world_mut().spawn(RecipeGrid::default()).id();
+        app.update();
+        app.world_mut().entity_mut(grid).insert(Hovered(true));
+        let bucket = |app: &mut App| {
+            let all = tiles(app);
+            all.into_iter().find(|(id, _)| id == "test:a").unwrap().1
+        };
+        for (gone, faded) in [("glass", false), ("bluebell", false), ("lamp", true)] {
+            let mut inventory = app.world_mut().get_mut::<Inventory>(player).unwrap();
+            inventory.remove(item(gone), 1);
+            app.update();
+            assert_eq!(bucket(&mut app), faded, "without {gone}");
+        }
     }
 }

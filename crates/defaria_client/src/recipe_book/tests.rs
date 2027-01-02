@@ -164,7 +164,6 @@ fn groups_and_rows_read_well() {
     let part = |icon: &str, number: &str, text: &str| {
         let item = (content.item(icon).unwrap()).state(&[("wood", "fixture:oak")]);
         Part {
-            icon: item,
             text: text.to_owned(),
             items: Vec::from_iter(item),
             number: number.to_owned(),
