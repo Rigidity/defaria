@@ -11,7 +11,9 @@ use defaria_client::inventory_screen::{
     search::SearchBox,
     trash::{TrashCount, TrashPrompt},
 };
-use defaria_client::ui::{Prominent, UiScreen, UiTheme, format::format_weight, scroll::max_scroll};
+use defaria_client::ui::{
+    ItemSlot, Prominent, UiScreen, UiTheme, format::format_weight, scroll::max_scroll,
+};
 use defaria_core::inventory::Inventory;
 use defaria_core::{content::Content, player::LocalPlayer};
 
@@ -432,6 +434,45 @@ fn a_click_on_the_pages_own_slot_stays_there() {
     let at = at.translation;
     run_more(&mut app, &format!("{}\nwait 3", click("MouseLeft", at)));
     assert_eq!(app.world().resource::<Page>().tab, Tab::Made);
+}
+
+/// What's picked in the pack is marked there for as long as its page is open,
+/// and a tile of the catalog that's still there is the same one, which may be
+/// under the pointer.
+#[test]
+fn a_pick_is_marked_while_its_page_is_open() {
+    let mut app = open_inventory();
+    let stone = item(&app, "fixture:stone");
+    let marked = |app: &mut App| {
+        let world = app.world_mut();
+        let mut entries = world.query_filtered::<(&ListEntry, &ItemSlot), Without<CatalogGroup>>();
+        (entries.iter(world))
+            .filter(|(entry, _)| matches!(entry.source, ListSource::Inventory(_)))
+            .filter(|(entry, slot)| entry.stack.item == stone && slot.selected)
+            .count()
+    };
+    let at = mine_at(&mut app, stone);
+    assert_eq!(marked(&mut app), 0);
+    run_more(&mut app, &format!("{}\nwait 3", click("MouseLeft", at)));
+    assert_eq!(marked(&mut app), 1);
+    act(&mut app, |act| *act == Act::Back);
+    assert_eq!(marked(&mut app), 0);
+
+    let planks = item(&app, "fixture:planks");
+    let tile = |app: &mut App| {
+        let content = app.world().resource::<Content>().clone();
+        let kind = content.item_of(planks).unwrap().first_state;
+        let mut groups = app.world_mut().query::<(Entity, &CatalogGroup)>();
+        (groups.iter(app.world()))
+            .find(|(_, group)| group.kind == kind)
+            .unwrap()
+            .0
+    };
+    let before = tile(&mut app);
+    let search = search_boxes(&mut app)[1];
+    run_more(&mut app, &click("MouseLeft", search));
+    run_more(&mut app, "type plan\nwait 3");
+    assert_eq!(tile(&mut app), before);
 }
 
 /// A search finds variants by name: an item's tile is of one that matches,

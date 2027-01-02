@@ -443,6 +443,8 @@ fn repaired(
     let times = (queued_repairs(queue))
         .filter(|(item, _)| mends.items.contains(item))
         .fold(0, |times: u32, (_, count)| times.saturating_add(count));
+    // No player has more worn than this, and each may mend next to nothing.
+    let times = times.min(MAX_REQUEST);
     (times > 0).then(|| after_repairs(content, inventory, mends, times))
 }
 
@@ -1356,5 +1358,142 @@ mod tests {
         };
         assert_eq!(all, UNIQUE_BATCH);
         assert!(most > all);
+    }
+
+    /// A queue has to have room for every way that's used, not just the first.
+    #[test]
+    fn every_way_needs_room_in_the_queue() {
+        let recipe = |takes: &str| {
+            format!(
+                r#"{{ tags: "hand", inputs: [{{ item: "fixture:{takes}" }}],
+                      outputs: [{{ item: "fixture:bucket" }}], time: 1 }}"#
+            )
+        };
+        let content = defaria_core::testing::test_content(&[
+            ("recipes/a.json5", &recipe("stone")),
+            ("recipes/b.json5", &recipe("lamp")),
+        ]);
+        let item = |id: &str| content.default_item(id).unwrap();
+        let mut inventory = Inventory::new();
+        for id in ["fixture:stone", "fixture:lamp"] {
+            inventory.add(&content, ItemStack::one(item(id)));
+        }
+        let job = CraftView {
+            id: 0,
+            item: item("fixture:bucket"),
+            count: 1,
+            max_count: 1,
+            making: item("fixture:bucket"),
+            ticks: 0,
+            total: 1,
+            ticks_left: 1,
+            weight_to_free: None,
+            repair: false,
+        };
+        for (jobs, fits) in [(MAX_JOBS - 2, true), (MAX_JOBS - 1, false)] {
+            let mut choice = MakeChoice {
+                amount: 2,
+                ..default()
+            };
+            let queue = vec![job.clone(); jobs];
+            let (known, id) = (Known::All, "test:a");
+            let view = making_page(&content, &inventory, known, id, &mut choice, &queue, true);
+            let Foot::Make { make, says, .. } = view.unwrap().foot else {
+                panic!("it's made here");
+            };
+            assert_eq!(make.is_some(), fits, "{jobs} jobs");
+            assert_eq!(says == "The queue is full.", !fits);
+        }
+    }
+
+    /// However many times a server says something's to be mended, and however
+    /// little each does, it's worked out at once.
+    #[test]
+    fn endless_repairs_take_no_time() {
+        let content = defaria_core::testing::test_content(&[
+            (
+                "items/rod.json5",
+                r#"{ name: "Rod", texture: "fixture:mushroom", hardness: 1, weight: 1, unique: true,
+                     category: "fixture:tools",
+                     tool: { kind: "axe", interval: 0.1, durability: 100000, damage: 5 } }"#,
+            ),
+            (
+                "recipes/mend.json5",
+                r#"{ tags: "hand", inputs: [{ item: "fixture:stone" }], time: 1,
+                     repair: { item: "rod", share: 0.000000001 } }"#,
+            ),
+        ]);
+        let mut rod = ItemStack::one(content.default_item("test:rod").unwrap());
+        rod.data.wear = durability::most(&content, rod.item).unwrap();
+        let (item, wear) = (rod.item, rod.data.wear);
+        let mut inventory = Inventory::new();
+        inventory.add(&content, rod);
+        let queue = [CraftView {
+            id: 0,
+            item,
+            count: u32::MAX,
+            max_count: u32::MAX,
+            making: item,
+            ticks: 0,
+            total: 1,
+            ticks_left: 1,
+            weight_to_free: None,
+            repair: true,
+        }];
+        let recipe = content.recipe("test:mend").unwrap();
+        let after = repaired(&content, &inventory, recipe, &queue).unwrap();
+        assert_eq!(after.entries()[0].data.wear, wear - MAX_REQUEST);
+    }
+
+    /// The variant that's picked isn't faded if any way to make it will do.
+    #[test]
+    fn a_variant_is_there_by_any_way() {
+        let content = defaria_core::testing::test_content(&[(
+            "recipes/press.json5",
+            r#"{ tags: "hand", inputs: [{ item: "fixture:glass" }], time: 1,
+                 outputs: [{ item: "fixture:planks", properties: { wood: "fixture:oak" } }] }"#,
+        )]);
+        let mut choice = MakeChoice::default();
+        let view = page(
+            &content,
+            &carrying(3, 0),
+            Known::All,
+            "test:press",
+            &mut choice,
+        );
+        let woods = &view.choices[0].choices;
+        let able: Vec<(&str, bool)> = (woods.iter())
+            .map(|wood| (wood.name.as_str(), wood.able))
+            .collect();
+        assert!(able.contains(&("Oak", true)), "{able:?}");
+        assert!(able.contains(&("Birch", false)), "{able:?}");
+    }
+
+    /// Something that's filled isn't used, and it's said that's why; and past
+    /// the most that are made at once, that there's enough for more.
+    #[test]
+    fn what_isnt_used_and_more_than_enough_are_said() {
+        let content = defaria_core::testing::test_content(&[(
+            "recipes/melt.json5",
+            r#"{ tags: "hand", inputs: [{ item: "fixture:bucket" }],
+                 outputs: [{ item: "fixture:glass" }], time: 1 }"#,
+        )]);
+        let mut choice = MakeChoice::default();
+        let bucket = content.default_item("fixture:bucket").unwrap();
+        let mut full = ItemStack::one(bucket);
+        full.data = defaria_core::inventory::model::ItemData::holding("fixture:water", 500);
+        let mut inventory = Inventory::new();
+        inventory.add(&content, full);
+        let view = page(&content, &inventory, Known::All, "test:melt", &mut choice);
+        assert_eq!(lines(&view, "Uses"), ["1 Bucket, only filled, not used"]);
+        for (count, enough) in [(MAX_REQUEST - 1, "999."), (MAX_REQUEST + 5, "1000+.")] {
+            let mut inventory = Inventory::new();
+            inventory.add(&content, ItemStack::new(bucket, count));
+            let view = page(&content, &inventory, Known::All, "test:melt", &mut choice);
+            let Foot::Make { says, .. } = view.foot else {
+                panic!("it's made here");
+            };
+            assert!(says.ends_with(&format!("Enough for {enough}")), "{says}");
+        }
     }
 }

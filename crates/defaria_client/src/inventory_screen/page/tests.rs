@@ -6,7 +6,7 @@ use crate::{
     inventory_screen::{attributes::Change, list::ListEntry, second_click},
     ui::{button::Prominent, scroll::ScrollsFor},
 };
-use bevy::{ecs::system::RunSystemOnce, ui::InteractionDisabled};
+use bevy::{ecs::system::RunSystemOnce, time::TimeUpdateStrategy, ui::InteractionDisabled};
 use defaria_core::{content::fixture, crafting::MAX_JOBS, tool_parts, worn::max_weight};
 
 const STICKS: &str = "fixture:sticks[wood=fixture:oak]";
@@ -497,6 +497,17 @@ fn how_many_and_what_to_keep_are_a_pages_own() {
     click(&mut app, |act| *act == Act::Keep(planks.item));
     let chosen = make(&app);
     assert_eq!((chosen.amount, chosen.keep.len()), (2, 1));
+    // Another click has it used after all.
+    let keeps = |act: &Act| *act == Act::Keep(planks.item);
+    click(&mut app, keeps);
+    assert!(make(&app).keep.is_empty());
+    let asks = acts(&mut app, |act| matches!(act, Act::Make(_)));
+    let asks = asks.into_iter().map(|(_, act)| act).collect::<Vec<_>>();
+    assert!(
+        matches!(&asks[..], [Act::Make(asks)] if matches!(&asks[..], [ClientMessage::Craft { keep, .. }] if keep.is_empty())),
+        "{asks:?}"
+    );
+    click(&mut app, keeps);
     click(&mut app, |act| *act == Act::Tab(Tab::Made));
     click(&mut app, |act| *act == Act::See(planks.item));
     assert_eq!(at(&app), (making(PLANKS), Tab::About));
@@ -611,8 +622,10 @@ fn recipes_alike_show_and_hide() {
     click(&mut app, |act| *act == Act::Tab(Tab::Used));
     let count = |app: &mut App| view(app).recipes.len();
     let one = count(&mut app);
+    let guards = second_click::guards(app.world_mut()).len();
     let whole = click(&mut app, |act| matches!(act, Act::Whole(_)));
     assert!(count(&mut app) > one);
+    assert_eq!(second_click::guards(app.world_mut()).len(), guards + 1);
     click(&mut app, |act| *act == whole);
     assert_eq!(count(&mut app), one);
 }
@@ -828,25 +841,92 @@ fn whats_picked_in_the_pack_goes_over_the_page() {
     }
     click(&mut app, |act| *act == Act::Back);
     assert_eq!(at(&app), (making(STICKS), Tab::Used));
+    let world = app.world_mut();
+    let mut body = world.query_filtered::<&ScrollPosition, With<PageNodes>>();
+    assert_eq!(body.single(world).unwrap().0, Vec2::new(0.0, 30.0));
+    // Nor does a double click on it click what's in the list.
+    let before = second_click::guards(app.world_mut()).len();
     click(&mut app, |act| *act == Act::Back);
     assert_eq!(at(&app), (Looking::Nothing, Tab::About));
+    assert_eq!(second_click::guards(app.world_mut()).len(), before + 1);
+}
+
+/// What a carried tool is like is by itself, whatever else they carry. What's
+/// made of two just alike is told apart by which.
+#[test]
+fn a_tool_is_by_itself_and_its_parts_told_apart() {
+    let pickaxe = |head| {
+        let values = [("head", head), ("handle", "fixture:oak")];
+        ItemStack::one(state("fixture:pickaxe", &values))
+    };
+    let (stone, iron) = (pickaxe("fixture:stone"), pickaxe("fixture:iron"));
+    let metal = |id: &str, metal: &str| ItemStack::one(state(id, &[("metal", metal)]));
+    let chain = || metal("fixture:saw_chain", "fixture:copper");
+    let body = metal("fixture:chainsaw_body", "fixture:iron");
+    let inventory = holding([stone.clone(), iron, chain(), chain(), body.clone()]);
+    let of = |item| {
+        let mut all = inventory.entries().iter();
+        all.find(|stack| stack.item == item).unwrap().clone()
+    };
+    let (stone, body) = (of(stone.item), of(body.item));
+    let (mut app, _) = app(inventory, GameMode::Survival);
+    pick(&mut app, stone);
+    let numbers = view(&mut app).numbers.unwrap();
+    assert_eq!(numbers.title, "What it's like");
+    assert!(numbers.rows.iter().all(|row| row.was.is_none()));
+
+    pick(&mut app, body);
+    click(&mut app, |act| {
+        matches!(act, Act::Preview(PartsChange::Assemble { .. }))
+    });
+    let sections = view(&mut app).sections;
+    let slots = sections.iter().flat_map(|section| &section.slots);
+    let picked: Vec<bool> = slots.map(|slot| slot.slot.selected).collect();
+    assert_eq!(picked, [true, false]);
+}
+
+/// An open page follows what the player learns and the mode they're in.
+#[test]
+fn a_page_follows_what_changes_around_it() {
+    let log = ItemStack::new(oak("fixture:log"), 2);
+    let (mut app, player) = app(holding([log.clone()]), GameMode::Survival);
+    app.insert_resource(KnownByServer(Some(default())));
+    pick(&mut app, log);
+    let tabs = |app: &mut App| view(app).tabs.len();
+    assert_eq!(tabs(&mut app), 1);
+    app.insert_resource(KnownByServer(Some([PLANKS.to_owned()].into())));
+    app.update();
+    assert_eq!(tabs(&mut app), 2);
+    app.insert_resource(KnownByServer(Some(default())));
+    app.update();
+    app.world_mut()
+        .entity_mut(player)
+        .insert(GameMode::Creative);
+    app.update();
+    assert_eq!(tabs(&mut app), 2);
 }
 
 /// The second click of a double click on Make doesn't use what the first
-/// wouldn't have; as long as it's more of the same, it makes more.
+/// wouldn't have; as long as it's more of the same, or it's too late to be one,
+/// it makes more.
 #[test]
 fn a_double_click_on_make_uses_nothing_else() {
     let planks = |count| ItemStack::new(oak("fixture:planks"), count);
     let log = ItemStack::new(oak("fixture:log"), 1);
-    for (left, guarded) in [
-        (vec![planks(7), log.clone()], false),
-        (vec![log.clone()], true),
+    let soon = Duration::from_millis(100);
+    for (left, later, guarded) in [
+        (vec![planks(7), log.clone()], soon, false),
+        (vec![log.clone()], soon, true),
+        (vec![log.clone()], Duration::from_millis(200), false),
     ] {
         let before = holding([planks(2), log.clone()]);
         let (mut app, player) = app(before, GameMode::Survival);
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(later));
         pick_recipe(&mut app, STICKS);
         let before = second_click::guards(app.world_mut()).len();
         click(&mut app, |act| matches!(act, Act::Make(_)));
+        app.update();
+        app.update();
         // As the server does it.
         *app.world_mut().get_mut::<Inventory>(player).unwrap() = holding(left);
         app.update();
