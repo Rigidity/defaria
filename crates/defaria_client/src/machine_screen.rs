@@ -585,7 +585,8 @@ pub fn spawn_machine_screen(
                 flex_wrap: FlexWrap::Wrap,
                 // A furnace's parts fit on one line.
                 column_gap: px(12),
-                row_gap: px(16),
+                // Leave both lines below a wrapped tank visible above the energy row.
+                row_gap: px(6),
                 ..default()
             },
         ))
