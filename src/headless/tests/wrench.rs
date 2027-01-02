@@ -423,9 +423,12 @@ fn a_wrench_strings_cables_between_poles() {
     // And what the player sees, who's told of them a few times a second.
     let hanging = |app: &mut App| super::menus::count::<defaria_client::cables::Hanging>(app);
     assert_eq!(hanging(&mut app), 1);
+    let picked = |app: &App| (app.world().resource::<defaria_client::cables::Strung>()).picked;
     for left in [0, 1] {
         click(&mut app, 64.5);
+        assert_eq!(picked(&app), Some(IVec3::new(64, 70, 88)));
         click(&mut app, 70.5);
+        assert_eq!(picked(&app), None);
         assert_eq!(cables(&app), left);
         assert_eq!(hanging(&mut app), left);
     }

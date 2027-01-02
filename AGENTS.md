@@ -952,7 +952,7 @@ relative path.
   network's (`EnergyReport`) and each machine's last second
   (`EnergyMoved`).
   `crates/defaria_server/src/network/item.rs` is the item solver: tubes carry items, as
-  entities (`network/item/transit.rs`), between machines' slot groups, round-robin, inputs before stores,
+  entities (`network/item/transit.rs`), between machines' slot groups, round-robin,
   by `turn` (machines, then storage told what to keep, then the rest),
   through port filters, at the slowest tube's rate; and creative
   machines with `emits` (`ItemSource`) keep a slot group full. Each
@@ -963,7 +963,8 @@ relative path.
   `crates/defaria_server/src/network/spans.rs` is cables between poles (a
   conduit's `spans`): strung as poles are placed (`NewPoles`) or with a
   wrench (`use_pole`), edges of the networks like any joint;
-  `server/cables.rs` sends those near a player and
+  `crates/defaria_core/src/cables.rs` is where one can go (`can_string`),
+  for both sides, `server/cables.rs` sends those near a player and
   `crates/defaria_client/src/cables.rs` draws them.
 - Lines marked in the world: `crates/defaria_core/src/line_view.rs` is what
   a player with a wrench or conduit in hand is sent of the networks on the

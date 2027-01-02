@@ -963,6 +963,11 @@ impl Conduit {
     pub fn joins(&self, other: &Conduit) -> bool {
         self.network == other.network && self.group == other.group
     }
+
+    /// What it passes on in a second, in whole units: its throughput.
+    pub fn a_second(&self) -> u64 {
+        self.throughput.max(0.0).floor() as u64
+    }
 }
 
 /// A kind of network, from `networks/<name>.json5`: electric, fluid, item,

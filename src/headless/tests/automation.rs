@@ -369,10 +369,10 @@ fn a_machine_is_told_by_clicks_on_its_screen() {
         .translation;
     click(&mut app, only);
     let glass = content(&app).default_item("fixture:glass").unwrap();
-    assert_eq!(orders(&app).keep[&0].only, Some(vec![glass]));
+    assert_eq!(orders(&app).keep["items"].only, Some(vec![glass]));
     click(&mut app, less);
     click(&mut app, less);
-    assert_eq!(orders(&app).keep[&0].most, Some(1000));
+    assert_eq!(orders(&app).keep["items"].most, Some(1000));
     click(&mut app, only);
-    assert_eq!(orders(&app).keep[&0].only, None);
+    assert_eq!(orders(&app).keep["items"].only, None);
 }

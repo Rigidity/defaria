@@ -140,15 +140,21 @@ pub fn keep_controls(section: &mut ChildSpawnerCommands, theme: &UiTheme, group:
 fn show_kept(
     mut commands: Commands,
     theme: Res<UiTheme>,
+    content: Res<Content>,
     screen: Option<Single<&MachineScreen>>,
     machines: Query<&Orders>,
     mut kept: Query<(Entity, &mut Kept)>,
 ) {
     let Some(screen) = screen else { return };
-    let orders = machines.get(screen.machine).ok();
+    let (orders, machine) = (
+        machines.get(screen.machine).ok(),
+        content.machine(screen.state),
+    );
     for (entity, mut kept) in &mut kept {
-        let only = (orders.and_then(|orders| orders.keep.get(&kept.group)))
-            .and_then(|keep| keep.only.clone());
+        let only = (orders
+            .zip(machine)
+            .and_then(|(orders, machine)| orders.kept(machine, kept.group)))
+        .and_then(|keep| keep.only.clone());
         if kept.kinds == only {
             continue;
         }
@@ -198,11 +204,16 @@ fn show_keeping(
     mut buttons: Query<(Entity, &MostButton, Has<InteractionDisabled>, &mut Tooltip)>,
     mut numbers: Query<(&MostText, &mut Text)>,
 ) {
-    let Some((orders, slots)) = screen.and_then(|screen| machines.get(screen.machine).ok()) else {
+    let Some(screen) = screen else { return };
+    let Ok((orders, slots)) = machines.get(screen.machine) else {
         return;
     };
+    let told = orders.zip(content.machine(screen.state));
     let keep = |group: usize| -> Keep {
-        (orders.and_then(|orders| orders.keep.get(&group)).cloned()).unwrap_or_default()
+        (told
+            .and_then(|(orders, machine)| orders.kept(machine, group))
+            .cloned())
+        .unwrap_or_default()
     };
     for (toggle, &OnlyToggle(group), on, mut tooltip) in &mut toggles {
         let keep = keep(group);
@@ -255,6 +266,7 @@ fn keep_to_whats_there(
 
 fn change_most(
     pressed: On<Activate>,
+    content: Res<Content>,
     buttons: Query<&MostButton>,
     screen: Option<Single<&MachineScreen>>,
     machines: Query<&Orders>,
@@ -264,7 +276,8 @@ fn change_most(
     else {
         return;
     };
-    let keep = (machines.get(screen.machine).ok()).and_then(|orders| orders.keep.get(&group));
+    let told = (machines.get(screen.machine).ok()).zip(content.machine(screen.state));
+    let keep = told.and_then(|(orders, machine)| orders.kept(machine, group));
     let most = stepped(keep.and_then(|keep| keep.most), up);
     to_server.write(ToServer(ClientMessage::Order {
         pos: screen.pos,

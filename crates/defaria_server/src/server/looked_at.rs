@@ -28,7 +28,7 @@ use defaria_core::{
     content::{Content, FULL_FLUID, ItemState, Machine, PortRole, Solver},
     fluid::FluidAmount,
     looked_at::{
-        Chosen, Doing, FluidLine, FluidState, ItemLine, ItemLineState, LineState, LookedAt,
+        Chosen, Doing, FluidLine, FluidState, ItemLine, ItemLineState, Keeps, LineState, LookedAt,
         MOST_KINDS, MachineDoing, MachinePower, PowerLine, Supply, has_more, power_role,
     },
     machine::{Burning, EnergyBuffer, MachineStatus, Orders, Slots, Tank, Tanks},
@@ -249,8 +249,19 @@ impl Known<'_, '_> {
                 more_lacks: lacks.len().saturating_sub(1) as u32,
             })
         });
+        let keeps = orders.and_then(|orders| {
+            let keep = (0..machine.slots.len()).find_map(|group| orders.kept(machine, group))?;
+            let only = keep.only.as_ref().map(|only| {
+                let named = only.iter().copied().take(MOST_KINDS).collect::<Vec<_>>();
+                let more = only.len() - named.len() + keep.missing.len();
+                (named, more as u32)
+            });
+            let most = keep.most;
+            Some(Keeps { only, most })
+        });
         Some(MachineDoing {
             makes,
+            keeps,
             items,
             more_kinds,
             tanks: tanks.cloned(),
@@ -272,18 +283,11 @@ impl Known<'_, '_> {
         }
         let limits = self.limits.0.get(&id)?;
         // One the solver hasn't run yet has moved nothing.
-        let did = self
-            .energy_report
-            .networks
-            .get(&id)
-            .cloned()
-            .unwrap_or_default();
+        let still = default();
+        let did = self.energy_report.networks.get(&id).unwrap_or(&still);
         let wire = (self.networks.state(pos)).and_then(|state| self.content.conduit(state));
         let (carried, limit) = match wire {
-            Some(wire) => (
-                self.lines.through(id, pos).unwrap_or(0),
-                wire.throughput.max(0.0).floor() as u64,
-            ),
+            Some(wire) => (self.lines.through(id, pos).unwrap_or(0), wire.a_second()),
             None => (did.carried(), watts(limits)),
         };
         Some(PowerLine {

@@ -174,7 +174,7 @@ pub fn run_recipes(
         // An idle machine with nothing in its inputs has nothing to start:
         // every recipe takes something.
         if new.recipe.is_none() && !holds_inputs(&new.spec, slots.as_deref(), tanks.as_deref()) {
-            new.status = idle(&new.spec, make);
+            new.status = idle(&content, &new.spec, make);
             new.start_cost = 0;
             progress.set_if_neq(new);
             if let Some((mut active, _)) = active {
@@ -309,16 +309,12 @@ fn start(
     if progress.resume(content) {
         return true;
     }
-    let mut status = idle(&progress.spec, make);
+    let mut status = idle(content, &progress.spec, make);
     let idle = status;
     let mut cost = 0;
     let mut reachable = false;
-    let choose = progress.spec.choose;
-    let told = (make.iter().filter(|_| choose))
-        .filter_map(|id| content.recipe(id))
-        .filter(|recipe| recipe.runs_on(&progress.spec.tags));
-    let told: Vec<&Recipe> = told.collect();
-    let any = (!choose).then(|| content.recipes_of(&progress.spec.tags));
+    let told: Vec<&Recipe> = told(content, &progress.spec, make).collect();
+    let any = (!progress.spec.choose).then(|| content.recipes_of(&progress.spec.tags));
     for recipe in told.into_iter().chain(any.into_iter().flatten()) {
         if !could_take(recipe, &progress.spec, holdings) {
             continue;
@@ -373,10 +369,22 @@ fn start(
     false
 }
 
+/// The recipes a machine that's told what to make is to, of those there
+/// are: one's mod may be gone for now.
+fn told<'a>(
+    content: &'a Content,
+    spec: &'a MachineRecipes,
+    make: &'a [String],
+) -> impl Iterator<Item = &'a Recipe> {
+    (make.iter().filter(|_| spec.choose))
+        .filter_map(|id| content.recipe(id))
+        .filter(|recipe| recipe.runs_on(&spec.tags))
+}
+
 /// What a machine that has nothing to do waits for: something to do it
 /// with, or to be told what.
-fn idle(spec: &MachineRecipes, make: &[String]) -> RecipeStatus {
-    if spec.choose && make.is_empty() {
+fn idle(content: &Content, spec: &MachineRecipes, make: &[String]) -> RecipeStatus {
+    if spec.choose && told(content, spec, make).next().is_none() {
         RecipeStatus::NothingChosen
     } else {
         RecipeStatus::Idle

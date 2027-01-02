@@ -23,7 +23,9 @@ use defaria_core::{
 };
 
 /// How far apart the marks along a line are, in blocks, and how fast they
-/// go while something moves along it.
+/// go while something moves along it. Two, so that which a conduit is of
+/// every other one along a line, whichever way it turns, says where the
+/// marks on it are ([`phase`]).
 const APART: f32 = 2.0;
 const SPEED: f32 = 2.5;
 /// How long a mark's arms are.
@@ -94,9 +96,18 @@ fn hear_of_lines(mut messages: MessageReader<FromServer>, mut shown: ResMut<Show
     }
 }
 
-/// Where marks are along a path, `time` seconds on, and which way it goes
-/// there: those within [`MARKS_WITHIN`] of `eye`, however long the path.
-fn marks(points: &[Vec3], eye: Vec3, time: f32, moving: bool) -> Vec<(Vec3, Vec3)> {
+/// How far on from a mark's place the conduit at `start` is: the same along
+/// every row that begins there as along the one that ends there, so marks go
+/// on from one to the next, where machines side by side make each wire a row
+/// of its own.
+fn phase(start: IVec3) -> f64 {
+    f64::from((start.x ^ start.y ^ start.z) & 1)
+}
+
+/// Where marks are along a path from the conduit at `start`, `time` seconds
+/// on, and which way it goes there: those within [`MARKS_WITHIN`] of `eye`,
+/// however long the path.
+fn marks(points: &[Vec3], start: IVec3, eye: Vec3, time: f32, moving: bool) -> Vec<(Vec3, Vec3)> {
     let apart = f64::from(APART);
     let first = match moving {
         true => (f64::from(time) * f64::from(SPEED)).rem_euclid(apart),
@@ -104,7 +115,7 @@ fn marks(points: &[Vec3], eye: Vec3, time: f32, moving: bool) -> Vec<(Vec3, Vec3
     };
     let mut marks = Vec::new();
     // How far along the path each stretch begins.
-    let mut before = 0.0;
+    let mut before = phase(start);
     for ends in points.windows(2) {
         let length = ends[0].distance(ends[1]);
         let Some(way) = (ends[1] - ends[0]).try_normalize() else {
@@ -263,13 +274,18 @@ fn draw_line(
     for run in &line.runs {
         let mut points = along(&run.path);
         gizmos.linestrip(points.iter().copied(), color);
-        if run.way == 0 {
+        let start = match run.way {
+            0 => None,
+            1.. => run.path.first(),
+            _ => {
+                points.reverse();
+                run.path.last()
+            }
+        };
+        let Some(&start) = start else {
             continue;
-        }
-        if run.way < 0 {
-            points.reverse();
-        }
-        for (tip, way) in marks(&points, eye, time, line.moving) {
+        };
+        for (tip, way) in marks(&points, start, eye, time, line.moving) {
             arrowhead(gizmos, tip, way, eye, color);
         }
     }
@@ -326,7 +342,7 @@ mod tests {
     #[test]
     fn marks_go_along_the_path_and_round_its_turns() {
         let points = [Vec3::ZERO, Vec3::X * 3.0, Vec3::new(3.0, 0.0, 4.0)];
-        let marks = |time, moving| marks(&points, Vec3::ZERO, time, moving);
+        let marks = |time, moving| marks(&points, IVec3::ZERO, Vec3::ZERO, time, moving);
         // Still ones stay where they are; moving ones go forward.
         let still = [
             (Vec3::X, Vec3::X),
@@ -374,12 +390,41 @@ mod tests {
     fn marks_are_only_near_the_eye() {
         let end = Vec3::X * 2e9;
         let eye = Vec3::new(0.0, 3.0, 0.0);
-        let found = marks(&[-end, end], eye, 0.5, true);
+        let found = marks(&[-end, end], IVec3::ZERO, eye, 0.5, true);
         assert!(found.len() <= 1 + (2.0 * MARKS_WITHIN / APART) as usize);
         assert!(found.iter().all(|(at, _)| at.distance(eye) < 1000.0));
-        assert!(marks(&[end, end * 1.1], eye, 0.5, true).is_empty());
-        let found = marks(&[Vec3::ZERO, Vec3::X * 500.0], eye, 0.0, false);
+        assert!(marks(&[end, end * 1.1], IVec3::ZERO, eye, 0.5, true).is_empty());
+        let found = marks(&[Vec3::ZERO, Vec3::X * 500.0], IVec3::ZERO, eye, 0.0, false);
         assert!((15..=17).contains(&found.len()), "{found:?}");
+    }
+
+    /// Where every wire of a row has a machine beside it, each is a row of
+    /// its own, and the marks go on from one to the next, round turns too.
+    #[test]
+    fn marks_go_on_from_one_row_to_the_next() {
+        let line = [
+            IVec3::new(-2, 5, 3),
+            IVec3::new(-1, 5, 3),
+            IVec3::new(0, 5, 3),
+            IVec3::new(0, 5, 2),
+            IVec3::new(0, 4, 2),
+            IVec3::new(1, 4, 2),
+        ];
+        let eye = line[0].as_vec3();
+        let mut back = line;
+        back.reverse();
+        for line in [line, back] {
+            let points: Vec<Vec3> = line.iter().map(|pos| pos.as_vec3()).collect();
+            for (time, moving) in [(0.0, false), (0.1, true), (0.5, true), (0.9, true)] {
+                let whole = marks(&points, line[0], eye, time, moving);
+                let each: Vec<_> = (points.windows(2).zip(line))
+                    .flat_map(|(ends, start)| marks(ends, start, eye, time, moving))
+                    .collect();
+                let near = (whole.iter().zip(&each)).all(|(a, b)| a.0.distance(b.0) < 1e-4);
+                assert!(near && whole.len() == each.len(), "{whole:?} {each:?}");
+                assert!((2..=3).contains(&each.len()), "{each:?}");
+            }
+        }
     }
 
     /// Another planet's are forgotten at once.

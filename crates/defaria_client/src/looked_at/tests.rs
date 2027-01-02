@@ -619,6 +619,29 @@ fn a_pole_with_no_cables_says_so() {
     );
 }
 
+/// A crate that's told what to keep says which kinds, and how many of each.
+#[test]
+fn a_crate_says_what_its_told_to_keep() {
+    let kinds = ["fixture:stone", "fixture:planks", "fixture:glass"]
+        .map(|id| fixture().default_item(id).unwrap());
+    let [stone, planks, _] = kinds.map(|item| fixture().item_name(item).unwrap());
+    let says = |only, most| {
+        let keeps = Some(defaria_core::looked_at::Keeps { only, most });
+        let of = machine(MachineDoing { keeps, ..default() });
+        words("store", of)
+    };
+    let one = says(Some((kinds[..1].to_vec(), 0)), Some(10));
+    assert_eq!(
+        one[..2],
+        [format!("Only: {stone}"), "Up to: 10 of each".into()]
+    );
+    let many = says(Some((kinds.to_vec(), 4)), None);
+    assert_eq!(many[0], format!("Only: {stone}, {planks} and 5 more"));
+    let gone = says(Some((Vec::new(), 1)), None);
+    assert_eq!(gone[0], "Only: Nothing there is now");
+    assert!(!says(None, Some(5)).iter().any(|line| line.contains("Only")));
+}
+
 /// A machine that's told what to make says what, what it still needs for
 /// it, and that its line has no power before it has anything to make.
 #[test]

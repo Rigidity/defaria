@@ -87,7 +87,9 @@ fn in_the_way(
 
 /// A cable between two conduits that hold them, with the states they're in:
 /// one may be in land the client doesn't have.
-#[derive(Reflect, Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Reflect, Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
+)]
 pub struct Cable {
     pub ends: [(IVec3, BlockState); 2],
 }
@@ -95,7 +97,10 @@ pub struct Cable {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::test_content;
+    use crate::{
+        content::{block, slab},
+        testing::test_content,
+    };
 
     /// A cable between poles that differ goes only as far as both reach,
     /// holds as many as each does, and only joins what's of one network.
@@ -140,5 +145,23 @@ mod tests {
         for other in [red, stone] {
             assert_eq!(can(0, 8, far, other), Err(Refused::DontJoin));
         }
+    }
+
+    /// Only a full block that can't be seen through is in the way.
+    #[test]
+    fn cables_go_through_leaves_and_past_slabs() {
+        let content = crate::content::fixture();
+        let (pole, stone) = (block("power_pole"), block("stone"));
+        let ends = [(IVec3::ZERO, pole), (IVec3::X * 6, pole)];
+        let among = |state: BlockState| can_string(content, |_| Some(state), |_| 0, ends);
+        for state in [
+            block("leaves"),
+            block("glass"),
+            slab("slab(planks)", "bottom"),
+            slab("slab(planks)", "top"),
+        ] {
+            assert_eq!(among(state), Ok(()), "{state:?}");
+        }
+        assert_eq!(among(stone), Err(Refused::InTheWay(IVec3::X, stone)));
     }
 }

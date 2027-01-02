@@ -321,7 +321,7 @@ mod tests {
             most: Some(1),
             ..Default::default()
         };
-        orders.keep.insert(0, keep);
+        orders.keep.insert("items".into(), keep);
         let mut pack = with(&stone, 3);
         let told = Some(&orders);
         let put = into_machine_from(

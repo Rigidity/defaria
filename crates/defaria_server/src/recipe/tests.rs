@@ -1169,6 +1169,10 @@ fn a_machine_makes_only_what_its_told() {
     machine.put("input", oak, 60);
     assert_eq!(machine.run(50), 0);
     assert_eq!(machine.progress.status, RecipeStatus::NothingChosen);
+    // Nor of a recipe whose mod is gone, which its screen doesn't show.
+    machine.make = vec!["gone:sticks".into()];
+    assert_eq!(machine.run(50), 0);
+    assert_eq!(machine.progress.status, RecipeStatus::NothingChosen);
 
     let sticks = "fixture:sticks[wood=fixture:oak]";
     machine.make = vec![sticks.into()];

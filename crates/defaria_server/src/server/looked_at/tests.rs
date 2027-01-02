@@ -518,6 +518,37 @@ fn a_crate_says_what_it_holds_a_few_times_a_second() {
     assert_eq!(told(&mut client), None);
 }
 
+/// A crate says what it's been told to keep, kinds of mods that are gone
+/// counted.
+#[test]
+fn a_crate_says_what_its_told_to_keep() {
+    use defaria_core::{looked_at::Keeps, machine::Keep};
+    let at = v(4, 4, 4);
+    let (mut app, mut client) = app(vec![(at, block("store"))]);
+    assert_eq!(machine(&mut app, &mut client, at).keeps, None);
+    let stone = fixture().default_item("fixture:stone").unwrap();
+    let keep = Keep {
+        only: Some(vec![stone]),
+        most: Some(10),
+        missing: vec!["gone:gem".into()],
+    };
+    let entity = app.world().resource::<BlockEntities>().get(at).unwrap();
+    let mut orders = app.world_mut().get_mut::<Orders>(entity).unwrap();
+    orders.keep.insert("items".into(), keep);
+    for _ in 0..30 {
+        app.update();
+    }
+    let Some(Some(of)) = told(&mut client) else {
+        panic!("never told");
+    };
+    let Doing::Machine(holds) = of.doing else {
+        panic!("{of:?}");
+    };
+    let only = Some((vec![stone], 1));
+    let most = Some(10);
+    assert_eq!(holds.keeps, Some(Keeps { only, most }));
+}
+
 /// Only the first few kinds are named; the rest are counted.
 #[test]
 fn many_kinds_are_cut_short() {

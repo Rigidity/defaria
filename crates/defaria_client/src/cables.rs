@@ -9,6 +9,7 @@ use bevy::{
     gizmos::config::{GizmoConfig, GizmoConfigGroup, GizmoLineConfig},
     math::DVec3,
     mesh::{Indices, PrimitiveTopology},
+    platform::collections::HashSet,
     prelude::*,
 };
 
@@ -252,16 +253,17 @@ fn hang_cables(
     if !(strung.is_changed() || again) {
         return;
     }
-    let mut there: Vec<Cable> = Vec::new();
+    let wanted: HashSet<Cable> = strung.cables.iter().copied().collect();
+    let mut there: HashSet<Cable> = HashSet::default();
     for (entity, hanging) in &hanging {
-        if again || !strung.cables.contains(&hanging.0) {
+        if again || !wanted.contains(&hanging.0) {
             commands.entity(entity).despawn();
         } else {
-            there.push(hanging.0);
+            there.insert(hanging.0);
         }
     }
     let (mut meshes, mut materials) = (meshes, materials);
-    for &cable in strung.cables.iter().filter(|cable| !there.contains(cable)) {
+    for &cable in strung.cables.iter().filter(|&cable| !there.contains(cable)) {
         let Some(([from, to], spans)) = ends(&content, &cable) else {
             continue;
         };
@@ -369,9 +371,11 @@ fn show_picked(
     eyes: Option<Single<Eyes, With<LocalPlayer>>>,
     mut gizmos: Gizmos<Stringing>,
 ) {
-    let (Some(from), Some(eyes)) = (strung.picked, eyes) else {
+    let (Some(picked), Some(eyes)) = (strung.picked, eyes) else {
         return;
     };
+    // Its mast may have grown since: the cable goes to its top.
+    let from = content.mast_top(picked, |pos| voxels.get(pos));
     let pole = |pos: IVec3| {
         let state = voxels.get(pos)?;
         Some((state, content.spans(state)?))
@@ -460,6 +464,46 @@ mod tests {
         assert!(strung.joins(content, voxel, top, there));
         assert!(strung.joins(content, voxel, there, top));
         assert!(!strung.joins(content, voxel, top, there + IVec3::Y));
+    }
+
+    /// A cable followed from either end has the same points, from there.
+    #[test]
+    fn a_cable_is_followed_from_either_end() {
+        use bevy::ecs::system::RunSystemOnce;
+        let pole = defaria_core::content::block("power_pole");
+        let (a, b) = (IVec3::ZERO, IVec3::new(8, 2, 0));
+        let strung = Strung {
+            cables: vec![Cable {
+                ends: [(a, pole), (b, pole)],
+            }],
+            picked: None,
+        };
+        let [there, back, none] = World::new()
+            .run_system_once(move |origin: Origin| {
+                let content = defaria_core::content::fixture();
+                [(a, b), (b, a), (a, b + IVec3::X)]
+                    .map(|(from, to)| strung.between(content, &origin, from, to))
+            })
+            .unwrap();
+        let (there, mut back) = (there.unwrap(), back.unwrap());
+        assert!(there[0].x < 1.0 && there.last().unwrap().x > 8.0);
+        back.reverse();
+        assert_eq!(there, back);
+        assert_eq!(none, None);
+    }
+
+    /// Cables fade into the fog as the land does, and are gone at its edge.
+    #[test]
+    fn cables_fade_into_the_fog() {
+        let fog = ChunkFog {
+            scale: 0.5,
+            ..default()
+        };
+        let at = |part: f32| shows(&fog, Vec3::X * fog.shape.sideways * fog.scale * part);
+        assert_eq!((at(0.0), at(FOG_START)), (1.0, 1.0));
+        let half = at((1.0 + FOG_START) / 2.0);
+        assert!((half - 0.5).abs() < 1e-3, "{half}");
+        assert!(at(1.0) < 1e-3 && at(2.0) == 0.0);
     }
 
     /// The line from a picked pole says whether using the wrench strings a

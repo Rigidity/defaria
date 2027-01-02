@@ -15,7 +15,7 @@
 //!
 //! [`flows`] works out a way for what's known to have moved, to show it.
 
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use bevy::{platform::collections::HashMap, prelude::*};
 
@@ -24,7 +24,7 @@ use super::{
     energy::{Flow, Member, Role, share_out},
 };
 use crate::machine::MachinePortRef;
-use defaria_core::content::Content;
+use defaria_core::content::{Conduit, Content, PortRole};
 
 /// A network's conduits, as far as it matters which way things go.
 #[derive(Debug, Clone, Default)]
@@ -36,6 +36,8 @@ pub struct Layout {
     /// Which joint each of them is, and which run each of the others is on.
     at: HashMap<IVec3, usize>,
     on: HashMap<IVec3, usize>,
+    /// See [`Layout::weakest`].
+    weakest: OnceLock<Arc<[IVec3]>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -134,6 +136,14 @@ impl Layout {
         self.at.get(&conduit_of(port)).copied()
     }
 
+    /// The joints each machine gives at, and those it takes at, by where the
+    /// machine is, of a network's `ports`.
+    pub fn machine_joints(&self, ports: &[MachinePortRef]) -> [HashMap<IVec3, Vec<usize>>; 2] {
+        [PortRole::gives, PortRole::takes].map(|which: fn(PortRole) -> bool| {
+            self.joints_of(ports.iter().filter(|port| which(port.role)))
+        })
+    }
+
     /// The joints each machine's `ports` are on, by where the machine is.
     pub fn joints_of<'a>(
         &self,
@@ -148,8 +158,12 @@ impl Layout {
         machines
     }
 
-    /// The conduits that pass on the least, sorted.
-    pub fn weakest(&self) -> Vec<IVec3> {
+    /// The conduits that pass on the least, sorted: worked out once.
+    pub fn weakest(&self) -> Arc<[IVec3]> {
+        self.weakest.get_or_init(|| self.find_weakest()).clone()
+    }
+
+    fn find_weakest(&self) -> Arc<[IVec3]> {
         let conduits = || {
             let joints = (self.joints.iter())
                 .map(|joint| (joint.throughput, std::slice::from_ref(&joint.pos)));
@@ -162,7 +176,7 @@ impl Layout {
             .copied()
             .collect();
         weakest.sort_by_key(|pos| pos.to_array());
-        weakest
+        weakest.into()
     }
 
     /// What goes through the conduit at `pos`, of `flows` on it.
@@ -207,7 +221,7 @@ impl Layouts {
         let layout = known.layouts.entry(id).or_insert_with(|| {
             Arc::new(Layout::of(networks, network, |pos| {
                 let conduit = networks.state(pos).and_then(|state| content.conduit(state));
-                conduit.map_or(0, |conduit| conduit.throughput.max(0.0).floor() as u64)
+                conduit.map_or(0, Conduit::a_second)
             }))
         });
         Some(layout.clone())
@@ -220,7 +234,7 @@ pub struct Routed {
     pub flow: Flow,
     /// The full conduits that some of what's needed couldn't get past, the
     /// first on each way, sorted: none if nothing went short for want of a way.
-    pub held_back_at: Vec<IVec3>,
+    pub held_back_at: Arc<[IVec3]>,
 }
 
 /// A machine on a layout.
@@ -340,7 +354,7 @@ pub fn route(
             taken: taken.iter().zip(&charge).map(|(a, b)| a + b).collect(),
             given,
         },
-        held_back_at,
+        held_back_at: held_back_at.into(),
     })
 }
 

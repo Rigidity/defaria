@@ -97,7 +97,7 @@ fn a_thin_conduit_holds_back_only_what_is_past_it() {
     let routed = routed_freely(&layout, &machines, all);
     assert_eq!(routed.flow.taken, [0, 40, 10]);
     assert_eq!(routed.flow.given, [50, 0, 0]);
-    assert_eq!(routed.held_back_at, [at(2)]);
+    assert_eq!(routed.held_back_at[..], [at(2)]);
     // Nothing to spare behind it: it isn't what's short.
     let machines = [gives(45, 0), takes(40, 1), takes(30, 3)];
     let routed = routed_freely(&layout, &machines, all);
@@ -149,7 +149,7 @@ fn a_shortage_runs_the_smallest_first() {
     let routed = routed_freely(&layout, &machines, all);
     assert_eq!(routed.flow.taken, [0, 0, 5, 10]);
     // The first full one it meets: widening it shows the next.
-    assert_eq!(routed.held_back_at, [at(0)]);
+    assert_eq!(routed.held_back_at[..], [at(0)]);
 }
 
 /// Storage covers what producers can't, past a full conduit too, and is
@@ -387,5 +387,5 @@ fn a_big_line_takes_little_work() {
         assert!(WORK - work < 20_000, "{offer}: {} looks", WORK - work);
         assert!(route(&layout, &machines, all, &mut 1_000).is_none());
     }
-    assert_eq!(layout.weakest(), [IVec3::new(0, 1, 0)]);
+    assert_eq!(layout.weakest()[..], [IVec3::new(0, 1, 0)]);
 }

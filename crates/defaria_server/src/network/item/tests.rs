@@ -1122,7 +1122,7 @@ fn items_turned_to_storage_stop_at_the_most_its_told() {
         ..default()
     };
     let mut orders = app.world_mut().get_mut::<Orders>(store).unwrap();
-    orders.keep.insert(0, keep);
+    orders.keep.insert("items".into(), keep);
     // Joined up as the hold goes, so all of them look at once.
     set(&mut app, line.to, BlockState::AIR);
     set(&mut app, side_tube, state("fixture:tube"));
@@ -2311,7 +2311,7 @@ fn items_go_to_the_storage_thats_for_them() {
     let store = content().machine(state("fixture:store")).unwrap();
     let stone = item("fixture:stone", &[]);
     let told = |keep: Keep| Orders {
-        keep: [(0, keep)].into(),
+        keep: [("items".into(), keep)].into(),
         ..default()
     };
     let only_stone = told(Keep {
@@ -2397,7 +2397,10 @@ fn a_waiting_item_goes_in_once_storage_is_told_to_take_it() {
     };
     let orders = |app: &mut App, keep: Option<Keep>| {
         let mut orders = app.world_mut().get_mut::<Orders>(store).unwrap();
-        orders.keep = keep.map(|keep| (0, keep)).into_iter().collect();
+        orders.keep = keep
+            .map(|keep| ("items".into(), keep))
+            .into_iter()
+            .collect();
     };
     orders(&mut app, Some(keep));
     set(&mut app, side_tube, state("fixture:tube"));
@@ -2429,7 +2432,7 @@ fn items_turned_away_go_to_the_storage_thats_for_them() {
         ..default()
     };
     let mut orders = app.world_mut().get_mut::<Orders>(store).unwrap();
-    orders.keep.insert(0, keep);
+    orders.keep.insert("items".into(), keep);
     // Joined up as the hold goes.
     let joins = [near, far].map(|side| side - IVec3::Z);
     app.world_mut()
@@ -2465,7 +2468,7 @@ fn the_most_counts_whats_on_its_way() {
         most: Some(3),
         ..default()
     };
-    orders.keep.insert(0, keep);
+    orders.keep.insert("items".into(), keep);
     fill(&mut app, line.from, ItemStack::new(planks(), 20));
     run_ticks(&mut app, 400);
     assert_eq!(held(&app, &[store_at], planks()), 3);

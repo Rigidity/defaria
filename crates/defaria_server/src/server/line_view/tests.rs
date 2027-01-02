@@ -275,6 +275,73 @@ fn a_line_of_pipes_shows_where_its_slowest() {
     assert_eq!(line.trouble, [slow]);
 }
 
+/// A tank takes where a pump gives, so pipes into one go its way too.
+#[test]
+fn a_line_into_a_tank_goes_to_it() {
+    use defaria_core::machine::Tanks;
+    let (pump, tank) = (v(2, 4, 4), v(8, 5, 4));
+    let mut voxels = vec![(pump, block("pump")), (tank, block("tank"))];
+    voxels.extend((3..9).map(|x| (v(x, 4, 4), block("pipe"))));
+    let (mut app, mut client) = app(voxels);
+    look_at_height(&mut app, &mut client, v(4, 4, 4), 0.5);
+    hold(&mut app, "fixture:wrench");
+    let entity = app.world().resource::<BlockEntities>().get(pump).unwrap();
+    let mut tanks = app.world_mut().get_mut::<Tanks>(entity).unwrap();
+    tanks.0[0].fill("fixture:water", 1000);
+    let view = shown(&mut app, &mut client, 40).unwrap().unwrap();
+    let line = only_line(&view, "fixture:fluid");
+    assert!(goes_east(&line), "{line:?}");
+    let role = |pos| view.ports.iter().find(|port| port.pos == pos).unwrap().role;
+    assert_eq!(role(tank), PortRole::Store);
+}
+
+/// A machine that's joined to nothing shows where it can be.
+#[test]
+fn a_machine_shows_the_ports_nothings_joined_to() {
+    let at = v(4, 4, 4);
+    let (mut app, mut client) = app(vec![(at, block("assembler"))]);
+    look_at_height(&mut app, &mut client, at, 0.5);
+    hold(&mut app, "fixture:wrench");
+    let view = shown(&mut app, &mut client, 40).unwrap().unwrap();
+    assert_eq!(view.lines, []);
+    assert!(view.ports.iter().all(|port| port.pos == at && !port.joined));
+    let of = |kind: &str| {
+        let ports = view.ports.iter();
+        ports
+            .filter(|port| fixture().networks[port.network].id == kind)
+            .count()
+    };
+    assert_eq!((of("fixture:electric"), of("fixture:item")), (4, 2));
+}
+
+/// What goes along a line is worked out again as soon as it changes, though
+/// it's kept for a few ticks otherwise.
+#[test]
+fn a_line_thats_built_onto_is_shown_as_it_is() {
+    let at = v(4, 4, 4);
+    let (mut app, _client) = app(line());
+    for _ in 0..40 {
+        app.update();
+    }
+    let runs = |app: &mut App| {
+        let view = app
+            .world_mut()
+            .run_system_once(move |lines: Lines| lines.view(at))
+            .unwrap();
+        only_line(&view.unwrap(), "fixture:electric").runs.len()
+    };
+    let before = runs(&mut app);
+    app.world_mut()
+        .run_system_once(|mut world: Voxels| {
+            for z in 5..8 {
+                assert!(world.set(v(4, 4, z), block("wire")));
+            }
+        })
+        .unwrap();
+    app.update();
+    assert!(runs(&mut app) > before);
+}
+
 /// A kind of network whose mod gives it no `color` is marked nowhere.
 #[test]
 fn networks_without_a_color_arent_shown() {

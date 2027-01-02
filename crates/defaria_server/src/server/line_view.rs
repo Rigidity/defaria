@@ -213,9 +213,7 @@ impl Lines<'_, '_> {
         let Some(report) = self.energy.networks.get(&id) else {
             return (gave, took);
         };
-        let ports = self.ports.on(id);
-        let gives = layout.joints_of(ports.iter().filter(|port| port.role.gives()));
-        let takes = layout.joints_of(ports.iter().filter(|port| port.role.takes()));
+        let [gives, takes] = layout.machine_joints(self.ports.on(id));
         for (pos, moved) in report.machines(self.clock.ticks) {
             for (amount, at, ends) in [
                 (moved.given, &gives, &mut gave),

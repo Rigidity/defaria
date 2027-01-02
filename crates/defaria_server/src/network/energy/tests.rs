@@ -921,7 +921,7 @@ fn a_line_too_big_to_route_goes_by_its_weakest_conduits() {
     layout.joints = vec![joint(0, 99), joint(1, 20), joint(2, 99)];
     let routed = as_one(&[producer(50), consumer(15), consumer(30)], 20, &layout);
     assert_eq!(routed.flow.taken, [0, 15, 5]);
-    assert_eq!(routed.held_back_at, [IVec3::new(1, 0, 0)]);
+    assert_eq!(routed.held_back_at[..], [IVec3::new(1, 0, 0)]);
     // Short of energy, not of a way there.
     let routed = as_one(&[producer(10), consumer(15)], 20, &layout);
     assert_eq!(routed.flow.taken, [0, 10]);

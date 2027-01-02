@@ -507,9 +507,8 @@ impl<'a> Endpoint<'a> {
 
     /// When it gets its turn to take an item.
     fn turn(&self) -> Turn {
-        let group = self.machine.map(|(_, index)| index);
-        let kept = (self.orders.zip(group))
-            .and_then(|(orders, group)| orders.keep.get(&group))
+        let kept = (self.orders.zip(self.machine))
+            .and_then(|(orders, (machine, group))| orders.kept(machine, group))
             .is_some_and(|keep| keep.only.is_some());
         let storage = (self.machine)
             .and_then(|(machine, index)| machine.slots.get(index))

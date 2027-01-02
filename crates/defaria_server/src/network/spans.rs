@@ -172,10 +172,13 @@ pub fn reach_without_cables(networks: &Networks, content: &Content, pos: IVec3) 
     if mast.iter().any(|&pos| !networks.spans(pos).is_empty()) {
         return None;
     }
+    // (One straight up, so what's on it is between its ends.)
+    let bottom = top.with_y(top.y + 1 - mast.len() as i32);
+    let on_it = |pos: IVec3| pos.clamp(bottom, top) == pos;
     let links = mast.iter().flat_map(|&pos| networks.links(pos));
-    let conduits = links.filter(|link| !mast.contains(link)).count();
+    let conduits = links.filter(|&link| !on_it(link)).count();
     let network = networks.at(pos).and_then(|id| networks.get(id))?;
-    let on_mast = |port: &&Port| mast.contains(&(port.pos + port.face.normal()));
+    let on_mast = |port: &&Port| on_it(port.pos + port.face.normal());
     let machines = network.ports().iter().filter(on_mast).count();
     (conduits + machines < 2).then_some(spans.reach)
 }
@@ -296,7 +299,7 @@ pub(super) fn string_new_poles(
         });
         // (Most of many that come at once touch, and so are of one line.)
         let line = networks.at(pos);
-        let mut others: Vec<(f64, IVec3, IVec3)> = chunks
+        let others: Vec<(f64, IVec3, IVec3)> = chunks
             .filter_map(|chunk| tops.get(&chunk))
             .flatten()
             .filter(|&&other| networks.at(other) != line)
@@ -306,9 +309,7 @@ pub(super) fn string_new_poles(
             })
             .filter(|&(apart, ..)| apart <= f64::from(reach))
             .collect();
-        others.sort_by(nearest_first);
-        others.truncate(MOST_LOOKED_AT);
-        near.append(&mut others);
+        near.extend(nearest(others));
     }
     near.sort_by(nearest_first);
     // Cables are strung on the next update: until then, the lines those
@@ -328,6 +329,13 @@ pub(super) fn string_new_poles(
     }
 }
 
+/// Those of `others` that are looked at, the nearest first.
+fn nearest(mut others: Vec<(f64, IVec3, IVec3)>) -> Vec<(f64, IVec3, IVec3)> {
+    others.sort_by(nearest_first);
+    others.truncate(MOST_LOOKED_AT);
+    others
+}
+
 /// By how far apart they are, then where.
 fn nearest_first(a: &(f64, IVec3, IVec3), b: &(f64, IVec3, IVec3)) -> Ordering {
     let places = |at: &(f64, IVec3, IVec3)| (at.1.to_array(), at.2.to_array());
@@ -339,9 +347,14 @@ fn nearest_first(a: &(f64, IVec3, IVec3), b: &(f64, IVec3, IVec3)) -> Ordering {
 struct Joined(HashMap<NetworkId, NetworkId>);
 
 impl Joined {
-    fn find(&self, mut id: NetworkId) -> NetworkId {
+    fn find(&mut self, mut id: NetworkId) -> NetworkId {
         while let Some(&next) = self.0.get(&id) {
-            id = next;
+            // Shortened on the way, or a long row's would be as long as it.
+            let Some(&after) = self.0.get(&next) else {
+                return next;
+            };
+            self.0.insert(id, after);
+            id = after;
         }
         id
     }

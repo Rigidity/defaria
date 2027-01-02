@@ -215,6 +215,15 @@ fn use_wrench(
             continue;
         };
         action.claim();
+        // Whether the player really has a wrench and aims at that block,
+        // and where: their game may say anything.
+        let checked = |eyes: bevy::math::DVec3, inventory: &Inventory, mode: GameMode| {
+            aimed_at(eyes, using.eyes.rotation, &content, &voxels)
+                .filter(|target| target.block == hit.block)
+                .filter(|_| {
+                    defaria_core::hotbar::holds_wrench(&content, hotbar, *active, inventory, mode)
+                })
+        };
         if using.sneak
             && let Some(state) = voxels.get(hit.block)
             && content
@@ -222,15 +231,8 @@ fn use_wrench(
                 .is_some_and(|m| m.side_kinds().next().is_some())
         {
             if let Some((mut connection, eyes, inventory, mode, _)) = player
-                && defaria_core::hotbar::holds_wrench(&content, hotbar, *active, inventory, *mode)
+                && let Some(target) = checked(eyes.transform().translation, inventory, *mode)
                 && let Some(entity) = index.get(hit.block)
-                && let Some(target) = aimed_at(
-                    eyes.transform().translation,
-                    using.eyes.rotation,
-                    &content,
-                    &voxels,
-                )
-                && target.block == hit.block
                 && let Some(side) = Direction::from_normal(target.normal)
                 && !connection
                     .sides
@@ -258,12 +260,7 @@ fn use_wrench(
             && let Some((mut connection, eyes, inventory, mode, mut picked)) = player
         {
             // Only one they can reach: a cable is often someone else's.
-            let eyes = eyes.transform().translation;
-            let aimed = aimed_at(eyes, using.eyes.rotation, &content, &voxels);
-            if aimed.is_none_or(|aimed| aimed.block != hit.block) {
-                continue;
-            }
-            if !defaria_core::hotbar::holds_wrench(&content, hotbar, *active, inventory, *mode) {
+            if checked(eyes.transform().translation, inventory, *mode).is_none() {
                 continue;
             }
             let used = use_pole(

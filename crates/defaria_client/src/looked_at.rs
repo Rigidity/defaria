@@ -26,8 +26,8 @@ use crate::{
     settings::PlayerSettings,
     ui::format::{format_energy, format_power},
     ui::{
-        Bar, ItemIcon, UiScreen, UiTheme, bar::DOT, bright_fluid_color, fluid_name, format_fluid,
-        line_bar, playing, scale::ROOM,
+        Bar, ItemIcon, UiScreen, UiTheme, bar::DOT, bright_fluid_color, fluid_name, format_count,
+        format_fluid, line_bar, playing, scale::ROOM,
     },
 };
 use defaria_core::{
@@ -54,6 +54,8 @@ use defaria_core::{
 const PATIENCE: f32 = 0.25;
 /// How many of a machine's tanks it shows, at most.
 const MOST_TANKS: usize = 3;
+/// The most kinds of item storage is kept to that are named.
+const MOST_KEPT: usize = 2;
 /// How wide the panel is at least, and at most.
 const NARROWEST: f32 = 240.0;
 const WIDEST: f32 = 440.0;
@@ -460,6 +462,26 @@ fn machine_lines(
     };
     if let Some(name) = of.makes.and_then(|makes| content.item_name(makes.item)) {
         lines.push(Line::Number("Makes".into(), name.to_owned()));
+    }
+    if let Some(keeps) = &of.keeps {
+        if let Some((only, more)) = &keeps.only {
+            let names = (only.iter().take(MOST_KEPT))
+                .filter_map(|&item| content.item_name(item))
+                .collect::<Vec<_>>();
+            let more = only.len() - names.len() + *more as usize;
+            let names = names.join(", ");
+            let says = match (names.is_empty(), more) {
+                (false, 0) => names,
+                (false, more) => format!("{names} and {more} more"),
+                // Of mods that are gone.
+                (true, _) => "Nothing there is now".to_owned(),
+            };
+            lines.push(Line::Number("Only".into(), says));
+        }
+        if let Some(most) = keeps.most {
+            let most = format!("{} of each", format_count(most.into()));
+            lines.push(Line::Number("Up to".into(), most));
+        }
     }
     // Short of power, and why.
     let role = power_role(content, machine);

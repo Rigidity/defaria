@@ -32,7 +32,7 @@
 //! players see of the wire they look at (`server::looked_at`), and
 //! [`EnergyMoved`] what each machine gave, got and needed.
 
-use std::ops::AddAssign;
+use std::{ops::AddAssign, sync::Arc};
 
 use bevy::{platform::collections::HashMap, prelude::*};
 
@@ -44,7 +44,7 @@ use super::{
 };
 use crate::machine::{MachinePorts, lit::Lit};
 use defaria_core::{
-    content::{Content, PortRole, Solver},
+    content::{Content, Solver},
     machine::{EnergyBuffer, MachineActive},
     network::TICKS_PER_SECOND,
 };
@@ -297,7 +297,7 @@ pub struct NetworkEnergy {
     pub limit: u64,
     pub frozen: bool,
     /// The full conduits that last held it back, sorted.
-    held_back_at: Vec<IVec3>,
+    held_back_at: Arc<[IVec3]>,
     moved: LastSecond<LineEnergy>,
     /// What each machine gave it and got from it, by where it is.
     machines: HashMap<IVec3, LastSecond<Exchanged>>,
@@ -501,18 +501,16 @@ fn solve(
         let network = networks.get(id).unwrap();
         let limit = limits.0.get(&id).map(watts);
         // Each machine once, with every role its ports here have.
-        let mut machines: Vec<(Entity, bool, bool)> = Vec::new();
-        let mut places: HashMap<Entity, IVec3> = HashMap::new();
+        let mut machines: Vec<(Entity, IVec3, bool, bool)> = Vec::new();
         let mut known: HashMap<Entity, usize> = HashMap::new();
         for port in ports.on(id) {
             let Some(entity) = port.entity else { continue };
-            places.insert(entity, port.pos);
             let at = *known.entry(entity).or_insert_with(|| {
-                machines.push((entity, false, false));
+                machines.push((entity, port.pos, false, false));
                 machines.len() - 1
             });
-            machines[at].1 |= port.role.gives();
-            machines[at].2 |= port.role.takes();
+            machines[at].2 |= port.role.gives();
+            machines[at].3 |= port.role.takes();
         }
         machines.retain(|m| buffers.contains(m.0));
         let entry = report.networks.entry(id).or_default();
@@ -530,7 +528,7 @@ fn solve(
             // Each, and what it needs to run this tick, whatever it holds.
             let (members, running): (Vec<Member>, Vec<u64>) = machines
                 .iter()
-                .map(|&(entity, gives, takes)| {
+                .map(|&(entity, _, gives, takes)| {
                     let (buffer, mut moved, need) = buffers.get_mut(entity).unwrap();
                     // What it's given and taken this tick on the networks
                     // before this one: its rates hold across them all.
@@ -582,18 +580,15 @@ fn solve(
                     let Some(layout) = layouts.get(&networks, &content, id) else {
                         continue;
                     };
-                    let on = |which: fn(PortRole) -> bool| {
-                        layout.joints_of(ports.on(id).iter().filter(|port| which(port.role)))
-                    };
-                    let (gives_at, takes_at) = (on(PortRole::gives), on(PortRole::takes));
-                    let joints = |of: &HashMap<IVec3, Vec<usize>>, entity: Entity| {
-                        of.get(&places[&entity]).cloned().unwrap_or_default()
+                    let [gives_at, takes_at] = layout.machine_joints(ports.on(id));
+                    let joints = |of: &HashMap<IVec3, Vec<usize>>, pos: IVec3| {
+                        of.get(&pos).cloned().unwrap_or_default()
                     };
                     let placed: Vec<Placed> = (machines.iter().zip(&members))
-                        .map(|(&(entity, ..), &member)| Placed {
+                        .map(|(&(_, pos, ..), &member)| Placed {
                             member,
-                            gives_at: joints(&gives_at, entity),
-                            takes_at: joints(&takes_at, entity),
+                            gives_at: joints(&gives_at, pos),
+                            takes_at: joints(&takes_at, pos),
                         })
                         .collect();
                     // Half of what's left at most, so one that's too much
@@ -607,7 +602,7 @@ fn solve(
                 };
             let carried = flow.consumed + flow.charged;
             let mut unmet = 0;
-            for (i, &(entity, _, _)) in machines.iter().enumerate() {
+            for (i, &(entity, pos, ..)) in machines.iter().enumerate() {
                 let (give, take) = (flow.given[i], flow.taken[i]);
                 let Member { need, demand, .. } = members[i];
                 unmet += need.min(demand).saturating_sub(take);
@@ -625,7 +620,7 @@ fn solve(
                 if give == 0 && take == 0 {
                     continue;
                 }
-                let exchanged = entry.machines.entry(places[&entity]).or_default();
+                let exchanged = entry.machines.entry(pos).or_default();
                 *exchanged.on(clock.ticks) = Exchanged {
                     given: give,
                     got: take,
@@ -653,7 +648,7 @@ fn solve(
         }
         entry.stored = 0;
         entry.capacity = 0;
-        for &(entity, gives, takes) in &machines {
+        for &(entity, _, gives, takes) in &machines {
             if gives && takes {
                 let (buffer, ..) = buffers.get(entity).unwrap();
                 entry.stored += buffer.stored;
@@ -673,7 +668,7 @@ fn as_one(members: &[Member], limit: u64, layout: &Layout) -> Routed {
         held_back_at: if unmet && full {
             layout.weakest()
         } else {
-            Vec::new()
+            default()
         },
         flow,
     }

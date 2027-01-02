@@ -29,10 +29,8 @@ pub struct Orders {
     /// until it's told.
     pub make: Vec<String>,
     /// What tubes bring its slot groups that are `storage`, by their
-    /// index. Those it has nothing for take anything.
-    pub keep: BTreeMap<usize, Keep>,
-    /// Its slot groups' names, in order, which `keep` is saved by.
-    pub groups: Vec<String>,
+    /// names. Those it has nothing for take anything.
+    pub keep: BTreeMap<String, Keep>,
 }
 
 /// What tubes bring a slot group that's storage. What a player puts in by
@@ -76,6 +74,11 @@ impl Orders {
         (self.make.iter())
             .filter_map(|id| content.recipe(id))
             .filter(|recipe| content.can_run(machine, recipe))
+    }
+
+    /// What tubes bring slot group `group` of `machine`, if it's told.
+    pub fn kept(&self, machine: &Machine, group: usize) -> Option<&Keep> {
+        self.keep.get(&machine.slots.get(group)?.name)
     }
 
     /// What the recipe it makes still needs of items, for `machine`, which
@@ -124,7 +127,7 @@ impl Orders {
         let group = |index: usize| {
             (machine.slots.get(index))
                 .filter(|spec| spec.storage)
-                .map(|_| index)
+                .map(|spec| spec.name.clone())
         };
         match order {
             Order::Make(make) => {
@@ -151,18 +154,12 @@ impl Orders {
                 group: index,
                 kinds_in_it,
             } => {
-                let Some(index) = group(*index) else {
+                let Some(name) = group(*index) else {
                     return false;
                 };
-                let there = slots.and_then(|slots| slots.0.get(index));
-                // Kept to nothing, it would take nothing at all.
-                if *kinds_in_it && there.is_none_or(|there| there.total() == 0) {
-                    return false;
-                }
                 let only = kinds_in_it.then(|| {
-                    let stacks = there
-                        .into_iter()
-                        .flat_map(|group| group.slots.iter().flatten());
+                    let there = slots.and_then(|slots| slots.0.get(*index));
+                    let stacks = (there.into_iter()).flat_map(|group| group.slots.iter().flatten());
                     let mut kinds: Vec<ItemState> = stacks
                         .map(|stack| stack.item)
                         .filter(|&item| item != ItemState::MISSING)
@@ -172,15 +169,19 @@ impl Orders {
                     kinds.truncate(MAX_NAMED);
                     kinds
                 });
-                let keep = self.keep.entry(index).or_default();
+                // Kept to nothing, it would take nothing at all.
+                if only.as_ref().is_some_and(Vec::is_empty) {
+                    return false;
+                }
+                let keep = self.keep.entry(name).or_default();
                 keep.only = only;
                 keep.missing.clear();
             }
             Order::Most { group: index, most } => {
-                let Some(index) = group(*index) else {
+                let Some(name) = group(*index) else {
                     return false;
                 };
-                self.keep.entry(index).or_default().most = most.filter(|&most| most > 0);
+                self.keep.entry(name).or_default().most = most.filter(|&most| most > 0);
             }
         }
         self.keep.retain(|_, keep| !keep.is_any());
@@ -228,7 +229,7 @@ impl Content {
         item: ItemState,
         orders: Option<&Orders>,
     ) -> bool {
-        let keep = orders.and_then(|orders| orders.keep.get(&group));
+        let keep = orders.and_then(|orders| orders.kept(machine, group));
         self.group_takes(machine, group, item, orders)
             && (keep.and_then(|keep| keep.only.as_ref()))
                 .is_none_or(|only| only.binary_search(&item).is_ok())
@@ -256,13 +257,16 @@ impl Content {
                 .filter(|held| takes(held.item))
                 .fold(0u32, |sum, held| sum.saturating_add(held.count))
         };
-        if let Some(most) = orders.keep.get(&group).and_then(|keep| keep.most) {
+        if let Some(most) = orders.kept(machine, group).and_then(|keep| keep.most) {
             return Some(most.saturating_sub(held(&|item| item == stack.item)));
         }
         let chosen = (machine.recipes.as_ref()).filter(|_| chosen_input(machine, group))?;
-        // Of several ways to make it, the one that lets in the most.
-        let more = (orders.recipes(self, machine)).filter_map(|recipe| {
-            let input = recipe.inputs.iter().position(|i| i.takes(stack.item))?;
+        // Of several ways to make it, and of a recipe's several inputs it
+        // would do for, the one that lets in the most.
+        let inputs = (orders.recipes(self, machine))
+            .flat_map(|recipe| (0..recipe.inputs.len()).map(move |input| (recipe, input)))
+            .filter(|(recipe, input)| recipe.inputs[*input].takes(stack.item));
+        let more = inputs.filter_map(|(recipe, input)| {
             let RecipeInput::Item { count, keep, .. } = &recipe.inputs[input] else {
                 return None;
             };
@@ -301,12 +305,7 @@ impl BlockEntityPart for Orders {
         let machine = content.machine(state)?;
         let told = machine.recipes.as_ref().is_some_and(|spec| spec.choose)
             || machine.slots.iter().any(|group| group.storage);
-        told.then(|| Self {
-            groups: (machine.slots.iter())
-                .map(|group| group.name.clone())
-                .collect(),
-            ..Self::default()
-        })
+        told.then(Self::default)
     }
 
     /// `{ make: [recipe ids], keep: { <group>: { only: [items], most } } }`,
@@ -319,10 +318,7 @@ impl BlockEntityPart for Orders {
             table.insert("make".to_string(), texts(self.make.clone()));
         }
         let mut groups = BTreeMap::new();
-        for (&index, keep) in &self.keep {
-            let Some(name) = self.groups.get(index) else {
-                continue;
-            };
+        for (name, keep) in &self.keep {
             let mut fields = BTreeMap::new();
             if let Some(only) = &keep.only {
                 let names = (only.iter())
@@ -366,13 +362,10 @@ impl BlockEntityPart for Orders {
         let Some(keeps) = table.get("keep").and_then(Value::as_table) else {
             return Some(orders);
         };
-        for (index, spec) in machine.slots.iter().enumerate() {
+        for spec in machine.slots.iter().filter(|spec| spec.storage) {
             let Some(fields) = (keeps.get(&spec.name)).and_then(Value::as_table) else {
                 continue;
             };
-            if !spec.storage {
-                continue;
-            }
             let mut missing = Vec::new();
             let only = fields.get("only").map(|only| {
                 let mut kinds = Vec::new();
@@ -395,7 +388,7 @@ impl BlockEntityPart for Orders {
                 missing,
             };
             if !keep.is_any() {
-                orders.keep.insert(index, keep);
+                orders.keep.insert(spec.name.clone(), keep);
             }
         }
         Some(orders)
@@ -446,6 +439,9 @@ mod tests {
         let other = (content.recipes.iter())
             .find(|recipe| content.can_run(assembler, recipe) && !same(recipe))
             .unwrap();
+        let smelted = (content.recipes.iter())
+            .find(|recipe| !content.can_run(assembler, recipe))
+            .unwrap();
         let mut take = |order, machine, slots: &Slots| {
             orders
                 .take(&order, content, machine, Some(slots))
@@ -456,6 +452,7 @@ mod tests {
             vec![sticks.clone(); MAX_NAMED + 1],
             vec![sticks.clone(); 2],
             vec![sticks.clone(), other.id.clone()],
+            vec![smelted.id.clone()],
         ] {
             assert_eq!(take(Order::Make(make), assembler, &slots), None);
         }
@@ -487,16 +484,21 @@ mod tests {
             kinds_in_it: true,
         };
         assert_eq!(take(only.clone(), store, &slots), None);
+        slots.0[0].slots[0] = Some(ItemStack::one(ItemState::MISSING));
+        assert_eq!(take(only.clone(), store, &slots), None, "a gone mod's");
         slots.0[0].slots[3] = Some(ItemStack::new(item("fixture:stone"), 2));
         let told = take(only, store, &slots).unwrap();
-        assert_eq!(told.keep[&0].only, Some(vec![item("fixture:stone")]));
+        assert_eq!(told.keep["items"].only, Some(vec![item("fixture:stone")]));
         // Any again, still no more than so many of each.
         let any = Order::Only {
             group: 0,
             kinds_in_it: false,
         };
         let told = take(any, store, &slots).unwrap();
-        assert_eq!((&told.keep[&0].only, told.keep[&0].most), (&None, Some(5)));
+        assert_eq!(
+            (&told.keep["items"].only, told.keep["items"].most),
+            (&None, Some(5))
+        );
     }
 
     /// What a player's told it is there again after a save.
@@ -511,7 +513,7 @@ mod tests {
             // One whose mod isn't here is kept for when it is.
             missing: vec!["gone:gem".into()],
         };
-        orders.keep.insert(0, keep);
+        orders.keep.insert("items".into(), keep);
         let saved = orders.save(content);
         assert_eq!(
             Orders::load(&saved, Orders::VERSION, state, content),
@@ -566,7 +568,7 @@ mod tests {
         let mut orders = Orders::default();
         assert!(content.brings(store, 0, stone, Some(&orders)));
         orders.keep.insert(
-            0,
+            "items".into(),
             Keep {
                 only: Some(vec![stone]),
                 most: Some(10),
@@ -624,5 +626,41 @@ mod tests {
         assert_eq!(more(&slots, stone), Some(1));
         slots.0[0].slots[1] = Some(ItemStack::one(stone));
         assert_eq!(more(&slots, stone), Some(0), "it keeps the one");
+    }
+
+    /// An item that two of a recipe's inputs take is brought for the one
+    /// that only takes it, though the other has all it wants.
+    #[test]
+    fn inputs_that_overlap_each_get_theirs() {
+        let content = crate::testing::test_content(&[
+            (
+                "blocks/bench.json5",
+                r#"{ model: "fixture:cube", textures: { all: "fixture:crate_side" },
+                     machine: { slots: { input: 4, output: 1 },
+                                recipes: { tags: "bench", choose: true, ahead: 4 } } }"#,
+            ),
+            (
+                "recipes/thing.json5",
+                r#"{ tags: ["bench"], time: 1, outputs: [{ item: "fixture:glass" }],
+                     inputs: [{ item: "fixture:planks", count: 2 },
+                              { item: "fixture:planks", when: { wood: "fixture:oak" } }] }"#,
+            ),
+        ]);
+        let state = content.default_state("test:bench").unwrap();
+        let machine = content.machine(state).unwrap();
+        let mut slots = Slots::new(state, &content).unwrap();
+        let orders = Orders {
+            make: vec!["test:thing".into()],
+            ..default()
+        };
+        let planks = content.item("fixture:planks").unwrap();
+        let [oak, birch] =
+            ["fixture:oak", "fixture:birch"].map(|wood| planks.state(&[("wood", wood)]).unwrap());
+        slots.0[0].slots[0] = Some(ItemStack::new(birch, 8));
+        let more = |item| {
+            let stack = ItemStack::one(item);
+            content.brings_up_to(machine, 0, &stack, Some(&orders), &slots.0[0])
+        };
+        assert_eq!((more(birch), more(oak)), (Some(0), Some(4)));
     }
 }

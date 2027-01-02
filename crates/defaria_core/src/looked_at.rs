@@ -84,6 +84,18 @@ pub struct MachineDoing {
     /// What it's been told to make, if that's the player's to choose and
     /// they have.
     pub makes: Option<Chosen>,
+    /// What tubes bring it, if it's storage that's been told.
+    pub keeps: Option<Keeps>,
+}
+
+/// What a player has tubes bring storage (a `Keep`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Keeps {
+    /// The first [`MOST_KINDS`] kinds it's kept to, and how many more there
+    /// are. `None` for any.
+    pub only: Option<(Vec<ItemState>, u32)>,
+    /// How many of each it stops at.
+    pub most: Option<u32>,
 }
 
 /// What a player has a machine make.

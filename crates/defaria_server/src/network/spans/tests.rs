@@ -429,8 +429,60 @@ fn poles_the_land_grew_with_are_strung_once() {
     assert_eq!(cables(&app), []);
 }
 
+/// Many poles on their own that come at once are strung into one line, with
+/// no cable that only joins what's joined already.
+#[test]
+fn many_poles_at_once_are_strung_into_one_line() {
+    let mut app = app();
+    let poles: Vec<IVec3> = (0..24)
+        .flat_map(|x| (0..8).map(move |z| v(x * 2, 4, z * 2)))
+        .collect();
+    let all: Vec<_> = poles.iter().map(|&pos| (pos, pole())).collect();
+    set(&mut app, &all);
+    for _ in 0..3 {
+        app.update();
+    }
+    let line = networks(&app).at(poles[0]);
+    assert!(line.is_some());
+    assert!(poles.iter().all(|&pos| networks(&app).at(pos) == line));
+    assert_eq!(cables(&app).len(), poles.len() - 1);
+}
+
+/// Changes that weren't made yet count as if they were, and one taken back
+/// leaves those before and after it as they are.
+#[test]
+fn a_change_taken_back_counts_for_nothing() {
+    let networks = Networks::default();
+    let (a, b, c) = (v(0, 0, 0), v(5, 0, 0), v(9, 0, 0));
+    let mut edits = SpanEdits::default();
+    let ends = |edits: &SpanEdits| [a, b, c].map(|pos| edits.cables_at(&networks, pos));
+    edits.string(a, b);
+    edits.take_down(a, b);
+    assert_eq!(ends(&edits), [vec![], vec![], vec![]]);
+    edits.undo();
+    assert_eq!(ends(&edits), [vec![b], vec![a], vec![]]);
+    edits.string(b, c);
+    assert_eq!(ends(&edits), [vec![b], vec![a, c], vec![b]]);
+    assert_eq!(
+        edits.take(),
+        [SpanEdit::String(a, b), SpanEdit::String(b, c)]
+    );
+    assert_eq!(ends(&edits), [vec![], vec![], vec![]]);
+}
+
+/// Of very many poles in reach, each looks at only so many, the nearest.
+#[test]
+fn a_pole_looks_at_the_nearest_others() {
+    let far = MOST_LOOKED_AT as i32 + 10;
+    let others = (1..=far)
+        .rev()
+        .map(|x| (f64::from(x), IVec3::ZERO, v(x, 0, 0)));
+    let apart: Vec<i32> = nearest(others.collect()).iter().map(|at| at.2.x).collect();
+    assert_eq!(apart, (1..=MOST_LOOKED_AT as i32).collect::<Vec<_>>());
+}
+
 /// Very many poles at once are strung over several updates, every one of
-/// them, and each looks at only so many others.
+/// them.
 #[test]
 fn very_many_poles_are_strung_a_few_at_a_time() {
     let mut app = app();
@@ -440,12 +492,23 @@ fn very_many_poles_are_strung_a_few_at_a_time() {
         .filter(|at| apart(at.x, at.y, at.z))
         .collect();
     assert!(poles.len() > MOST_AT_ONCE);
-    let all: Vec<_> = poles.iter().map(|&pos| (pos, pole())).collect();
-    set(&mut app, &all);
-    for _ in 0..3 {
-        app.update();
-    }
-    assert!(app.world().resource::<NewPoles>().0.is_empty());
+    let all = poles.clone();
+    app.world_mut()
+        .run_system_once(move |mut world: Voxels| {
+            for &pos in &all {
+                assert!(world.set(pos, pole()));
+            }
+        })
+        .unwrap();
+    let waiting: Vec<usize> = (0..6)
+        .map(|_| {
+            app.update();
+            app.world().resource::<NewPoles>().0.len()
+        })
+        .collect();
+    let most = waiting.iter().copied().max();
+    assert_eq!(most, Some(poles.len() - MOST_AT_ONCE), "{waiting:?}");
+    assert_eq!(waiting.last(), Some(&0));
     let left = (poles.iter()).filter(|&&pos| networks(&app).spans(pos).is_empty());
     assert_eq!(left.count(), 0);
 }
