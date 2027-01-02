@@ -6,7 +6,13 @@
 //! Which way: along a power line, the way the last second's energy went;
 //! along pipes and tubes, from what gives to what takes, by their ports.
 
-use bevy::{ecs::system::SystemParam, platform::collections::HashSet, prelude::*};
+use std::sync::{Arc, Mutex, PoisonError};
+
+use bevy::{
+    ecs::system::SystemParam,
+    platform::collections::{HashMap, HashSet},
+    prelude::*,
+};
 
 use super::{Connection, SendSystems};
 use crate::{
@@ -14,7 +20,7 @@ use crate::{
     fluid_network::FluidMoved,
     machine::{MachinePortRef, MachinePorts, Ports},
     network::{
-        Carried, ItemsSent, NetworkClock, NetworkId, NetworkLimits, Networks,
+        Carried, ItemsSent, Network, NetworkClock, NetworkId, NetworkLimits, Networks,
         energy::EnergyReport,
         item_rate,
         routing::{Ends, Flows, Layout, Layouts, WORK, flows},
@@ -42,6 +48,11 @@ const FAR: i32 = 48;
 const MOST_RUNS: usize = 256;
 /// How many turns and ends of rows one view has at most.
 const MOST_POINTS: usize = 4096;
+/// How many machines' ports one has at most, nearest first.
+const MOST_PORTS: usize = 512;
+/// How many network ticks what goes along a line is gone by for, by every
+/// player who looks at it, before it's worked out again.
+const KEPT: u64 = 5;
 /// How much of what a line can carry counts as full.
 const NEARLY: f64 = 0.95;
 
@@ -49,7 +60,8 @@ pub struct LineViewPlugin;
 
 impl Plugin for LineViewPlugin {
     fn build(&self, app: &mut App) {
-        app.register_required_components::<Connection, Shown>()
+        app.init_resource::<Seen>()
+            .register_required_components::<Connection, Shown>()
             .add_systems(Last, show_lines.in_set(SendSystems));
     }
 }
@@ -104,6 +116,20 @@ fn show_lines(
     }
 }
 
+/// What went along the lines that players have looked at lately, so that
+/// working it out is done once however many look, or how fast they look
+/// around: behind a lock, as [`Layouts`] is.
+#[derive(Resource, Debug, Default)]
+struct Seen(Mutex<SeenFlows>);
+
+#[derive(Debug, Default)]
+struct SeenFlows {
+    /// The networks' revision they're of.
+    revision: u64,
+    /// Each with the network tick it was worked out on.
+    flows: HashMap<NetworkId, (u64, Arc<Flows>)>,
+}
+
 /// How much more a view has room for.
 struct Left {
     runs: usize,
@@ -124,6 +150,7 @@ pub(crate) struct Lines<'w, 's> {
     content: Res<'w, Content>,
     networks: Res<'w, Networks>,
     layouts: Res<'w, Layouts>,
+    seen: Res<'w, Seen>,
     clock: Res<'w, NetworkClock>,
     limits: Res<'w, NetworkLimits>,
     energy: Res<'w, EnergyReport>,
@@ -145,9 +172,38 @@ impl Lines<'_, '_> {
     /// `id` in the last second.
     pub(crate) fn through(&self, id: NetworkId, pos: IVec3) -> Option<u64> {
         let layout = self.layouts.get(&self.networks, &self.content, id)?;
-        let (gave, took) = self.energy_ends(id, &layout);
-        let flows = flows(&layout, &gave, &took, |watts| watts, WORK);
-        Some(layout.through(&flows, pos))
+        Some(layout.through(&self.flows(id, &layout), pos))
+    }
+
+    /// What goes along each part of network `id`: what went, of energy, and
+    /// of items and fluids just which way.
+    fn flows(&self, id: NetworkId, layout: &Layout) -> Arc<Flows> {
+        let mut seen = self.seen.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if seen.revision != self.networks.revision() {
+            seen.revision = self.networks.revision();
+            seen.flows.clear();
+        }
+        let now = self.clock.ticks;
+        if let Some((at, flows)) = seen.flows.get(&id)
+            && now < at + KEPT
+        {
+            return flows.clone();
+        }
+        let kind = self.networks.get(id).map(Network::kind);
+        let flows = Arc::new(match kind.map(|kind| self.content.networks[kind].solver) {
+            Some(Solver::Energy) => {
+                let (gave, took) = self.energy_ends(id, layout);
+                flows(layout, &gave, &took, |watts| watts, WORK)
+            }
+            // (Only which way, so as if they pass on anything.)
+            Some(Solver::Fluid | Solver::Item) => {
+                let (gave, took) = self.even_ends(id, layout);
+                flows(layout, &gave, &took, |_| u64::MAX, WORK)
+            }
+            None => Flows::default(),
+        });
+        seen.flows.insert(id, (now, flows.clone()));
+        flows
     }
 
     /// What each machine on the power line `id` gave and took in the last
@@ -248,6 +304,11 @@ impl Lines<'_, '_> {
                 });
             }
         }
+        if view.ports.len() > MOST_PORTS {
+            let from = |port: &LinePort| (port.pos.distance_squared(pos), port.pos.to_array());
+            view.ports.sort_by_key(from);
+            view.ports.truncate(MOST_PORTS);
+        }
         (view != LineView::default()).then_some(view)
     }
 
@@ -297,17 +358,7 @@ impl Lines<'_, '_> {
         trouble.sort_by_key(|at| (at.distance_squared(pos), at.to_array()));
         trouble.dedup();
         trouble.truncate(MOST_RUNS);
-        let Flows { runs: went, .. } = match solver {
-            Solver::Energy => {
-                let (gave, took) = self.energy_ends(id, &layout);
-                flows(&layout, &gave, &took, |watts| watts, WORK)
-            }
-            // (Only which way, so as if they pass on anything.)
-            Solver::Fluid | Solver::Item => {
-                let (gave, took) = self.even_ends(id, &layout);
-                flows(&layout, &gave, &took, |_| u64::MAX, WORK)
-            }
-        };
+        let flows = self.flows(id, &layout);
         let mut runs: Vec<(i32, usize)> = (layout.runs.iter().enumerate())
             .filter_map(|(i, run)| {
                 let ends = run.ends.map(|end| layout.joints[end].pos);
@@ -333,7 +384,7 @@ impl Lines<'_, '_> {
                 }
                 left.runs -= 1;
                 left.points -= path.len();
-                let way = went[i].signum() as i8;
+                let way = flows.runs[i].signum() as i8;
                 shown.push((i, LineRun { path, way }));
             }
         }

@@ -96,6 +96,7 @@ impl Plugin for NetworkCorePlugin {
             )
             .init_resource::<NetworkLimits>()
             .init_resource::<spans::NewPoles>()
+            .init_resource::<spans::SpanEdits>()
             .add_message::<NetworkChanged>()
             .add_systems(
                 Update,
@@ -135,6 +136,7 @@ fn update_networks(
     mut updates: MessageReader<PropertiesUpdated>,
     mut loaded: ResMut<LoadedChunks>,
     mut new_poles: ResMut<spans::NewPoles>,
+    mut cables: ResMut<spans::SpanEdits>,
     coords: Query<(&ChunkCoord, Has<SimulatedUntil>)>,
     chunks: Query<&Chunk>,
     map: Res<ChunkMap>,
@@ -199,18 +201,21 @@ fn update_networks(
         };
         // What was remembered of it is evaluated again, against what it
         // really holds.
-        dirty.extend(remembered.forget(coord.0));
+        let known = remembered.forget(coord.0);
         let origin = coord.origin();
         for (index, &state) in chunk.voxels().iter().enumerate() {
             if let Some(conduit) = content.conduit(state) {
                 let pos = origin + Chunk::position_of(index);
                 dirty.push(pos);
-                // One that grew with the land is strung as if placed.
-                if !saved && conduit.spans.is_some() {
+                // One that grew with the land is strung as if placed, the
+                // first time it's there: a player may have taken its cables
+                // down since, which saves nothing of its chunk.
+                if !saved && conduit.spans.is_some() && !known.contains(&pos) {
                     new_poles.0.push(pos);
                 }
             }
         }
+        dirty.extend(known);
         for side in Direction::ALL {
             let next = ChunkCoord(coord.0 + side.normal());
             for a in 0..=last {
@@ -223,7 +228,8 @@ fn update_networks(
             }
         }
     }
-    if dirty.is_empty() && !networks.has_span_edits() {
+    let cables = cables.take();
+    if dirty.is_empty() && cables.is_empty() {
         return;
     }
     let world = |pos: IVec3| -> Option<BlockState> {
@@ -239,7 +245,7 @@ fn update_networks(
     let revision = networks.revision();
     let changes = networks
         .bypass_change_detection()
-        .update(dirty, &content, world);
+        .update(dirty, cables, &content, world);
     if networks.revision() != revision {
         networks.set_changed();
     }

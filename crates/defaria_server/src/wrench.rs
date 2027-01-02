@@ -37,7 +37,7 @@ use crate::{
     connections::{Blocked, BlockedFaces},
     network::{
         Networks,
-        spans::{PickedPole, Refused, Used, use_pole},
+        spans::{PickedPole, Refused, SpanEdits, Used, use_pole},
     },
     server::{Connection, sides::OpenSides},
 };
@@ -60,6 +60,7 @@ impl Plugin for WrenchPlugin {
         app.register_block_entity_part::<BlockedFaces>()
             .register_required_components::<Connection, PickedPole>()
             .init_resource::<Networks>()
+            .init_resource::<SpanEdits>()
             .add_systems(Update, use_wrench.in_set(UseStep::Wrench));
     }
 }
@@ -155,7 +156,7 @@ fn aimed_at(
 fn words(used: Used, pole: String, name: impl Fn(BlockState) -> String) -> (String, String) {
     let refused = |why: String| format!("Can't string a cable: {why}");
     let title = match used {
-        Used::Picked => "Use the wrench on another to string a cable".into(),
+        Used::Picked => "Use the wrench on another to string or take down a cable".into(),
         Used::PickedInstead { apart, reach } => format!(
             "{} blocks from the last, and it reaches {reach}. This one's picked now",
             apart.ceil()
@@ -195,7 +196,8 @@ fn use_wrench(
             &mut PickedPole,
         )>,
     )>,
-    mut networks: ResMut<Networks>,
+    networks: Res<Networks>,
+    mut cables: ResMut<SpanEdits>,
     content: Res<Content>,
     voxels: Voxels,
     index: Res<BlockEntities>,
@@ -249,10 +251,7 @@ fn use_wrench(
             }
             continue;
         }
-        let is_pole = (voxels
-            .get(hit.block)
-            .and_then(|state| content.conduit(state)))
-        .is_some_and(|conduit| conduit.spans.is_some());
+        let is_pole = (voxels.get(hit.block)).is_some_and(|state| content.spans(state).is_some());
         if is_pole
             && !using.sneak
             && let Some((mut connection, _, inventory, mode, mut picked)) = player
@@ -261,7 +260,8 @@ fn use_wrench(
                 continue;
             }
             let used = use_pole(
-                &mut networks,
+                &networks,
+                &mut cables,
                 &content,
                 |pos| voxels.get(pos),
                 &mut picked.0,

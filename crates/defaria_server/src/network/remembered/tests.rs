@@ -701,3 +701,28 @@ fn poles_no_mod_defines_come_back_with_their_cable() {
     ticks(&mut app, 5);
     assert_eq!(cables(&app), [(ends[0], ends[1])]);
 }
+
+/// A cable a player took down is still down when the world's opened again.
+#[test]
+fn a_cable_taken_down_stays_down() {
+    let folder = temp_folder("cable-down");
+    let mut first = app(Some(&folder), HOME);
+    let pole = block("power_pole");
+    let at = |x: i32| HOME.as_ivec3() + IVec3::X * x;
+    set(&mut first, &[(at(0), pole), (at(10), pole)]);
+    ticks(&mut first, 20);
+    let cables = |app: &App| app.world().resource::<Networks>().cables().count();
+    assert_eq!(cables(&first), 1);
+    (first.world_mut().resource_mut::<SpanEdits>()).take_down(at(0), at(10));
+    ticks(&mut first, 5);
+    assert_eq!(cables(&first), 0);
+    first.world_mut().write_message(AppExit::Success);
+    first.update();
+    drop(first);
+
+    let mut again = app(Some(&folder), HOME);
+    until(&mut again, "loaded", |app| loaded(app, at(10)));
+    ticks(&mut again, 20);
+    assert!(again.world().resource::<Networks>().has(at(10)));
+    assert_eq!(cables(&again), 0);
+}

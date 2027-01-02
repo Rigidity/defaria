@@ -10,7 +10,7 @@ use crate::{connections::ConnectionsPlugin, network::NetworkCorePlugin};
 use defaria_core::world::Voxels;
 use defaria_core::{
     content::{block, fixture},
-    testing::{chunk_app, insert_chunk},
+    testing::{chunk_app, insert_chunk, unload_chunk},
     world::Chunk,
 };
 
@@ -61,9 +61,12 @@ fn use_on(app: &mut App, picked: &mut Option<IVec3>, pos: IVec3) -> Used {
     let (used, now) = app
         .world_mut()
         .run_system_once(
-            move |mut networks: ResMut<Networks>, content: Res<Content>, voxels: Voxels| {
+            move |networks: Res<Networks>,
+                  mut edits: ResMut<SpanEdits>,
+                  content: Res<Content>,
+                  voxels: Voxels| {
                 let voxel = |pos| voxels.get(pos);
-                let used = use_pole(&mut networks, &content, voxel, &mut had, pos);
+                let used = use_pole(&networks, &mut edits, &content, voxel, &mut had, pos);
                 (used, had)
             },
         )
@@ -238,9 +241,9 @@ fn a_full_pole_takes_no_more() {
     // They're strung to each other by now; taken down, they're four lines.
     let strung = cables(&app);
     app.world_mut()
-        .run_system_once(move |mut networks: ResMut<Networks>| {
+        .run_system_once(move |mut edits: ResMut<SpanEdits>| {
             for &(a, b) in &strung {
-                networks.unstring(a, b);
+                edits.take_down(a, b);
             }
         })
         .unwrap();
@@ -279,4 +282,120 @@ fn a_mast_grows_towards_a_full_pole() {
         assert_eq!(networks(&app).spans(full).len(), 3);
         assert_eq!(networks(&app).len(), 1);
     }
+}
+
+/// Masts at both ends of a cable that change at once keep the one cable
+/// between them, top to top, over a chunk's edge too.
+#[test]
+fn both_masts_of_a_cable_change_at_once() {
+    let (a, b) = (v(4, 15, 4), v(12, 15, 4));
+    let up = IVec3::Y;
+    let mut app = app();
+    insert_chunk(&mut app, v(0, 1, 0), Chunk::default());
+    set(&mut app, &[(a, pole()), (b, pole())]);
+    assert_eq!(cables(&app), [(a, b)]);
+    set(&mut app, &[(a + up, pole()), (b + up, pole())]);
+    assert_eq!(cables(&app), [(a + up, b + up)]);
+    let tops = [a + up, b + up].map(|pos| (pos, BlockState::AIR));
+    set(&mut app, &tops);
+    assert_eq!(cables(&app), [(a, b)]);
+    assert_eq!(networks(&app).len(), 1);
+
+    // Masts the land grew with, whose lower part loads first.
+    let [mut low, mut high] = [Chunk::default(), Chunk::default()];
+    for (x, y) in [4, 12]
+        .into_iter()
+        .flat_map(|x| (0..3).map(move |y| (x, y)))
+    {
+        low.set(x, y + 13, 4, pole());
+        high.set(x, y, 4, pole());
+    }
+    for (y, chunk) in [(0, low), (1, high)] {
+        insert_chunk(&mut app, v(0, y, 9), chunk);
+        for _ in 0..3 {
+            app.update();
+        }
+    }
+    let z = 9 * 16 + 4;
+    assert_eq!(cables(&app), [(a, b), (v(4, 18, z), v(12, 18, z))]);
+}
+
+/// Poles that come at once are strung in a row, each to the next, in
+/// whichever order they come.
+#[test]
+fn a_row_put_down_at_once_is_strung_one_to_the_next() {
+    let row = [0, 8, 15].map(|x| v(x, 4, 4));
+    for order in [[0, 1, 2], [2, 0, 1]] {
+        let mut app = app();
+        set(&mut app, &order.map(|i| (row[i], pole())));
+        assert_eq!(cables(&app), [(row[0], row[1]), (row[1], row[2])]);
+    }
+}
+
+/// Changes made before the networks are next updated go by each other: a
+/// pole with room for one more takes one of two.
+#[test]
+fn cables_strung_at_once_dont_overfill_a_pole() {
+    let mut app = app();
+    let middle = v(8, 4, 8);
+    let round = [v(2, 4, 8), v(14, 4, 8), v(8, 4, 2), v(8, 4, 14)];
+    set(&mut app, &round.map(|pos| (pos, pole())));
+    set(&mut app, &[(middle, pole())]);
+    let strung = cables(&app);
+    app.world_mut()
+        .run_system_once(move |mut edits: ResMut<SpanEdits>| {
+            for &(a, b) in &strung {
+                edits.take_down(a, b);
+            }
+        })
+        .unwrap();
+    app.update();
+    let used = app
+        .world_mut()
+        .run_system_once(
+            move |networks: Res<Networks>,
+                  mut edits: ResMut<SpanEdits>,
+                  content: Res<Content>,
+                  voxels: Voxels| {
+                let voxel = |pos| voxels.get(pos);
+                (round.iter())
+                    .map(|&pos| {
+                        let mut picked = Some(pos);
+                        use_pole(&networks, &mut edits, &content, voxel, &mut picked, middle)
+                    })
+                    .collect::<Vec<Used>>()
+            },
+        )
+        .unwrap();
+    app.update();
+    assert_eq!(used[..3], [Used::Strung, Used::Strung, Used::Strung]);
+    assert!(matches!(used[3], Used::Refused(Refused::Full { .. })));
+    assert_eq!(networks(&app).spans(middle).len(), 3);
+}
+
+/// A cable taken down between poles that grew with the land stays down when
+/// their chunk loads again, unedited.
+#[test]
+fn poles_the_land_grew_with_are_strung_once() {
+    let (a, b) = (v(2, 4, 2), v(10, 4, 2));
+    let mut app = app();
+    let mut land = Chunk::default();
+    for pos in [a, b] {
+        land.set(pos.x as usize, pos.y as usize, pos.z as usize, pole());
+    }
+    let (coord, low) = (v(0, 0, 9), IVec3::Z * 9 * 16);
+    insert_chunk(&mut app, coord, land.clone());
+    for _ in 0..3 {
+        app.update();
+    }
+    assert_eq!(cables(&app), [(a + low, b + low)]);
+    let mut picked = Some(a + low);
+    assert_eq!(use_on(&mut app, &mut picked, b + low), Used::TakenDown);
+    unload_chunk(&mut app, coord);
+    insert_chunk(&mut app, coord, land);
+    for _ in 0..3 {
+        app.update();
+    }
+    assert!(networks(&app).has(b + low));
+    assert_eq!(cables(&app), []);
 }

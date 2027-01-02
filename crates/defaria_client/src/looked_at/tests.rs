@@ -626,7 +626,7 @@ fn a_machine_says_what_its_told_to_make_and_what_it_waits_for() {
     let [stick, planks] =
         ["fixture:stick", "fixture:planks"].map(|id| fixture().default_item(id).unwrap());
     let name = |item| fixture().item_name(item).unwrap();
-    let says = |status, lacks, stored| {
+    let says = |status, lacks, more_lacks, stored| {
         let of = machine(MachineDoing {
             progress: Some(RecipeProgress {
                 status,
@@ -637,18 +637,24 @@ fn a_machine_says_what_its_told_to_make_and_what_it_waits_for() {
                 capacity: 1000,
                 ..default()
             }),
-            makes: Some(defaria_core::looked_at::Chosen { item: stick, lacks }),
+            makes: Some(defaria_core::looked_at::Chosen {
+                item: stick,
+                lacks,
+                more_lacks,
+            }),
             line: Some(default()),
             ..default()
         });
         words("assembler", of)
     };
-    let waiting = says(RecipeStatus::Idle, Some((planks, 2)), 500);
+    let waiting = says(RecipeStatus::Idle, Some((planks, 2)), 0, 500);
     let makes = format!("Makes: {}", name(stick));
     let waits = format!("Waiting for 2 {}", name(planks));
-    assert_eq!(waiting[..2], [makes.clone(), waits]);
-    let full = says(RecipeStatus::OutputFull, Some((planks, 2)), 500);
+    assert_eq!(waiting[..2], [makes.clone(), waits.clone()]);
+    let both = says(RecipeStatus::Idle, Some((planks, 2)), 1, 500);
+    assert_eq!(both[1], format!("{waits} and 1 other item"));
+    let full = says(RecipeStatus::OutputFull, Some((planks, 2)), 0, 500);
     assert_eq!(full[..2], [makes.clone(), "Output full".to_owned()]);
-    let dark = says(RecipeStatus::Idle, None, 0);
+    let dark = says(RecipeStatus::Idle, None, 0, 0);
     assert_eq!(dark[..2], [makes, "No power on its line".to_owned()]);
 }

@@ -420,10 +420,14 @@ fn a_wrench_strings_cables_between_poles() {
         );
     };
     assert_eq!(cables(&app), 1, "strung as they were placed");
+    // And what the player sees.
+    let hanging = |app: &mut App| super::menus::count::<defaria_client::cables::Hanging>(app);
+    assert_eq!(hanging(&mut app), 1);
     for left in [0, 1] {
         click(&mut app, 64.5);
         click(&mut app, 70.5);
         assert_eq!(cables(&app), left);
+        assert_eq!(hanging(&mut app), left);
     }
 
     // A wrench in the hotbar that a survival player doesn't have.
@@ -434,6 +438,39 @@ fn a_wrench_strings_cables_between_poles() {
     click(&mut app, 64.5);
     click(&mut app, 70.5);
     assert_eq!(cables(&app), 1);
+}
+
+/// Shift and a wrench on a pole closes the side it's aimed at, as on a wire,
+/// and picks no pole.
+#[test]
+fn shift_and_a_wrench_closes_a_poles_side() {
+    use crate::headless::{run_more, server_world, settle};
+    use defaria_server::network::spans::PickedPole;
+    let mut app = test_game(Script::parse("").unwrap());
+    settle(&mut app);
+    run_more(
+        &mut app,
+        "fill 48 20 46 58 26 54 air\n\
+         fill 52 20 50 52 20 50 power_pole\n\
+         fill 53 20 50 53 20 50 wire\n\
+         camera 52.9 23 50.5 0 -89.4\n\
+         hotbar 1 wrench\n\
+         hold MouseLeft 1\n\
+         wait 3\n\
+         press ShiftLeft\n\
+         hold MouseRight 1\n\
+         release ShiftLeft\n\
+         wait 4",
+    );
+    let mut east = BlockedFaces::default();
+    east.toggle(E);
+    assert_eq!(faces(&app, IVec3::new(52, 20, 50)), Some(east));
+    let networks = server_world(&app).resource::<Networks>();
+    let at = |x| networks.at(IVec3::new(x, 20, 50)).unwrap();
+    assert_ne!(at(52), at(53));
+    let world = crate::headless::server(&mut app);
+    let picked = world.query::<&PickedPole>().single(world).unwrap();
+    assert_eq!(picked.0, None);
 }
 
 /// The whole game: mining the top of a mast hands its cables down.

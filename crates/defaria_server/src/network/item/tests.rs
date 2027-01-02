@@ -2444,3 +2444,30 @@ fn items_turned_away_go_to_the_storage_thats_for_them() {
     assert_eq!(held(&app, &[far], planks()), 4);
     assert_eq!(held(&app, &[near], planks()), 0);
 }
+
+/// What's on its way to storage down a tube counts towards the most it's
+/// told to hold.
+#[test]
+fn the_most_counts_whats_on_its_way() {
+    use defaria_core::machine::Keep;
+    let mut app = app();
+    let line = line(&mut app, IVec3::new(0, 50, -5), 6);
+    // Down into the store's top from over it.
+    set(&mut app, line.to, BlockState::AIR);
+    set(&mut app, line.to, state("fixture:tube"));
+    let store_at = line.to - IVec3::Y;
+    set(&mut app, store_at, state("fixture:store"));
+    let store = (app.world().resource::<BlockEntities>())
+        .get(store_at)
+        .unwrap();
+    let mut orders = app.world_mut().get_mut::<Orders>(store).unwrap();
+    let keep = Keep {
+        most: Some(3),
+        ..default()
+    };
+    orders.keep.insert(0, keep);
+    fill(&mut app, line.from, ItemStack::new(planks(), 20));
+    run_ticks(&mut app, 400);
+    assert_eq!(held(&app, &[store_at], planks()), 3);
+    assert_eq!(held(&app, &[line.from], planks()), 17);
+}

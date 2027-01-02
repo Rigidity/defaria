@@ -104,6 +104,7 @@ impl Plugin for EnergyPlugin {
         );
         app.init_resource::<EnergyReport>()
             .init_resource::<Layouts>()
+            .init_resource::<routing::Budget>()
             .register_type::<EnergyMoved>()
             .register_required_components::<EnergyBuffer, EnergyMoved>()
             .add_systems(
@@ -481,6 +482,7 @@ fn solve(
     ports: Res<MachinePorts>,
     limits: Res<NetworkLimits>,
     layouts: Res<Layouts>,
+    budget: Res<routing::Budget>,
     mut buffers: Query<
         (&mut EnergyBuffer, &mut EnergyMoved, Option<&EnergyNeed>),
         Without<crate::simulation::Frozen>,
@@ -494,7 +496,7 @@ fn solve(
         .collect();
     ids.sort();
     report.networks.retain(|id, _| networks.get(*id).is_some());
-    let mut work = routing::WORK;
+    let mut work = budget.0;
     for id in ids {
         let network = networks.get(id).unwrap();
         let limit = limits.0.get(&id).map(watts);

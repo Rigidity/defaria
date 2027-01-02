@@ -93,6 +93,8 @@ pub struct Chosen {
     /// The first thing it takes that it hasn't enough of, and how many
     /// more.
     pub lacks: Option<(ItemState, u32)>,
+    /// How many other things it hasn't enough of.
+    pub more_lacks: u32,
 }
 
 /// What a machine does on a power line.

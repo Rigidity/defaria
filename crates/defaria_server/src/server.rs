@@ -26,6 +26,7 @@ use crate::{
     block_entity::BlockEntities,
     mining::SwitchTools,
     ship::OpenShip,
+    stats::Dead,
     streaming::{ChunkLoader, ChunkUnloaded, Chunks, loader_chunk},
     tool_heat::ToolHeated,
 };
@@ -45,7 +46,7 @@ use defaria_core::{
     mining::{HitBlocked, Mining},
     net::{Bind, ClientMessage, MachineContents, PlayerState, ServerLink, ServerMessage, Transfer},
     physics::Body,
-    player::{Look, MovedByInputs, player},
+    player::{Eyes, Look, MovedByInputs, player},
     recipe::RecipeProgress,
     replication::{Kind, Replicated},
     streaming::{Reach, StreamingSettings, StreamingStatus},
@@ -1049,8 +1050,15 @@ fn send_look(mut commands: Commands, mut players: Query<(Entity, &mut Connection
     }
 }
 
+/// How much further than they can reach a player may be from the machine
+/// whose screen they have open, in blocks: they may have jumped to open it,
+/// or be carried a little by water.
+const LEEWAY: f64 = 2.0;
+
 /// Sends a client with a machine's screen open what the machine holds
-/// when it changes, and closes the screen when the machine goes.
+/// when it changes, and closes the screen when the machine goes or the
+/// player dies or is taken out of its reach: what they ask of it then is
+/// refused.
 fn send_machine_contents(
     content: Res<Content>,
     voxels: Voxels,
@@ -1065,15 +1073,22 @@ fn send_machine_contents(
         Option<&MachineStatus>,
         Option<&Orders>,
     )>,
-    mut connections: Query<&mut Connection>,
+    mut connections: Query<(&mut Connection, Option<Eyes>, Has<Dead>)>,
 ) {
-    for mut connection in &mut connections {
+    for (mut connection, eyes, dead) in &mut connections {
         let Some((pos, last)) = connection.machine.clone() else {
             continue;
         };
-        let machine = voxels
-            .get(pos)
-            .is_some_and(|state| content.machine(state).is_some());
+        let near = eyes.is_none_or(|eyes| {
+            let (eyes, min) = (eyes.transform().translation, pos.as_dvec3());
+            let apart = eyes.distance(eyes.clamp(min, min + bevy::math::DVec3::ONE));
+            apart <= f64::from(content.player_rules().reach) + LEEWAY
+        });
+        let machine = !dead
+            && near
+            && voxels
+                .get(pos)
+                .is_some_and(|state| content.machine(state).is_some());
         let parts = index.get(pos).and_then(|entity| parts.get(entity).ok());
         let (true, Some((slots, tanks, energy, progress, active, burning, status, orders))) =
             (machine, parts)

@@ -325,7 +325,7 @@ fn list_makes(
             continue;
         };
         let mut rows = makes(&content, machine, known);
-        let none_known = rows.is_empty();
+        let (none_known, choose) = (rows.is_empty(), list.choose);
         rows.retain(|row| {
             filter.0.is_empty()
                 || (row.iter().flatten())
@@ -354,6 +354,7 @@ fn list_makes(
             .with_children(|list| {
                 if rows.is_empty() {
                     let text = match none_known {
+                        true if choose => "Pick up what something's made of to learn to make it.",
                         true => "Nothing you know of yet.",
                         false => "Nothing matches.",
                     };
@@ -766,13 +767,13 @@ fn show_chosen(
     theme: Res<UiTheme>,
     screen: Option<Single<&MachineScreen>>,
     machines: Query<(&Orders, &Slots, Option<&RecipeProgress>)>,
-    lists: Query<&MakesList>,
+    lists: Query<(&MakesList, &ListFilter)>,
     mut lines: Query<(&mut Text, &mut TextColor), With<ChosenText>>,
     mut rows: Query<(&MakesRow, &mut Tooltip)>,
 ) {
-    if !lists.iter().any(|list| list.choose) {
+    let Some((_, filter)) = lists.iter().find(|(list, _)| list.choose) else {
         return;
-    }
+    };
     let Some(screen) = screen else {
         return;
     };
@@ -785,6 +786,10 @@ fn show_chosen(
     let makes = (orders.recipes(&content, machine)).find_map(|recipe| recipe.makes());
     let running = progress.is_some_and(|progress| progress.recipe.is_some());
     let (says, color) = match makes {
+        // The list says how to learn to.
+        None if rows.is_empty() && filter.0.is_empty() => {
+            ("Nothing to make yet".to_owned(), theme.text_dim)
+        }
         None => ("Pick something for it to make".to_owned(), theme.made_first),
         Some(item) => {
             let lacks = orders.lacks(&content, machine, slots);

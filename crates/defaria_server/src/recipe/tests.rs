@@ -23,6 +23,8 @@ use defaria_core::{
 struct Held {
     progress: RecipeProgress,
     holdings: Holdings,
+    /// What it's told to make.
+    make: Vec<String>,
 }
 
 impl Held {
@@ -37,13 +39,22 @@ impl Held {
                 energy: EnergyBuffer::new(state, content),
                 ..default()
             },
+            make: Vec::new(),
         }
     }
 
     /// Runs `n` ticks, returning how many it was running for.
     fn run(&mut self, n: u32) -> u32 {
         (0..n)
-            .filter(|_| step(fixture(), &mut self.progress, &mut self.holdings, &mut 0))
+            .filter(|_| {
+                step(
+                    fixture(),
+                    &mut self.progress,
+                    &mut self.holdings,
+                    &self.make,
+                    &mut 0,
+                )
+            })
             .count() as u32
     }
 
@@ -119,6 +130,7 @@ fn a_furnace_smelts_an_ore_to_completion() {
         fixture(),
         &mut furnace.progress,
         &mut furnace.holdings,
+        &[],
         &mut 0
     ));
     assert_eq!(furnace.slot("output"), Some(ItemStack::new(ingot(IRON), 1)));
@@ -207,6 +219,7 @@ fn a_full_output_stops_the_furnace() {
         fixture(),
         &mut furnace.progress,
         &mut furnace.holdings,
+        &[],
         &mut 0
     ));
     assert_eq!(furnace.slot("output").unwrap().count, 100);
@@ -254,7 +267,7 @@ fn a_separator_stops_until_its_rock_is_taken() {
     let mut run = |holdings: &mut Holdings, seconds: u32| {
         for _ in 0..seconds * defaria_core::network::TICKS_PER_SECOND {
             holdings.energy.as_mut().unwrap().stored = 10_000;
-            step(&content, &mut progress, holdings, &mut 0);
+            step(&content, &mut progress, holdings, &[], &mut 0);
         }
         progress.status
     };
@@ -333,7 +346,7 @@ fn a_machine_has_its_own_speed_and_energy() {
 
         for tick in 1..ticks {
             assert!(
-                step(&content, &mut progress, &mut holdings, &mut 0),
+                step(&content, &mut progress, &mut holdings, &[], &mut 0),
                 "{name}"
             );
             assert_eq!((progress.ticks, progress.total), (tick, ticks), "{name}");
@@ -345,7 +358,7 @@ fn a_machine_has_its_own_speed_and_energy() {
                 progress = loaded;
             }
         }
-        step(&content, &mut progress, &mut holdings, &mut 0);
+        step(&content, &mut progress, &mut holdings, &[], &mut 0);
         let output = |slots: &Slots| slots.group("output").unwrap().slots[0].clone();
         let iron = content.item("fixture:ingot").unwrap();
         let iron = iron.state(&[("metal", IRON)]).unwrap();
@@ -417,7 +430,7 @@ fn a_waiting_furnace_asks_for_the_recipe_it_would_start() {
         .group_mut("input")
         .unwrap()
         .insert(content, ItemStack::new(ore, 1));
-    assert!(!step(content, &mut progress, &mut holdings, &mut 0));
+    assert!(!step(content, &mut progress, &mut holdings, &[], &mut 0));
     assert_eq!(progress.status, RecipeStatus::NoEnergy);
     // The iron recipe's first tick, 2 kJ over 80 ticks; not the planks'
     // 5 kJ.
@@ -431,11 +444,11 @@ fn a_waiting_furnace_asks_for_the_recipe_it_would_start() {
         content,
         ItemStack::new(glass, defaria_core::machine::SLOT_SIZE),
     );
-    assert!(!step(content, &mut progress, &mut holdings, &mut 0));
+    assert!(!step(content, &mut progress, &mut holdings, &[], &mut 0));
     assert_eq!(progress.status, RecipeStatus::NoEnergy);
     assert_eq!(progress.energy_need(content), 50);
     holdings.energy.as_mut().unwrap().stored = 50;
-    assert!(step(content, &mut progress, &mut holdings, &mut 0));
+    assert!(step(content, &mut progress, &mut holdings, &[], &mut 0));
     assert_eq!(progress.recipe.as_deref(), Some("test:spark"));
     assert_eq!(progress.energy_need(content), 50);
 }
@@ -1013,7 +1026,7 @@ fn a_machine_keeps_what_it_keeps_and_rolls_its_outputs() {
     let mut glasses = 0;
     for _ in 0..40 {
         // Empties the outputs, to count what each recipe gave.
-        step(&content, &mut progress, &mut holdings, &mut rng);
+        step(&content, &mut progress, &mut holdings, &[], &mut rng);
         let output = holdings
             .slots
             .as_mut()
@@ -1126,7 +1139,7 @@ fn a_recipe_leaves_a_crate_with_things_in_it() {
     input.slots[0] = Some(full.clone());
     let mut run = |holdings: &mut Holdings| {
         for _ in 0..40 {
-            step(&content, &mut progress, holdings, &mut 0);
+            step(&content, &mut progress, holdings, &[], &mut 0);
         }
         let slots = holdings.slots.as_ref().unwrap();
         (
@@ -1145,7 +1158,6 @@ fn a_recipe_leaves_a_crate_with_things_in_it() {
 /// anything up, and goes on once there's room.
 #[test]
 fn a_machine_makes_only_what_its_told() {
-    use std::sync::Arc;
     let planks = |wood| {
         let planks = fixture().item("fixture:planks").unwrap();
         planks.state(&[("wood", wood)]).unwrap()
@@ -1159,7 +1171,7 @@ fn a_machine_makes_only_what_its_told() {
     assert_eq!(machine.progress.status, RecipeStatus::NothingChosen);
 
     let sticks = "fixture:sticks[wood=fixture:oak]";
-    machine.holdings.make = Arc::new(vec![sticks.into()]);
+    machine.make = vec![sticks.into()];
     machine.run(2000);
     // One slot of sticks, and no planks gone but those they took.
     let made = machine.slot("output").unwrap().count;
@@ -1186,7 +1198,7 @@ fn a_machines_own_power_is_paid_for() {
     let planks = fixture().item("fixture:planks").unwrap();
     let oak = planks.state(&[("wood", "fixture:oak")]).unwrap();
     let mut machine = Held::new("assembler");
-    machine.holdings.make = std::sync::Arc::new(vec!["fixture:sticks[wood=fixture:oak]".into()]);
+    machine.make = vec!["fixture:sticks[wood=fixture:oak]".into()];
     machine.put("input", oak, 2);
     assert_eq!(machine.run(50), 0);
     assert_eq!(machine.progress.status, RecipeStatus::NoEnergy);

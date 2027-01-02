@@ -2235,3 +2235,45 @@ fn a_row_goes_on_with_what_is_in_the_machine() {
     assert_eq!(carried(&mut app, lamp), lamps - 2);
     assert_eq!(carried(&mut app, stone), stones);
 }
+
+/// A machine's screen closes as its player is taken out of its reach, or
+/// dies, and what they ask of it after is refused, whatever their game says.
+#[test]
+fn the_screen_closes_out_of_reach() {
+    use defaria_client::net::ToServer;
+    use defaria_core::net::{ClientMessage, Transfer};
+
+    let mut app = game();
+    let ore = ore(&app);
+    let put = |app: &mut App| {
+        let transfer = Transfer::IntoMachine {
+            kind: ItemStack::one(ore),
+            count: 1,
+            first: None,
+        };
+        app.world_mut()
+            .write_message(ToServer(ClientMessage::Transfer(transfer)));
+        run_more(app, "wait 3");
+    };
+    open(&mut app);
+    put(&mut app);
+    assert_eq!(input(&app), Some(ItemStack::new(ore, 1)));
+    // A step back is fine.
+    run_more(&mut app, "camera 64.5 70.5 93.5 0 0\nwait 5");
+    assert!(is_open(&mut app));
+    run_more(&mut app, "camera 64.5 70.5 110.5 0 0\nwait 5");
+    assert!(!is_open(&mut app));
+    put(&mut app);
+    assert_eq!(input(&app), Some(ItemStack::new(ore, 1)));
+
+    run_more(&mut app, "camera 64.5 70.5 92.5 0 0\nwait 5");
+    open(&mut app);
+    let server = crate::headless::server(&mut app);
+    let mut players = server.query_filtered::<Entity, With<defaria_core::player::Player>>();
+    let player = players.single(server).unwrap();
+    server
+        .entity_mut(player)
+        .insert(defaria_server::stats::Dead("Fell".into()));
+    run_more(&mut app, "wait 3");
+    assert!(!is_open(&mut app));
+}

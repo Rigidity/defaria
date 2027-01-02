@@ -37,7 +37,7 @@ use defaria_core::{
     world::{Chunk, ChunkCoord, ChunkMap, KeptVoxel},
 };
 
-use super::Networks;
+use super::{Networks, spans::SpanEdits};
 use crate::{
     fluid_network::pipes::is_fluid_conduit,
     save::chunk::StateNames,
@@ -343,7 +343,7 @@ pub(super) fn open_conduits(
     source: Option<Res<WorldSource>>,
     content: Res<Content>,
     mut remembered: ResMut<RememberedConduits>,
-    mut networks: ResMut<Networks>,
+    mut cables: ResMut<SpanEdits>,
 ) {
     let Some((folder, names)) = source.as_deref().and_then(conduit_file) else {
         return;
@@ -374,7 +374,7 @@ pub(super) fn open_conduits(
         if gone.contains(&a) || gone.contains(&b) {
             remembered.gone_spans.push((a, b));
         } else {
-            networks.string(a, b);
+            cables.string(a, b);
         }
     }
     remembered.gone = saved.gone;

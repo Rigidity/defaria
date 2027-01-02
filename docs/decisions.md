@@ -22,7 +22,8 @@ took everything, and nothing in the world showed which way a line ran.
   routed and the old rules give the answer; past that, the network is boiled
   down to its joints and runs and solved by augmenting paths, all lines
   together within a fixed amount of work a tick (`routing::WORK`). One that
-  would take more goes by its weakest wire, as it did before.
+  would take more goes by its weakest wire, as it did before. Nothing tells
+  the player that: it takes a floor of hundreds of wires.
   This one is the engine's, so the base game has it too.
 - *A machine told what to make* (`recipes.choose`) and *storage told what
   to keep* (`storage`) go by one part, `Orders`, set on the machine's

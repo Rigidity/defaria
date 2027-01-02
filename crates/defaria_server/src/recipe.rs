@@ -22,8 +22,6 @@
 //! that keeps which recipe is running and how far it's got, saved with
 //! the chunk.
 
-use std::sync::Arc;
-
 use bevy::prelude::*;
 
 use defaria_core::recipe::{RecipeProgress, RecipeStatus};
@@ -104,9 +102,6 @@ pub struct Holdings {
     pub generated: u64,
     /// The recipes that finished this tick, by id.
     pub finished: Vec<String>,
-    /// For a machine whose recipes are chosen, the ids of those it's been
-    /// told to make ([`Orders::make`]).
-    pub make: Arc<Vec<String>>,
 }
 
 impl Holdings {
@@ -177,11 +172,11 @@ pub fn run_recipes(
         let mut new = progress.clone();
         let make = orders
             .filter(|_| new.spec.choose)
-            .map(|orders| &orders.make);
+            .map_or(&[][..], |orders| &orders.make);
         // An idle machine with nothing in its inputs has nothing to start:
         // every recipe takes something.
         if new.recipe.is_none() && !holds_inputs(&new.spec, slots.as_deref(), tanks.as_deref()) {
-            new.status = idle(&new.spec, make.map_or(&[], Vec::as_slice));
+            new.status = idle(&new.spec, make);
             new.start_cost = 0;
             progress.set_if_neq(new);
             if let Some((mut active, _)) = active {
@@ -202,10 +197,9 @@ pub fn run_recipes(
                     Some(Holdings::available_fuel(&content, burns, slots, fire))
                 })
                 .unwrap_or_default(),
-            make: make.map_or_else(default, |make| Arc::new(make.clone())),
             ..default()
         };
-        step(&content, &mut new, &mut holdings, &mut rng.0);
+        step(&content, &mut new, &mut holdings, make, &mut rng.0);
         progress.set_if_neq(new);
         if let (Some(mut slots), Some(new)) = (slots, holdings.slots) {
             slots.set_if_neq(new);
@@ -246,16 +240,18 @@ pub fn run_recipes(
 
 /// One network tick of a recipe machine: starts a recipe if none is
 /// running, runs a tick of it, and finishes it once every tick has run.
-/// Returns whether it's running.
+/// Returns whether it's running. One whose recipes are chosen starts those
+/// in `make` ([`Orders::make`]), by id, and no others.
 /// Outputs by chance are rolled from `rng` (a SplitMix64 state) as it
 /// finishes.
 pub fn step(
     content: &Content,
     progress: &mut RecipeProgress,
     holdings: &mut Holdings,
+    make: &[String],
     rng: &mut u64,
 ) -> bool {
-    if progress.recipe.is_none() && !start(content, progress, holdings) {
+    if progress.recipe.is_none() && !start(content, progress, holdings, make) {
         return false;
     }
     let Some(recipe) = progress.recipe.as_ref().and_then(|id| content.recipe(id)) else {
@@ -292,7 +288,7 @@ pub fn step(
         holdings.tanks = done.tanks;
         holdings.finished.push(recipe.id.clone());
         progress.clear();
-        if !start(content, progress, holdings) {
+        if !start(content, progress, holdings, make) {
             return false;
         }
     }
@@ -306,17 +302,21 @@ pub fn step(
 /// start with more (noting what that first one takes), so it asks for
 /// it, or else waiting for room. One it had started, whose mod is back,
 /// goes on first.
-fn start(content: &Content, progress: &mut RecipeProgress, holdings: &mut Holdings) -> bool {
+fn start(
+    content: &Content,
+    progress: &mut RecipeProgress,
+    holdings: &mut Holdings,
+    make: &[String],
+) -> bool {
     if progress.resume(content) {
         return true;
     }
-    let mut status = idle(&progress.spec, &holdings.make);
+    let mut status = idle(&progress.spec, make);
     let idle = status;
     let mut cost = 0;
     let mut reachable = false;
-    let chosen = Arc::clone(&holdings.make);
     let choose = progress.spec.choose;
-    let told = (chosen.iter().filter(|_| choose))
+    let told = (make.iter().filter(|_| choose))
         .filter_map(|id| content.recipe(id))
         .filter(|recipe| recipe.runs_on(&progress.spec.tags));
     let told: Vec<&Recipe> = told.collect();

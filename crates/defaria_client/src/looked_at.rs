@@ -538,12 +538,21 @@ fn machine_lines(
                 | RecipeStatus::NeedsHeat(_)
                 | RecipeStatus::OutputFull => theme.made_first,
             };
-            let lacks = (of.makes.and_then(|makes| makes.lacks))
+            let lacks = (of.makes)
+                .and_then(|makes| Some((makes.lacks?, makes.more_lacks)))
                 .filter(|_| progress.status == RecipeStatus::Idle);
             let (text, color) = match lacks {
-                Some((item, count)) => {
+                Some(((item, count), more)) => {
                     let name = content.item_name(item).unwrap_or_default();
-                    (format!("Waiting for {count} {name}"), theme.made_first)
+                    let more = match more {
+                        0 => String::new(),
+                        1 => " and 1 other item".to_owned(),
+                        more => format!(" and {more} other items"),
+                    };
+                    (
+                        format!("Waiting for {count} {name}{more}"),
+                        theme.made_first,
+                    )
                 }
                 None => (
                     working_text(content, state, progress, of.burning.as_ref()),

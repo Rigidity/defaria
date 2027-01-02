@@ -246,6 +246,7 @@ impl Known<'_, '_> {
             Some(Chosen {
                 item,
                 lacks: lacks.first().copied(),
+                more_lacks: lacks.len().saturating_sub(1) as u32,
             })
         });
         Some(MachineDoing {

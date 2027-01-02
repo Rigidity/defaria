@@ -1235,7 +1235,7 @@ pub struct MachineDef {
     #[serde(default)]
     pub active_state: BTreeMap<String, String>,
     /// The recipes it runs: a recipe tag or a list of them, or
-    /// `{ tags, inputs, outputs, speed, energy, power, choose }` naming where it takes
+    /// `{ tags, inputs, outputs, speed, energy, power, choose, ahead }` naming where it takes
     /// and puts things, and how fast it runs them.
     #[serde(default)]
     pub recipes: Option<MachineRecipesDef>,
@@ -5243,9 +5243,9 @@ schema_forms! {
             g.subschema_for::<StructureFormDef>(),
             g.subschema_for::<ScriptFormDef>(),
         ];
-    SlotGroupDef => "A group of a machine's slots: how many, `{ count, size, label }` to say how many of an item each holds and what the group is called, or `{ max_weight, label }` for one limited by weight alone.":
+    SlotGroupDef => "A group of a machine's slots: how many, `{ count, size, label, storage }` to say how many of an item each holds, what the group is called and whether it's storage, or `{ max_weight, label, storage }` for one limited by weight alone.":
         |g| [g.subschema_for::<u32>(), g.subschema_for::<SlotGroupSpec>()];
-    MachineRecipesDef => "A machine's `recipes`: a recipe tag, a list of them, or `{ tags, inputs, outputs, speed, energy, power, choose }`.":
+    MachineRecipesDef => "A machine's `recipes`: a recipe tag, a list of them, or `{ tags, inputs, outputs, speed, energy, power, choose, ahead }`.":
         |g| [
             g.subschema_for::<String>(),
             g.subschema_for::<Vec<String>>(),
@@ -5500,7 +5500,7 @@ impl MachineRecipesDef {
 }
 
 impl Forms for MachineRecipesDef {
-    const EXPECTING: &'static str = "a recipe tag, a list of them, or `{ tags, inputs, outputs, speed, energy, power, choose }`";
+    const EXPECTING: &'static str = "a recipe tag, a list of them, or `{ tags, inputs, outputs, speed, energy, power, choose, ahead }`";
 
     fn from_str<E: de::Error>(value: &str) -> Result<Self, E> {
         Ok(Self::of(vec![value.into()]))

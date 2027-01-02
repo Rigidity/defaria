@@ -237,6 +237,17 @@ pub struct Placed {
 /// that no line, however big or tangled, holds up the game.
 pub const WORK: u64 = 400_000;
 
+/// How much work the energy solver may do a network tick: [`WORK`], but in
+/// tests of what happens past it.
+#[derive(Resource, Debug)]
+pub struct Budget(pub u64);
+
+impl Default for Budget {
+    fn default() -> Self {
+        Self(WORK)
+    }
+}
+
 /// Shares out a tick's energy among the machines on `layout`, each conduit
 /// passing on what `share` makes of its throughput: first what consumers
 /// need, whole and the smallest first, from producers and then storage;

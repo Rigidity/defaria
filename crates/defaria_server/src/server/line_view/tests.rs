@@ -11,7 +11,7 @@ use defaria_core::{
     hotbar::{ActiveSlot, Hotbar},
     line_view::Cable,
     net::ClientLink,
-    testing::test_content,
+    testing::{insert_chunk, test_content},
 };
 
 /// Puts `item` in the player's hand, in creative.
@@ -295,4 +295,99 @@ fn putting_the_wrench_away_lets_go_of_the_pole() {
     hold(&mut app, "fixture:stone");
     app.update();
     assert_eq!(picked(&mut app), None);
+}
+
+/// Of very many machines on a line, only the nearest ports are shown.
+#[test]
+fn a_wall_of_machines_shows_its_nearest_ports() {
+    // Two walls of wires, each with lamps on both sides.
+    let mut voxels = vec![(v(0, 4, 4), block("creative_generator"))];
+    for (x, y) in (1..16).flat_map(|x| (0..16).map(move |y| (x, y))) {
+        voxels.extend([4, 7].map(|z| (v(x, y, z), block("wire"))));
+        voxels.extend([3, 5, 6, 8].map(|z| (v(x, y, z), block("powered_lamp"))));
+    }
+    voxels.extend((4..8).map(|z| (v(0, 8, z), block("wire"))));
+    let (mut app, mut client) = app(voxels);
+    let at = v(8, 15, 8);
+    look_at(&mut app, &mut client, at);
+    hold(&mut app, "fixture:wrench");
+    let view = shown(&mut app, &mut client, 40).unwrap().unwrap();
+    assert_eq!(view.ports.len(), MOST_PORTS);
+    assert!(view.ports.iter().any(|port| port.pos == at));
+}
+
+/// The fixture's test land, `chunks` of it in a row to the east.
+fn row_of_chunks(chunks: i32, voxels: Vec<(IVec3, BlockState)>) -> App {
+    let (mut app, _client) = app(Vec::new());
+    for x in 1..chunks {
+        insert_chunk(&mut app, v(x, 0, 0), defaria_core::world::Chunk::default());
+    }
+    app.update();
+    app.world_mut()
+        .run_system_once(move |mut world: Voxels| {
+            for &(pos, state) in &voxels {
+                assert!(world.set(pos, state), "{pos} isn't loaded");
+            }
+        })
+        .unwrap();
+    for _ in 0..150 {
+        app.update();
+    }
+    app
+}
+
+/// Of a tangle of wires, only so many rows are shown, and so many points,
+/// the nearest first.
+#[test]
+fn a_tangle_shows_only_its_nearest_rows() {
+    let floor = (0..80).flat_map(|x| (0..16).map(move |z| (v(x, 4, z), block("wire"))));
+    let mut app = row_of_chunks(5, floor.collect());
+    let at = v(8, 4, 8);
+    let (all, few) = app
+        .world_mut()
+        .run_system_once(move |lines: Lines| {
+            let id = lines.networks.at(at).unwrap();
+            let mut left = Left {
+                runs: 1000,
+                points: 10,
+            };
+            (lines.view(at), lines.line(id, at, &mut left))
+        })
+        .unwrap();
+    let all = only_line(&all.unwrap(), "fixture:electric");
+    assert_eq!(all.runs.len(), MOST_RUNS);
+    let furthest = |line: &Line| {
+        let nearest = |run: &LineRun| {
+            let apart = |end: &IVec3| (end - at).abs().max_element();
+            run.path.iter().map(apart).min().unwrap()
+        };
+        line.runs.iter().map(nearest).max().unwrap()
+    };
+    // (A square of them this big has more rows than that.)
+    assert!(furthest(&all) <= 8, "{}", furthest(&all));
+    let few = few.unwrap();
+    assert_eq!(few.runs.len(), 5);
+    assert!(furthest(&few) <= 1, "{few:?}");
+}
+
+/// Where a line's full is marked only if it's near.
+#[test]
+fn trouble_far_off_isnt_shown() {
+    let full = v(70, 4, 4);
+    let mut voxels = vec![(v(75, 4, 4), block("creative_generator"))];
+    voxels.extend((3..75).map(|x| (v(x, 4, 4), block("wire"))));
+    voxels.push((full, iron_wire()));
+    let lamps = [3, 5]
+        .into_iter()
+        .flat_map(|y| (3..9).map(move |x| v(x, y, 4)));
+    voxels.extend(lamps.map(|at| (at, block("powered_lamp"))));
+    let mut app = row_of_chunks(5, voxels);
+    let mut trouble = |at: IVec3| {
+        let view = app
+            .world_mut()
+            .run_system_once(move |lines: Lines| lines.view(at));
+        only_line(&view.unwrap().unwrap(), "fixture:electric").trouble
+    };
+    assert_eq!(trouble(v(40, 4, 4)), [full]);
+    assert_eq!(trouble(v(10, 4, 4)), []);
 }

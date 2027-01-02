@@ -1,6 +1,7 @@
 # Power poles in the test mods: strung to the nearest as they're placed, and
 # with a wrench, over a gap no wire crosses. A lamp at the far end shows the
-# power gets there, and one thin wire on a spur leaves it alone.
+# power gets there. An iron wire leads off to twelve more, which is more
+# than it carries: only they go dim, not the lamp on the good wire.
 # Run: cargo headless scenarios/power-poles.txt --radius 4
 mods test-mods
 camera 64.5 74 98 0 -18
@@ -13,8 +14,14 @@ fill 56 70 88 56 72 88 power_pole           # a mast
 fill 68 70 88 68 72 88 power_pole           # strung to it: 12 blocks
 fill 69 70 88 69 70 88 wire
 fill 70 70 88 70 70 88 powered_lamp
+fill 68 69 84 74 69 87 stone                # a spur, held back by iron
+fill 69 70 87 69 70 87 wire[metal=iron]
+fill 69 70 86 74 70 86 wire
+fill 69 70 85 74 70 85 powered_lamp
+fill 69 71 86 74 71 86 powered_lamp
 wait 120
 network 56 70 88
+network 69 70 87                            # the iron wire
 inspect Hanging
 screenshot target/scenarios/power-poles/strung.png
 wait 1

@@ -28,9 +28,9 @@ use crate::{
 };
 use defaria_core::{
     block_edit::crosshair_target,
-    content::{Content, Spans},
+    content::{BlockState, Content, Spans},
     light::{ChunkLight, Light, SkyLight},
-    line_view::Cable,
+    line_view::{Cable, in_the_way},
     net::ServerMessage,
     player::{Eyes, LocalPlayer},
     world::{ChunkCoord, ChunkMap, Voxels},
@@ -113,6 +113,21 @@ fn ends(content: &Content, cable: &Cable) -> Option<([DVec3; 2], Spans)> {
 }
 
 impl Strung {
+    /// Whether a cable's strung between the masts whose tops are at `from`
+    /// and `to`.
+    fn joins(
+        &self,
+        content: &Content,
+        voxel: impl Fn(IVec3) -> Option<BlockState>,
+        from: IVec3,
+        to: IVec3,
+    ) -> bool {
+        self.cables.iter().any(|cable| {
+            let tops = (cable.ends).map(|(pos, _)| content.mast_top(pos, &voxel));
+            tops == [from, to] || tops == [to, from]
+        })
+    }
+
     /// The points along the cable between the conduits at `from` and `to`,
     /// if one's strung there.
     pub fn between(
@@ -303,7 +318,8 @@ fn light_cables(
 const AHEAD: f64 = 3.0;
 
 /// The line from the pole that's picked to the one looked at, or to just
-/// ahead: in the colour of trouble where it wouldn't reach.
+/// ahead. It's in the colour of trouble where no cable can go, and dim where
+/// there's one already, which using the wrench takes down.
 fn show_picked(
     origin: Origin,
     content: Res<Content>,
@@ -326,16 +342,24 @@ fn show_picked(
         .filter(|&pos| pos != from)
         .and_then(|pos| Some((pos, spans(pos)?)));
     let start = here.hangs_at(from);
-    let (end, reach) = match target {
-        Some((pos, there)) => (there.hangs_at(pos), here.reach_to(&there)),
+    let voxel = |pos| voxels.get(pos);
+    let (end, color) = match target {
+        Some((pos, there)) => {
+            let end = there.hangs_at(pos);
+            let reaches = start.distance(end) <= here.reach_to(&there).into();
+            let color = if strung.joins(&content, voxel, from, pos) {
+                theme.text_dim
+            } else if reaches && in_the_way(&content, voxel, (from, start), (pos, end)).is_none() {
+                theme.energy
+            } else {
+                theme.missing
+            };
+            (end, color)
+        }
         None => (
             eyes.translation + eyes.forward().as_dvec3() * AHEAD,
-            here.reach,
+            theme.energy,
         ),
-    };
-    let color = match start.distance(end) <= reach.into() {
-        true => theme.energy,
-        false => theme.missing,
     };
     let points = curve(origin.local(start), origin.local(end), here.sag);
     gizmos.linestrip(points, color);
@@ -354,5 +378,53 @@ mod tests {
         let lowest = points.iter().map(|point| point.y).fold(0.0, f32::min);
         assert!((lowest + 1.0).abs() < 0.05, "{lowest}");
         assert!(points.windows(2).all(|ends| ends[1].x > ends[0].x));
+    }
+
+    /// Two poles are joined by a cable between any of the poles of their
+    /// masts, whichever end is which.
+    #[test]
+    fn a_cable_joins_the_tops_of_its_masts() {
+        let content = defaria_core::content::fixture();
+        let pole = defaria_core::content::block("power_pole");
+        let (here, there) = (IVec3::ZERO, IVec3::new(8, 0, 0));
+        let strung = Strung {
+            cables: vec![Cable {
+                ends: [(here, pole), (there, pole)],
+            }],
+            picked: None,
+        };
+        // A second pole on the one here.
+        let voxel = |pos: IVec3| {
+            let up = [here, here + IVec3::Y, there].contains(&pos);
+            Some(if up { pole } else { BlockState::AIR })
+        };
+        let top = here + IVec3::Y;
+        assert!(strung.joins(content, voxel, top, there));
+        assert!(strung.joins(content, voxel, there, top));
+        assert!(!strung.joins(content, voxel, top, there + IVec3::Y));
+    }
+
+    /// Another planet's are forgotten at once.
+    #[test]
+    fn another_planets_cables_go() {
+        let mut app = App::new();
+        app.add_message::<FromServer>()
+            .init_resource::<Strung>()
+            .add_systems(Update, hear_of_cables);
+        let pole = defaria_core::content::block("power_pole");
+        let cable = Cable {
+            ends: [(IVec3::ZERO, pole), (IVec3::X * 8, pole)],
+        };
+        let told = ServerMessage::Cables {
+            cables: vec![cable],
+            picked: Some(IVec3::ZERO),
+        };
+        app.world_mut().write_message(FromServer(told));
+        app.update();
+        assert_eq!(app.world().resource::<Strung>().cables, [cable]);
+        app.world_mut()
+            .write_message(FromServer(ServerMessage::ChunksOf { visit: 2 }));
+        app.update();
+        assert_eq!(*app.world().resource::<Strung>(), default());
     }
 }

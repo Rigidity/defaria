@@ -46,6 +46,8 @@ use defaria_core::{
     world::ChunkCoord,
 };
 
+use super::spans::SpanEdit;
+
 /// A network, for as long as it lasts: ids are never reused. A network that
 /// merges into another is gone; one that splits keeps its id for one part.
 #[derive(Reflect, Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
@@ -193,8 +195,6 @@ pub struct Networks {
     spans: HashMap<IVec3, Vec<IVec3>>,
     /// The conduits that hold cables.
     poles: HashSet<IVec3>,
-    /// Cables to string (`true`) or take down on the next update.
-    span_edits: Vec<(IVec3, IVec3, bool)>,
     next: u64,
     /// Counts the changes made to the networks, so an update that changes
     /// nothing can be told apart (see [`Networks::revision`]).
@@ -273,23 +273,6 @@ impl Networks {
         self.poles.iter().copied()
     }
 
-    /// Strings a cable between the conduits at `a` and `b` on the next
-    /// update, if they're there then and hold cables that join. Whether
-    /// it's allowed (how far, what's in the way) is whoever asks' to check.
-    pub fn string(&mut self, a: IVec3, b: IVec3) {
-        self.span_edits.push((a, b, true));
-    }
-
-    /// Takes down the cable between `a` and `b` on the next update.
-    pub fn unstring(&mut self, a: IVec3, b: IVec3) {
-        self.span_edits.push((a, b, false));
-    }
-
-    /// Whether any cable waits to be strung or taken down.
-    pub fn has_span_edits(&self) -> bool {
-        !self.span_edits.is_empty()
-    }
-
     /// Every conduit, loaded or remembered, and its state.
     pub fn states(&self) -> impl Iterator<Item = (IVec3, BlockState)> + '_ {
         self.nodes.iter().map(|(&pos, node)| (pos, node.state))
@@ -303,12 +286,13 @@ impl Networks {
     }
 
     /// Brings the networks up to date with the world at the voxels in
-    /// `dirty`, and at whatever else that touches. `world` gives the block
-    /// at a position, or `None` where the chunk isn't loaded. Returns how
-    /// the networks changed, in order.
+    /// `dirty`, and at whatever else that touches, then strings and takes
+    /// down `cables`. `world` gives the block at a position, or `None` where
+    /// the chunk isn't loaded. Returns how the networks changed, in order.
     pub fn update(
         &mut self,
         dirty: impl IntoIterator<Item = IVec3>,
+        cables: impl IntoIterator<Item = SpanEdit>,
         content: &Content,
         world: impl Fn(IVec3) -> Option<BlockState>,
     ) -> Vec<NetworkChanged> {
@@ -331,11 +315,10 @@ impl Networks {
             pass.evaluate(pos);
         }
         // Once every conduit they may join is there.
-        for (a, b, strung) in std::mem::take(&mut pass.networks.span_edits) {
-            if strung {
-                pass.string(a, b);
-            } else {
-                pass.unstring(a, b);
+        for edit in cables {
+            match edit {
+                SpanEdit::String(a, b) => pass.string(a, b),
+                SpanEdit::TakeDown(a, b) => pass.unstring(a, b),
             }
         }
         pass.split();
@@ -461,7 +444,7 @@ impl<W: Fn(IVec3) -> Option<BlockState>> Pass<'_, W> {
     /// Keeps the conduits that hold cables, and takes down those of one
     /// that holds none.
     fn note_pole(&mut self, pos: IVec3, state: BlockState) {
-        let holds = (self.content.conduit(state)).is_some_and(|conduit| conduit.spans.is_some());
+        let holds = self.content.spans(state).is_some();
         if holds {
             self.networks.poles.insert(pos);
         } else {

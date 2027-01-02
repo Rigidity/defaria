@@ -8,7 +8,7 @@ use defaria_core::{
     content::{BlockState, Content, ItemState},
     inventory::{Inventory, ItemStack},
     machine::{Order, Orders, Slots},
-    net::ClientMessage,
+    net::{ClientMessage, Transfer},
     player::Player,
     recipe::{RecipeProgress, RecipeStatus},
     world::Voxels,
@@ -239,6 +239,16 @@ fn a_machine_makes_what_its_told_on_its_screen() {
         .unwrap();
     tell(&mut app, &other.id);
     assert_eq!(status(&app).1, std::slice::from_ref(&other.id));
+    assert_eq!(planks(&mut app), carried + 1);
+    // Nor does it take them by hand now.
+    let item = content.item("fixture:planks").unwrap().state(&oak).unwrap();
+    let put = Transfer::IntoMachine {
+        kind: ItemStack::one(item),
+        count: 1,
+        first: None,
+    };
+    (app.world_mut()).write_message(ToServer(ClientMessage::Transfer(put)));
+    run_more(&mut app, "wait 5");
     assert_eq!(planks(&mut app), carried + 1);
 
     // Nothing that isn't known, in survival.

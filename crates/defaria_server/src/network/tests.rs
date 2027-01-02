@@ -741,7 +741,7 @@ fn incremental_networks_match_a_rebuild() {
             })
             .chain(remembered.positions())
             .collect();
-        fresh.update(everything, content, lookup);
+        fresh.update(everything, [], content, lookup);
         assert_eq!(
             partition(world.resource::<Networks>()),
             partition(&fresh),

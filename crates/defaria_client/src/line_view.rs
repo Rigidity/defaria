@@ -276,7 +276,8 @@ mod tests {
             (Vec3::new(3.0, 0.0, 2.0), Vec3::Z),
         ];
         let near = |a: &[(Vec3, Vec3)], b: &[(Vec3, Vec3)]| {
-            (a.iter().zip(b)).all(|(a, b)| a.0.distance(b.0) < 1e-4 && a.1 == b.1)
+            a.len() == b.len()
+                && (a.iter().zip(b)).all(|(a, b)| a.0.distance(b.0) < 1e-4 && a.1 == b.1)
         };
         for time in [0.0, 3.3] {
             let found = marks(time, false);
@@ -296,5 +297,22 @@ mod tests {
         assert!(marks(&[end, end * 1.1], eye, 0.5, true).is_empty());
         let found = marks(&[Vec3::ZERO, Vec3::X * 500.0], eye, 0.0, false);
         assert!((15..=17).contains(&found.len()), "{found:?}");
+    }
+
+    /// Another planet's are forgotten at once.
+    #[test]
+    fn another_planets_lines_go() {
+        let mut app = App::new();
+        app.add_message::<FromServer>()
+            .init_resource::<ShownLines>()
+            .add_systems(Update, hear_of_lines);
+        let told = ServerMessage::LineView(Some(default()));
+        app.world_mut().write_message(FromServer(told));
+        app.update();
+        assert!(app.world().resource::<ShownLines>().0.is_some());
+        app.world_mut()
+            .write_message(FromServer(ServerMessage::ChunksOf { visit: 2 }));
+        app.update();
+        assert_eq!(*app.world().resource::<ShownLines>(), default());
     }
 }

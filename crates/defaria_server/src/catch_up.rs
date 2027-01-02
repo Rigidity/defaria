@@ -35,8 +35,6 @@
 //! second's ticks from its first, not from where the clock is, so a
 //! part second of them can differ from a loaded run by a joule.
 
-use std::sync::Arc;
-
 use bevy::prelude::*;
 
 use defaria_core::{
@@ -313,9 +311,9 @@ fn run(content: &Content, ticks: u64, parts: Alone, rng: &mut u64, stops: bool) 
         slots: slots.as_deref().cloned(),
         tanks: tanks.as_deref().cloned(),
         energy: energy.as_deref().copied(),
-        make: orders.map_or_else(default, |orders| Arc::new(orders.make.clone())),
         ..default()
     };
+    let make = orders.map_or(&[][..], |orders| &orders.make);
     let mut recipe = progress.as_deref().cloned();
     let (burns, mut burning) = match burner {
         Some((burns, burning)) => (Some(burns), Some(burning)),
@@ -379,7 +377,7 @@ fn run(content: &Content, ticks: u64, parts: Alone, rng: &mut u64, stops: bool) 
             && (stuck != Some(stored) || !stops)
         {
             let before = progress.clone();
-            let running = step(content, progress, &mut holdings, rng);
+            let running = step(content, progress, &mut holdings, make, rng);
             let went_on = running || !holdings.finished.is_empty() || *progress != before;
             // Only `run_recipes` reports what finished; kept, it'd grow
             // and be copied with every recipe.

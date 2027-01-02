@@ -267,6 +267,45 @@ mod tests {
         inventory.count_kind(kind) as u64 + in_slots
     }
 
+    /// What's put in by hand or dragged within a machine goes by what it's
+    /// told to make, as what tubes bring does.
+    #[test]
+    fn a_machine_takes_only_what_its_told_to_make_needs() {
+        let state = block("assembler");
+        let machine = fixture().machine(state).unwrap();
+        let mut slots = Slots::new(state, fixture()).unwrap();
+        let planks = |wood| {
+            let planks = fixture().item("fixture:planks").unwrap();
+            ItemStack::one(planks.state(&[("wood", wood)]).unwrap())
+        };
+        let orders = Orders {
+            make: vec!["fixture:sticks[wood=fixture:oak]".into()],
+            ..Orders::default()
+        };
+        let input = machine.slot_group("input").unwrap();
+        let output = machine.slot_group("output").unwrap();
+        for (wood, goes) in [("fixture:birch", 0), ("fixture:oak", 2)] {
+            let planks = planks(wood);
+            let mut pack = with(&planks, 2);
+            let told = Some(&orders);
+            let put = into_machine_from(
+                fixture(),
+                &mut pack,
+                &mut slots,
+                machine,
+                told,
+                &planks,
+                2,
+                None,
+            );
+            assert_eq!((put, pack.count_kind(&planks)), (goes, 2 - goes), "{wood}");
+            slots.0[output].slots[0] = Some(planks);
+            let moved = slots.move_between(fixture(), Some(machine), told, output, 0, input, 1);
+            assert_eq!(moved, goes.min(1), "{wood}");
+            slots.0[output].slots[0] = None;
+        }
+    }
+
     #[test]
     fn a_furnace_takes_items_into_its_input_only() {
         let (machine, mut slots) = furnace();

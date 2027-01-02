@@ -927,3 +927,44 @@ fn a_line_too_big_to_route_goes_by_its_weakest_conduits() {
     assert_eq!(routed.flow.taken, [0, 10]);
     assert!(routed.held_back_at.is_empty());
 }
+
+/// Ten lamps past one iron wire, which carries 170 W of their 200.
+fn held_back() -> Vec<(IVec3, BlockState)> {
+    let mut voxels = vec![(GENERATOR, block("creative_generator"))];
+    voxels.extend(line(v(3, 4, 4), v(12, 4, 4), wire()));
+    voxels.push((v(7, 4, 4), iron()));
+    voxels.extend(ten_lamps().map(|at| (at, lamp())));
+    voxels
+}
+
+fn iron() -> BlockState {
+    let iron = [("metal", "fixture:iron")];
+    fixture().block_state("fixture:wire", &iron).unwrap()
+}
+
+/// A second thin wire beside a full one is a second way round, while the
+/// line's working.
+#[test]
+fn a_second_way_round_helps_at_once() {
+    let mut app = app();
+    set(&mut app, &held_back());
+    ticks(&mut app, 40);
+    assert_eq!(report(&app, v(3, 4, 4)).consumed(), 170);
+    let round = [(6, wire()), (7, iron()), (8, wire())];
+    set(&mut app, &round.map(|(x, state)| (v(x, 4, 5), state)));
+    ticks(&mut app, 60);
+    assert_eq!(report(&app, v(3, 4, 4)).consumed(), 200);
+}
+
+/// With no time to route it, a line still carries what its weakest wire
+/// does.
+#[test]
+fn a_line_past_the_budget_still_carries_power() {
+    let mut app = app();
+    app.insert_resource(routing::Budget(1));
+    set(&mut app, &held_back());
+    let round = [(6, wire()), (7, iron()), (8, wire())];
+    set(&mut app, &round.map(|(x, state)| (v(x, 4, 5), state)));
+    ticks(&mut app, 60);
+    assert_eq!(report(&app, v(3, 4, 4)).consumed(), 170);
+}
