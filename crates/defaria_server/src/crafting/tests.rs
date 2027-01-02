@@ -597,7 +597,10 @@ fn a_repair_mends_the_most_worn_tool() {
     // Asked for five: two worn pickaxes, so two.
     assert_eq!(queue.request(content, &mut inventory, REPAIR, 5), 2);
     assert_eq!(inventory.count(items.stone), 8);
-    assert_eq!(queue.views(content)[0].item, items.pickaxe);
+    let view = &queue.views(content)[0];
+    assert_eq!(view.item, items.pickaxe);
+    // It makes nothing, but it's still two to do.
+    assert_eq!((view.count, view.max_count), (2, 2));
     run(&mut queue, content, &mut inventory, 100);
     // Each mends the most worn there is: the first takes the nearly broken
     // one down by half, which leaves it still the most worn, and the

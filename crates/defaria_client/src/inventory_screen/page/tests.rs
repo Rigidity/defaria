@@ -2,9 +2,12 @@ use super::{
     draw::{page, page_foot},
     *,
 };
-use crate::{inventory_screen::trash, ui::scroll::ScrollsFor};
+use crate::{
+    inventory_screen::{attributes::Change, trash},
+    ui::{button::Prominent, scroll::ScrollsFor},
+};
 use bevy::{ecs::system::RunSystemOnce, ui::InteractionDisabled};
-use defaria_core::{content::fixture, crafting::MAX_JOBS, tool_parts};
+use defaria_core::{content::fixture, crafting::MAX_JOBS, tool_parts, worn::max_weight};
 
 const STICKS: &str = "fixture:sticks[wood=fixture:oak]";
 const PLANKS: &str = "fixture:planks[wood=fixture:oak]";
@@ -155,6 +158,8 @@ fn a_part_is_looked_at_before_its_fitted() {
         "{rows:#?}"
     );
 
+    // What guards there are go as the pointer moves: see
+    // `only_back_is_clicked_twice`.
     assert!(!trash::guards(app.world_mut()).contains(&false));
     click(&mut app, fits);
     assert_eq!(sent(&mut app), [ClientMessage::ChangeParts(asks.clone())]);
@@ -578,6 +583,16 @@ fn a_full_queue_says_so() {
             panic!("it's made here");
         };
         assert_eq!(make.is_none(), full);
+        // Amber is for what can be clicked.
+        let world = app.world_mut();
+        let foot = world.query::<&PageNodes>().single(world).unwrap().foot;
+        let mut prominent = world.query_filtered::<Entity, With<Prominent>>();
+        let prominent: Vec<Entity> = prominent.iter(world).collect();
+        let mut parents = world.query::<&ChildOf>();
+        let parents = parents.query(world);
+        let mut in_foot = (prominent.iter())
+            .filter(|&&button| parents.iter_ancestors(button).any(|node| node == foot));
+        assert_eq!(in_foot.next().is_none(), full);
         assert_eq!(says == "The queue is full.", full, "{says}");
     }
 }
@@ -760,4 +775,148 @@ fn whats_to_be_worn_is_beside_whats_worn() {
         (carry.was.as_deref(), &*carry.now.text),
         (Some("+100"), "none")
     );
+    // In the colour of how that is for the player.
+    let theme = UiTheme::default();
+    let world = app.world_mut();
+    let mut texts = world.query::<(&Text, &TextColor)>();
+    for row in &numbers.rows {
+        let color = match row.change {
+            Change::Better => theme.enough,
+            Change::Worse => theme.missing,
+            Change::Same => theme.text,
+        };
+        let drawn = (texts.iter(world)).any(|(text, is)| text.0 == row.now.text && is.0 == color);
+        assert!(drawn, "{row:?}");
+    }
+    for change in [Change::Better, Change::Worse] {
+        assert!(numbers.rows.iter().any(|row| row.change == change));
+    }
+}
+
+/// What can't be put on says why, and its button does nothing.
+#[test]
+fn what_cant_be_worn_isnt_offered() {
+    let content = fixture();
+    let pack = ItemStack::one(state("fixture:pack", &[]));
+    let flight = ItemStack::one(state("fixture:flight_pack", &[]));
+    let stone = content.default_item("fixture:stone").unwrap();
+    let most = max_weight(content, &Worn::default());
+    let stones = (most / content.item_state(stone).unwrap().weight) as u32 + 1;
+    for (count, able) in [(1, true), (stones, false)] {
+        let inventory = holding([flight.clone(), ItemStack::new(stone, count)]);
+        let (mut app, player) = app(inventory, GameMode::Survival);
+        let worn = Worn([("back".to_owned(), pack.clone())].into());
+        let mut inventory = app.world_mut().get_mut::<Inventory>(player).unwrap();
+        // More than that only with the pack that would come off.
+        inventory.max_weight = Some(max_weight(content, &worn));
+        app.world_mut().entity_mut(player).insert(worn);
+        pick(&mut app, flight.clone());
+        let (wear, _) = acts(&mut app, |act| matches!(act, Act::Wear(_))).remove(0);
+        let disabled = app.world().entity(wear).contains::<InteractionDisabled>();
+        assert_eq!(disabled, !able, "{count} stones");
+    }
+}
+
+/// What's in something is listed on its page.
+#[test]
+fn a_page_says_whats_inside() {
+    let content = fixture();
+    let glass = ItemStack::new(content.default_item("fixture:glass").unwrap(), 3);
+    let full = defaria_core::testing::crate_of(content, &[glass]);
+    let (mut app, _) = app(holding([full.clone()]), GameMode::Survival);
+    pick(&mut app, full);
+    let inside = view(&mut app).inside;
+    assert!(inside.iter().any(|line| line == "  3 Glass"), "{inside:?}");
+}
+
+/// Another variant keeps the page where it's scrolled to, so that the next
+/// one is still under the pointer.
+#[test]
+fn another_variant_keeps_the_page_where_it_is() {
+    let birch = state("fixture:planks", &[("wood", "fixture:birch")]);
+    let planks = [oak("fixture:planks"), birch].map(|item| ItemStack::new(item, 9));
+    let (mut app, _) = app(holding(planks), GameMode::Survival);
+    pick_recipe(&mut app, STICKS);
+    let scroll = |app: &mut App| {
+        let world = app.world_mut();
+        let mut body = world.query_filtered::<&mut ScrollPosition, With<PageNodes>>();
+        let mut body = body.single_mut(world).unwrap();
+        std::mem::replace(&mut body.0, Vec2::new(0.0, 40.0))
+    };
+    scroll(&mut app);
+    click(
+        &mut app,
+        |act| matches!(act, Act::Recipe(id) if id.contains("birch")),
+    );
+    assert_ne!(view(&mut app).slot.item, Some(oak("fixture:stick")));
+    assert_eq!(scroll(&mut app), Vec2::new(0.0, 40.0));
+}
+
+/// Recipes that were all shown still are, once Back leads to them again.
+#[test]
+fn back_leads_to_all_of_them_shown() {
+    let stone = fixture().default_item("fixture:stone").unwrap();
+    let (mut app, _) = app(holding([ItemStack::new(stone, 3)]), GameMode::Survival);
+    pick(&mut app, ItemStack::new(stone, 3));
+    click(&mut app, |act| *act == Act::Tab(Tab::Used));
+    click(&mut app, |act| matches!(act, Act::Whole(_)));
+    let all = view(&mut app).recipes.len();
+    click(
+        &mut app,
+        |act| matches!(act, Act::See(item) if *item != stone),
+    );
+    click(&mut app, |act| *act == Act::Back);
+    assert_eq!(view(&mut app).recipes.len(), all);
+}
+
+/// What a recipe leads to in creative is what the catalog's tile shows then.
+#[test]
+fn the_catalog_shows_what_a_recipe_led_to() {
+    let birch = [("wood", "fixture:birch")];
+    let log = ItemStack::one(state("fixture:log", &birch));
+    let (mut app, _) = app(holding([log.clone()]), GameMode::Creative);
+    pick(&mut app, log);
+    click(&mut app, |act| *act == Act::Tab(Tab::Used));
+    let planks = state("fixture:planks", &birch);
+    click(&mut app, |act| *act == Act::See(planks));
+    let tile = [oak("fixture:planks"), planks].map(ItemStack::one);
+    let picks = app.world().resource::<CatalogPicks>();
+    assert_eq!(picks.shown(fixture(), &tile).unwrap().item, planks);
+}
+
+/// A second click is ignored on a page that just opened, which the wheel
+/// scrolls all the same, and on a part that's looked at, but not on **Back**,
+/// for going back twice.
+#[test]
+fn only_back_is_clicked_twice() {
+    let metal = |id: &str, metal: &str| ItemStack::one(state(id, &[("metal", metal)]));
+    let saw = [("chain", "fixture:iron"), ("body", "fixture:iron")];
+    let saw = ItemStack::one(state("fixture:chainsaw", &saw));
+    let inventory = holding([saw, metal("fixture:saw_chain", "fixture:copper")]);
+    let saw = inventory.entries()[0].clone();
+    let (mut app, _) = app(inventory, GameMode::Creative);
+    let new_guards = |app: &mut App| {
+        let world = app.world_mut();
+        let mut body = world.query_filtered::<Entity, With<PageNodes>>();
+        let body = body.single(world).unwrap();
+        let mut guards = world.query_filtered::<(Entity, &ScrollsFor), With<trash::SecondClick>>();
+        let found: Vec<(Entity, bool)> = (guards.iter(world))
+            .map(|(guard, scrolls)| (guard, scrolls.0 == body))
+            .collect();
+        for (guard, _) in &found {
+            world.despawn(*guard);
+        }
+        found.iter().map(|(_, page)| *page).collect::<Vec<_>>()
+    };
+    new_guards(&mut app);
+    pick(&mut app, saw);
+    assert_eq!(new_guards(&mut app), [true]);
+    click(&mut app, |act| matches!(act, Act::Preview(_)));
+    assert_eq!(new_guards(&mut app), [true]);
+    click(&mut app, |act| *act == Act::Tab(Tab::Made));
+    click(&mut app, |act| matches!(act, Act::See(_)));
+    assert_eq!(new_guards(&mut app), [true]);
+    click(&mut app, |act| *act == Act::Back);
+    assert_eq!(at(&app).0, Looking::Carried);
+    assert!(new_guards(&mut app).is_empty());
 }

@@ -386,6 +386,29 @@ mod tests {
         let (kiln, oven) = ("Kiln".to_owned(), "Oven".to_owned());
         assert_eq!(makes("test:kiln"), [(kiln, 1)]);
         assert_eq!(makes("test:oven"), [(oven.clone(), 1), (oven, 2)]);
+
+        // A tab says how many there are to see in it: each recipe of a file,
+        // by each machine that makes it.
+        let mut most = 0;
+        for id in ["fixture:glass", "fixture:stone", "test:oven"] {
+            let lookup = Lookup::of(&content, Known::All, content.default_item(id).unwrap());
+            for (tab, name) in lookup.tabs(&content, false).into_iter().skip(1) {
+                let files = lookup.files(tab);
+                let whole = (files.iter())
+                    .map(|file| file[0].template().to_owned())
+                    .collect();
+                let views = lookup.views(&content, &Inventory::new(), tab, &whole, false);
+                assert!(name.ends_with(&format!(" {}", views.len())), "{name}");
+                let recipes = files.iter().map(Vec::len).sum::<usize>();
+                assert!(files.len() <= recipes && recipes <= views.len());
+                most =
+                    most.max((recipes - files.len()).min(1) + 2 * (views.len() - recipes).min(1));
+            }
+        }
+        assert_eq!(
+            most, 3,
+            "a tab with both several alike and several machines"
+        );
     }
 
     /// Where several things would do, a slot shows what the page is of, or

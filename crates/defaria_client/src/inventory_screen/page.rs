@@ -376,7 +376,7 @@ fn show_page(
     mut pages: Query<(Entity, &PageNodes, &mut Shown, &mut ScrollPosition)>,
     pressed: Query<Entity, With<Pressed>>,
     mut pending: Local<bool>,
-    mut queued: Local<(usize, usize)>,
+    mut queued: Local<(usize, u64)>,
     mut hot: Local<Vec<ItemState>>,
 ) {
     let Some((inventory, heats, worn, mode)) = player.map(|player| player.into_inner()) else {
@@ -384,7 +384,8 @@ fn show_page(
     };
     let picks = page.is_changed() || item.is_changed();
     // The jobs in the queue get on all the time, but that's all that counts.
-    let now_queued = (queue.0.len(), queued_repairs(&queue.0).count());
+    let repairs = queued_repairs(&queue.0).map(|(_, count)| u64::from(count));
+    let now_queued = (queue.0.len(), repairs.sum());
     let queue_changed = std::mem::replace(&mut *queued, now_queued) != now_queued;
     // Nor does how hot a tool is, only that its parts can't be changed.
     let now_hot: Vec<ItemState> = (heats.iter())

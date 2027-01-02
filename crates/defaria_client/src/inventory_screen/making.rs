@@ -408,10 +408,9 @@ fn ingredients(content: &Content, ways: &[&Recipe], known: Known) -> BTreeSet<It
     all
 }
 
-/// What the repairs in `queue` mend, once for each time.
-pub fn queued_repairs(queue: &[CraftView]) -> impl Iterator<Item = ItemState> {
-    (queue.iter().filter(|job| job.repair))
-        .flat_map(|job| std::iter::repeat_n(job.item, job.count as usize))
+/// What the repairs in `queue` mend, and how many times each does.
+pub fn queued_repairs(queue: &[CraftView]) -> impl Iterator<Item = (ItemState, u32)> {
+    (queue.iter().filter(|job| job.repair)).map(|job| (job.item, job.count))
 }
 
 /// `inventory` once the `queue` has mended what `repair` is for, if it will.
@@ -423,21 +422,24 @@ fn repaired(
 ) -> Option<Inventory> {
     let mends = repair.repair.as_ref()?;
     let times = (queued_repairs(queue))
-        .filter(|item| mends.items.contains(item))
-        .count();
+        .filter(|(item, _)| mends.items.contains(item))
+        .fold(0, |times: u32, (_, count)| times.saturating_add(count));
     (times > 0).then(|| after_repairs(content, inventory, mends, times))
 }
 
-/// `inventory` once `mends` is done `times` times, by the server's own rule.
+/// `inventory` once `mends` is done `times` times, by the server's own rule,
+/// or as often as there's anything left to mend.
 fn after_repairs(
     content: &Content,
     inventory: &Inventory,
     mends: &Repair,
-    times: usize,
+    times: u32,
 ) -> Inventory {
     let mut after = inventory.clone();
     for _ in 0..times {
-        durability::repair(content, &mut after, &mends.items, mends.share);
+        if durability::repair(content, &mut after, &mends.items, mends.share).is_none() {
+            break;
+        }
     }
     after
 }
@@ -447,7 +449,7 @@ fn mended(content: &Content, inventory: &Inventory, repair: &Recipe, times: u32)
     let Some(mends) = &repair.repair else {
         return Vec::new();
     };
-    let after = after_repairs(content, inventory, mends, times as usize);
+    let after = after_repairs(content, inventory, mends, times);
     (inventory.entries().iter())
         .filter_map(|before| {
             let after = after.copy(before.data.copy?)?;
@@ -1300,10 +1302,13 @@ mod tests {
             uses / 2
         );
         assert_eq!(lines(&after(1), "Gives"), [next]);
-        let Foot::Make { make, says, .. } = after(3).foot else {
-            panic!("it's mended here");
-        };
-        assert_eq!((make, says.as_str()), (None, "Nothing left to mend."));
+        // However many a server says there are, without going through them all.
+        for count in [3, u32::MAX] {
+            let Foot::Make { make, says, .. } = after(count).foot else {
+                panic!("it's mended here");
+            };
+            assert_eq!((make, says.as_str()), (None, "Nothing left to mend."));
+        }
     }
 
     /// Something kept that's all gone is missing as anything else is, and a

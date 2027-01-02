@@ -642,7 +642,7 @@ fn four_rows_of_recipes_show() {
 }
 
 /// Picking a way there's nothing for doesn't get in the way of one there is:
-/// that's what's made, even after reopening the inventory.
+/// that's what's made.
 #[test]
 fn a_remembered_way_leaves_the_available_way_in_reach() {
     let content = test_content(&[
@@ -678,6 +678,18 @@ fn a_remembered_way_leaves_the_available_way_in_reach() {
         keep: Vec::new(),
     };
     assert_eq!(requests, [asks]);
+}
+
+/// A scenario's `click` does what a click on those words does, in the part of
+/// the screen it names.
+#[test]
+fn a_click_on_words_clicks_whats_there() {
+    let mut app = crafting();
+    open_page(&mut app, PICKAXE);
+    run_more(&mut app, "click Page head: Made by\nwait 3");
+    assert_eq!(app.world().resource::<Page>().tab, Tab::Made);
+    run_more(&mut app, "click Back\nwait 3");
+    assert_eq!(app.world().resource::<Page>().at, Looking::Nothing);
 }
 
 /// Three things a recipe takes all show, without scrolling, under what it

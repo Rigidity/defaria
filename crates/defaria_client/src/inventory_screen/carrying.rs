@@ -217,3 +217,52 @@ fn changed(
         PartsChange::TakeApart { .. } => None,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use defaria_core::testing::test_content;
+
+    /// What's said of a tool with a part that's looked at is of it with that
+    /// part, not as it is.
+    #[test]
+    fn whats_said_is_of_the_tool_with_the_part() {
+        let content = test_content(&[
+            (
+                "items/blade.json5",
+                r##"{ name: "{metal} Blade", properties: { metal: { materials: "#metal", default: "fixture:iron" } },
+                     texture: { texture: "fixture:ingot", materials: { metal: "{metal}" } },
+                     hardness: 1, weight: 1, category: "fixture:materials" }"##,
+            ),
+            (
+                "items/knife.json5",
+                r##"{ name: "Knife", description: "Cuts. {blade.description}",
+                     properties: { blade: { materials: "#metal", default: "fixture:copper" } },
+                     texture: { texture: "fixture:ingot", materials: { metal: "{blade}" } },
+                     unique: true, hardness: 1, category: "fixture:tools",
+                     parts: { blade: { item: "blade" } } }"##,
+            ),
+        ]);
+        let knife = content.default_item("test:knife").unwrap();
+        let blade = content.default_item("test:blade").unwrap();
+        let mut inventory = Inventory::new();
+        for item in [knife, blade] {
+            inventory.add(&content, ItemStack::one(item));
+        }
+        let picked = PickedItem(Some(inventory.entries()[0].clone()));
+        let page = |preview: &mut Option<PartsChange>| {
+            carried_page(&content, &inventory, None, None, &picked, preview).unwrap()
+        };
+        let now = page(&mut None);
+        assert!(!now.about.unwrap().contains("Durable"));
+        let spare = now.sections[0]
+            .slots
+            .iter()
+            .find_map(|slot| match &slot.act {
+                Some(Act::Preview(change)) => Some(change.clone()),
+                _ => None,
+            });
+        let with = page(&mut Some(spare.expect("the iron blade fits")));
+        assert!(with.about.unwrap().contains("Durable"));
+    }
+}
