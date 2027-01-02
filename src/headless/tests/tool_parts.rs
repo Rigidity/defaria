@@ -1,10 +1,10 @@
 //! Changing the parts of a tool through the real game, with the mouse: on
 //! the client's inventory screen, and on the server that does it.
 
-use bevy::prelude::*;
+use bevy::{prelude::*, ui::UiGlobalTransform};
 use defaria_client::inventory_screen::{
     carried::PickedItem,
-    page::{Looking, Page, view::Act},
+    page::{Looking, Page, draw::PageNodes, view::Act},
 };
 use defaria_core::{
     content::{ItemState, fixture},
@@ -12,6 +12,7 @@ use defaria_core::{
     hotbar::{ActiveSlot, Hotbar},
     inventory::Inventory,
     player::{LocalPlayer, Player},
+    testing::test_content,
     tool_parts::PartsChange,
 };
 
@@ -44,16 +45,11 @@ fn on_bar(app: &mut App, item: ItemState) -> usize {
     hotbar.0.iter().filter(|&&slot| slot == Some(item)).count()
 }
 
-/// A chainsaw with a broken chain is picked, another chain looked at, which
-/// changes nothing, and fitted, which has it work again in the same slot.
-/// Then it's taken apart: nothing's lost, and the old chain's still broken.
-#[test]
-fn a_broken_chain_is_changed_in_the_pack() {
-    let mut app = test_game(Script::parse("camera 40.5 122.56 41.5 0 0\nsettle").unwrap());
-    settle(&mut app);
-    // The kit's blocks would push the tools down the list, out of sight, and
-    // take up the bar, which has room for what shouldn't go there.
-    let world = server(&mut app);
+/// Takes the kit from the player. Its blocks would push the tools down the
+/// list, out of sight, and take up the bar, which has room for what shouldn't
+/// go there.
+fn drop_the_kit(app: &mut App) {
+    let world = server(app);
     let mut players = world.query_filtered::<(&mut Inventory, &mut Hotbar), With<Player>>();
     let (mut inventory, mut hotbar) = players.single_mut(world).unwrap();
     for stack in inventory.entries().to_vec() {
@@ -62,6 +58,16 @@ fn a_broken_chain_is_changed_in_the_pack() {
     for slot in 0..9 {
         hotbar.assign(slot, None);
     }
+}
+
+/// A chainsaw with a broken chain is picked, another chain looked at, which
+/// changes nothing, and fitted, which has it work again in the same slot.
+/// Then it's taken apart: nothing's lost, and the old chain's still broken.
+#[test]
+fn a_broken_chain_is_changed_in_the_pack() {
+    let mut app = test_game(Script::parse("camera 40.5 122.56 41.5 0 0\nsettle").unwrap());
+    settle(&mut app);
+    drop_the_kit(&mut app);
     run_more(
         &mut app,
         "wait 2\ngive chainsaw 1\nhotbar 1 chainsaw\ngive saw_chain[metal=copper] 1\nwait 2\n\
@@ -128,5 +134,52 @@ fn a_broken_chain_is_changed_in_the_pack() {
         picked.map(|stack| stack.item),
         Some(chain("fixture:copper")),
         "the part that wears is what's open now"
+    );
+}
+
+/// However long its parts' and tools' names are, what a page says stays on it.
+#[test]
+fn long_names_stay_on_the_page() {
+    let content = test_content(&[
+        (
+            "items/edge.json5",
+            r##"{ name: "{metal} Reinforced Harvesting Edge", properties: { metal: { materials: "#metal", default: "fixture:iron" } },
+                 texture: "fixture:mushroom", hardness: 1, unique: true, category: "fixture:materials" }"##,
+        ),
+        (
+            "items/reaper.json5",
+            r##"{ name: "{edge} Reinforced Harvesting Machine", texture: "fixture:mushroom", hardness: 1, unique: true,
+                 category: "fixture:tools",
+                 properties: { edge: { materials: "#metal", default: "fixture:iron" } },
+                 parts: { edge: { item: "edge", wears: true } },
+                 tool: { kind: "axe", interval: 0.1, durability: { materials: { edge: 1 }, default: 300 },
+                         damage: { base: 40, materials: { edge: 100 }, default: 5 } } }"##,
+        ),
+    ]);
+    let mut app = test_game(Script::parse("camera 64.5 70 92.5 0 0\nwait 2").unwrap());
+    app.insert_resource(content);
+    settle(&mut app);
+    drop_the_kit(&mut app);
+    run_more(
+        &mut app,
+        "give test:reaper 1\ngive test:edge[metal=fixture:copper] 1\nhold MouseLeft 1\nwait 1\n\
+         hold KeyC 1\nwait 2\nhold KeyE 1\nwait 3\n\
+         click Inventory list: Copper Reinforced Harvesting Edge\nwait 3",
+    );
+    let world = app.world_mut();
+    let right =
+        |(node, at): (&ComputedNode, &UiGlobalTransform)| at.translation.x + node.size().x / 2.0;
+    let mut nodes = world.query::<&PageNodes>();
+    let foot = nodes.single(world).unwrap().foot;
+    let mut places = world.query::<(&ComputedNode, &UiGlobalTransform)>();
+    let edge = right(places.get(world, foot).unwrap());
+    let mut texts = world.query::<(&Text, &ComputedNode, &UiGlobalTransform)>();
+    let (_, node, at) = (texts.iter(world))
+        .find(|(text, ..)| text.0.starts_with("Beside the Iron Reinforced"))
+        .expect("it's compared");
+    assert!(
+        right((node, at)) <= edge + 1.0,
+        "{} > {edge}",
+        right((node, at))
     );
 }

@@ -256,12 +256,7 @@ fn section_title(parent: &mut ChildSpawnerCommands, theme: &UiTheme, title: &str
         ..default()
     };
     parent.spawn(line).with_children(|line| {
-        line.spawn((
-            Text::new(title),
-            theme.title_font(),
-            TextColor(theme.text),
-            TextLayout::no_wrap(),
-        ));
+        line.spawn((Text::new(title), theme.title_font(), TextColor(theme.text)));
         if !says.is_empty() {
             line.spawn((
                 words(theme, says, theme.text_dim),

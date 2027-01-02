@@ -336,9 +336,9 @@ fn better(a: &[Attribute], b: &[Attribute]) -> Ordering {
     worths.fold(Ordering::Equal, Ordering::then)
 }
 
-/// What a loose part is like on a tool, if it's one: beside the best other
-/// that's on a tool the player carries, or if none has another, on one they
-/// carry or else the first there is.
+/// What a loose part is like on a tool, if it's one: beside the best that's
+/// on a tool the player carries and isn't just like it, or if there's none,
+/// on a tool they carry or else the first there is.
 fn part_numbers(content: &Content, inventory: &Inventory, part: &ItemStack) -> Option<Numbers> {
     let places: Vec<(ItemState, usize)> = content.part_of(part.item).collect();
     let kind = |item: ItemState| content.item_state(item).map(|info| info.item);
@@ -354,17 +354,19 @@ fn part_numbers(content: &Content, inventory: &Inventory, part: &ItemStack) -> O
         .filter_map(|&(tool, index)| {
             let had = part_on(content, tool, index)?;
             let was = part_attributes(content, &had, (tool.item, index))?;
-            (had.item != part.item).then_some((tool, index, had, was))
+            let own = part_attributes(content, part, (tool.item, index))?;
+            // One of the same material may still be more or less worn.
+            (had.item != part.item || was != own).then_some((tool, had, own, was))
         })
         .max_by(|(.., a), (.., b)| better(a, b));
     let copy = beside.as_ref().and_then(|(tool, ..)| tool.data.copy);
     let (title, was, own) = match beside {
-        Some((tool, index, had, was)) => {
+        Some((tool, had, own, was)) => {
             let name = |stack: &ItemStack| content.item_name(stack.item).unwrap_or_default();
             (
                 format!("Beside the {} on your {}", name(&had), name(tool)),
                 was,
-                part_attributes(content, part, (tool.item, index))?,
+                own,
             )
         }
         None => {
@@ -735,6 +737,17 @@ mod tests {
         inventory.add(content, saw("fixture:iron"));
         let title = |inventory: &Inventory| numbers(content, inventory, &chain).unwrap().title;
         assert_eq!(title(&inventory), "Fitted to: Chainsaw");
+        // One just like it but for its wear is worth comparing.
+        let mut worn = saw("fixture:iron");
+        worn.data.wear = 50 * durability::WEAR_PER_USE;
+        let mut with_worn = Inventory::new();
+        with_worn.add(content, worn);
+        let beside = numbers(content, &with_worn, &chain).unwrap();
+        assert!(beside.title.starts_with("Beside the Iron "));
+        let changed: Vec<&str> = (beside.rows.iter().filter(|row| row.was.is_some()))
+            .map(|row| row.now.name.as_str())
+            .collect();
+        assert_eq!(changed, ["Uses left"]);
         inventory.add(content, saw("fixture:copper"));
         assert!(title(&inventory).starts_with("Beside the Copper "));
     }

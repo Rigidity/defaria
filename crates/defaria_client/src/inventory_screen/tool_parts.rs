@@ -192,14 +192,17 @@ fn loose(
 ) -> Vec<Section> {
     let mut onto = Vec::new();
     let mut loses = false;
+    let mut too_hot = None;
     for tool in inventory.entries() {
         // One too hot to change isn't there to be offered.
         let hot = heats.is_some_and(|heats| !heats.of(tool.item).is_cold());
         for index in 0..content.parts(tool.item).len() {
-            if !hot {
-                let offer = swap(content, inventory, tool, index, part, tool);
-                loses |= matches!(offer, Err(Refused::HasData));
-                onto.extend(offer);
+            match swap(content, inventory, tool, index, part, tool) {
+                Ok(_) if hot => too_hot = content.item_name(tool.item),
+                offer => {
+                    loses |= matches!(offer, Err(Refused::HasData));
+                    onto.extend(offer);
+                }
             }
         }
     }
@@ -270,9 +273,10 @@ fn loose(
             title: "Fit it to".to_owned(),
             has: None,
             offers: onto,
-            none: match loses {
-                true => "It would lose what it keeps.".to_owned(),
-                false => "You carry no tool it would change.".to_owned(),
+            none: match too_hot {
+                Some(tool) => format!("Your {tool} is too hot: let it cool."),
+                None if loses => "It would lose what it keeps.".to_owned(),
+                None => "You carry no tool it would change.".to_owned(),
             },
         },
         Section {

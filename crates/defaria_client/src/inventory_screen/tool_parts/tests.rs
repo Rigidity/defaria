@@ -102,12 +102,12 @@ fn a_tools_parts_are_listed_with_what_fits() {
     heats.add(content, saw(IRON, IRON).item, 0.5);
     let hot = view(&inventory, Some(&heats), 0).unwrap();
     assert!(hot.hot && hot.says.is_some() && hot.apart.is_none());
-    // Nor is it offered to what could go on it.
-    let onto = |heats| {
-        let shown = view(&inventory, heats, 1).unwrap();
-        shown.sections[0].offers.len()
-    };
-    assert_eq!((onto(None), onto(Some(&heats))), (1, 0));
+    // Nor is it offered to what could go on it, which says why there's none.
+    let onto = |heats| view(&inventory, heats, 1).unwrap().sections.remove(0);
+    assert_eq!(onto(None).offers.len(), 1);
+    let hot = onto(Some(&heats));
+    assert_eq!(hot.offers.len(), 0);
+    assert_eq!(hot.none, "Your Iron Chainsaw is too hot: let it cool.");
 }
 
 /// A part a script keeps something on can't be fitted, nor a tool taken apart,

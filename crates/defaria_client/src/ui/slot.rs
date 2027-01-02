@@ -19,6 +19,7 @@ use bevy::{picking::hover::Hovered, prelude::*};
 
 use super::contents::contents_lines;
 use super::fluid::{bright_fluid_color, fluid_name, format_fluid};
+use super::format::format_energy;
 use super::{ItemIcon, Tooltip, UiTheme, UiWidgetSystems, icon::show_icons};
 use defaria_core::{
     content::{BlockState, Content, ItemBar, ItemState},
@@ -189,13 +190,13 @@ pub fn durability_text(durability: Durability, part: Option<&str>) -> String {
     format!("Durability: {left} of {most}")
 }
 
+/// How much a power cell holds, as energy is written everywhere.
 pub fn charge_text(cell: defaria_core::portable::Cell) -> String {
-    let capacity = f64::from(cell.capacity) / 1000.;
-    if cell.charge < 100 {
-        format!("{} J / {capacity:.1} kJ", cell.charge)
-    } else {
-        format!("{:.1} / {capacity:.1} kJ", f64::from(cell.charge) / 1000.)
-    }
+    format!(
+        "{} of {}",
+        format_energy(u64::from(cell.charge)),
+        format_energy(u64::from(cell.capacity))
+    )
 }
 
 pub fn cell_description(cell: defaria_core::portable::Cell) -> String {
