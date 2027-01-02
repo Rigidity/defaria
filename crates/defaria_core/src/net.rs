@@ -1333,6 +1333,11 @@ mod tests {
                 with: part.clone(),
             }),
             ClientMessage::ChangeParts(PartsChange::TakeApart { tool: 5 }),
+            ClientMessage::Craft {
+                recipe: "fixture:planks".into(),
+                count: 3,
+                keep: vec![stone],
+            },
             ClientMessage::ChangeParts(PartsChange::Assemble {
                 item: stone,
                 parts: vec![part.clone(); 2],

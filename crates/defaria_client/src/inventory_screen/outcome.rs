@@ -272,6 +272,19 @@ mod tests {
         assert_eq!(units, [2, 1], "five lamps are left, which is once");
         let ledger = Ledger::of(&content, &batch);
         assert!(ledger.takes.contains(&(item("lamp"), 7)));
+
+        // Just as many as were asked for, though the second way could go on.
+        let have = Have::from([(item("lamp"), 13), (item("stone"), 2)]);
+        let all = Batch::plan(&content, &have, &ways, Known::All, 10);
+        assert_eq!(all.crafts(), 5);
+        let some = Batch::plan(&content, &have, &ways, Known::All, 3);
+        let units: Vec<u32> = some.parts.iter().map(|(_, plan)| plan.units).collect();
+        assert_eq!(units, [2, 1]);
+        for crafts in 0..=6 {
+            let some = Batch::plan(&content, &have, &ways, Known::All, crafts);
+            assert_eq!(some.crafts(), crafts.min(5));
+            assert_eq!(all.first(crafts), some);
+        }
     }
 
     /// What's used up isn't also said to be kept, where a recipe does both.

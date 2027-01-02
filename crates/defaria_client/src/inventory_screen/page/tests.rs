@@ -461,17 +461,21 @@ fn how_many_goes_by_steps() {
         Foot::Make { amount, most, .. } => (amount, most),
         foot => panic!("{foot:?}"),
     };
+    // Which of fewer, more and all there's no point to.
+    let stuck = |app: &mut App| {
+        [Act::Amount(-1), Act::Amount(1), Act::AmountTo(3)].map(|wanted| {
+            let (button, _) = acts(app, |act| *act == wanted)[0];
+            app.world().entity(button).contains::<InteractionDisabled>()
+        })
+    };
     assert_eq!(amount(&mut app), (1, 3));
+    assert_eq!(stuck(&mut app), [true, false, false]);
     click(&mut app, |act| *act == Act::Amount(1));
     assert_eq!(amount(&mut app), (2, 3));
-    let stuck = |app: &mut App| {
-        let (more, _) = acts(app, |act| *act == Act::Amount(1))[0];
-        app.world().entity(more).contains::<InteractionDisabled>()
-    };
-    assert!(!stuck(&mut app));
+    assert_eq!(stuck(&mut app), [false; 3]);
     click(&mut app, |act| *act == Act::AmountTo(3));
     assert_eq!(amount(&mut app), (3, 3));
-    assert!(stuck(&mut app), "there aren't any more to make");
+    assert_eq!(stuck(&mut app), [false, true, true]);
     click(&mut app, |act| *act == Act::Amount(-1));
     assert_eq!(amount(&mut app), (2, 3));
     click(&mut app, |act| matches!(act, Act::Make(_)));
@@ -975,6 +979,52 @@ fn a_page_follows_what_changes_around_it() {
     assert_eq!(tabs(&mut app), 2);
 }
 
+/// A tab whose recipes have all gone leaves what it's of on the page.
+#[test]
+fn a_tab_with_nothing_left_in_it_closes() {
+    let log = ItemStack::new(oak("fixture:log"), 2);
+    let (mut app, _) = app(holding([log.clone()]), GameMode::Survival);
+    app.insert_resource(KnownByServer(Some([PLANKS.to_owned()].into())));
+    pick(&mut app, log);
+    click(&mut app, |act| *act == Act::Tab(Tab::Used));
+    assert_eq!(view(&mut app).recipes.len(), 1);
+    app.insert_resource(KnownByServer(Some(default())));
+    app.update();
+    assert_eq!(at(&app), (Looking::Carried, Tab::About));
+    assert!(matches!(view(&mut app).foot, Foot::Carried { .. }));
+}
+
+/// Some of what's carried is dropped, one or all.
+#[test]
+fn one_or_all_are_dropped() {
+    let planks = ItemStack::new(oak("fixture:planks"), 7);
+    let (mut app, _) = app(holding([planks.clone()]), GameMode::Survival);
+    pick(&mut app, planks.clone());
+    let drops = acts(&mut app, |act| matches!(act, Act::Drop(_)));
+    for ((entity, _), count) in drops.iter().zip([1, 7]) {
+        app.world_mut().trigger(Activate { entity: *entity });
+        let asks = ClientMessage::Drop(ItemStack {
+            count,
+            ..planks.clone()
+        });
+        assert_eq!(sent(&mut app), [asks]);
+    }
+    assert_eq!(drops.len(), 2);
+}
+
+/// What's clicked after Make isn't its second click, whatever it changes.
+#[test]
+fn a_click_on_something_else_isnt_makes_second() {
+    let planks = ItemStack::new(oak("fixture:planks"), 7);
+    let (mut app, _) = app(holding([planks]), GameMode::Survival);
+    pick_recipe(&mut app, STICKS);
+    let before = second_click::guards(app.world_mut()).len();
+    click(&mut app, |act| matches!(act, Act::Make(_)));
+    click(&mut app, |act| *act == Act::Amount(1));
+    app.update();
+    assert_eq!(second_click::guards(app.world_mut()).len(), before);
+}
+
 /// The second click of a double click on Make doesn't use what the first
 /// wouldn't have; as long as it's more of the same, or it's too late to be one,
 /// it makes more.
@@ -1011,9 +1061,16 @@ fn whats_to_be_worn_is_beside_whats_worn() {
     let pack = ItemStack::one(state("fixture:pack", &[]));
     let flight = ItemStack::one(state("fixture:flight_pack", &[]));
     let (mut app, player) = app(holding([flight.clone()]), GameMode::Survival);
+    app.world_mut().entity_mut(player).insert(Worn::default());
+    pick(&mut app, flight);
+    assert_ne!(
+        view(&mut app).numbers.unwrap().title,
+        "Beside the Pack you're wearing"
+    );
+    // Put on while the page is open.
     let worn = Worn([("back".to_owned(), pack)].into());
     app.world_mut().entity_mut(player).insert(worn);
-    pick(&mut app, flight);
+    app.update();
     let numbers = view(&mut app).numbers.unwrap();
     assert_eq!(numbers.title, "Beside the Pack you're wearing");
     let carry = numbers.rows.iter().find(|row| row.now.name == "Carry more");

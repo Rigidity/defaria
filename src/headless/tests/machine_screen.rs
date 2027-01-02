@@ -447,6 +447,10 @@ fn a_row_of_what_it_makes_puts_in_what_it_takes() {
     let at = entry_at(&mut app, planks);
     run_more(&mut app, &click("MouseLeft", at));
     assert_eq!(put_off(&mut app), [true, true]);
+    let mut entries = app.world_mut().query::<(&ListEntry, &ItemSlot)>();
+    let marked = (entries.iter(app.world())).filter(|(_, slot)| slot.selected);
+    let marked: Vec<ItemState> = marked.map(|(entry, _)| entry.stack.item).collect();
+    assert_eq!(marked, [planks], "what's picked is marked");
     let at = entry_at(&mut app, stone);
     run_more(&mut app, &click("MouseLeft", at));
     assert!(input(&app).unwrap().item == ore, "nothing else went in");
