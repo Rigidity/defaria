@@ -20,8 +20,8 @@ use bevy::{
 };
 
 use super::{
-    list::{EntryClicks, ItemList, ListSource, ListSystems, Owner, item_list},
-    page::{Looking, Page},
+    list::{EntryClicks, ItemList, ListSource, ListSystems, OpensPage, Owner, item_list},
+    page::{Page, draw::PageNodes},
     screen::{WeightBar, WeightLabel, heading, rule},
     search::SearchBox,
     worn::worn_row,
@@ -132,7 +132,7 @@ pub fn pack(half: &mut ChildSpawnerCommands, theme: &UiTheme) {
     weight(half, theme);
     worn_row(half);
     sorts_and_search(half, theme);
-    items(half, theme, ());
+    items(half, theme, OpensPage);
 }
 
 /// The buttons that sort the items, and the box that searches them.
@@ -289,10 +289,14 @@ fn forget_pick(mut picked: ResMut<PickedItem>) {
     picked.set_if_neq(PickedItem::default());
 }
 
-/// A click on an item the player carries picks it.
+/// A click on an item the player carries picks it, and opens its page if the
+/// list it's in has one.
 fn pick_item(
     click: On<PointerClick>,
     clicks: EntryClicks,
+    parents: Query<&ChildOf>,
+    lists: Query<(), With<OpensPage>>,
+    scrolled: Option<Single<&ScrollPosition, With<PageNodes>>>,
     mut picked: ResMut<PickedItem>,
     mut page: ResMut<Page>,
 ) {
@@ -300,7 +304,11 @@ fn pick_item(
         return;
     };
     if entry.source == ListSource::Inventory(Owner::LocalPlayer) {
-        page.open(Looking::Carried);
+        let mut above = parents.iter_ancestors(click.entity);
+        if above.any(|list| lists.contains(list)) {
+            let scrolled = scrolled.map_or(Vec2::ZERO, |scrolled| scrolled.0);
+            page.open_carried(&picked, scrolled);
+        }
         if !picked.is(&entry.stack) {
             picked.0 = Some(entry.stack.clone());
         }

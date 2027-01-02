@@ -136,8 +136,14 @@ fn debit(watts: u32, credit: u32) -> (u32, u32) {
     (cost as u32, ((cost * hz) as i64 - needed) as u32)
 }
 
+/// The lift that what's worn gives.
 pub fn lift(content: &Content, worn: &Worn) -> Option<Lift> {
-    let (stack, cell) = supply(content, worn)?;
+    lift_of(content, supply(content, worn)?.0)
+}
+
+/// The lift `stack` gives once it's worn.
+pub fn lift_of(content: &Content, stack: &ItemStack) -> Option<Lift> {
+    let cell = Cell::read(content, stack)?;
     let state = content.item_state(stack.item)?;
     let watts = state.stat("lift_watts")? as u32;
     let lift = Lift {

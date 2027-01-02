@@ -21,7 +21,7 @@
 //! The page is drawn again when its view changes, though never while the
 //! button under the pointer is held down, or it couldn't click.
 
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, time::Duration};
 
 use bevy::{
     ecs::system::SystemParam, picking::events::PointerState, prelude::*, ui::Pressed,
@@ -37,7 +37,7 @@ use super::{
     list::ListSystems,
     lookup::{Lookup, made_by_hand},
     making::{MakeChoice, RecipePicks, making_page, queued_repairs},
-    trash::ignore_second_click,
+    trash::{DOUBLE_CLICK, ignore_second_click},
     worn::put_on,
 };
 use crate::{
@@ -63,7 +63,7 @@ pub mod draw;
 pub mod view;
 
 use draw::{BIG_STEP, PageNodes, Shown, draw};
-use view::{Act, PageView, has_line};
+use view::{Act, Foot, PageView, has_line};
 
 pub struct PagePlugin;
 
@@ -80,7 +80,7 @@ impl Plugin for PagePlugin {
             // After the screen spawns, so it opens showing the pick.
             .add_systems(
                 Update,
-                (show_page, show_pane)
+                (let_go, show_page, show_pane)
                     .chain()
                     .in_set(PageSystems)
                     .after(ListSystems)
@@ -137,10 +137,23 @@ pub struct Page {
     whole: BTreeSet<String>,
     /// Where Back goes, the last first.
     back: Vec<Place>,
-    /// How far it's to be scrolled once it's drawn: as it was before.
+    /// How far it's to be scrolled once it's drawn: as it was before, or to
+    /// its top.
     scroll: Option<Vec2>,
+    /// What **Make** last said it would use, and when it was clicked.
+    made: Option<(Uses, Duration)>,
     /// Whether **Back** was clicked to get there, this frame.
     went_back: bool,
+}
+
+/// What a page says is used up: how many of each.
+type Uses = Vec<(Option<ItemState>, Option<String>)>;
+
+fn uses(view: &PageView) -> Uses {
+    let rows = view.sections.first().map_or(&[][..], |first| &first.rows);
+    rows.iter()
+        .map(|row| (row.icon, row.count.clone()))
+        .collect()
 }
 
 /// A page that was open: what was picked then.
@@ -157,7 +170,37 @@ impl Page {
     /// Opens the page of what was just picked in `at`'s list. Back goes to
     /// the list.
     pub fn open(&mut self, at: Looking) {
-        *self = Self { at, ..default() };
+        *self = Self {
+            at,
+            scroll: Some(Vec2::ZERO),
+            ..default()
+        };
+    }
+
+    /// Opens the page of something carried that was just picked. Back goes to
+    /// what was open, or if that was carried too, which it takes the place
+    /// of, to what was before. `was` is the pick until now, and the page is
+    /// `scrolled` so far.
+    pub fn open_carried(&mut self, was: &PickedItem, scrolled: Vec2) {
+        if matches!(self.at, Looking::Nothing | Looking::Carried) {
+            let back = std::mem::take(&mut self.back);
+            self.open(Looking::Carried);
+            self.back = back;
+        } else {
+            let here = self.place(was, scrolled);
+            self.go(Looking::Carried, here);
+        }
+    }
+
+    /// What Back comes back to from anywhere else.
+    fn place(&self, item: &PickedItem, scroll: Vec2) -> Place {
+        Place {
+            at: self.at.clone(),
+            tab: self.tab,
+            item: item.clone(),
+            make: self.make.clone(),
+            scroll,
+        }
     }
 
     /// Goes back to the list.
@@ -187,6 +230,7 @@ impl Page {
         self.back.push(here);
         *self = Self {
             at,
+            scroll: Some(Vec2::ZERO),
             back: std::mem::take(&mut self.back),
             whole: std::mem::take(&mut self.whole),
             ..default()
@@ -291,9 +335,27 @@ fn forget(
     *catalog = default();
 }
 
+/// A button that was scrolled from under the pointer while it was pressed was
+/// never let go of: it isn't pressed any more.
+fn let_go(
+    mut commands: Commands,
+    pressed: Query<Entity, (With<Pressed>, With<Act>)>,
+    pointers: Option<Res<PointerState>>,
+) {
+    for button in &pressed {
+        let holding = (pointers.iter())
+            .flat_map(|state| state.pointer_buttons.values())
+            .any(|state| state.pressing.contains_key(&button));
+        if !holding {
+            commands.entity(button).remove::<Pressed>();
+        }
+    }
+}
+
 /// Keeps the page in step with what's picked and what the player carries.
 fn show_page(
-    mut commands: Commands,
+    mut guard: Guard,
+    time: Res<Time>,
     theme: Res<UiTheme>,
     content: Res<Content>,
     known: Res<KnownByServer>,
@@ -313,8 +375,6 @@ fn show_page(
     >,
     mut pages: Query<(Entity, &PageNodes, &mut Shown, &mut ScrollPosition)>,
     pressed: Query<Entity, With<Pressed>>,
-    pointers: Option<Res<PointerState>>,
-    parents: Query<&ChildOf>,
     mut pending: Local<bool>,
     mut queued: Local<(usize, usize)>,
     mut hot: Local<Vec<ItemState>>,
@@ -346,16 +406,8 @@ fn show_page(
         // isn't what's picked any more.
         let mut held = false;
         for button in &pressed {
-            let here = (parents.iter_ancestors(button))
+            held |= (guard.parents.iter_ancestors(button))
                 .any(|node| [entity, nodes.head, nodes.foot].contains(&node));
-            let holding = (pointers.iter())
-                .flat_map(|state| state.pointer_buttons.values())
-                .any(|state| state.pressing.contains_key(&button));
-            held |= here && holding;
-            // Scrolled from under the pointer, it was never let go of.
-            if here && !holding {
-                commands.entity(button).remove::<Pressed>();
-            }
         }
         if !(changed || *pending || shown.0.is_none()) {
             continue;
@@ -382,7 +434,7 @@ fn show_page(
             }
             Looking::Catalog(item) if creative => catalog_page(&content, &inventory, *item),
             Looking::Item(item) => item_page(&content, &inventory, *item),
-            _ => None,
+            Looking::Nothing | Looking::Making(_) | Looking::Catalog(_) => None,
         };
         let Some(mut view) = view else {
             // What it was of is gone.
@@ -418,12 +470,15 @@ fn show_page(
                 };
             }
         }
+        let was = page.bypass_change_detection().scroll.take();
         if shown.0.as_ref() == Some(&view) {
-            page.bypass_change_detection().scroll = None;
+            if let Some(was) = was {
+                scroll.0 = was;
+            }
             continue;
         }
-        // Something else starts at its top. Another variant of the same
-        // keeps what's under the pointer there.
+        // Another tab starts at its top. Another variant of the same keeps
+        // what's under the pointer there.
         let kind = |view: &PageView| {
             let info = view.slot.item.and_then(|item| content.item_state(item));
             (info.map(|info| info.item), view.tab)
@@ -431,10 +486,21 @@ fn show_page(
         if shown.0.as_ref().map(kind) != Some(kind(&view)) {
             *scroll = default();
         }
-        if let Some(was) = page.bypass_change_detection().scroll.take() {
+        if let Some(was) = was {
             scroll.0 = was;
         }
-        draw(&mut commands, &theme, entity, nodes, &view);
+        // What it would use next isn't what the second click of a double
+        // click on Make was meant to.
+        let open = page.bypass_change_detection();
+        if let Some((made, at)) = &open.made
+            && *made != uses(&view)
+        {
+            if (time.elapsed() - *at).as_secs_f32() < DOUBLE_CLICK {
+                guard.ignore_second_click(Pane::Page, true);
+            }
+            open.made = None;
+        }
+        draw(&mut guard.commands, &theme, entity, nodes, &view);
         shown.0 = Some(view);
     }
 }
@@ -443,12 +509,13 @@ fn show_page(
 fn act(
     pressed: On<Activate>,
     acts: Query<&Act>,
+    time: Res<Time>,
     keys: Option<Res<ButtonInput<KeyCode>>>,
     content: Res<Content>,
     known: Res<KnownByServer>,
     player: Option<Single<(&Inventory, Option<&GameMode>), With<LocalPlayer>>>,
     mut guard: Guard,
-    scrolled: Option<Single<&ScrollPosition, With<PageNodes>>>,
+    shown: Option<Single<(&ScrollPosition, &Shown), With<PageNodes>>>,
     mut page: ResMut<Page>,
     mut item: ResMut<PickedItem>,
     mut recipe: ResMut<RecipePicks>,
@@ -458,13 +525,9 @@ fn act(
     let Ok(act) = acts.get(pressed.entity) else {
         return;
     };
-    let here = Place {
-        at: page.at.clone(),
-        tab: page.tab,
-        item: item.clone(),
-        make: page.make.clone(),
-        scroll: scrolled.map_or(Vec2::ZERO, |scrolled| scrolled.0),
-    };
+    let scrolled = shown.as_ref().map_or(Vec2::ZERO, |shown| shown.0.0);
+    let here = page.place(&item, scrolled);
+    page.made = None;
     match act {
         Act::Back => {
             page.go_back(&mut item);
@@ -475,6 +538,8 @@ fn act(
             if !page.whole.remove(file) {
                 page.whole.insert(file.clone());
             }
+            // The button's elsewhere now, as what's kept is below.
+            guard.ignore_second_click(Pane::Page, true);
         }
         Act::See(seen) => {
             let Some((inventory, mode)) = player.map(|player| player.into_inner()) else {
@@ -512,15 +577,27 @@ fn act(
             if !keep.remove(item) && keep.len() < MAX_KEEP {
                 keep.insert(*item);
             }
+            // What's used instead takes its place.
+            guard.ignore_second_click(Pane::Page, true);
         }
         Act::Amount(by) => {
             let big = keys.is_some_and(|keys| shift(&keys));
             let by = if big { by * BIG_STEP as i32 } else { *by };
-            page.make.amount = page.make.amount.saturating_add_signed(by).max(1);
+            // From what the page says, which may be fewer than were wanted.
+            let now = match shown.as_ref().and_then(|shown| shown.1.0.as_ref()) {
+                Some(PageView {
+                    foot: Foot::Make { amount, .. },
+                    ..
+                }) => *amount,
+                _ => page.make.amount,
+            };
+            page.make.amount = now.saturating_add_signed(by).max(1);
         }
         Act::AmountTo(amount) => page.make.amount = *amount,
         Act::Make(requests) => {
             to_server.write_batch(requests.iter().cloned().map(ToServer));
+            let shown = shown.as_ref().and_then(|shown| shown.1.0.as_ref());
+            page.made = shown.map(|shown| (uses(shown), time.elapsed()));
         }
         Act::Preview(change) => {
             let looked_at = page.preview.as_ref() == Some(change);

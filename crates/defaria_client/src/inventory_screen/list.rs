@@ -34,7 +34,6 @@ use super::{
     carried::PickedItem,
     catalog::{CatalogPicks, clicks},
     page::{Looking, Page},
-    screen::InventoryScreen,
     search::ItemQuery,
 };
 use crate::{
@@ -58,6 +57,7 @@ impl Plugin for ListPlugin {
             .register_type::<ListHeading>()
             .register_type::<ListFilter>()
             .register_type::<CatalogGroup>()
+            .register_type::<OpensPage>()
             .init_resource::<PressedEntries>()
             .add_observer(note_press)
             // Not filling a list on a screen that's closed this frame.
@@ -108,6 +108,13 @@ pub struct ItemList {
     pub source: ListSource,
 }
 
+/// On a list whose entries open their page beside it, which then goes by that:
+/// what's picked is ringed while its page shows. On any other, the picked
+/// item always is.
+#[derive(Component, Reflect, Debug, Clone, Copy, Default)]
+#[reflect(Component)]
+pub struct OpensPage;
+
 /// On the one entry the catalog has for an item that comes in several
 /// variants: which item, by its first state, and how many of them match the
 /// search. The entry is of the variant last picked, so it's clicked and
@@ -119,17 +126,8 @@ pub struct CatalogGroup {
     pub count: usize,
 }
 
-fn catalog_group(
-    theme: &UiTheme,
-    group: CatalogGroup,
-    entry: ListEntry,
-    slot: ItemSlot,
-) -> impl Bundle {
-    (group, entry, item_slot(theme, slot))
-}
-
-/// How many variants there are, on the corner of their entry.
-fn group_badge(theme: &UiTheme, count: usize) -> impl Bundle {
+/// On the corner of an entry for an item that comes in several variants.
+pub(super) fn variants_badge(theme: &UiTheme, text: impl Into<String>) -> impl Bundle {
     slot_badge(
         theme,
         UiRect {
@@ -138,7 +136,7 @@ fn group_badge(theme: &UiTheme, count: usize) -> impl Bundle {
             ..UiRect::all(auto())
         },
         (),
-        format!("+{count}"),
+        text,
         theme.slot_selected,
     )
 }
@@ -325,8 +323,6 @@ fn refresh_lists(
     picked: Res<PickedItem>,
     catalog: Res<CatalogPicks>,
     page: Res<Page>,
-    // On the inventory screen only what its page shows is ringed.
-    inventory_screens: Query<(), With<InventoryScreen>>,
     player: Option<Single<Entity, With<LocalPlayer>>>,
     inventories: Query<Ref<Inventory>>,
     mut lists: Query<(
@@ -336,6 +332,7 @@ fn refresh_lists(
         &Hovered,
         &mut HeldOrder,
         Option<&Children>,
+        Has<OpensPage>,
     )>,
     mut entries: Query<(&mut ListEntry, &mut ItemSlot)>,
     groups: Query<&CatalogGroup>,
@@ -343,10 +340,9 @@ fn refresh_lists(
 ) {
     let player = player.map(|player| *player);
     let sort = (settings.as_ref()).map_or_else(SortItems::default, |s| s.0.sort_items);
-    let with_page = !inventory_screens.is_empty();
-    let carried = page.at == Looking::Carried || !with_page;
     let sort_changed = settings.is_some_and(|settings| settings.is_changed());
-    for (list, item_list, filter, hovered, mut held, children) in &mut lists {
+    for (list, item_list, filter, hovered, mut held, children, with_page) in &mut lists {
+        let carried = page.at == Looking::Carried || !with_page;
         let fresh = item_list.is_added() || filter.is_changed();
         let children: &[Entity] = children.map_or(&[], |c| &c[..]);
         let mut headings_wanted = true;
@@ -487,8 +483,8 @@ fn refresh_lists(
                                 entity
                             }
                             None => commands
-                                .spawn(catalog_group(&theme, group, entry, slot))
-                                .with_child(group_badge(&theme, group.count))
+                                .spawn((group, entry, item_slot(&theme, slot)))
+                                .with_child(variants_badge(&theme, format!("+{}", group.count)))
                                 .id(),
                         });
                         continue;

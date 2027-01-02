@@ -59,7 +59,7 @@ const INSIDE_HEIGHT: f32 = 200.0;
 
 /// How long after the first click a second one is still part of a double
 /// click, in seconds.
-const DOUBLE_CLICK: f32 = 0.5;
+pub(super) const DOUBLE_CLICK: f32 = 0.5;
 
 /// The panel asking whether to trash these, on its root: despawning it
 /// closes it. It's a child of the inventory screen, and goes with it.

@@ -40,7 +40,7 @@ use bevy::{
 };
 
 use super::{
-    list::{ListFilter, ListSystems},
+    list::{ListFilter, ListSystems, variants_badge},
     making::{RecipePicks, how_many, needs_by_hand, plan_outcome, range, requests},
     outcome::Have,
     page::{Looking, Page, PageSystems},
@@ -569,17 +569,7 @@ fn refresh_recipes(
                     item_slot(&theme, slot),
                 ));
                 if multiple {
-                    tile.with_child(crate::ui::slot::slot_badge(
-                        &theme,
-                        UiRect {
-                            left: px(-theme.slot_border),
-                            top: px(-theme.slot_border),
-                            ..UiRect::all(auto())
-                        },
-                        (),
-                        "+",
-                        theme.slot_selected,
-                    ));
+                    tile.with_child(variants_badge(&theme, "+"));
                 }
             }
         });

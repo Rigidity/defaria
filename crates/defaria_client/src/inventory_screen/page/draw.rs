@@ -210,6 +210,11 @@ fn fill_body(body: &mut ChildSpawnerCommands, theme: &UiTheme, view: &PageView) 
             section(body, column(ROW_GAP), shown);
         }
     }
+    if !view.made_first.is_empty() {
+        let first = view.made_first.join(", ");
+        body.spawn(column(0.0))
+            .with_children(|all| section_title(all, theme, "Made first", &first));
+    }
     for (index, recipe) in view.recipes.iter().enumerate() {
         if index > 0 {
             body.spawn(rule(theme));

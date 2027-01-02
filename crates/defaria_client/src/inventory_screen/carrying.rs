@@ -10,7 +10,7 @@
 use bevy::utils::default;
 
 use super::{
-    attributes::{Numbers, attributes, changes, compare, numbers},
+    attributes::{Numbers, attributes, beside_worn, changes, compare, numbers},
     carried::{PickedItem, amount_text, full_name, picked_stack},
     list::entry_slot,
     page::view::{Act, Foot, OWN, PageView, Section, SlotView},
@@ -25,7 +25,7 @@ use defaria_core::{
     inventory::{Inventory, ItemStack},
     tool_heat::ToolHeats,
     tool_parts::{PartsChange, change as changed_parts},
-    worn::Worn,
+    worn::{Worn, slot_for},
 };
 
 /// The page of the picked item, with the change to its parts in `preview`,
@@ -79,7 +79,8 @@ pub fn carried_page(
                 let says = off.map(|off| format!("The {off} on it goes to your pack."));
                 ("Fit it", says.unwrap_or_default())
             }
-            _ => ("Put together", String::new()),
+            PartsChange::Assemble { .. } => ("Put together", String::new()),
+            PartsChange::TakeApart { .. } => ("Take apart", String::new()),
         };
         foot = Foot::Fit {
             label: label.to_owned(),
@@ -89,6 +90,7 @@ pub fn carried_page(
     }
     Some(PageView {
         slot: entry_slot(content, OWN, stack),
+        copy: stack.data.copy,
         name: full_name(content, stack),
         line: match durability::is_broken(content, stack) {
             true => format!("broken, {}", amount_text(content, stack)),
@@ -97,7 +99,7 @@ pub fn carried_page(
         about: content.item_about(about),
         numbers: match shown {
             Some((_, (_, numbers))) => Some(numbers),
-            None => own_numbers(content, inventory, stack),
+            None => own_numbers(content, inventory, worn, stack),
         },
         inside: also_inside(content, stack),
         sections,
@@ -167,8 +169,18 @@ fn part_section(
     }
 }
 
-/// What a tool is like, by itself, and a part beside the one on a tool.
-fn own_numbers(content: &Content, inventory: &Inventory, stack: &ItemStack) -> Option<Numbers> {
+/// What a tool is like, by itself, a part beside the one on a tool, and what
+/// would take the place of something that's worn beside that.
+fn own_numbers(
+    content: &Content,
+    inventory: &Inventory,
+    worn: Option<&Worn>,
+    stack: &ItemStack,
+) -> Option<Numbers> {
+    let on = worn.and_then(|worn| worn.0.get(slot_for(content, worn, stack.item)?));
+    if let Some(on) = on {
+        return Some(beside_worn(content, stack, on));
+    }
     if content.part_of(stack.item).next().is_some() {
         return numbers(content, inventory, stack);
     }

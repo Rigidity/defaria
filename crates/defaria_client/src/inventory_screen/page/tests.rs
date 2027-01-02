@@ -1,10 +1,9 @@
 use super::{
     draw::{page, page_foot},
-    view::Foot,
     *,
 };
 use crate::{inventory_screen::trash, ui::scroll::ScrollsFor};
-use bevy::ui::InteractionDisabled;
+use bevy::{ecs::system::RunSystemOnce, ui::InteractionDisabled};
 use defaria_core::{content::fixture, crafting::MAX_JOBS, tool_parts};
 
 const STICKS: &str = "fixture:sticks[wood=fixture:oak]";
@@ -597,4 +596,168 @@ fn the_whole_page_scrolls() {
         .collect();
     over.sort();
     assert_eq!(over, ["Page foot", "Page head"]);
+}
+
+/// Of two just alike, the page is of the one that's picked, and a part looked
+/// at is the one that was clicked.
+#[test]
+fn two_just_alike_are_told_apart() {
+    let chain = || ItemStack::one(state("fixture:saw_chain", &[("metal", "fixture:copper")]));
+    let saw = [("chain", "fixture:iron"), ("body", "fixture:iron")];
+    let saw = ItemStack::one(state("fixture:chainsaw", &saw));
+    let inventory = holding([saw, chain(), chain()]);
+    let [saw, one, other] = [0, 1, 2].map(|index| inventory.entries()[index].clone());
+    assert!(one == other && !one.identical(&other));
+    let (mut app, _) = app(inventory, GameMode::Survival);
+    let drops = |app: &mut App| -> Vec<Option<u64>> {
+        let drops = acts(app, |act| matches!(act, Act::Drop(_)));
+        (drops.into_iter())
+            .map(|(_, act)| match act {
+                Act::Drop(stack) => stack.data.copy,
+                _ => unreachable!(),
+            })
+            .collect()
+    };
+    for stack in [&one, &other, &one] {
+        pick(&mut app, stack.clone());
+        assert_eq!(drops(&mut app), [stack.data.copy]);
+    }
+
+    pick(&mut app, saw);
+    let spares = |act: &Act| matches!(act, Act::Preview(_));
+    // Once one's looked at, the one on it is the first to click.
+    for index in [0, 2] {
+        let (entity, looked_at) = acts(&mut app, spares)[index].clone();
+        app.world_mut().trigger(Activate { entity });
+        app.update();
+        let Foot::Fit { act, .. } = view(&mut app).foot else {
+            panic!("the other one isn't looked at");
+        };
+        let (Act::Preview(looked_at), Act::Change(fits)) = (looked_at, act) else {
+            unreachable!();
+        };
+        assert!(looked_at == fits);
+        let slots = view(&mut app).sections[0].slots.clone();
+        let picked = slots.iter().filter(|slot| slot.slot.selected).count();
+        assert_eq!(picked, 1);
+    }
+}
+
+/// What's picked from a list starts at its top, the same as last time or not.
+#[test]
+fn a_page_opens_at_its_top() {
+    let planks = ItemStack::new(oak("fixture:planks"), 9);
+    let (mut app, _) = app(holding([planks.clone()]), GameMode::Survival);
+    pick(&mut app, planks.clone());
+    let scrolled = |app: &mut App| {
+        let world = app.world_mut();
+        let mut body = world.query_filtered::<&mut ScrollPosition, With<PageNodes>>();
+        let mut body = body.single_mut(world).unwrap();
+        std::mem::replace(&mut body.0, Vec2::new(0.0, 40.0))
+    };
+    scrolled(&mut app);
+    click(&mut app, |act| *act == Act::Back);
+    pick(&mut app, planks);
+    assert_eq!(scrolled(&mut app), Vec2::ZERO);
+}
+
+/// How many are wanted is remembered while there isn't enough, but fewer or
+/// more go on from how many it says. What's under the pointer once something's
+/// kept isn't clicked by the same double click.
+#[test]
+fn fewer_for_now_is_still_as_many_wanted() {
+    let planks = ItemStack::new(oak("fixture:planks"), 7);
+    let (mut app, player) = app(holding([planks]), GameMode::Survival);
+    pick_recipe(&mut app, STICKS);
+    let amount = |app: &mut App| match view(app).foot {
+        Foot::Make { amount, .. } => amount,
+        foot => panic!("{foot:?}"),
+    };
+    let have = |app: &mut App, count| {
+        let inventory = holding([ItemStack::new(oak("fixture:planks"), count)]);
+        *app.world_mut().get_mut::<Inventory>(player).unwrap() = inventory;
+        app.update();
+    };
+    click(&mut app, |act| *act == Act::AmountTo(3));
+    have(&mut app, 4);
+    assert_eq!(amount(&mut app), 2);
+    have(&mut app, 7);
+    assert_eq!(amount(&mut app), 3);
+    have(&mut app, 4);
+    click(&mut app, |act| *act == Act::Amount(-1));
+    assert_eq!(amount(&mut app), 1);
+
+    let guards = trash::guards(app.world_mut()).len();
+    click(&mut app, |act| matches!(act, Act::Keep(_)));
+    assert_eq!(trash::guards(app.world_mut()).len(), guards + 1);
+}
+
+/// Something carried that's picked while a page is open goes over it, and
+/// another over that takes its place, so Back is to where the player was.
+#[test]
+fn whats_picked_in_the_pack_goes_over_the_page() {
+    let planks = ItemStack::new(oak("fixture:planks"), 9);
+    let log = ItemStack::new(oak("fixture:log"), 2);
+    let (mut app, _) = app(holding([planks.clone(), log.clone()]), GameMode::Survival);
+    pick_recipe(&mut app, STICKS);
+    click(&mut app, |act| *act == Act::Tab(Tab::Used));
+    for stack in [planks, log.clone(), log] {
+        app.world_mut()
+            .run_system_once(
+                move |mut page: ResMut<Page>, mut item: ResMut<PickedItem>| {
+                    page.open_carried(&item, Vec2::new(0.0, 30.0));
+                    item.0 = Some(stack.clone());
+                },
+            )
+            .unwrap();
+        app.update();
+        assert_eq!(at(&app), (Looking::Carried, Tab::About));
+    }
+    click(&mut app, |act| *act == Act::Back);
+    assert_eq!(at(&app), (making(STICKS), Tab::Used));
+    click(&mut app, |act| *act == Act::Back);
+    assert_eq!(at(&app), (Looking::Nothing, Tab::About));
+}
+
+/// The second click of a double click on Make doesn't use what the first
+/// wouldn't have; as long as it's more of the same, it makes more.
+#[test]
+fn a_double_click_on_make_uses_nothing_else() {
+    let planks = |count| ItemStack::new(oak("fixture:planks"), count);
+    let log = ItemStack::new(oak("fixture:log"), 1);
+    for (left, guarded) in [
+        (vec![planks(7), log.clone()], false),
+        (vec![log.clone()], true),
+    ] {
+        let before = holding([planks(2), log.clone()]);
+        let (mut app, player) = app(before, GameMode::Survival);
+        pick_recipe(&mut app, STICKS);
+        let before = trash::guards(app.world_mut()).len();
+        click(&mut app, |act| matches!(act, Act::Make(_)));
+        // As the server does it.
+        *app.world_mut().get_mut::<Inventory>(player).unwrap() = holding(left);
+        app.update();
+        let guards = trash::guards(app.world_mut()).len();
+        assert_eq!(guards > before, guarded);
+    }
+}
+
+/// What would take the place of something that's worn is beside that, with
+/// what'd be lost.
+#[test]
+fn whats_to_be_worn_is_beside_whats_worn() {
+    let pack = ItemStack::one(state("fixture:pack", &[]));
+    let flight = ItemStack::one(state("fixture:flight_pack", &[]));
+    let (mut app, player) = app(holding([flight.clone()]), GameMode::Survival);
+    let worn = Worn([("back".to_owned(), pack)].into());
+    app.world_mut().entity_mut(player).insert(worn);
+    pick(&mut app, flight);
+    let numbers = view(&mut app).numbers.unwrap();
+    assert_eq!(numbers.title, "Beside the Pack you're wearing");
+    let carry = numbers.rows.iter().find(|row| row.now.name == "Carry more");
+    let carry = carry.unwrap();
+    assert_eq!(
+        (carry.was.as_deref(), &*carry.now.text),
+        (Some("+100"), "none")
+    );
 }

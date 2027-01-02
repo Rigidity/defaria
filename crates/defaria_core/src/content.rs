@@ -111,7 +111,7 @@ pub use player::{
 };
 pub use quest::{Goal, GoalKind, Quest, Reach};
 pub use reaction::Reaction;
-pub use recipe::{HAND, Recipe, RecipeInput, RecipeOutput, share};
+pub use recipe::{HAND, Recipe, RecipeInput, RecipeOutput, Repair, share};
 pub use schema::GameSound;
 pub use schema::{Direction, Irrigation, ItemAction, ModSide, PlaceFrom, PortRole, Render, Solver};
 pub use ship::{LaunchPad, MAX_SHIP_SIZE, ShipPart, Thruster};

@@ -12,13 +12,13 @@ use defaria_core::{
     crafting::input_name,
     durability,
     inventory::{Inventory, ItemStack},
-    portable::{CAPACITY, Cell},
+    portable::{CAPACITY, Cell, lift_of},
 };
 
 use crate::ui::format::{format_energy, format_power, format_weight};
 use crate::ui::{fluid_name, format_fluid};
 
-use super::tool_parts::fitted_like;
+use super::tool_parts::part_on;
 
 /// The one attribute everything has.
 const WEIGHT: &str = "Weight";
@@ -30,9 +30,22 @@ pub enum Better {
     Less,
 }
 
+/// What an attribute is of, which is what two are matched by: a mod may call
+/// two of them the same.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Key {
+    /// The engine's own, by its name.
+    Own(&'static str),
+    /// A stat food gives back, by its id.
+    Feeds(String),
+    /// How much of a fluid is in it.
+    Fluid(String),
+}
+
 /// One number of an item's.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Attribute {
+    pub key: Key,
     pub name: String,
     pub value: f32,
     /// The value in words, with its unit.
@@ -41,12 +54,25 @@ pub struct Attribute {
 }
 
 impl Attribute {
-    fn new(name: impl Into<String>, value: f32, text: impl Into<String>, better: Better) -> Self {
+    fn new(name: &'static str, value: f32, text: impl Into<String>, better: Better) -> Self {
         Self {
-            name: name.into(),
+            key: Key::Own(name),
+            name: name.to_owned(),
             value,
             text: text.into(),
             better,
+        }
+    }
+
+    fn is_weight(&self) -> bool {
+        self.key == Key::Own(WEIGHT)
+    }
+
+    /// Its value, the higher the better.
+    fn worth(&self) -> f32 {
+        match self.better {
+            Better::More => self.value,
+            Better::Less => -self.value,
         }
     }
 }
@@ -112,10 +138,37 @@ pub fn attributes(content: &Content, stack: &ItemStack) -> Vec<Attribute> {
             Less,
         ));
     }
+    if let Some(lift) = lift_of(content, stack) {
+        let seconds = info.stat(CAPACITY).unwrap_or_default() / lift.watts as f32;
+        all.extend([
+            Attribute::new(
+                "Climbing speed",
+                lift.speed as f32,
+                format!("{} m/s", short(lift.speed as f32)),
+                More,
+            ),
+            Attribute::new(
+                "Thrust",
+                lift.acceleration as f32,
+                short(lift.acceleration as f32),
+                More,
+            ),
+            Attribute::new(
+                "Climbs for, new",
+                seconds,
+                format!("{} s", seconds.round()),
+                More,
+            ),
+        ]);
+    }
     if let Some(food) = &item.food {
         for (stat, amount) in &food.feeds {
             let name = (content.stat(stat)).map_or("Health", |stat| stat.name.as_str());
-            all.push(Attribute::new(name, *amount, format!("{amount:+}"), More));
+            all.push(Attribute {
+                key: Key::Feeds(stat.to_string()),
+                name: name.to_owned(),
+                ..Attribute::new("", *amount, format!("{amount:+}"), More)
+            });
         }
     }
     if let Some(wear) = &item.wear {
@@ -147,8 +200,11 @@ pub fn attributes(content: &Content, stack: &ItemStack) -> Vec<Attribute> {
         all.push(match &stack.data.fluid {
             Some(held) => {
                 let text = format!("{} of {most}", format_fluid(held.amount));
-                let name = fluid_name(content, &held.fluid);
-                Attribute::new(name, held.amount as f32, text, More)
+                Attribute {
+                    key: Key::Fluid(held.fluid.to_string()),
+                    name: fluid_name(content, &held.fluid),
+                    ..Attribute::new("", held.amount as f32, text, More)
+                }
             }
             None => Attribute::new("Holds", capacity as f32, most, More),
         });
@@ -214,11 +270,14 @@ fn tool_attributes(tool: &ToolStats, broken: bool, all: &mut Vec<Attribute>) {
     }
 }
 
-/// What a loose part brings to the first tool it goes on, and that tool's
-/// name: those attributes of the tool's that are the part's doing, which are
-/// those another material there would change. `None` for what's no part.
-pub fn part_attributes(content: &Content, part: &ItemStack) -> Option<(String, Vec<Attribute>)> {
-    let (tool, index) = content.part_of(part.item).next()?;
+/// What a loose part brings to `tool` as part `index` of it, and that kind of
+/// tool's name: those attributes of the tool's that are the part's doing,
+/// which are those another material there would change.
+pub fn part_attributes(
+    content: &Content,
+    part: &ItemStack,
+    (tool, index): (ItemState, usize),
+) -> Option<(String, Vec<Attribute>)> {
     let with = |part: ItemState| content.with_part(tool, index, part);
     let kind = content.item_of(part.item)?;
     let others: Vec<Vec<Attribute>> = (kind.first_state..kind.first_state + kind.state_count)
@@ -236,9 +295,9 @@ pub fn part_attributes(content: &Content, part: &ItemStack) -> Option<(String, V
     }
     let mut own = attributes(content, &fitted);
     own.retain(|attribute| {
-        attribute.name != WEIGHT
+        !attribute.is_weight()
             && others.iter().any(|other| {
-                (other.iter().find(|other| other.name == attribute.name))
+                (other.iter().find(|other| other.key == attribute.key))
                     .is_none_or(|other| other.text != attribute.text)
             })
     });
@@ -257,35 +316,69 @@ pub struct Numbers {
     pub rows: Vec<Compared>,
 }
 
+/// What a loose part is like on a tool, if it's one: beside the other that's
+/// on a tool the player carries, or if none has another, on one they carry or
+/// else the first there is.
+fn part_numbers(content: &Content, inventory: &Inventory, part: &ItemStack) -> Option<Numbers> {
+    let places: Vec<(ItemState, usize)> = content.part_of(part.item).collect();
+    let kind = |item: ItemState| content.item_state(item).map(|info| info.item);
+    let carried: Vec<(&ItemStack, usize)> = (inventory.entries().iter())
+        .flat_map(|tool| {
+            let at = places
+                .iter()
+                .filter(move |(of, _)| kind(*of) == kind(tool.item));
+            at.map(move |&(_, index)| (tool, index))
+        })
+        .collect();
+    let beside = (carried.iter()).find_map(|&(tool, index)| {
+        let had = part_on(content, tool, index)?;
+        (had.item != part.item).then_some((tool, index, had))
+    });
+    let (title, was, own) = match beside {
+        Some((tool, index, had)) => {
+            let place = (tool.item, index);
+            let name = |stack: &ItemStack| content.item_name(stack.item).unwrap_or_default();
+            (
+                format!("Beside the {} on your {}", name(&had), name(tool)),
+                part_attributes(content, &had, place)?.1,
+                part_attributes(content, part, place)?.1,
+            )
+        }
+        None => {
+            let place = (carried.first()).map(|&(tool, index)| (tool.item, index));
+            let place = place.or_else(|| places.first().copied())?;
+            let (tool, own) = part_attributes(content, part, place)?;
+            (format!("Fitted to: {tool}"), Vec::new(), own)
+        }
+    };
+    (!own.is_empty()).then(|| Numbers {
+        title,
+        rows: compare(&was, own),
+    })
+}
+
+/// What `stack` is like beside what's worn where it would go.
+pub fn beside_worn(content: &Content, stack: &ItemStack, worn: &ItemStack) -> Numbers {
+    Numbers {
+        title: format!(
+            "Beside the {} you're wearing",
+            content.item_name(worn.item).unwrap_or_default()
+        ),
+        rows: changes(&attributes(content, worn), attributes(content, stack)),
+    }
+}
+
 /// What `stack` is like, beside the closest thing the player carries that it
 /// could take the place of: for a part, the one on a tool of theirs, and
 /// otherwise the best they have of the same item. `None` for what has
 /// nothing to say but its weight.
 pub fn numbers(content: &Content, inventory: &Inventory, stack: &ItemStack) -> Option<Numbers> {
-    let name = |stack: &ItemStack| content.item_name(stack.item).unwrap_or_default();
-    if let Some((tool, own)) = part_attributes(content, stack) {
-        if own.is_empty() {
-            return None;
-        }
-        let fitted = (inventory.entries().iter())
-            .filter_map(|tool| Some((tool, fitted_like(content, tool, stack.item)?)))
-            .find(|(_, part)| part.item != stack.item);
-        let beside = fitted
-            .map(|(tool, part)| (name(tool), name(&part).to_owned(), part))
-            .and_then(|(tool, had, part)| Some((tool, had, part_attributes(content, &part)?.1)));
-        return Some(match beside {
-            Some((on, had, was)) => Numbers {
-                title: format!("Beside the {had} on your {on}"),
-                rows: compare(&was, own),
-            },
-            None => Numbers {
-                title: format!("Fitted to: {tool}"),
-                rows: compare(&[], own),
-            },
-        });
+    if content.part_of(stack.item).next().is_some() {
+        return part_numbers(content, inventory, stack);
     }
+    let name = |stack: &ItemStack| content.item_name(stack.item).unwrap_or_default();
     let own = attributes(content, stack);
-    if own.iter().all(|attribute| attribute.name == WEIGHT) {
+    if own.iter().all(Attribute::is_weight) {
         return None;
     }
     let kind = |item: ItemState| content.item_state(item).map(|info| info.item);
@@ -293,7 +386,7 @@ pub fn numbers(content: &Content, inventory: &Inventory, stack: &ItemStack) -> O
         .filter(|other| kind(other.item) == kind(stack.item) && other.item != stack.item)
         .map(|other| (other, attributes(content, other)))
         .max_by(|(_, a), (_, b)| {
-            let first = |all: &[Attribute]| all.first().map_or(0.0, |first| first.value);
+            let first = |all: &[Attribute]| all.first().map_or(0.0, Attribute::worth);
             first(a).total_cmp(&first(b))
         });
     Some(match carried {
@@ -313,7 +406,7 @@ pub fn numbers(content: &Content, inventory: &Inventory, stack: &ItemStack) -> O
 pub fn changes(was: &[Attribute], now: Vec<Attribute>) -> Vec<Compared> {
     let lost = was
         .iter()
-        .filter(|old| now.iter().all(|now| now.name != old.name));
+        .filter(|old| now.iter().all(|now| now.key != old.key));
     let lost: Vec<Compared> = lost
         .map(|old| Compared {
             now: Attribute {
@@ -331,7 +424,7 @@ pub fn changes(was: &[Attribute], now: Vec<Attribute>) -> Vec<Compared> {
     let mut rows = compare(was, now);
     for row in &mut rows {
         // What it gains it had none of.
-        let new = was.iter().all(|old| old.name != row.now.name);
+        let new = was.iter().all(|old| old.key != row.now.key);
         if new && !was.is_empty() {
             row.was = Some("none".to_owned());
             row.change = match row.now.better {
@@ -350,7 +443,7 @@ pub fn changes(was: &[Attribute], now: Vec<Attribute>) -> Vec<Compared> {
 pub fn compare(was: &[Attribute], now: Vec<Attribute>) -> Vec<Compared> {
     (now.into_iter())
         .map(|now| {
-            let old = was.iter().find(|old| old.name == now.name);
+            let old = was.iter().find(|old| old.key == now.key);
             let differs = old.filter(|old| old.text != now.text);
             let change = match (differs, now.better) {
                 (None, _) => Change::Same,
@@ -373,7 +466,7 @@ mod tests {
     use super::*;
     use defaria_core::content::fixture;
 
-    fn attribute(name: &str, value: f32, better: Better) -> Attribute {
+    fn attribute(name: &'static str, value: f32, better: Better) -> Attribute {
         Attribute::new(name, value, value.to_string(), better)
     }
 
@@ -438,7 +531,11 @@ mod tests {
         let (uses, most) = durability::durability(content, &saw).unwrap().uses();
         assert_eq!(left.text, format!("{uses} of {most}"));
 
-        let of = |id| part_attributes(content, &one(id, &[("metal", "fixture:iron")])).unwrap();
+        let of = |id| {
+            let part = one(id, &[("metal", "fixture:iron")]);
+            let place = content.part_of(part.item).next().unwrap();
+            part_attributes(content, &part, place).unwrap()
+        };
         let (tool, chain) = of("fixture:saw_chain");
         assert_eq!(tool, "Chainsaw");
         let (_, body) = of("fixture:chainsaw_body");
@@ -450,7 +547,7 @@ mod tests {
             names(&body).contains(&"Overheats after".to_owned()),
             "{body:?}"
         );
-        assert!(part_attributes(content, &saw).is_none());
+        assert_eq!(content.part_of(saw.item).count(), 0);
     }
 
     /// What's looked at is beside what the player has of its kind; something
@@ -572,6 +669,13 @@ mod tests {
             [("Charge", "20 kJ of 50 kJ"), ("Holds, new", "100 kJ")]
         );
         assert!(said.iter().all(|(name, _)| *name != "Uses left"));
+        for flies in [
+            ("Climbing speed", "12 m/s"),
+            ("Thrust", "80"),
+            ("Climbs for, new", "100 s"),
+        ] {
+            assert!(said.contains(&flies), "{said:?}");
+        }
     }
 
     /// Of several the player has, it's beside the best; and a part is beside
@@ -609,4 +713,75 @@ mod tests {
         inventory.add(content, saw("fixture:copper"));
         assert!(title(&inventory).starts_with("Beside the Copper "));
     }
+
+    /// A part that goes on several tools is as it is on the one the player
+    /// has.
+    #[test]
+    fn numbers_go_by_the_tool_the_player_has() {
+        let content = defaria_core::testing::test_content(&[(
+            "items/ripper.json5",
+            r##"{ name: "Ripper", texture: "fixture:mushroom", hardness: 1, unique: true,
+                 category: "fixture:tools",
+                 properties: { chain: { materials: "#metal", default: "fixture:iron" } },
+                 parts: { chain: { item: "fixture:saw_chain", wears: true } },
+                 tool: { kind: "axe", interval: 0.1, durability: { materials: { chain: 1 }, default: 300 },
+                         damage: { base: 40, materials: { chain: 100 }, default: 5 } } }"##,
+        )]);
+        let one = |id: &str, values: &[(&str, &str)]| {
+            ItemStack::one(content.item(id).unwrap().state(values).unwrap())
+        };
+        let (iron, copper) = ("fixture:iron", "fixture:copper");
+        let chain = one("fixture:saw_chain", &[("metal", copper)]);
+        let ripper = |metal| one("test:ripper", &[("chain", metal)]);
+        let speed = |stack: &ItemStack| {
+            let all = attributes(&content, stack).into_iter();
+            all.filter(|a| a.name == "Mining speed")
+                .map(|a| a.text)
+                .next()
+                .unwrap()
+        };
+        for metal in [iron, copper] {
+            let mut inventory = Inventory::new();
+            inventory.add(&content, ripper(metal));
+            let numbers = numbers(&content, &inventory, &chain).unwrap();
+            assert!(numbers.title.ends_with("Ripper"), "{}", numbers.title);
+            let row = numbers
+                .rows
+                .iter()
+                .find(|row| row.now.name == "Mining speed");
+            let row = row.unwrap();
+            assert_eq!(row.now.text, speed(&ripper(copper)));
+            let was = (metal != copper).then(|| speed(&ripper(metal)));
+            assert_eq!(row.was, was);
+        }
+    }
+
+    /// Of numbers where less is better, the least is the best there is.
+    #[test]
+    fn the_best_isnt_always_the_most() {
+        let watts = |value, better| Attribute::new("Power used", value, "", better);
+        assert!(watts(5.0, Better::Less).worth() > watts(9.0, Better::Less).worth());
+        assert!(watts(5.0, Better::More).worth() < watts(9.0, Better::More).worth());
+    }
+
+    /// A stat is matched by what it is, whatever a mod calls it.
+    #[test]
+    fn a_stat_may_have_the_name_of_another_number() {
+        let content = defaria_core::testing::test_content(&[
+            ("stats/bulk.json5", STAT),
+            (
+                "items/stew.json5",
+                r#"{ name: "Stew", texture: "fixture:mushroom", hardness: 1, weight: 1,
+                     category: "fixture:tools", food: { feeds: { bulk: 5 }, time: 1 } }"#,
+            ),
+        ]);
+        let stew = ItemStack::one(content.default_item("test:stew").unwrap());
+        let numbers = numbers(&content, &Inventory::new(), &stew).unwrap();
+        let said: Vec<_> = (numbers.rows.iter())
+            .map(|row| (row.now.name.as_str(), row.now.text.as_str()))
+            .collect();
+        assert_eq!(said, [("Weight", "+5"), ("Weight", "1")]);
+    }
+
+    const STAT: &str = r##"{ name: "Weight", max: 100, color: "#c8873a", order: 9, rate: 0 }"##;
 }

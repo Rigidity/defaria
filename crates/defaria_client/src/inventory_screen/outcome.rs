@@ -66,6 +66,7 @@ impl<'a> Batch<'a> {
 /// left out of both sides.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Ledger {
+    /// What's used up, in the order it is.
     pub takes: Vec<(ItemState, u32)>,
     /// Needed, and there again afterwards.
     pub keeps: Vec<ItemState>,
@@ -95,11 +96,16 @@ impl Ledger {
         let mut extra: BTreeMap<ItemState, i64> = BTreeMap::new();
         let mut on_the_way: BTreeMap<ItemState, u32> = BTreeMap::new();
         let mut kept = BTreeSet::new();
+        // What's taken, in the order it is.
+        let mut taken: Vec<ItemState> = Vec::new();
         let mut ticks = 0u32;
         for step in batch.parts.iter().flat_map(|(_, plan)| &plan.steps) {
             ticks = ticks.saturating_add(step.ticks);
             for &(item, count) in step.from_player.iter().chain(&step.from_job) {
                 *least.entry(item).or_default() -= i64::from(count);
+                if !taken.contains(&item) {
+                    taken.push(item);
+                }
             }
             for &(item, count) in step.outputs.iter().chain(&step.kept) {
                 *least.entry(item).or_default() += i64::from(count);
@@ -116,9 +122,11 @@ impl Ledger {
             }
         }
         // A chance of some more of what it takes still takes it.
-        let takes = (least.iter())
-            .filter(|(_, count)| **count < 0)
-            .map(|(&item, &count)| (item, count.unsigned_abs() as u32))
+        let takes = (taken.into_iter())
+            .filter_map(|item| {
+                let count = least[&item];
+                (count < 0).then_some((item, count.unsigned_abs() as u32))
+            })
             .collect();
         let gives = (extra.iter())
             .filter_map(|(&item, &extra)| {
@@ -257,5 +265,29 @@ mod tests {
         let batch = Batch::plan(&content, &Have::from([(lamp, 2)]), &[spark], Known::All, 1);
         let ledger = Ledger::of(&content, &batch);
         assert_eq!((ledger.takes, ledger.keeps), (vec![(lamp, 1)], vec![]));
+    }
+
+    /// What's used up is in the order it is: the first way's first.
+    #[test]
+    fn whats_used_first_is_first() {
+        let recipe = |takes: &str| {
+            format!(
+                r#"{{ tags: "hand", inputs: [{{ item: "fixture:{takes}" }}],
+                      outputs: [{{ item: "fixture:bucket" }}], time: 1 }}"#
+            )
+        };
+        let content = test_content(&[
+            ("recipes/a.json5", &recipe("glass")),
+            ("recipes/b.json5", &recipe("lamp")),
+        ]);
+        let item = |id: &str| content.default_item(&format!("fixture:{id}")).unwrap();
+        let (glass, lamp) = (item("glass"), item("lamp"));
+        for (ways, first) in [(["test:a", "test:b"], glass), (["test:b", "test:a"], lamp)] {
+            let ways = ways.map(|id| content.recipe(id).unwrap());
+            let have = Have::from([(glass, 1), (lamp, 1)]);
+            let batch = Batch::plan(&content, &have, &ways, Known::All, 2);
+            let takes = Ledger::of(&content, &batch).takes;
+            assert_eq!((takes.len(), takes[0]), (2, (first, 1)));
+        }
     }
 }

@@ -28,7 +28,7 @@ use super::{
 };
 use crate::ui::ItemSlot;
 use defaria_core::{
-    content::{Content, ItemState, Recipe, RecipeInput},
+    content::{Content, ItemState, Recipe, RecipeInput, Repair},
     crafting::{self, CraftView, Craftable, MAX_JOBS, MAX_REQUEST, craftable_items, input_name},
     durability,
     inventory::{Inventory, ItemStack},
@@ -87,7 +87,8 @@ impl LastWorn {
 /// How many to make and what of, on the page that's open.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MakeChoice {
-    /// How many, as many as there can be if that's fewer.
+    /// How many are wanted: as many as there can be are made if that's fewer,
+    /// which may be only for as long as something's kept.
     pub amount: u32,
     /// What's carried that isn't to be used.
     pub keep: Kept,
@@ -223,10 +224,6 @@ pub fn making_page(
     let keep = &choice.keep;
     let all = plan_outcome(content, inventory, recipe, known, keep, MAX_REQUEST);
     let most = all.crafts();
-    // Going on from as many as there could be starts from there.
-    if most > 0 {
-        choice.amount = choice.amount.min(most);
-    }
     let amount = choice.amount.clamp(1, most.max(1));
     let batch = plan_outcome(content, inventory, recipe, known, keep, amount);
     let have = usable(inventory, keep);
@@ -268,16 +265,6 @@ pub fn making_page(
                 icon: Some(item),
                 note: "not used up".into(),
                 tone: Tone::Dim,
-                ..named(content, item)
-            });
-        }
-        for &(item, made) in &ledger.on_the_way {
-            uses.push(Row {
-                icon: Some(item),
-                count: Some(made.to_string()),
-                note: "made first".into(),
-                tone: Tone::Partly,
-                dim: true,
                 ..named(content, item)
             });
         }
@@ -388,6 +375,9 @@ pub fn making_page(
             },
         },
         beside: true,
+        made_first: (ledger.on_the_way.iter())
+            .map(|&(item, made)| format!("{made} {}", named(content, item).name))
+            .collect(),
         ..head
     })
 }
@@ -435,11 +425,21 @@ fn repaired(
     let times = (queued_repairs(queue))
         .filter(|item| mends.items.contains(item))
         .count();
-    let mut after = (times > 0).then(|| inventory.clone())?;
+    (times > 0).then(|| after_repairs(content, inventory, mends, times))
+}
+
+/// `inventory` once `mends` is done `times` times, by the server's own rule.
+fn after_repairs(
+    content: &Content,
+    inventory: &Inventory,
+    mends: &Repair,
+    times: usize,
+) -> Inventory {
+    let mut after = inventory.clone();
     for _ in 0..times {
         durability::repair(content, &mut after, &mends.items, mends.share);
     }
-    Some(after)
+    after
 }
 
 /// What `times` of a repair mend, and how far, as the server does it.
@@ -447,10 +447,7 @@ fn mended(content: &Content, inventory: &Inventory, repair: &Recipe, times: u32)
     let Some(mends) = &repair.repair else {
         return Vec::new();
     };
-    let mut after = inventory.clone();
-    for _ in 0..times {
-        durability::repair(content, &mut after, &mends.items, mends.share);
-    }
+    let after = after_repairs(content, inventory, mends, times as usize);
     (inventory.entries().iter())
         .filter_map(|before| {
             let after = after.copy(before.data.copy?)?;
@@ -929,13 +926,9 @@ mod tests {
         let view = of(&carrying(3, 7), &mut choice);
         assert_eq!(
             lines(&view, "Uses"),
-            [
-                "1 Oak Log, have 3",
-                "3 Stone, have 7",
-                "4 Oak Planks, made first",
-                "4 Oak Stick, made first"
-            ]
+            ["1 Oak Log, have 3", "3 Stone, have 7",]
         );
+        assert_eq!(view.made_first, ["4 Oak Planks", "4 Oak Stick"]);
         let gives = lines(&view, "Gives");
         assert_eq!(gives[0], "1 Stone Pickaxe (Handle: Oak), ");
         // A log makes more sticks than it takes.
@@ -1005,10 +998,7 @@ mod tests {
         };
         let all = vec![asks("test:b", 3, &[]), asks("test:a", 2, &[])];
         assert_eq!(asked(&view), ("Make 10".to_owned(), all));
-        assert_eq!(
-            choice.amount, 5,
-            "fewer starts from as many as there can be"
-        );
+        assert_eq!(choice.amount, u32::MAX, "as many, should there be more");
 
         choice.keep.insert(lamp);
         let view = page(&content, &inventory, Known::All, "test:b", &mut choice);

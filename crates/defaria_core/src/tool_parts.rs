@@ -30,8 +30,9 @@ use crate::{
 
 /// A change to the parts of a tool. Tools are named by
 /// [`ItemData::copy`], and loose parts as anything carried is
-/// ([`ItemStack::is`]).
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+/// ([`ItemStack::is`]). One with another copy is another change, however
+/// alike the two are.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub enum PartsChange {
     /// Fit `with` to `tool` as `part` of its parts (an index into
     /// `Content::parts`), and take off the one it has.
@@ -48,6 +49,34 @@ pub enum PartsChange {
         item: ItemState,
         parts: Vec<ItemStack>,
     },
+}
+
+impl PartialEq for PartsChange {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (
+                Self::Swap { tool, part, with },
+                Self::Swap {
+                    tool: on,
+                    part: at,
+                    with: other,
+                },
+            ) => (tool, part) == (on, at) && with.identical(other),
+            (Self::TakeApart { tool }, Self::TakeApart { tool: other }) => tool == other,
+            (
+                Self::Assemble { item, parts },
+                Self::Assemble {
+                    item: kind,
+                    parts: others,
+                },
+            ) => {
+                item == kind
+                    && parts.len() == others.len()
+                    && (parts.iter().zip(others)).all(|(part, other)| part.identical(other))
+            }
+            (Self::Swap { .. } | Self::TakeApart { .. } | Self::Assemble { .. }, _) => false,
+        }
+    }
 }
 
 /// Why a [`PartsChange`] can't be made.

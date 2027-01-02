@@ -92,6 +92,9 @@ pub struct PageView {
     pub tab: Tab,
     /// What it's of.
     pub slot: ItemSlot,
+    /// Which copy it's of, if it's of one carried: the buttons are of that
+    /// one, and not of another just like it.
+    pub copy: Option<u64>,
     /// In the catalog, the entry its slot is, to be taken and dragged.
     pub entry: Option<ListEntry>,
     pub name: String,
@@ -104,6 +107,8 @@ pub struct PageView {
     pub sections: Vec<Section>,
     /// The sections go side by side, not one under another.
     pub beside: bool,
+    /// What's made on the way and used up again, under them.
+    pub made_first: Vec<String>,
     pub recipes: Vec<RecipeView>,
     pub foot: Foot,
 }

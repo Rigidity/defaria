@@ -40,7 +40,9 @@ material there would change.
 
 **What's wrong with it.** The names can't be changed or translated by a mod,
 as the rest of the interface's words can't. A stat only a mod's scripts read
-isn't shown, nor can a mod hide a number or say that less is better.
+isn't shown, nor can a mod hide a number or say that less is better. Some of
+what the engine reads is left out too: a machine's energy, tanks and speed,
+how softly a flight pack lands, and how far a tool's wear goes.
 
 **What should replace it.** A kind of file for stats, which says what one is
 called, its unit, which way is better and where it shows, for the engine's own
