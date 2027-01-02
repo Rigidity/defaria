@@ -458,6 +458,9 @@ fn machine_lines(
     let Some(machine) = content.machine(state) else {
         return lines;
     };
+    if let Some(name) = of.makes.and_then(|makes| content.item_name(makes.item)) {
+        lines.push(Line::Number("Makes".into(), name.to_owned()));
+    }
     // Short of power, and why.
     let role = power_role(content, machine);
     let power = of.power.unwrap_or_default();
@@ -471,7 +474,10 @@ fn machine_lines(
     let working = (of.progress.as_ref()).is_some_and(|progress| match progress.status {
         RecipeStatus::Running => true,
         RecipeStatus::NoEnergy => short,
-        RecipeStatus::Idle | RecipeStatus::NeedsHeat(_) | RecipeStatus::OutputFull => false,
+        RecipeStatus::Idle
+        | RecipeStatus::NothingChosen
+        | RecipeStatus::NeedsHeat(_)
+        | RecipeStatus::OutputFull => false,
     });
     let unjoined = uses && of.line.is_none() && !makes_its_own;
     if unjoined {
@@ -518,10 +524,22 @@ fn machine_lines(
                 RecipeStatus::Idle => theme.text_dim,
                 RecipeStatus::Running
                 | RecipeStatus::NoEnergy
+                | RecipeStatus::NothingChosen
                 | RecipeStatus::NeedsHeat(_)
                 | RecipeStatus::OutputFull => theme.made_first,
             };
-            let text = working_text(content, state, progress, of.burning.as_ref());
+            let lacks = (of.makes.and_then(|makes| makes.lacks))
+                .filter(|_| progress.status == RecipeStatus::Idle);
+            let (text, color) = match lacks {
+                Some((item, count)) => {
+                    let name = content.item_name(item).unwrap_or_default();
+                    (format!("Waiting for {count} {name}"), theme.made_first)
+                }
+                None => (
+                    working_text(content, state, progress, of.burning.as_ref()),
+                    color,
+                ),
+            };
             lines.push(Line::Status(text, color));
         }
     } else if of.burning.as_ref().is_some_and(|fire| !fire.is_lit())
@@ -616,7 +634,7 @@ fn weak_link(content: &Content, theme: &UiTheme, from: IVec3, line: &PowerLine) 
         content,
         from,
         line.weakest?,
-        "This is its weakest part",
+        "This wire is full",
         "Held back by",
     );
     Some(Line::Status(text, theme.missing))
@@ -649,7 +667,7 @@ fn wire_lines(content: &Content, theme: &UiTheme, pos: IVec3, line: &PowerLine) 
         }
         LineState::HeldBack => {
             color = theme.missing;
-            lines.push(Line::Status("Can't carry enough".into(), color));
+            lines.push(Line::Status("Its line can't carry enough".into(), color));
             lines.extend(weak_link(content, theme, pos, line));
         }
         LineState::Short => {
@@ -661,7 +679,7 @@ fn wire_lines(content: &Content, theme: &UiTheme, pos: IVec3, line: &PowerLine) 
         }
     }
     let carries = (line.carried, line.limit);
-    lines.push(Line::out_of("Carries", carries, format_power, color));
+    lines.push(Line::out_of("Through it", carries, format_power, color));
     if line.needed > 0 {
         lines.push(Line::Number("Needed".into(), format_power(line.needed)));
     }

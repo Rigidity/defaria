@@ -1,0 +1,2 @@
+// The arm on top, which cables hang from.
+{ boxes: [{ from: [0.125, 0.75, 0.4375], to: [0.875, 0.875, 0.5625] }] }

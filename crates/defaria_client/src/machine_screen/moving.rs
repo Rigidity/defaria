@@ -18,7 +18,7 @@ use crate::{
 use defaria_core::{
     content::{Content, Machine},
     inventory::{Inventory, ItemStack},
-    machine::{Slots, exchange::input_groups, most_by_weight, too_deep},
+    machine::{Orders, Slots, exchange::input_groups, most_by_weight, too_deep},
     net::{ClientMessage, Transfer},
     player::LocalPlayer,
 };
@@ -166,13 +166,18 @@ impl Refused {
 
 /// Why a player's click puts `stack` nowhere in `machine`, if it doesn't
 /// for what it is.
-pub fn refused(content: &Content, machine: &Machine, stack: &ItemStack) -> Option<Refused> {
+pub fn refused(
+    content: &Content,
+    machine: &Machine,
+    orders: Option<&Orders>,
+    stack: &ItemStack,
+) -> Option<Refused> {
     let mut why = Refused::Kind;
     for group in input_groups(machine) {
         let Some(spec) = machine.slots.get(group) else {
             continue;
         };
-        if !content.slot_group_takes(machine, group, stack.item) {
+        if !content.group_takes(machine, group, stack.item, orders) {
             continue;
         }
         why = if stack.is_loaded() && !spec.loaded {
@@ -194,25 +199,30 @@ fn dim_refused(
     mut commands: Commands,
     content: Res<Content>,
     screen: Option<Single<&MachineScreen>>,
+    machines: Query<&Orders>,
     picked: Res<PickedItem>,
     lists: Query<&Children, With<SendsToMachine>>,
     mut entries: Query<(&ListEntry, &mut ItemSlot)>,
     buttons: Query<(Entity, &ItemButton, Has<InteractionDisabled>)>,
 ) {
-    let Some(machine) = screen.and_then(|screen| content.machine(screen.state)) else {
+    let Some(screen) = screen else {
         return;
     };
+    let Some(machine) = content.machine(screen.state) else {
+        return;
+    };
+    let orders = machines.get(screen.machine).ok();
     for &child in lists.iter().flatten() {
         if let Ok((entry, mut slot)) = entries.get_mut(child) {
-            let refused = refused(&content, machine, &entry.stack);
+            let refused = refused(&content, machine, orders, &entry.stack);
             let (faded, note) = (refused.is_some(), refused.and_then(Refused::why));
             if slot.faded != faded || slot.note != note {
                 (slot.faded, slot.note) = (faded, note);
             }
         }
     }
-    let refused =
-        (picked.0.as_ref()).is_some_and(|stack| refused(&content, machine, stack).is_some());
+    let refused = (picked.0.as_ref())
+        .is_some_and(|stack| refused(&content, machine, orders, stack).is_some());
     for (entity, button, disabled) in &buttons {
         if button.does == ItemUse::Put {
             disable(&mut commands, entity, refused, disabled);
@@ -259,15 +269,18 @@ mod tests {
         let furnace = machine("fixture:electric_furnace");
         let soil = content.item("fixture:soil").unwrap();
         let sand = ItemStack::one(soil.state(&[("soil", "fixture:sand")]).unwrap());
-        assert_eq!(refused(content, furnace, &sand), None);
-        assert_eq!(refused(content, furnace, &pickaxe), Some(Refused::Kind));
+        assert_eq!(refused(content, furnace, None, &sand), None);
+        assert_eq!(
+            refused(content, furnace, None, &pickaxe),
+            Some(Refused::Kind)
+        );
         let chest = machine("fixture:crate");
-        assert_eq!(refused(content, chest, &pickaxe), None);
+        assert_eq!(refused(content, chest, None, &pickaxe), None);
 
         let two = crate_of(Some(crate_of(None)));
         let three = crate_of(Some(two.clone()));
-        assert_eq!(refused(content, chest, &two), None);
-        let too_deep = refused(content, chest, &three).unwrap();
+        assert_eq!(refused(content, chest, None, &two), None);
+        let too_deep = refused(content, chest, None, &three).unwrap();
         assert_eq!(too_deep, Refused::TooDeep(3));
         let why = too_deep.why().unwrap();
         assert!(why.contains("only go 3 deep"), "{why}");
@@ -276,7 +289,7 @@ mod tests {
         let slots = Slots::new(state, content).unwrap();
         for stack in [&two, &three, &pickaxe] {
             let fits = slots.0[0].room_for(content, stack) > 0;
-            assert_eq!(fits, refused(content, chest, stack).is_none());
+            assert_eq!(fits, refused(content, chest, None, stack).is_none());
         }
     }
 
@@ -304,7 +317,7 @@ mod tests {
             ("test:anvil", None),
             ("test:girder", Some(Refused::TooHeavy(900))),
         ] {
-            assert_eq!(refused(&content, bin, &one(id)), why, "{id}");
+            assert_eq!(refused(&content, bin, None, &one(id)), why, "{id}");
             let fits = slots.0[0].room_for(&content, &one(id)) > 0;
             assert_eq!(fits, why.is_none(), "{id}");
         }

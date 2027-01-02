@@ -1139,3 +1139,41 @@ fn a_recipe_leaves_a_crate_with_things_in_it() {
     input.slots[1] = Some(empty);
     assert_eq!(run(&mut holdings), (vec![Some(full), None], 1));
 }
+
+/// A machine whose recipes are chosen does nothing until it's told what to
+/// make, makes only that, waits while its output's full without using
+/// anything up, and goes on once there's room.
+#[test]
+fn a_machine_makes_only_what_its_told() {
+    use std::sync::Arc;
+    let planks = |wood| {
+        let planks = fixture().item("fixture:planks").unwrap();
+        planks.state(&[("wood", wood)]).unwrap()
+    };
+    let (oak, birch) = (planks("fixture:oak"), planks("fixture:birch"));
+    let mut machine = Held::new("assembler");
+    machine.energy().stored = 1_000_000;
+    machine.put("input", birch, 2);
+    machine.put("input", oak, 60);
+    assert_eq!(machine.run(50), 0);
+    assert_eq!(machine.progress.status, RecipeStatus::NothingChosen);
+
+    let sticks = "fixture:sticks[wood=fixture:oak]";
+    machine.holdings.make = Arc::new(vec![sticks.into()]);
+    machine.run(2000);
+    // One slot of sticks, and no planks gone but those they took.
+    let made = machine.slot("output").unwrap().count;
+    assert_eq!(machine.progress.status, RecipeStatus::OutputFull);
+    let left = |machine: &mut Held, item| -> u32 {
+        (machine.group("input").slots.iter().flatten())
+            .filter(|stack| stack.item == item)
+            .map(|stack| stack.count)
+            .sum()
+    };
+    assert_eq!(left(&mut machine, oak), 60 - made / 2);
+    assert_eq!(left(&mut machine, birch), 2, "not what it's told to make");
+
+    machine.group("output").slots[0] = None;
+    machine.run(20);
+    assert!(machine.slot("output").is_some(), "it goes on by itself");
+}

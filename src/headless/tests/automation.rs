@@ -1,0 +1,259 @@
+//! Automation from end to end: the trial's factory
+//! (`assets/trial-mods/automation`), from ore and oil to what's in its last
+//! crate, through a power cut; and telling a machine what to make.
+
+use bevy::{ecs::system::RunSystemOnce, prelude::*};
+use defaria_client::{machine_screen::MachineScreen, net::ToServer};
+use defaria_core::{
+    content::{BlockState, Content, ItemState},
+    inventory::{Inventory, ItemStack},
+    machine::{Order, Orders, Slots},
+    net::ClientMessage,
+    player::Player,
+    recipe::{RecipeProgress, RecipeStatus},
+    world::Voxels,
+};
+use defaria_server::{
+    block_entity::BlockEntities,
+    network::{Carried, Networks, energy::EnergyReport},
+};
+
+use crate::headless::{Script, run_more, server, server_world, settle, test_game};
+
+/// Where things are in the factory (`structures/works.json5`), in the
+/// world.
+const MAST: IVec3 = IVec3::new(0, 20, -47);
+const PRODUCTS: IVec3 = IVec3::new(25, 21, -36);
+const QUARRY: IVec3 = IVec3::new(14, 20, -49);
+
+fn content(app: &App) -> Content {
+    server_world(app).resource::<Content>().clone()
+}
+
+/// What's in the machine at `pos`.
+fn held(app: &App, pos: IVec3) -> Vec<ItemStack> {
+    let world = server_world(app);
+    let entity = world.resource::<BlockEntities>().get(pos).unwrap();
+    let slots = &world.get::<Slots>(entity).unwrap().0;
+    (slots
+        .iter()
+        .flat_map(|group| group.slots.iter().flatten())
+        .cloned())
+    .collect()
+}
+
+/// How many of the item `id` with these properties are in `stacks`.
+fn count(content: &Content, stacks: &[ItemStack], id: &str, values: &[(&str, &str)]) -> u32 {
+    let item: ItemState = content.item(id).unwrap().state(values).unwrap();
+    (stacks.iter().filter(|stack| stack.item == item))
+        .map(|stack| stack.count)
+        .sum()
+}
+
+/// How much Brindle and Luma there is between the quarry and the last
+/// crate, in the ground, machines and tubes and in what's made of them, in
+/// sixths of an ingot (six wires come of one).
+fn metal(app: &mut App) -> [u32; 2] {
+    let content = content(app);
+    let world = server(app);
+    let mut stacks: Vec<ItemStack> = Vec::new();
+    for slots in world.query::<&Slots>().iter(world) {
+        stacks.extend(
+            slots
+                .0
+                .iter()
+                .flat_map(|group| group.slots.iter().flatten())
+                .cloned(),
+        );
+    }
+    stacks.extend(
+        world
+            .query::<&Carried>()
+            .iter(world)
+            .map(|carried| carried.stack.clone()),
+    );
+    // What a machine's working on is out of its slots until it's done.
+    for progress in world.query::<&RecipeProgress>().iter(world) {
+        let Some(recipe) = progress.recipe.as_deref().and_then(|id| content.recipe(id)) else {
+            continue;
+        };
+        for input in &recipe.inputs {
+            if let defaria_core::content::RecipeInput::Item { items, count, .. } = input {
+                stacks.push(ItemStack::new(items[0], *count));
+            }
+        }
+    }
+    let ground: Vec<BlockState> = world
+        .run_system_once(|voxels: Voxels| {
+            let shaft = (-15..0).flat_map(|y| {
+                (-1..=1).flat_map(move |x| (-1..=1).map(move |z| QUARRY + IVec3::new(x, y, z)))
+            });
+            shaft
+                .map(|pos| voxels.get(pos).unwrap())
+                .collect::<Vec<_>>()
+        })
+        .unwrap();
+    ["defaria:brindle", "defaria:luma"].map(|metal| {
+        let rock = [("ore", metal), ("rock", "defaria:greystone")];
+        let ore = content.block_state("defaria:stone", &rock).unwrap();
+        let ore = ground.iter().filter(|&&state| state == ore).count() as u32
+            + count(&content, &stacks, "defaria:stone", &rock);
+        let of = |id: &str| count(&content, &stacks, id, &[("metal", metal)]);
+        let casings = match metal {
+            "defaria:brindle" => count(&content, &stacks, "defaria:machine_casing", &[]),
+            _ => 0,
+        };
+        let whole = ore + of("defaria:metal_chunk") + of("defaria:ingot") + 5 * casings;
+        6 * whole + of("defaria:wire")
+    })
+}
+
+fn consumed(app: &App) -> u64 {
+    let world = server_world(app);
+    let id = world
+        .resource::<Networks>()
+        .at(QUARRY + IVec3::NEG_Z)
+        .unwrap();
+    world.resource::<EnergyReport>().networks[&id].consumed()
+}
+
+/// The factory mines, separates, smelts and makes casings and wire out of
+/// nothing but the oil and ore in the ground. A pole down stops it, and the
+/// pole put back starts it again, with no metal made or lost all along.
+#[test]
+fn the_works_make_casings_and_wire_through_a_power_cut() {
+    let script = "mods trial-mods\nplanet automation:works\nwait 2";
+    let mut app = test_game(Script::parse(script).unwrap());
+    settle(&mut app);
+    run_more(&mut app, "camera 8 32 -40 0 -30");
+    settle(&mut app);
+    let content = content(&app);
+    let before = metal(&mut app);
+    assert!(before.iter().all(|&metal| metal > 6 * 10), "{before:?}");
+
+    let made = |app: &App| {
+        let stacks = held(app, PRODUCTS);
+        let wire = [("metal", "defaria:luma")];
+        [
+            count(&content, &stacks, "defaria:machine_casing", &[]),
+            count(&content, &stacks, "defaria:wire", &wire),
+        ]
+    };
+    run_more(&mut app, "wait 3000");
+    let first = made(&app);
+    assert!(first.iter().all(|&made| made > 0), "{first:?}");
+    assert!(consumed(&app) > 0);
+
+    // The mast at the power station comes down: its cables with it. What
+    // the machines hold runs them a little longer.
+    let [x, y, z] = MAST.to_array();
+    let top = y + 4;
+    let pole = "automation:power_pole[metal=defaria:luma]";
+    run_more(
+        &mut app,
+        &format!("fill {x} {y} {z} {x} {top} {z} air\nwait 1200"),
+    );
+    let out = made(&app);
+    assert_eq!(consumed(&app), 0);
+    run_more(&mut app, "wait 300");
+    assert_eq!(made(&app), out, "nothing's made without power");
+
+    run_more(
+        &mut app,
+        &format!("fill {x} {y} {z} {x} {top} {z} {pole}\nwait 60"),
+    );
+    assert!(consumed(&app) > 0);
+    // As long as it takes for both to come out again, up to a minute and a
+    // half.
+    for _ in 0..9 {
+        run_more(&mut app, "wait 600");
+        if made(&app).iter().zip(out).all(|(&made, out)| made > out) {
+            break;
+        }
+    }
+    let after = made(&app);
+    assert!(after[0] > out[0] && after[1] > out[1], "{out:?} {after:?}");
+    assert_eq!(metal(&mut app), before);
+}
+
+/// Told to make sticks on its screen, an assembler makes them of the planks
+/// it has, and told to make something else it hands the rest back. In
+/// survival it's told only what the player knows how to make.
+#[test]
+fn a_machine_makes_what_its_told_on_its_screen() {
+    let mut app = test_game(Script::parse("camera 64.5 70.5 92.5 0 0\nwait 2").unwrap());
+    settle(&mut app);
+    run_more(
+        &mut app,
+        "fill 60 66 84 68 74 92 air\n\
+         fill 64 70 89 64 70 89 assembler\n\
+         fill 65 70 89 65 70 89 creative_generator[facing=south]\n\
+         fill 63 69 88 66 69 88 stone\n\
+         fill 64 70 88 65 70 88 wire\n\
+         wait 30\n\
+         hold MouseLeft 1\n\
+         wait 1\n\
+         hold MouseRight 1\n\
+         wait 5",
+    );
+    let pos = IVec3::new(64, 70, 89);
+    let mut screens = app.world_mut().query::<&MachineScreen>();
+    assert_eq!(screens.single(app.world()).unwrap().pos, pos);
+    let status = |app: &App| {
+        let world = server_world(app);
+        let entity = world.resource::<BlockEntities>().get(pos).unwrap();
+        let progress = world.get::<RecipeProgress>(entity).unwrap();
+        (
+            progress.status,
+            world.get::<Orders>(entity).unwrap().make.clone(),
+        )
+    };
+    assert_eq!(status(&app), (RecipeStatus::NothingChosen, Vec::new()));
+
+    let tell = |app: &mut App, recipe: &str| {
+        let order = Order::Make(vec![recipe.to_owned()]);
+        app.world_mut()
+            .write_message(ToServer(ClientMessage::Order { pos, order }));
+        run_more(app, "wait 120");
+    };
+    let content = content(&app);
+    let sticks = (content.recipes.iter())
+        .find(|recipe| recipe.id.starts_with("fixture:sticks") && recipe.id.contains("oak"))
+        .unwrap();
+    tell(&mut app, &sticks.id);
+    run_more(&mut app, "put 64 70 89 input 7 planks[wood=oak]\nwait 120");
+    let oak = [("wood", "fixture:oak")];
+    let stacks = held(&app, pos);
+    assert_eq!(count(&content, &stacks, "fixture:stick", &oak), 12);
+    assert_eq!(count(&content, &stacks, "fixture:planks", &oak), 1);
+
+    let planks = |app: &mut App| {
+        let world = server(app);
+        let mut players = world.query_filtered::<&Inventory, With<Player>>();
+        let item = content.item("fixture:planks").unwrap().state(&oak).unwrap();
+        players.single(world).unwrap().count(item)
+    };
+    let carried = planks(&mut app);
+    let other = (content.recipes.iter())
+        .find(|recipe| recipe.id.starts_with("fixture:sticks") && recipe.id != sticks.id)
+        .unwrap();
+    tell(&mut app, &other.id);
+    assert_eq!(status(&app).1, std::slice::from_ref(&other.id));
+    assert_eq!(planks(&mut app), carried + 1);
+
+    // Nothing that isn't known, in survival.
+    run_more(&mut app, "press Escape\nwait 1\nrelease Escape\nwait 2");
+    let world = server(&mut app);
+    for mut mode in world
+        .query::<&mut defaria_core::game_mode::GameMode>()
+        .iter_mut(world)
+    {
+        *mode = defaria_core::game_mode::GameMode::Survival;
+    }
+    run_more(&mut app, "hold MouseRight 1\nwait 5");
+    let unknown = (content.recipes.iter())
+        .find(|recipe| recipe.id.starts_with("fixture:chainsaw"))
+        .unwrap();
+    tell(&mut app, &unknown.id);
+    assert_eq!(status(&app).1, std::slice::from_ref(&other.id));
+}

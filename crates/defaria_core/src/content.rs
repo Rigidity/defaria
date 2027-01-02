@@ -921,6 +921,24 @@ pub struct Conduit {
     /// The hottest fluid it carries ([`Fluid::temperature`]); `None` for
     /// any.
     pub max_temperature: Option<f32>,
+    /// The cables it holds through the air to others like it.
+    pub spans: Option<Spans>,
+}
+
+/// The cables a conduit holds, strung through the air to others of its
+/// network kind and group: see [`SpansDef`](schema::SpansDef).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Spans {
+    /// How far they reach, in blocks.
+    pub reach: u32,
+    /// How many it holds.
+    pub most: u32,
+    /// Where they hang from, in blocks from its voxel's corner.
+    pub at: Vec3,
+    /// How thick they're drawn, in blocks.
+    pub thickness: f32,
+    /// How far a cable's middle hangs down, as a part of its length.
+    pub sag: f32,
 }
 
 impl Conduit {
@@ -932,11 +950,13 @@ impl Conduit {
 
 /// A kind of network, from `networks/<name>.json5`: electric, fluid, item,
 /// or one a mod adds on one of the engine's solvers.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct NetworkKind {
     pub id: String,
     pub name: String,
     pub solver: Solver,
+    /// What its lines are marked in, if they are.
+    pub color: Option<Color>,
 }
 
 /// One model in a block state, turned and textured, and where its share

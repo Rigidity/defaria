@@ -588,6 +588,7 @@ fn smeltable_fuel_goes_in_the_fuel_slot_only_when_put_there() {
             inventory,
             slots,
             hearth,
+            None,
             &ItemStack::one(item),
             136,
             first,

@@ -454,10 +454,18 @@ fn block_lit() -> BlockState {
         .unwrap()
 }
 
-/// An iron wire carries 170 W, less than ten lamps' 200 W: the network
-/// consumes exactly what the wire carries.
+/// Five lamps over the wire from x = 8 to 12, and five under it.
+fn ten_lamps() -> impl Iterator<Item = IVec3> {
+    [5, 3]
+        .into_iter()
+        .flat_map(|y| (8..13).map(move |x| v(x, y, 4)))
+}
+
+/// An iron wire carries 170 W, less than the 200 W the ten lamps past it
+/// need: they get exactly what it carries, and those before it go without
+/// nothing.
 #[test]
-fn a_thin_wire_limits_the_whole_network() {
+fn a_thin_wire_limits_what_is_past_it() {
     let mut app = app();
     let iron = fixture()
         .block_state("fixture:wire", &[("metal", "fixture:iron")])
@@ -465,30 +473,40 @@ fn a_thin_wire_limits_the_whole_network() {
     let mut voxels = vec![(GENERATOR, block("creative_generator"))];
     voxels.extend(line(v(3, 4, 4), v(12, 4, 4), wire()));
     voxels.push((v(7, 4, 4), iron));
-    voxels.extend((3..13).map(|x| (v(x, 5, 4), lamp())));
+    let before = [v(3, 5, 4), v(4, 5, 4), v(5, 5, 4)];
+    voxels.extend(before.map(|at| (at, lamp())));
+    voxels.extend(ten_lamps().map(|at| (at, lamp())));
     set(&mut app, &voxels);
     ticks(&mut app, 40);
     let energy = report(&app, v(3, 4, 4));
     assert_eq!(energy.limit, 170);
-    assert_eq!(energy.consumed(), 170);
+    assert_eq!(energy.consumed(), 60 + 170);
     // It says so: the ten needed more, and which wire's to blame.
-    assert_eq!((energy.carried(), energy.needed()), (170, 200));
+    assert_eq!((energy.carried(), energy.needed()), (230, 260));
     assert!(energy.is_short() && energy.is_held_back());
+    assert_eq!(energy.held_back_at(), [v(7, 4, 4)]);
     let id = app.world().resource::<Networks>().at(v(3, 4, 4)).unwrap();
     let limits = app.world().resource::<NetworkLimits>();
     assert_eq!(limits.0[&id].slowest, [v(7, 4, 4)]);
     assert!(!moved(&app, v(3, 5, 4)).is_short());
-    let last = moved(&app, v(12, 5, 4));
-    assert!(last.is_short() && last.got < 20, "{last:?}");
-    assert_eq!((last.needed, last.given), (20, 0));
+    let short: Vec<_> = ten_lamps()
+        .filter(|&at| moved(&app, at).is_short())
+        .collect();
+    assert!(!short.is_empty());
+    for &at in &short {
+        let last = moved(&app, at);
+        assert!(last.got < 20, "{last:?}");
+        assert_eq!((last.needed, last.given), (20, 0));
+    }
     // Short of power, the lamps it can light stay lit, tick after tick
     // (8 J a tick, 160 W), and the last ones wait, dark.
+    let dark = |app: &App| -> Vec<_> { ten_lamps().filter(|&at| !lit(app, at)).collect() };
+    let first = dark(&app);
+    assert!((1..=2).contains(&first.len()), "{first:?}");
     for _ in 0..10 {
         ticks(&mut app, 1);
-        for x in 3..11 {
-            assert!(lit(&app, v(x, 5, 4)), "lamp {x}");
-        }
-        assert!(!lit(&app, v(12, 5, 4)));
+        assert!(before.iter().all(|&at| lit(&app, at)));
+        assert_eq!(dark(&app), first);
     }
 }
 
@@ -503,7 +521,7 @@ fn a_thin_wire_is_to_blame_at_once() {
     let mut voxels = vec![(GENERATOR, block("creative_generator"))];
     voxels.extend(line(v(3, 4, 4), v(12, 4, 4), wire()));
     voxels.push((v(7, 4, 4), iron));
-    voxels.extend((3..13).map(|x| (v(x, 5, 4), lamp())));
+    voxels.extend(ten_lamps().map(|at| (at, lamp())));
     set(&mut app, &voxels);
     ticks(&mut app, 4);
     let energy = report(&app, v(3, 4, 4));

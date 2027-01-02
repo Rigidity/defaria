@@ -30,7 +30,7 @@ pub(crate) mod ports;
 
 use bevy::prelude::*;
 use defaria_core::machine::{
-    EnergyBuffer, MachineActive, MachineStatus, Slots, Tanks, sides::Sides,
+    EnergyBuffer, MachineActive, MachineStatus, Orders, Slots, Tanks, sides::Sides,
 };
 
 pub use ports::{MachinePortRef, MachinePorts, PortLink, Ports};
@@ -58,6 +58,7 @@ impl Plugin for MachinePlugin {
             .register_block_entity_part::<EnergyBuffer>()
             .register_block_entity_part::<Tanks>()
             .register_block_entity_part::<Slots>()
+            .register_block_entity_part::<Orders>()
             .add_systems(
                 Update,
                 (

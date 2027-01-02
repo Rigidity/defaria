@@ -30,6 +30,8 @@ mod item;
 pub mod last_second;
 mod limits;
 pub mod remembered;
+pub mod routing;
+pub mod spans;
 mod state;
 pub mod tick;
 
@@ -50,7 +52,7 @@ pub use tick::{NetworkClock, NetworkTick, TICK, on_network_tick, per_tick};
 
 use crate::{
     connections::{ConnectionSystems, face_voxel},
-    streaming::{BeforeChunkSave, SaveOnExit},
+    streaming::{BeforeChunkSave, SaveOnExit, SimulatedUntil},
 };
 use defaria_core::{
     content::{BlockState, Content, Direction},
@@ -93,10 +95,14 @@ impl Plugin for NetworkCorePlugin {
                 remembered::save_conduits.in_set(BeforeChunkSave),
             )
             .init_resource::<NetworkLimits>()
+            .init_resource::<spans::NewPoles>()
             .add_message::<NetworkChanged>()
             .add_systems(
                 Update,
                 (
+                    // While a pole that's gone still has its cables.
+                    spans::lower_cables.before(NetworkSystems),
+                    spans::string_new_poles.after(NetworkSystems),
                     update_networks
                         .in_set(NetworkSystems)
                         .after(ConnectionSystems),
@@ -126,7 +132,8 @@ fn update_networks(
     mut edits: MessageReader<VoxelChanged>,
     mut updates: MessageReader<PropertiesUpdated>,
     mut loaded: ResMut<LoadedChunks>,
-    coords: Query<&ChunkCoord>,
+    mut new_poles: ResMut<spans::NewPoles>,
+    coords: Query<(&ChunkCoord, Has<SimulatedUntil>)>,
     chunks: Query<&Chunk>,
     map: Res<ChunkMap>,
     content: Res<Content>,
@@ -180,7 +187,7 @@ fn update_networks(
     // Chunks that loaded: their conduits join, and the faces open into
     // them close.
     let last = CHUNK_SIZE as i32 - 1;
-    for coord in loaded
+    for (coord, saved) in loaded
         .0
         .drain(..)
         .filter_map(|entity| coords.get(entity).ok())
@@ -193,8 +200,13 @@ fn update_networks(
         dirty.extend(remembered.forget(coord.0));
         let origin = coord.origin();
         for (index, &state) in chunk.voxels().iter().enumerate() {
-            if content.conduit(state).is_some() {
-                dirty.push(origin + Chunk::position_of(index));
+            if let Some(conduit) = content.conduit(state) {
+                let pos = origin + Chunk::position_of(index);
+                dirty.push(pos);
+                // One that grew with the land is strung as if placed.
+                if !saved && conduit.spans.is_some() {
+                    new_poles.0.push(pos);
+                }
             }
         }
         for side in Direction::ALL {
@@ -209,7 +221,7 @@ fn update_networks(
             }
         }
     }
-    if dirty.is_empty() {
+    if dirty.is_empty() && !networks.has_span_edits() {
         return;
     }
     let world = |pos: IVec3| -> Option<BlockState> {

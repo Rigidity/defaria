@@ -49,6 +49,7 @@ fn the_file_is_written_and_read_back() {
                 .into(),
         )],
         gone: vec![(IVec3::new(2, 2, 3), "gone:pipe[metal=gone:tin]".into())],
+        spans: vec![(IVec3::new(-3, 40, 7), IVec3::new(1, 2, 3))],
     };
     write(&WorldFiles::at_once(), &folder, &saved, &names);
     let mut back = read(&folder, content, &names).unwrap();
@@ -57,10 +58,11 @@ fn the_file_is_written_and_read_back() {
     want.conduits.sort_by_key(|(pos, _)| pos.to_array());
     assert_eq!(back, want);
     for bad in [
-        "{ format: 2, states: [], conduits: [] }",
-        "{ format: 1, states: [], conduits: [1, 2, 3] }",
-        "{ format: 1, states: [], conduits: [1, 2, 3, 0] }",
-        "{ format: 1, states: [\"fixture:wire\"], conduits: [1, 2, 3, 0], joined: [1] }",
+        "{ format: 3, states: [], conduits: [] }",
+        "{ format: 2, states: [], conduits: [1, 2, 3] }",
+        "{ format: 2, states: [], conduits: [1, 2, 3, 0] }",
+        "{ format: 2, states: [], conduits: [], spans: [1, 2, 3, 4, 5] }",
+        "{ format: 2, states: [\"fixture:wire\"], conduits: [1, 2, 3, 0], joined: [1] }",
         "not json",
     ] {
         std::fs::write(folder.join(CONDUITS_FILE), bad).unwrap();
@@ -69,7 +71,7 @@ fn the_file_is_written_and_read_back() {
     // A state that isn't a conduit any more is left out.
     std::fs::write(
         folder.join(CONDUITS_FILE),
-        "{ format: 1, states: [\"fixture:stone\"], conduits: [1, 2, 3, 0] }",
+        "{ format: 2, states: [\"fixture:stone\"], conduits: [1, 2, 3, 0] }",
     )
     .unwrap();
     assert_eq!(read(&folder, content, &names), Ok(SavedConduits::default()));
@@ -621,4 +623,41 @@ fn repeated_saves_keep_the_latest_conduits() {
         // The next save must write the file even without an edit.
         std::fs::remove_file(planet.join(CONDUITS_FILE)).unwrap();
     }
+}
+
+/// Cables are saved with the world, over the stretch nobody has loaded:
+/// back in it, they carry power, and the poles they're on are full again.
+#[test]
+fn cables_come_back_with_the_world() {
+    let folder = temp_folder("cables");
+    let mut first = app(Some(&folder), HOME);
+    let pole = block("power_pole");
+    let at = |x: i32| HOME.as_ivec3() + IVec3::X * x;
+    let lamp = at(10) + IVec3::X;
+    let voxels = [
+        (at(0) - IVec3::X, block("creative_generator")),
+        (at(0), pole),
+        (at(10), pole),
+        (lamp, block("powered_lamp")),
+    ];
+    set(&mut first, &voxels);
+    ticks(&mut first, 20);
+    let cables = |app: &App| -> Vec<(IVec3, IVec3)> {
+        app.world().resource::<Networks>().cables().collect()
+    };
+    let strung = cables(&first);
+    assert_eq!(strung.len(), 1);
+    assert!(lit(&first, lamp));
+    first.world_mut().write_message(AppExit::Success);
+    first.update();
+    drop(first);
+
+    let mut again = app(Some(&folder), HOME);
+    until(&mut again, "loaded", |app| loaded(app, lamp));
+    ticks(&mut again, 20);
+    assert_eq!(cables(&again), strung);
+    assert!(lit(&again, lamp));
+    // Gone for good with its pole.
+    set(&mut again, &[(at(10), BlockState::AIR)]);
+    assert_eq!(cables(&again), []);
 }

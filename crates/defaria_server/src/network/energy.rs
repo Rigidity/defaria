@@ -17,10 +17,11 @@
 //!    run this tick (their `use`, and any [`EnergyNeed`]), less what
 //!    their buffers hold, is served before their buffers are topped up; in a shortage those needs are
 //!    served whole, the smallest first ([`serve_smallest_first`]), so
-//!    some run and the rest wait. Everything moved on a
-//!    tick, to consumers and to storage, is capped by the network's
-//!    throughput: its weakest conduit's. A frozen network is skipped, so
-//!    its machines keep what they hold.
+//!    some run and the rest wait. Each conduit passes on no more than its
+//!    own throughput: when more would move in all than the weakest carries,
+//!    it goes by ways that have room ([`routing`](super::routing)), so a
+//!    weak wire holds back only what has to go through it. A frozen network
+//!    is skipped, so its machines keep what they hold.
 //! 3. Machines that `use` energy pay for the tick from their buffer, and
 //!    are active ([`MachineActive`]) while they can; with power for only
 //!    some ticks, as [`Lit`] has it.
@@ -33,20 +34,19 @@
 
 use std::ops::AddAssign;
 
-use bevy::{
-    platform::collections::{HashMap, HashSet},
-    prelude::*,
-};
+use bevy::{platform::collections::HashMap, prelude::*};
 
 use super::{
-    Limits, NetworkId, NetworkLimits, Networks,
+    Limits, NetworkId, NetworkLimits, Networks, Port,
     last_second::LastSecond,
+    routing::{self, Layouts, Placed, Routed},
     tick::{NetworkClock, NetworkTick, on_network_tick},
 };
 use crate::machine::{MachinePorts, lit::Lit};
 use defaria_core::{
-    content::{Content, Solver},
+    content::{Content, PortRole, Solver},
     machine::{EnergyBuffer, MachineActive},
+    network::TICKS_PER_SECOND,
 };
 
 /// Charge only from the energy actually delivered or already in storage.
@@ -103,6 +103,7 @@ impl Plugin for EnergyPlugin {
                 .run_if(on_network_tick),
         );
         app.init_resource::<EnergyReport>()
+            .init_resource::<Layouts>()
             .register_type::<EnergyMoved>()
             .register_required_components::<EnergyBuffer, EnergyMoved>()
             .add_systems(
@@ -290,10 +291,29 @@ pub struct NetworkEnergy {
     /// What its storage holds, and could.
     pub stored: u64,
     pub capacity: u64,
-    /// Its throughput, in watts.
+    /// What its weakest conduit carries, in watts: as much as any of them
+    /// does for sure, whichever way it goes.
     pub limit: u64,
     pub frozen: bool,
+    /// The full conduits that last held it back, sorted.
+    held_back_at: Vec<IVec3>,
     moved: LastSecond<LineEnergy>,
+    /// What each machine gave it and got from it, by where it is.
+    machines: HashMap<IVec3, LastSecond<Exchanged>>,
+}
+
+/// What a machine gave a network and got from it, in joules.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Exchanged {
+    pub given: u64,
+    pub got: u64,
+}
+
+impl AddAssign for Exchanged {
+    fn add_assign(&mut self, more: Self) {
+        self.given += more.given;
+        self.got += more.got;
+    }
 }
 
 /// What a network moved, in joules.
@@ -306,7 +326,7 @@ struct LineEnergy {
     /// How much of what its consumers needed, and could have taken, it
     /// didn't bring them.
     unmet: u64,
-    /// How much of that was while it carried all it can.
+    /// How much of that was for want of a way there with room.
     held_back: u64,
 }
 
@@ -333,7 +353,7 @@ impl NetworkEnergy {
     }
 
     /// All that moved along it in the last second, to and from storage
-    /// too: what its throughput limits.
+    /// too.
     pub fn carried(&self) -> u64 {
         self.moved.total_then().carried
     }
@@ -341,6 +361,17 @@ impl NetworkEnergy {
     /// What its consumers needed to keep running in the last second.
     pub fn needed(&self) -> u64 {
         self.moved.total_then().needed
+    }
+
+    /// What each machine gave it and got from it in the last second, now
+    /// that tick `now` has run, in order of where they are.
+    pub fn machines(&self, now: u64) -> Vec<(IVec3, Exchanged)> {
+        let mut machines: Vec<(IVec3, Exchanged)> = (self.machines.iter())
+            .map(|(&pos, moved)| (pos, moved.total(now)))
+            .filter(|(_, moved)| *moved != Exchanged::default())
+            .collect();
+        machines.sort_by_key(|(pos, _)| pos.to_array());
+        machines
     }
 
     /// Whether some of its consumers went without in the last second: they
@@ -351,11 +382,21 @@ impl NetworkEnergy {
         moved.unmet > 0 && moved.consumed < moved.needed
     }
 
-    /// Whether it's short because it carried all it can, rather than for
-    /// want of energy.
+    /// Whether it's short because its conduits carry no more that way,
+    /// rather than for want of energy.
     pub fn is_held_back(&self) -> bool {
         let moved = self.moved.total_then();
         self.is_short() && moved.held_back * 2 > moved.unmet
+    }
+
+    /// The full conduits that hold it back, if [some](Self::is_held_back)
+    /// do.
+    pub fn held_back_at(&self) -> &[IVec3] {
+        if self.is_held_back() {
+            &self.held_back_at
+        } else {
+            &[]
+        }
     }
 }
 
@@ -439,6 +480,7 @@ fn solve(
     content: Res<Content>,
     ports: Res<MachinePorts>,
     limits: Res<NetworkLimits>,
+    layouts: Res<Layouts>,
     mut buffers: Query<
         (&mut EnergyBuffer, &mut EnergyMoved, Option<&EnergyNeed>),
         Without<crate::simulation::Frozen>,
@@ -457,10 +499,10 @@ fn solve(
         let limit = limits.0.get(&id).map(watts);
         // Each machine once, with every role its ports here have.
         let mut machines: Vec<(Entity, bool, bool)> = Vec::new();
-        let mut seen = HashSet::new();
+        let mut places: HashMap<Entity, IVec3> = HashMap::new();
         for port in ports.on(id) {
             let Some(entity) = port.entity else { continue };
-            if seen.insert(entity) {
+            if places.insert(entity, port.pos).is_none() {
                 machines.push((entity, port.role.gives(), port.role.takes()));
             } else if let Some(m) = machines.iter_mut().find(|m| m.0 == entity) {
                 m.1 |= port.role.gives();
@@ -524,7 +566,37 @@ fn solve(
                     (member, running)
                 })
                 .unzip();
-            let flow = balance(&members, clock.share(limit));
+            // No conduit passes on more than all that moves. Only if that's
+            // more than the weakest carries does it matter which way it
+            // goes.
+            let flow = balance(&members, u64::MAX);
+            let Routed { flow, held_back_at } =
+                if flow.consumed + flow.charged <= clock.share(limit) {
+                    Routed { flow, ..default() }
+                } else {
+                    let Some(layout) = layouts.get(&networks, &content, id) else {
+                        continue;
+                    };
+                    let joints = |entity: Entity, which: fn(PortRole) -> bool| -> Vec<usize> {
+                        (ports.on(id).iter())
+                            .filter(|port| port.entity == Some(entity) && which(port.role))
+                            .filter_map(|port| {
+                                layout.joint(Port {
+                                    pos: port.pos,
+                                    face: port.face,
+                                })
+                            })
+                            .collect()
+                    };
+                    let placed: Vec<Placed> = (machines.iter().zip(&members))
+                        .map(|(&(entity, ..), &member)| Placed {
+                            member,
+                            gives_at: joints(entity, PortRole::gives),
+                            takes_at: joints(entity, PortRole::takes),
+                        })
+                        .collect();
+                    routing::route(&layout, &placed, |watts| clock.share(watts))
+                };
             let carried = flow.consumed + flow.charged;
             let mut unmet = 0;
             for (i, &(entity, _, _)) in machines.iter().enumerate() {
@@ -545,6 +617,11 @@ fn solve(
                 if give == 0 && take == 0 {
                     continue;
                 }
+                let exchanged = entry.machines.entry(places[&entity]).or_default();
+                *exchanged.on(clock.ticks) = Exchanged {
+                    given: give,
+                    got: take,
+                };
                 let drained = buffer.drain(give);
                 let filled = buffer.fill(take);
                 debug_assert_eq!((drained, filled), (give, take));
@@ -555,12 +632,16 @@ fn solve(
                 carried,
                 needed: running.iter().sum(),
                 unmet,
-                held_back: if carried >= clock.share(limit) {
-                    unmet
-                } else {
-                    0
-                },
+                held_back: if held_back_at.is_empty() { 0 } else { unmet },
             };
+            if !held_back_at.is_empty() {
+                entry.held_back_at = held_back_at;
+            }
+        }
+        // Those that are off it, or have been idle for a while, are
+        // forgotten.
+        if clock.ticks.is_multiple_of(TICKS_PER_SECOND.into()) {
+            (entry.machines).retain(|_, moved| moved.total(clock.ticks) != Exchanged::default());
         }
         entry.stored = 0;
         entry.capacity = 0;

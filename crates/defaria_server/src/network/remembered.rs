@@ -47,7 +47,7 @@ use crate::{
 /// The file's name, in the world's folder.
 pub const CONDUITS_FILE: &str = "conduits.json5";
 /// The file format this build writes.
-pub const CONDUITS_FORMAT: u32 = 1;
+pub const CONDUITS_FORMAT: u32 = 2;
 
 /// The conduits of the chunks that aren't loaded but are known, by chunk
 /// coordinate: each conduit's state, by world position.
@@ -62,6 +62,9 @@ pub struct RememberedConduits {
     pub fluid: Vec<(IVec3, Vec<FluidAmount>)>,
     /// Conduits no loaded mod defines, on no network, to be written back.
     gone: Vec<(IVec3, String)>,
+    /// Cables between conduits one of which no loaded mod defines, to be
+    /// written back with them.
+    gone_spans: Vec<(IVec3, IVec3)>,
 }
 
 impl RememberedConduits {
@@ -196,6 +199,10 @@ struct ConduitsFile {
     /// each, in chunks.
     #[serde(default)]
     joined: Vec<i32>,
+    /// The cables strung between conduits: x, y and z of each end, six
+    /// numbers each.
+    #[serde(default)]
+    spans: Vec<i32>,
     /// What each fluid network held, at one of its conduits.
     #[serde(default)]
     fluid: Vec<FluidEntry>,
@@ -214,6 +221,8 @@ pub struct SavedConduits {
     pub conduits: Vec<(IVec3, BlockState)>,
     /// Chunks with no conduits that conduits are joined to.
     pub joined: Vec<IVec3>,
+    /// The ends of each cable.
+    pub spans: Vec<(IVec3, IVec3)>,
     pub fluid: Vec<(IVec3, Vec<FluidAmount>)>,
     /// Conduits no loaded mod defines, by the names they were saved under.
     pub gone: Vec<(IVec3, String)>,
@@ -240,8 +249,11 @@ fn read(folder: &Path, content: &Content, names: &StateNames) -> Result<SavedCon
             file.format
         )));
     }
-    if !file.conduits.len().is_multiple_of(4) || !file.joined.len().is_multiple_of(3) {
-        return Err(bad("`conduits` or `joined` isn't whole entries"));
+    if !file.conduits.len().is_multiple_of(4)
+        || !file.joined.len().is_multiple_of(3)
+        || !file.spans.len().is_multiple_of(6)
+    {
+        return Err(bad("`conduits`, `joined` or `spans` isn't whole entries"));
     }
     let states: Vec<BlockState> = file.states.iter().map(|name| names.state(name)).collect();
     let coord = |n: i64| i32::try_from(n).map_err(|_| bad("a position is out of range"));
@@ -260,6 +272,9 @@ fn read(folder: &Path, content: &Content, names: &StateNames) -> Result<SavedCon
     }
     saved.joined = (file.joined.as_chunks::<3>().0.iter())
         .map(|&c| IVec3::from_array(c))
+        .collect();
+    saved.spans = (file.spans.as_chunks::<6>().0.iter())
+        .map(|&[a, b, c, d, e, f]| (IVec3::new(a, b, c), IVec3::new(d, e, f)))
         .collect();
     saved.fluid = (file.fluid.into_iter())
         .map(|entry| (IVec3::from_array(entry.at), entry.held))
@@ -286,11 +301,17 @@ fn write(files: &WorldFiles, folder: &Path, saved: &SavedConduits, names: &State
     }
     let mut joined = saved.joined.clone();
     joined.sort_by_key(|coord| coord.to_array());
+    let mut spans = saved.spans.clone();
+    spans.sort_by_key(|(a, b)| (a.to_array(), b.to_array()));
     let file = ConduitsFile {
         format: CONDUITS_FORMAT,
         states,
         conduits: flat,
         joined: joined.iter().flat_map(|c| c.to_array()).collect(),
+        spans: (spans.iter())
+            .flat_map(|(a, b)| [a.to_array(), b.to_array()])
+            .flatten()
+            .collect(),
         fluid: (saved.fluid.iter())
             .map(|(pos, held)| FluidEntry {
                 at: pos.to_array(),
@@ -322,6 +343,7 @@ pub(super) fn open_conduits(
     source: Option<Res<WorldSource>>,
     content: Res<Content>,
     mut remembered: ResMut<RememberedConduits>,
+    mut networks: ResMut<Networks>,
 ) {
     let Some((folder, names)) = source.as_deref().and_then(conduit_file) else {
         return;
@@ -346,6 +368,15 @@ pub(super) fn open_conduits(
         remembered.remember(coord, conduits);
     }
     remembered.fluid = saved.fluid;
+    // Strung once their ends are on their networks.
+    let gone: HashSet<IVec3> = saved.gone.iter().map(|(pos, _)| *pos).collect();
+    for (a, b) in saved.spans {
+        if gone.contains(&a) || gone.contains(&b) {
+            remembered.gone_spans.push((a, b));
+        } else {
+            networks.string(a, b);
+        }
+    }
     remembered.gone = saved.gone;
 }
 
@@ -392,11 +423,17 @@ pub fn save_conduits(
             }
         }
     }
+    let mut spans: Vec<(IVec3, IVec3)> = networks.cables().collect();
+    let left: HashSet<IVec3> = remembered.gone.iter().map(|(pos, _)| *pos).collect();
+    let there = |pos: &IVec3| left.contains(pos) || networks.has(*pos);
+    (remembered.gone_spans).retain(|(a, b)| there(a) && there(b));
+    spans.extend(&remembered.gone_spans);
     let mut fluid_left = remembered.fluid.clone();
     fluid_left.extend(fluid);
     let saved = SavedConduits {
         conduits,
         joined: joined.into_iter().collect(),
+        spans,
         fluid: fluid_left,
         gone: remembered.gone.clone(),
     };

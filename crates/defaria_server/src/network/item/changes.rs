@@ -12,14 +12,18 @@ use crate::{
     network::{NetworkId, Networks},
     simulation::FrozenChunks,
 };
-use defaria_core::{machine::Slots, world::ChunkMap};
+use defaria_core::{
+    machine::{Orders, Slots},
+    world::ChunkMap,
+};
 
 /// Counts of the changes to item networks. They only go up, but for
 /// `slots`, which starts again when `ways` goes up.
 #[derive(Resource, Debug, Default)]
 pub struct Changes {
-    /// Changes to the networks or the machines' ports on them: what ways
-    /// there are, and what's at the end of each.
+    /// Changes to the networks, the machines' ports on them or what the
+    /// machines are told: what ways there are, and what's at the end of
+    /// each.
     ways: u64,
     /// Changes to which chunks are loaded, and which are frozen: which
     /// tubes and machines take items.
@@ -76,8 +80,9 @@ pub(super) fn count_changes(
     map: Res<ChunkMap>,
     frozen: Option<Res<FrozenChunks>>,
     touched: Query<&Ports, Changed<Slots>>,
+    told: Query<(), Changed<Orders>>,
 ) {
-    if networks.is_changed() || ports.is_changed() {
+    if networks.is_changed() || ports.is_changed() || !told.is_empty() {
         changes.ways += 1;
         changes.slots.clear();
     }

@@ -1,0 +1,10 @@
+{
+  tags: ["hand"],
+  inputs: [
+    { item: "defaria:machine_casing" },
+    { item: "defaria:motor" },
+    { item: "defaria:circuit", count: 2 },
+  ],
+  outputs: [{ item: "fabricator" }],
+  time: 4,
+}

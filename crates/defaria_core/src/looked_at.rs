@@ -81,6 +81,18 @@ pub struct MachineDoing {
     pub power: Option<MachinePower>,
     /// The power line it's joined to.
     pub line: Option<PowerLine>,
+    /// What it's been told to make, if that's the player's to choose and
+    /// they have.
+    pub makes: Option<Chosen>,
+}
+
+/// What a player has a machine make.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Chosen {
+    pub item: ItemState,
+    /// The first thing it takes that it hasn't enough of, and how many
+    /// more.
+    pub lacks: Option<(ItemState, u32)>,
 }
 
 /// What a machine does on a power line.
@@ -130,11 +142,14 @@ pub enum Supply {
     TooSlow,
 }
 
-/// A power line, everything joined by the same wires: what it did over the
-/// last second, in joules, which is in watts.
+/// A power line, everything joined by the same wires, as seen from one of
+/// them or a machine on it: what it did over the last second, in joules,
+/// which is in watts.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct PowerLine {
-    /// All that moved along it, and the most that may.
+    /// What went through the wire looked at, and the most that may. From a
+    /// machine, all that moved along the line, and what its weakest wire
+    /// carries.
     pub carried: u64,
     pub limit: u64,
     pub made: u64,
@@ -144,8 +159,7 @@ pub struct PowerLine {
     pub stored: u64,
     pub capacity: u64,
     pub state: LineState,
-    /// The nearest of its wires that carry the least, and hold it to its
-    /// limit: none when they're all alike.
+    /// The nearest of the full wires that hold it back, if some do.
     pub weakest: Option<(IVec3, BlockState)>,
 }
 

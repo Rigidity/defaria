@@ -140,9 +140,9 @@ fn a_wire_says_how_its_line_is_doing() {
     assert_eq!(
         words("wire", wire(held_back())),
         [
-            "Can't carry enough",
+            "Its line can't carry enough",
             "Held back by Iron Wire, 6 blocks west",
-            "Carries: 680 W of 680 W",
+            "Through it: 680 W of 680 W",
             "Needed: 2 kW",
             "Made: 680 W",
             "Stored: 0 J of 100 kJ",
@@ -151,7 +151,7 @@ fn a_wire_says_how_its_line_is_doing() {
     let mut at_it = held_back();
     at_it.weakest = at_it.weakest.map(|(_, state)| (IVec3::new(9, 0, 0), state));
     let said = words("wire", wire(at_it));
-    assert_eq!(said[1], "This is its weakest part");
+    assert_eq!(said[1], "This wire is full");
     // Too little made, on a line that could carry more.
     let too_little = PowerLine {
         limit: 1000,
@@ -171,7 +171,7 @@ fn a_wire_says_how_its_line_is_doing() {
         limit: 1000,
         ..default()
     };
-    assert_eq!(words("wire", wire(idle)), ["Carries: 0 W of 1 kW"]);
+    assert_eq!(words("wire", wire(idle)), ["Through it: 0 W of 1 kW"]);
 }
 
 /// What's said of the block at (9, 0, 0).

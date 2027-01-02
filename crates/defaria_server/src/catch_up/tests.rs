@@ -424,6 +424,7 @@ impl Loose {
     fn alone(&mut self) -> Alone<'_> {
         let burns = content().machine(self.state).unwrap().burns.as_ref();
         Alone {
+            orders: None,
             progress: self.progress.as_mut(),
             slots: self.slots.as_mut(),
             energy: self.energy.as_mut(),

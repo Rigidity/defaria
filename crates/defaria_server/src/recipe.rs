@@ -22,6 +22,8 @@
 //! that keeps which recipe is running and how far it's got, saved with
 //! the chunk.
 
+use std::sync::Arc;
+
 use bevy::prelude::*;
 
 use defaria_core::recipe::{RecipeProgress, RecipeStatus};
@@ -39,7 +41,7 @@ use crate::{
 use defaria_core::{
     content::{Content, MachineRecipes, Recipe, RecipeInput, RecipeOutput, share},
     inventory::ItemStack,
-    machine::{EnergyBuffer, MachineActive, Slots, Tanks},
+    machine::{EnergyBuffer, MachineActive, Orders, Slots, Tanks},
 };
 
 pub struct RecipePlugin;
@@ -102,6 +104,9 @@ pub struct Holdings {
     pub generated: u64,
     /// The recipes that finished this tick, by id.
     pub finished: Vec<String>,
+    /// For a machine whose recipes are chosen, the ids of those it's been
+    /// told to make ([`Orders::make`]).
+    pub make: Arc<Vec<String>>,
 }
 
 impl Holdings {
@@ -161,18 +166,22 @@ pub fn run_recipes(
             Option<&mut Tanks>,
             Option<&mut EnergyBuffer>,
             Option<&defaria_core::machine::Burning>,
+            Option<&Orders>,
             Option<(&mut MachineActive, &mut Lit)>,
         ),
         Without<crate::simulation::Frozen>,
     >,
     mut rng: ResMut<DropRng>,
 ) {
-    for (block, mut progress, slots, tanks, energy, burning, active) in &mut machines {
+    for (block, mut progress, slots, tanks, energy, burning, orders, active) in &mut machines {
         let mut new = progress.clone();
+        let make = orders
+            .filter(|_| new.spec.choose)
+            .map(|orders| &orders.make);
         // An idle machine with nothing in its inputs has nothing to start:
         // every recipe takes something.
         if new.recipe.is_none() && !holds_inputs(&new.spec, slots.as_deref(), tanks.as_deref()) {
-            new.status = RecipeStatus::Idle;
+            new.status = idle(&new.spec, make.map_or(&[], Vec::as_slice));
             new.start_cost = 0;
             progress.set_if_neq(new);
             if let Some((mut active, _)) = active {
@@ -193,6 +202,7 @@ pub fn run_recipes(
                     Some(Holdings::available_fuel(&content, burns, slots, fire))
                 })
                 .unwrap_or_default(),
+            make: make.map_or_else(default, |make| Arc::new(make.clone())),
             ..default()
         };
         step(&content, &mut new, &mut holdings, &mut rng.0);
@@ -300,10 +310,15 @@ fn start(content: &Content, progress: &mut RecipeProgress, holdings: &mut Holdin
     if progress.resume(content) {
         return true;
     }
-    let mut status = RecipeStatus::Idle;
+    let mut status = idle(&progress.spec, &holdings.make);
+    let idle = status;
     let mut cost = 0;
     let mut reachable = false;
+    let chosen = Arc::clone(&holdings.make);
     for recipe in content.recipes_of(&progress.spec.tags) {
+        if progress.spec.choose && !chosen.contains(&recipe.id) {
+            continue;
+        }
         if !could_take(recipe, &progress.spec, holdings) {
             continue;
         }
@@ -324,7 +339,7 @@ fn start(content: &Content, progress: &mut RecipeProgress, holdings: &mut Holdin
         if !put_outputs(content, recipe, &progress.spec, &mut done, None)
             || holdings.room() < share(recipe.generates(), 0, ticks)
         {
-            if status == RecipeStatus::Idle {
+            if status == idle {
                 status = RecipeStatus::OutputFull;
             }
             continue;
@@ -355,6 +370,16 @@ fn start(content: &Content, progress: &mut RecipeProgress, holdings: &mut Holdin
     progress.status = status;
     progress.start_cost = cost;
     false
+}
+
+/// What a machine that has nothing to do waits for: something to do it
+/// with, or to be told what.
+fn idle(spec: &MachineRecipes, make: &[String]) -> RecipeStatus {
+    if spec.choose && make.is_empty() {
+        RecipeStatus::NothingChosen
+    } else {
+        RecipeStatus::Idle
+    }
 }
 
 /// Tells the energy solver what each recipe machine needs on the next

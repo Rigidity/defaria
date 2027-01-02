@@ -1,14 +1,34 @@
 //! Network kinds, and the conduits that make networks of them.
 
-use super::{Def, fill::fill, mix::Mix};
+use bevy::prelude::*;
+
+use super::{Def, fill::fill, material::hex_color, mix::Mix};
 use crate::content::{
-    Conduit, Content, NetworkKind, Property, qualify,
-    schema::{Attribute, ConduitDef, NetworkDef},
+    Conduit, Content, NetworkKind, Property, Spans, qualify,
+    schema::{Attribute, ConduitDef, NetworkDef, Solver, SpansDef},
 };
 
-/// Adds the network kinds, in load order.
-pub(super) fn add_networks(defs: &[Def<NetworkDef>], content: &mut Content) {
+/// The furthest a cable may reach, in blocks.
+const MAX_REACH: u32 = 64;
+/// The most cables one conduit may hold.
+const MAX_SPANS: u32 = 16;
+
+/// Adds the network kinds, in load order. What's wrong with any, by its file.
+pub(super) fn add_networks(
+    defs: &[Def<NetworkDef>],
+    content: &mut Content,
+) -> Vec<(String, String)> {
+    let mut errors = Vec::new();
     for def in defs {
+        let color = def
+            .def
+            .color
+            .as_ref()
+            .map(|color| hex_color("color", color));
+        let color = color.transpose().unwrap_or_else(|error| {
+            errors.push((def.file.clone(), error));
+            None
+        });
         content
             .network_index
             .insert(def.id.clone(), content.networks.len());
@@ -16,8 +36,42 @@ pub(super) fn add_networks(defs: &[Def<NetworkDef>], content: &mut Content) {
             id: def.id.clone(),
             name: def.def.name.clone(),
             solver: def.def.solver,
+            color,
         });
     }
+    errors
+}
+
+/// A conduit's `spans`, checked.
+fn spans(def: &SpansDef) -> Result<Spans, String> {
+    if !(2..=MAX_REACH).contains(&def.reach) {
+        return Err(format!(
+            "`reach` is {}; give it 2 to {MAX_REACH}",
+            def.reach
+        ));
+    }
+    if !(1..=MAX_SPANS).contains(&def.most) {
+        return Err(format!("`most` is {}; give it 1 to {MAX_SPANS}", def.most));
+    }
+    if !def.at.iter().all(|at| (0.0..=1.0).contains(at)) {
+        return Err("`at` is outside its block; give each 0 to 1".into());
+    }
+    if !(def.thickness > 0.0 && def.thickness <= 0.5) {
+        return Err(format!(
+            "`thickness` is {}; give it over 0 and up to 0.5",
+            def.thickness
+        ));
+    }
+    if !(0.0..=0.5).contains(&def.sag) {
+        return Err(format!("`sag` is {}; give it 0 to 0.5", def.sag));
+    }
+    Ok(Spans {
+        reach: def.reach,
+        most: def.most,
+        at: Vec3::from_array(def.at),
+        thickness: def.thickness,
+        sag: def.sag,
+    })
 }
 
 /// A block's `conduit`, checked against its properties, to work out per
@@ -28,6 +82,7 @@ pub(super) struct ConduitMix {
     capacity: Mix,
     throughput: Mix,
     max_temperature: Option<Mix>,
+    spans: Option<Spans>,
 }
 
 impl ConduitMix {
@@ -51,8 +106,18 @@ impl ConduitMix {
                 content,
             )
         };
+        if def.spans.is_some() && content.networks[network].solver != Solver::Energy {
+            return Err(format!(
+                "conduit: `spans` is for networks whose solver is `energy`, and `{id}`'s isn't"
+            ));
+        }
+        let spans = (def.spans.as_ref())
+            .map(spans)
+            .transpose()
+            .map_err(|error| format!("conduit `spans`: {error}"))?;
         Ok(ConduitMix {
             network,
+            spans,
             group: def.group.clone(),
             capacity: mix("capacity", &def.capacity)?,
             throughput: mix("throughput", &def.throughput)?,
@@ -86,6 +151,7 @@ impl ConduitMix {
             throughput: self.throughput.value(properties, index, content),
             max_temperature: (self.max_temperature.as_ref())
                 .map(|mix| mix.value(properties, index, content)),
+            spans: self.spans,
         })
     }
 }

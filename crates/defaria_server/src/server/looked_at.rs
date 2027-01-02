@@ -10,7 +10,7 @@ use std::cmp::Reverse;
 
 use bevy::{ecs::system::SystemParam, prelude::*};
 
-use super::{Connection, SendSystems};
+use super::{Connection, SendSystems, line_view::Lines};
 use crate::{
     block_entity::BlockEntities,
     fluid_network::{FluidMoved, FluidNet, capacity, temperature},
@@ -28,10 +28,10 @@ use defaria_core::{
     content::{Content, FULL_FLUID, ItemState, Machine, PortRole, Solver},
     fluid::FluidAmount,
     looked_at::{
-        Doing, FluidLine, FluidState, ItemLine, ItemLineState, LineState, LookedAt, MOST_KINDS,
-        MachineDoing, MachinePower, PowerLine, Supply, has_more, power_role,
+        Chosen, Doing, FluidLine, FluidState, ItemLine, ItemLineState, LineState, LookedAt,
+        MOST_KINDS, MachineDoing, MachinePower, PowerLine, Supply, has_more, power_role,
     },
-    machine::{Burning, EnergyBuffer, MachineStatus, Slots, Tank, Tanks},
+    machine::{Burning, EnergyBuffer, MachineStatus, Orders, Slots, Tank, Tanks},
     net::ServerMessage,
     player::Eyes,
     recipe::RecipeProgress,
@@ -95,6 +95,7 @@ struct Known<'w, 's> {
     networks: Res<'w, Networks>,
     limits: Res<'w, NetworkLimits>,
     energy_report: Res<'w, EnergyReport>,
+    lines: Lines<'w, 's>,
     fluid_moved: Res<'w, FluidMoved>,
     fluid_nets: Res<'w, NetworkMap<FluidNet>>,
     items_sent: Res<'w, ItemsSent>,
@@ -114,6 +115,7 @@ struct Known<'w, 's> {
             Option<&'static MachineStatus>,
             Option<&'static Ports>,
             Option<&'static EnergyMoved>,
+            Option<&'static Orders>,
         ),
     >,
 }
@@ -211,7 +213,7 @@ impl Known<'_, '_> {
     }
 
     fn machine(&self, pos: IVec3, machine: &Machine) -> Option<MachineDoing> {
-        let (slots, tanks, energy, progress, burning, status, ports, moved) =
+        let (slots, tanks, energy, progress, burning, status, ports, moved, orders) =
             self.machines.get(self.entities.get(pos)?).ok()?;
         let stacks = slots.into_iter().flat_map(|slots| &slots.0);
         let stacks = stacks.flat_map(|group| group.slots.iter().flatten());
@@ -237,7 +239,17 @@ impl Known<'_, '_> {
         let line = (ports.iter().flat_map(|ports| &ports.0))
             .filter_map(|port| self.power_line(port.network?, pos))
             .min_by_key(|line| Reverse(line.state));
+        let makes = orders.zip(slots).and_then(|(orders, slots)| {
+            let item =
+                (orders.recipes(&self.content, machine)).find_map(|recipe| recipe.makes())?;
+            let lacks = orders.lacks(&self.content, machine, slots);
+            Some(Chosen {
+                item,
+                lacks: lacks.first().copied(),
+            })
+        });
         Some(MachineDoing {
+            makes,
             items,
             more_kinds,
             tanks: tanks.cloned(),
@@ -265,9 +277,17 @@ impl Known<'_, '_> {
             .get(&id)
             .cloned()
             .unwrap_or_default();
+        let wire = (self.networks.state(pos)).and_then(|state| self.content.conduit(state));
+        let (carried, limit) = match wire {
+            Some(wire) => (
+                self.lines.through(id, pos).unwrap_or(0),
+                wire.throughput.max(0.0).floor() as u64,
+            ),
+            None => (did.carried(), watts(limits)),
+        };
         Some(PowerLine {
-            carried: did.carried(),
-            limit: watts(limits),
+            carried: carried.min(limit),
+            limit,
             made: did.produced(),
             needed: did.needed(),
             stored: did.stored,
@@ -285,7 +305,9 @@ impl Known<'_, '_> {
             } else {
                 LineState::Fine
             },
-            weakest: limits.nearest_slowest(&self.networks, pos),
+            weakest: (did.held_back_at().iter())
+                .min_by_key(|at| (at.distance_squared(pos), at.to_array()))
+                .and_then(|&at| Some((at, self.networks.state(at)?))),
         })
     }
 
@@ -443,4 +465,4 @@ fn kinds(stacks: impl Iterator<Item = (ItemState, u32)>) -> (Vec<(ItemState, u32
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

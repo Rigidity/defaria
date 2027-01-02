@@ -1,0 +1,39 @@
+# Power poles in the test mods: strung to the nearest as they're placed, and
+# with a wrench, over a gap no wire crosses. A lamp at the far end shows the
+# power gets there, and one thin wire on a spur leaves it alone.
+# Run: cargo headless scenarios/power-poles.txt --radius 4
+mods test-mods
+camera 64.5 74 98 0 -18
+settle
+fill 54 66 84 76 82 97 air
+fill 55 69 88 58 69 88 stone                # two banks with a gap between
+fill 68 69 88 74 69 88 stone
+fill 55 70 88 55 70 88 creative_generator[facing=south]
+fill 56 70 88 56 72 88 power_pole           # a mast
+fill 68 70 88 68 72 88 power_pole           # strung to it: 12 blocks
+fill 69 70 88 69 70 88 wire
+fill 70 70 88 70 70 88 powered_lamp
+wait 120
+network 56 70 88
+inspect Hanging
+screenshot target/scenarios/power-poles/strung.png
+wait 1
+hotbar 1 wrench
+camera 56.5 72.5 91 0 0
+hold MouseLeft 1
+wait 5
+hold MouseRight 1
+wait 5
+camera 64.5 74 98 0 -18
+wait 10
+screenshot target/scenarios/power-poles/picked.png
+wait 1
+camera 68.5 72.5 91 0 0
+wait 5
+hold MouseRight 1                           # takes the cable down
+wait 60
+network 56 70 88
+camera 64.5 74 98 0 -18
+wait 60
+screenshot target/scenarios/power-poles/taken-down.png
+wait 1

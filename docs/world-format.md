@@ -263,11 +263,12 @@ saved (autosaves and stopping), and read as the world opens.
 
 ```json5
 {
-  format: 1,                       // this file's format
+  format: 2,                       // this file's format
   states: ["fixture:wire[...]"],   // block states, saved by name as chunks save them
   conduits: [24, 40, 26, 0, ...],  // x, y, z and an index into `states`, for each conduit
   joined: [5, 2, 1],               // chunks (x, y, z of each) with no conduits but a
                                    // block a conduit is joined to (a machine)
+  spans: [24, 44, 26, 40, 44, 26], // cables between poles: both ends' x, y, z, for each
   fluid: [                         // what each fluid network held, at one of its conduits
     { at: [24, 40, 26], held: [{ fluid: "fixture:water", amount: 9000 }] },
   ],
@@ -1041,6 +1042,15 @@ air.
 An all-air or all-dirt chunk takes about 15 bytes and a chunk of hillside a
 few hundred, against 8 KiB in memory; a freshly explored area averages about
 45 bytes a chunk.
+
+## What machines are told
+
+The `orders` block entity part is what a player has told a machine on its
+screen: `{ make: ["fixture:sticks[wood=fixture:oak]"], keep_0: { only:
+["fixture:stone[...]"], most: 200 } }`. `make` has recipes' ids and
+`keep_<group>` what tubes bring a storage slot group, by its index. What's
+left out isn't said. A recipe no loaded mod has is kept; an item none has
+is left out.
 
 ## Saved fires
 

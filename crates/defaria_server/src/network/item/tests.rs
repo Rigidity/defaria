@@ -135,6 +135,7 @@ fn end(group: usize, role: PortRole) -> Endpoint<'static> {
     Endpoint {
         group,
         role,
+        orders: None,
         filter: None,
         machine: None,
         at: None,
@@ -2268,4 +2269,77 @@ fn a_waiting_item_stays_at_the_end_of_its_tube_in_json5() {
     let text = json5::to_string(&transit::save(content(), &item).unwrap()).unwrap();
     let data = json5::from_str(&text).unwrap();
     assert_eq!(transit::load(content(), &data).unwrap().along, 1.);
+}
+
+/// Storage told to keep only some kinds gets those first, up to the most
+/// it's told, and storage told nothing takes the rest.
+#[test]
+fn items_go_to_the_storage_thats_for_them() {
+    use defaria_core::machine::Keep;
+    let store = content().machine(state("fixture:store")).unwrap();
+    let stone = item("fixture:stone", &[]);
+    let told = |keep: Keep| Orders {
+        keep: [(0, keep)].into(),
+        ..default()
+    };
+    let only_stone = told(Keep {
+        only: Some(vec![stone]),
+        most: Some(20),
+    });
+    let to = |group: usize, orders| Endpoint {
+        machine: Some((store, 0)),
+        orders,
+        ..end(group, PortRole::Input)
+    };
+    let mut groups = [
+        group(9, &[(stone, 30), (planks(), 30)]),
+        group(9, &[]),
+        group(9, &[]),
+    ];
+    // The one told nothing is first in line: it's its turn all the same.
+    let ends = [
+        end(0, PortRole::Output),
+        to(1, None),
+        to(2, Some(&only_stone)),
+    ];
+    let mut cursor = Cursor::default();
+    assert_eq!(route(content(), &mut groups, &ends, &mut cursor, 100), 60);
+    let held = |groups: &[SlotGroup], at: usize, item| count(&groups[at..=at], item);
+    assert_eq!(held(&groups, 2, stone), 20, "up to the most it's told");
+    assert_eq!(held(&groups, 2, planks()), 0);
+    assert_eq!(held(&groups, 1, stone), 10);
+    assert_eq!(held(&groups, 1, planks()), 30);
+
+    // With nowhere else to go, what's too many stays where it is.
+    let mut groups = [group(9, &[(stone, 30)]), group(9, &[])];
+    let ends = [end(0, PortRole::Output), to(1, Some(&only_stone))];
+    assert_eq!(route(content(), &mut groups, &ends, &mut cursor, 100), 20);
+    assert_eq!(held(&groups, 0, stone), 10);
+}
+
+/// A machine whose recipes are chosen is brought nothing until it's told
+/// what to make, then what that takes, and no more than some ahead.
+#[test]
+fn a_machine_is_brought_what_its_told_to_make() {
+    let assembler = content().machine(state("fixture:assembler")).unwrap();
+    let oak = item("fixture:planks", &[("wood", "fixture:oak")]);
+    let birch = item("fixture:planks", &[("wood", "fixture:birch")]);
+    let brought = |orders: &Orders| {
+        let mut groups = [group(9, &[(birch, 64), (oak, 64)]), group(4, &[])];
+        let taker = Endpoint {
+            machine: Some((assembler, 0)),
+            orders: Some(orders),
+            ..end(1, PortRole::Input)
+        };
+        let ends = [end(0, PortRole::Output), taker];
+        route(content(), &mut groups, &ends, &mut Cursor::default(), 200);
+        [birch, oak].map(|item| count(&groups[1..], item))
+    };
+    assert_eq!(brought(&Orders::default()), [0, 0]);
+    let sticks = Orders {
+        make: vec!["fixture:sticks[wood=fixture:oak]".into()],
+        ..default()
+    };
+    let ahead = u64::from(2 * defaria_core::machine::CRAFTS_AHEAD);
+    assert_eq!(brought(&sticks), [0, ahead]);
 }

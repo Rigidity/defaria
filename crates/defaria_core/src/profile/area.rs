@@ -187,6 +187,7 @@ pub(super) fn place(name: &str, lane: Lane) -> (Area, Kind) {
             ("defaria_client::weather::", Effects),
             ("defaria_client::sky", Effects),
             ("defaria_client::fog::", Effects),
+            ("defaria_client::cables::", Effects),
             ("defaria_client::cracks::", Effects),
             ("defaria_client::surroundings::", Effects),
             ("defaria_client::sound::", Sound),

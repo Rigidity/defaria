@@ -45,7 +45,10 @@ use bevy::{
     prelude::*,
 };
 
-use super::changes::{CountChanges, Stamp};
+use super::{
+    changes::{CountChanges, Stamp},
+    turn,
+};
 use crate::{
     block_entity::{BlockEntities, BlockEntityChanged},
     dropped_item::drop_item,
@@ -60,7 +63,7 @@ use defaria_core::{
         ItemStack,
         saved::{load_stack, save_stack},
     },
-    machine::Slots,
+    machine::{Orders, Slots},
     network::TICKS_PER_SECOND,
     replication::{Kind, Replicated},
     world::{ChunkCoord, ChunkMap, SavedEntity, VoxelChanged},
@@ -293,14 +296,24 @@ fn search(
 
 /// Whether `port` takes `item`: it's an item port that takes, its filter
 /// passes the item, and its slot group has a use for it
-/// ([`Content::slot_group_takes`]). Not whether there's room.
-fn takes(content: &Content, port: &MachinePortRef, item: ItemState) -> bool {
+/// ([`Content::brings`]). Not whether there's room.
+fn takes(
+    content: &Content,
+    port: &MachinePortRef,
+    orders: &Query<&Orders>,
+    item: ItemState,
+) -> bool {
     let (Some(group), Some(machine)) = (port.slots, content.machine(port.state)) else {
         return false;
     };
     port.role.takes()
         && (port.item_filter(content)).is_none_or(|filter| filter.passes(item))
-        && content.slot_group_takes(machine, group, item)
+        && content.brings(machine, group, item, told(port, orders))
+}
+
+/// What the player has told the machine with `port`.
+fn told<'a>(port: &MachinePortRef, orders: &'a Query<&Orders>) -> Option<&'a Orders> {
+    orders.get(port.entity?).ok()
 }
 
 /// The port at `to`'s face on network `id`, if it's indexed.
@@ -317,6 +330,7 @@ fn still_takes(
     content: &Content,
     networks: &Networks,
     ports: &MachinePorts,
+    orders: &Query<&Orders>,
     id: NetworkId,
     to: Destination,
     item: ItemState,
@@ -329,7 +343,7 @@ fn still_takes(
         .get(id)
         .is_some_and(|network| network.ports().contains(&face))
         && port_at(ports, id, to)
-            .is_none_or(|port| port.slots == Some(to.group) && takes(content, port, item))
+            .is_none_or(|port| port.slots == Some(to.group) && takes(content, port, orders, item))
 }
 
 /// Whether `ahead`, from `tube`, is still a path along the network to the
@@ -357,6 +371,7 @@ pub(super) fn move_carried(
     ports: Res<MachinePorts>,
     mut count: CountChanges,
     mut slots: Query<&mut Slots, Without<crate::simulation::Frozen>>,
+    orders: Query<&Orders>,
     mut carried: Query<(Entity, &mut Carried, &mut Transform, &mut Looked)>,
     frozen: Option<Res<crate::simulation::FrozenChunks>>,
     mut commands: Commands,
@@ -430,13 +445,20 @@ pub(super) fn move_carried(
         let settled = match item.to {
             Some(to) => {
                 looked.0.ways == now.ways
-                    || still_takes(&content, &networks, &ports, network, to, item.stack.item)
-                        && still_goes(&networks, item.tube, &item.ahead, to)
+                    || still_takes(
+                        &content,
+                        &networks,
+                        &ports,
+                        &orders,
+                        network,
+                        to,
+                        item.stack.item,
+                    ) && still_goes(&networks, item.tube, &item.ahead, to)
             }
             None => looked.0 == now,
         };
         if !settled {
-            reroute(&tubes, &ports, network, &slots, &mut item);
+            reroute(&tubes, &ports, network, &slots, &orders, &mut item);
         }
         looked.0 = now;
         let Some((_, speed)) = tube(&content, &networks, item.tube) else {
@@ -561,28 +583,38 @@ fn deliver(
 
 /// Finds an item on `network` somewhere to go from where it is: its own
 /// destination if that still takes it, or else the first taker on the
-/// network (by the order they're listed) that takes it and has room, by a
-/// path from its tube. With none, it has nowhere to go for now.
+/// network (by their [`turn`], then the order they're listed) that takes
+/// it and has room, by a path from its tube. With none, it has nowhere to go for now.
 fn reroute(
     tubes: &Tubes,
     ports: &MachinePorts,
     network: NetworkId,
     slots: &Query<&mut Slots, Without<crate::simulation::Frozen>>,
+    orders: &Query<&Orders>,
     item: &mut Carried,
 ) {
     let (content, networks) = (tubes.content, tubes.networks);
     let kind = item.stack.item;
-    let own = (item.to).filter(|&to| still_takes(content, networks, ports, network, to, kind));
+    let own =
+        (item.to).filter(|&to| still_takes(content, networks, ports, orders, network, to, kind));
     let others = ports.on(network).iter().filter_map(|port| {
-        let group = port.slots.filter(|_| takes(content, port, kind))?;
-        let there = slots.get(port.entity?).ok()?;
-        let fits = there.0.get(group)?.room_for(content, &item.stack) > 0;
-        fits.then_some(Destination {
-            machine: port.pos,
-            face: port.face,
-            group,
-        })
+        let group = port.slots.filter(|_| takes(content, port, orders, kind))?;
+        let there = slots.get(port.entity?).ok()?.0.get(group)?;
+        let (machine, told) = (content.machine(port.state)?, told(port, orders));
+        let most = content.brings_up_to(machine, group, &item.stack, told, there);
+        let fits = most != Some(0) && there.room_for(content, &item.stack) > 0;
+        fits.then_some((
+            turn(machine, group, port.role, told),
+            Destination {
+                machine: port.pos,
+                face: port.face,
+                group,
+            },
+        ))
     });
+    let mut others: Vec<(u8, Destination)> = others.collect();
+    others.sort_by_key(|(turn, _)| *turn);
+    let others = others.into_iter().map(|(_, to)| to);
     let found = own.into_iter().chain(others).find_map(|to| {
         let path = path(networks, item.tube, to.tube(), |pos| tubes.clear(pos))?;
         Some((to, path))

@@ -10,8 +10,11 @@
 //! movement: the client predicts it, and the server steps it from the
 //! client's inputs ([`movement`]).
 
+pub mod cables;
+pub mod line_view;
 pub mod looked_at;
 pub(crate) mod movement;
+mod orders;
 pub(crate) mod replication;
 pub(crate) mod sides;
 
@@ -27,7 +30,7 @@ use crate::{
     tool_heat::ToolHeated,
 };
 use defaria_core::{
-    content::Content,
+    content::{Content, Machine},
     effect::{BlockEffect, ParticlesAt, SoundAt},
     game_mode::GameMode,
     hotbar::{ActiveSlot, HOTBAR_SLOTS, Hotbar, SlotEdit},
@@ -35,7 +38,7 @@ use defaria_core::{
     inventory::{Inventory, transfer::transfer},
     light::ChunkLight,
     machine::{
-        Burning, EnergyBuffer, MachineActive, MachineStatus, Slots, Tanks,
+        Burning, EnergyBuffer, MachineActive, MachineStatus, Orders, Slots, Tanks,
         exchange::{all_out_of_machine, can_put, into_machine_from, out_of_machine},
         has_screen,
     },
@@ -83,7 +86,7 @@ impl Plugin for ServerNetPlugin {
                         note_pauses,
                         take_uses.after(movement::move_by_inputs),
                     ),
-                    sides::apply,
+                    (sides::apply, orders::apply),
                     close_screens,
                     pause_with_players,
                 )
@@ -462,6 +465,7 @@ fn apply_transfers(
     voxels: Voxels,
     mut players: Query<(&Connection, &mut Inventory, Option<&GameMode>, &mut Hotbar)>,
     mut machines: Query<&mut Slots>,
+    orders: Query<&Orders>,
 ) {
     for (connection, mut inventory, mode, mut hotbar) in &mut players {
         for message in &connection.inbox {
@@ -504,6 +508,7 @@ fn apply_transfers(
                             &mut inventory,
                             &mut slots,
                             machine,
+                            index.get(pos).and_then(|e| orders.get(e).ok()),
                             kind,
                             *count,
                             *first,
@@ -566,6 +571,7 @@ fn apply_transfers(
                             slots.move_between(
                                 &content,
                                 Some(machine),
+                                index.get(pos).and_then(|e| orders.get(e).ok()),
                                 *group,
                                 *slot,
                                 *to,
@@ -1057,6 +1063,7 @@ fn send_machine_contents(
         Option<&MachineActive>,
         Option<&Burning>,
         Option<&MachineStatus>,
+        Option<&Orders>,
     )>,
     mut connections: Query<&mut Connection>,
 ) {
@@ -1068,7 +1075,7 @@ fn send_machine_contents(
             .get(pos)
             .is_some_and(|state| content.machine(state).is_some());
         let parts = index.get(pos).and_then(|entity| parts.get(entity).ok());
-        let (true, Some((slots, tanks, energy, progress, active, burning, status))) =
+        let (true, Some((slots, tanks, energy, progress, active, burning, status, orders))) =
             (machine, parts)
         else {
             connection.machine = None;
@@ -1083,6 +1090,7 @@ fn send_machine_contents(
             active: active.copied(),
             burning: burning.cloned(),
             status: status.cloned(),
+            orders: orders.cloned(),
         };
         if !contents.identical(&last) {
             connection.machine = Some((pos, contents.clone()));

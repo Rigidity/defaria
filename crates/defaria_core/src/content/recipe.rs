@@ -326,6 +326,8 @@ pub(super) fn check_recipe_machines(content: &Content) -> (Vec<String>, Vec<Stri
         let mut runs_one = false;
         let mut mixed_heat = false;
         let mut tags = None;
+        // One whose recipes are chosen offers only those it can run.
+        let mut chooses = false;
         for offset in 0..block.state_count {
             let state = BlockState(block.first_state + offset);
             let Some(machine) = content.machine(state) else {
@@ -350,6 +352,7 @@ pub(super) fn check_recipe_machines(content: &Content) -> (Vec<String>, Vec<Stri
                 mixed_heat = true;
             }
             tags = Some(spec.tags.as_slice());
+            chooses |= spec.choose;
             for recipe in content.recipes_of(&spec.tags) {
                 match cannot_run(content, recipe, machine, spec) {
                     Some(why) => {
@@ -386,7 +389,7 @@ pub(super) fn check_recipe_machines(content: &Content) -> (Vec<String>, Vec<Stri
                 block.id,
                 problems.join("; ")
             ));
-        } else if !problems.is_empty() {
+        } else if !problems.is_empty() && !chooses {
             warnings.push(format!(
                 "block `{}` can't run some of its {kind} recipes: {}",
                 block.id,
@@ -444,6 +447,9 @@ fn cannot_run(
         |groups: &[usize]| -> u32 { groups.iter().map(|&group| machine.slots[group].count).sum() };
     let unique = |item: ItemState| content.item_of(item).is_some_and(|item| item.unique);
     let blocks = |amount: u64| amount as f64 / FULL_FLUID as f64;
+    if recipe.repair.is_some() {
+        return Some("mends a tool, which only a player does".into());
+    }
     for input in &recipe.inputs {
         match input {
             RecipeInput::Item { .. } if spec.input_slots.is_empty() => {

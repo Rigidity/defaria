@@ -1,0 +1,2 @@
+// Five run a machine that draws 1 kW, rather than seventeen.
+{ machine: { energy: { max_generate: 200 } } }

@@ -49,6 +49,18 @@ def split(rows, given):
     return "".join(k or "." for k in keys[0]), [v for v in levels[0] if v is not None]
 
 
+class Folder(unittest.TestCase):
+    def test_layers_go_in_the_base_game_or_the_mod_named(self):
+        assets = split_layers.ASSETS
+        self.assertEqual(split_layers.images(settings()), assets / "mods/defaria/images")
+        trial = settings(mod="trial-mods/automation")
+        split(image(*METAL, *WOOD), trial)
+        self.assertEqual(split_layers.images(trial), assets / "trial-mods/automation/images")
+        for bad in ["../outside", "mods/../..", 3]:
+            with self.assertRaises(Problem):
+                split(image(*METAL, *WOOD), settings(mod=bad))
+
+
 class Split(unittest.TestCase):
     def test_animation_uses_the_frame_order_in_settings(self):
         with tempfile.TemporaryDirectory() as temp:

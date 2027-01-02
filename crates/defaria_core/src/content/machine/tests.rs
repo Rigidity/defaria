@@ -70,6 +70,7 @@ fn base_machines_have_their_ports_and_stores() {
             label: None,
             nesting: 2,
             loaded: true,
+            storage: false,
         }]
     );
     let roles: Vec<_> = machine.ports.iter().map(|p| (p.face, p.role)).collect();

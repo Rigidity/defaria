@@ -1,0 +1,2 @@
+// A post as tall as its voxel.
+{ boxes: [{ from: [0.375, 0, 0.375], to: [0.625, 1, 0.625] }] }

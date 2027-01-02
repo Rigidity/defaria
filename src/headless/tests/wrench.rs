@@ -392,3 +392,46 @@ fn a_survival_player_needs_a_real_wrench_for_every_edit() {
     run_more(&mut app, "hold Escape 1\nwait 4");
     assert_eq!(count::<PauseMenu>(&mut app), 1);
 }
+
+/// The whole game: poles are strung as they're placed, and a wrench takes
+/// the cable between two down and strings it again, for a player who has
+/// one.
+#[test]
+fn a_wrench_strings_cables_between_poles() {
+    use crate::headless::{run_more, server, server_world, settle};
+    use defaria_core::game_mode::GameMode;
+    let mut app = test_game(Script::parse("").unwrap());
+    settle(&mut app);
+    run_more(
+        &mut app,
+        "fill 60 66 84 74 76 96 air\n\
+         fill 64 70 88 64 70 88 power_pole\n\
+         fill 70 70 88 70 70 88 power_pole\n\
+         camera 64.5 70.5 91 0 0\n\
+         hotbar 1 wrench\n\
+         hold MouseLeft 1\n\
+         wait 5",
+    );
+    let cables = |app: &App| server_world(app).resource::<Networks>().cables().count();
+    let click = |app: &mut App, x: f32| {
+        run_more(
+            app,
+            &format!("camera {x} 70.5 91 0 0\nwait 3\nhold MouseRight 1\nwait 5"),
+        );
+    };
+    assert_eq!(cables(&app), 1, "strung as they were placed");
+    for left in [0, 1] {
+        click(&mut app, 64.5);
+        click(&mut app, 70.5);
+        assert_eq!(cables(&app), left);
+    }
+
+    // A wrench in the hotbar that a survival player doesn't have.
+    let world = server(&mut app);
+    for mut mode in world.query::<&mut GameMode>().iter_mut(world) {
+        *mode = GameMode::Survival;
+    }
+    click(&mut app, 64.5);
+    click(&mut app, 70.5);
+    assert_eq!(cables(&app), 1);
+}

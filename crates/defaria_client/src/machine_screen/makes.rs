@@ -11,6 +11,10 @@
 //!   are one row that says what each takes, and puts in what one that's
 //!   already in the machine takes, or else what the player has the most for.
 //! - The list scrolls to what the machine makes as it starts on it.
+//! - On a machine that makes only what it's told (`recipes.choose`), a
+//!   click on a row has it make that, and another stops it. The one it
+//!   makes is marked, with what it waits for over the list, and there's a
+//!   box to search them, since it may be everything there is to make.
 
 use std::collections::BTreeMap;
 
@@ -21,18 +25,20 @@ use bevy::{
 
 use super::{MachineScreen, shift};
 use crate::{
+    frame::{RIGHT_COLUMNS, columns_width},
     inventory_screen::{
         crafting::{KnownByServer, output_text},
         gesture::amount_of,
-        list::ListSystems,
+        list::{ListFilter, ListSystems},
         recipe_details::needs,
+        search::SearchBox,
     },
     net::ToServer,
     recipe_book::book_known,
     ui::format::format_energy,
     ui::{
         ItemIcon, PointerTravel, Tooltip, UiTheme, UiWidgetSystems, fluid_name, format_fluid,
-        scroll::ShowChild, scroll_panel,
+        scroll::ShowChild, scroll_panel, text_field,
     },
 };
 use defaria_core::{
@@ -40,7 +46,7 @@ use defaria_core::{
     crafting::craftable_items,
     game_mode::GameMode,
     inventory::Inventory,
-    machine::{Slots, exchange::into_machine},
+    machine::{MAX_NAMED, Order, Orders, Slots, exchange::into_machine},
     net::{ClientMessage, Transfer},
     player::LocalPlayer,
     recipe::RecipeProgress,
@@ -54,9 +60,10 @@ impl Plugin for MakesPlugin {
         app.register_type::<MakesList>()
             .register_type::<MakesRow>()
             .add_observer(put_in_what_it_takes)
+            .add_observer(choose_it)
             .add_systems(
                 Update,
-                (list_makes, show_enough, scroll_to_the_running)
+                (list_makes, show_enough, show_chosen, scroll_to_the_running)
                     .chain()
                     .after(super::open_machine_screen)
                     .after(ListSystems),
@@ -81,6 +88,8 @@ const IDLE: f32 = 1.0;
 pub struct MakesList {
     /// The machine, in any of its states.
     machine: BlockState,
+    /// Whether the player chooses what it makes.
+    choose: bool,
 }
 
 /// One thing the machine makes, by the recipes that make it.
@@ -118,8 +127,18 @@ struct MadeText;
 #[derive(Component, Debug, Clone, Copy)]
 struct EnoughText;
 
-/// The heading and the list, taking what room is left in `half`.
-pub fn makes_section(half: &mut ChildSpawnerCommands, theme: &UiTheme, machine: BlockState) {
+/// What a machine that's told what to make says over its list.
+#[derive(Component, Debug, Clone, Copy)]
+struct ChosenText;
+
+/// The heading and the list, taking what room is left in `half`. `choose`
+/// for a machine that makes only what it's told.
+pub fn makes_section(
+    half: &mut ChildSpawnerCommands,
+    theme: &UiTheme,
+    machine: BlockState,
+    choose: bool,
+) {
     half.spawn(Node {
         flex_direction: FlexDirection::Column,
         flex_grow: 1.0,
@@ -129,11 +148,31 @@ pub fn makes_section(half: &mut ChildSpawnerCommands, theme: &UiTheme, machine: 
         ..default()
     })
     .with_children(|section| {
+        let heading = if choose {
+            "What to make"
+        } else {
+            "What it makes"
+        };
         section.spawn((
-            Text::new("What it makes"),
+            Text::new(heading),
             theme.title_font(),
             TextColor(theme.text),
         ));
+        if choose {
+            section.spawn((
+                ChosenText,
+                Text::default(),
+                theme.text_font(),
+                TextColor(theme.text_dim),
+                Node {
+                    min_height: px(theme.lines(1)),
+                    flex_shrink: 0.0,
+                    ..default()
+                },
+            ));
+            let width = columns_width(theme, RIGHT_COLUMNS);
+            section.spawn((SearchBox, text_field(theme, width, "Search", 64)));
+        }
         let list = Node {
             flex_direction: FlexDirection::Column,
             flex_grow: 1.0,
@@ -141,7 +180,11 @@ pub fn makes_section(half: &mut ChildSpawnerCommands, theme: &UiTheme, machine: 
             row_gap: px(ROW_GAP),
             ..default()
         };
-        let extra = (Name::new("What it makes"), MakesList { machine });
+        let extra = (
+            Name::new("What it makes"),
+            MakesList { machine, choose },
+            ListFilter::default(),
+        );
         scroll_panel(section, theme, list, ROW_HEIGHT + ROW_GAP, extra, |_| {});
     });
 }
@@ -262,7 +305,7 @@ fn list_makes(
     content: Res<Content>,
     known: Res<KnownByServer>,
     player: Option<Single<(&Inventory, Option<Ref<GameMode>>), With<LocalPlayer>>>,
-    lists: Query<(Entity, Ref<MakesList>, Option<&Children>)>,
+    lists: Query<(Entity, Ref<MakesList>, Ref<ListFilter>, Option<&Children>)>,
     shown: Query<&MakesRow>,
 ) {
     let Some((inventory, mode)) = player.map(Single::into_inner) else {
@@ -270,8 +313,8 @@ fn list_makes(
     };
     let mode_changed = mode.as_ref().is_some_and(|mode| mode.is_changed());
     let changed = known.is_changed() || content.is_changed() || mode_changed;
-    for (entity, list, children) in &lists {
-        if !(list.is_added() || changed) {
+    for (entity, list, filter, children) in &lists {
+        if !(list.is_added() || changed || filter.is_changed()) {
             continue;
         }
         let known = book_known(&known, mode.as_deref());
@@ -280,6 +323,13 @@ fn list_makes(
             continue;
         };
         let mut rows = makes(&content, machine, known);
+        let any = rows.is_empty();
+        rows.retain(|row| {
+            filter.0.is_empty()
+                || (row.iter().flatten())
+                    .flat_map(|recipe| recipe.item_outputs())
+                    .any(|output| filter.0.matches(&content, output.item))
+        });
         let before: Vec<&MakesRow> = (children.into_iter().flatten())
             .filter_map(|&row| shown.get(row).ok())
             .collect();
@@ -289,6 +339,10 @@ fn list_makes(
                 was.recipes()
                     .any(|id| row.iter().flatten().any(|r| r.id == *id))
             });
+            // Narrowed down and back, a long list stays in one order.
+            if list.choose {
+                return (0, false);
+            }
             let enough = recipes.any(|recipe| enough(&content, &have, recipe) > 0);
             (place.unwrap_or(before.len()), !enough)
         });
@@ -297,8 +351,12 @@ fn list_makes(
             .despawn_related::<Children>()
             .with_children(|list| {
                 if rows.is_empty() {
+                    let text = match any {
+                        true => "Nothing you know of yet.",
+                        false => "Nothing matches.",
+                    };
                     list.spawn((
-                        Text::new("Nothing you know of yet."),
+                        Text::new(text),
                         theme.text_font(),
                         TextColor(theme.text_dim),
                     ));
@@ -437,7 +495,12 @@ fn show_enough(
     mut texts: Query<&mut Text, (With<EnoughText>, Without<MadeText>)>,
     mut names: Query<&mut Text, With<MadeText>>,
     mut there: Local<Vec<ItemState>>,
+    lists: Query<&MakesList>,
 ) {
+    // Made from what tubes bring, not what the player carries.
+    if lists.iter().any(|list| list.choose) {
+        return;
+    }
     let Some(inventory) = player else {
         return;
     };
@@ -508,13 +571,17 @@ fn scroll_to_the_running(
     mut commands: Commands,
     time: Res<Time>,
     screen: Option<Single<&MachineScreen>>,
-    machines: Query<&RecipeProgress>,
+    machines: Query<(Option<&RecipeProgress>, Option<&Orders>)>,
     rows: Query<(Entity, &MakesRow, &ChildOf)>,
     mut last: Local<Option<(Entity, String)>>,
     mut idle: Local<f32>,
 ) {
-    let progress = screen.and_then(|screen| machines.get(screen.machine).ok());
-    let Some(recipe) = progress.and_then(|progress| progress.recipe.as_ref()) else {
+    let machine = screen.and_then(|screen| machines.get(screen.machine).ok());
+    let on = machine.and_then(|(progress, orders)| match chosen(orders) {
+        Some(chosen) => Some(chosen),
+        None => progress?.recipe.as_ref(),
+    });
+    let Some(recipe) = on else {
         *idle += time.delta_secs();
         if *idle > IDLE {
             *last = None;
@@ -542,7 +609,8 @@ fn scroll_to_the_running(
 fn style_rows(
     theme: Res<UiTheme>,
     screen: Option<Single<&MachineScreen>>,
-    machines: Query<&RecipeProgress>,
+    machines: Query<(Option<&RecipeProgress>, Option<&Orders>)>,
+    lists: Query<&MakesList>,
     mut rows: Query<(
         &MakesRow,
         &Hovered,
@@ -553,20 +621,24 @@ fn style_rows(
     children: Query<&Children>,
     mut names: Query<&mut TextColor, With<MadeText>>,
 ) {
-    let progress = screen.and_then(|screen| machines.get(screen.machine).ok());
-    let running = progress.and_then(|progress| progress.recipe.as_ref());
+    let machine = screen.and_then(|screen| machines.get(screen.machine).ok());
+    let choose = lists.iter().any(|list| list.choose);
+    let running = machine.and_then(|(progress, orders)| match choose {
+        true => chosen(orders),
+        false => progress?.recipe.as_ref(),
+    });
     for (row, hovered, entity, mut fill, mut edge) in &mut rows {
         let running = running.is_some_and(|recipe| row.recipes().any(|id| id == recipe));
         let (background, border) = if running {
             (theme.slot_selected_fill, theme.slot_selected)
-        } else if hovered.get() && row.enough > 0 {
+        } else if hovered.get() && (choose || row.enough > 0) {
             (theme.button_hovered, theme.slot_hovered)
         } else {
             (Color::NONE, Color::NONE)
         };
         fill.set_if_neq(BackgroundColor(background));
         edge.set_if_neq(BorderColor::all(border));
-        let color = if running || row.enough > 0 {
+        let color = if running || choose || row.enough > 0 {
             theme.text
         } else {
             theme.text_dim
@@ -651,6 +723,94 @@ fn fitting_ingredients(
     if low == 0 { Vec::new() } else { batch(low) }
 }
 
+/// The recipe a machine's told to make: the first of several that make it.
+fn chosen(orders: Option<&Orders>) -> Option<&String> {
+    orders?.make.first()
+}
+
+/// A click on a row of a machine that's told what to make: make that, or
+/// nothing if that's what it makes.
+fn choose_it(
+    click: On<PointerClick>,
+    travel: Res<PointerTravel>,
+    rows: Query<(&MakesRow, &ChildOf)>,
+    lists: Query<&MakesList>,
+    screen: Option<Single<&MachineScreen>>,
+    machines: Query<&Orders>,
+    mut to_server: MessageWriter<ToServer>,
+) {
+    let (Ok((row, list)), Some(screen)) = (rows.get(click.entity), screen) else {
+        return;
+    };
+    let choose = lists.get(list.parent()).is_ok_and(|list| list.choose);
+    if !choose || click.button != PointerButton::Primary || !travel.is_click(click.button) {
+        return;
+    }
+    let now = chosen(machines.get(screen.machine).ok());
+    let make = match now.is_some_and(|now| row.recipes().any(|id| id == now)) {
+        true => Vec::new(),
+        false => row.recipes().take(MAX_NAMED).cloned().collect(),
+    };
+    to_server.write(ToServer(ClientMessage::Order {
+        pos: screen.pos,
+        order: Order::Make(make),
+    }));
+}
+
+/// Says what the machine's told to make and what it waits for, and on each
+/// row what a click does.
+fn show_chosen(
+    content: Res<Content>,
+    theme: Res<UiTheme>,
+    screen: Option<Single<&MachineScreen>>,
+    machines: Query<(&Orders, &Slots, Option<&RecipeProgress>)>,
+    lists: Query<&MakesList>,
+    mut lines: Query<(&mut Text, &mut TextColor), With<ChosenText>>,
+    mut rows: Query<(&MakesRow, &mut Tooltip)>,
+) {
+    if !lists.iter().any(|list| list.choose) {
+        return;
+    }
+    let Some(screen) = screen else {
+        return;
+    };
+    let (Some(machine), Ok((orders, slots, progress))) =
+        (content.machine(screen.state), machines.get(screen.machine))
+    else {
+        return;
+    };
+    let name = |item| content.item_name(item).unwrap_or_default().to_owned();
+    let makes = (orders.recipes(&content, machine)).find_map(|recipe| recipe.makes());
+    let running = progress.is_some_and(|progress| progress.recipe.is_some());
+    let (says, color) = match makes {
+        None => ("Pick something for it to make".to_owned(), theme.made_first),
+        Some(item) => {
+            let lacks = orders.lacks(&content, machine, slots);
+            if running || lacks.is_empty() {
+                (format!("Makes {}", name(item)), theme.text)
+            } else {
+                let lacks: Vec<String> = (lacks.iter())
+                    .map(|&(item, count)| format!("{count} {}", name(item)))
+                    .collect();
+                let text = format!("{} waits for {}", name(item), lacks.join(", "));
+                (text, theme.made_first)
+            }
+        }
+    };
+    for (mut line, mut was) in &mut lines {
+        line.set_if_neq(Text(says.clone()));
+        was.set_if_neq(TextColor(color));
+    }
+    let chosen = chosen(Some(orders));
+    for (row, mut tooltip) in &mut rows {
+        let tip = match chosen.is_some_and(|chosen| row.recipes().any(|id| id == chosen)) {
+            true => "Click: stop making this",
+            false => "Click: make this",
+        };
+        tooltip.set_if_neq(Tooltip(tip.to_owned()));
+    }
+}
+
 fn put_in_what_it_takes(
     click: On<PointerClick>,
     keys: Res<ButtonInput<KeyCode>>,
@@ -660,8 +820,12 @@ fn put_in_what_it_takes(
     player: Option<Single<&Inventory, With<LocalPlayer>>>,
     screen: Option<Single<&MachineScreen>>,
     machines: Query<&Slots>,
+    lists: Query<&MakesList>,
     mut to_server: MessageWriter<ToServer>,
 ) {
+    if lists.iter().any(|list| list.choose) {
+        return;
+    }
     let (Ok(row), Some(inventory), Some(screen)) = (rows.get(click.entity), player, screen) else {
         return;
     };

@@ -1,0 +1,5 @@
+// The arm across the top, which cables hang from.
+{
+  slots: { metal: null, up: "metal", down: "metal", north: "metal", south: "metal", east: "metal", west: "metal" },
+  boxes: [{ from: [0.0625, 0.75, 0.4375], to: [0.9375, 0.875, 0.5625] }],
+}

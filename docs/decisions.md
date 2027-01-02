@@ -3,6 +3,45 @@
 Choices made deliberately simple for now, with what's wrong with them and
 what should replace them. Newest first.
 
+## Automation trial: cables, local limits, chosen recipes and sorting crates (2027-01-01)
+
+**Context.** Machines worked one at a time, but joining them up didn't
+scale: power only went along the ground, one thin wire slowed every machine
+on its network, nothing made what the player makes by hand, every crate
+took everything, and nothing in the world showed which way a line ran.
+
+**Decision.** All provisional, for the user to play and decide on
+(`assets/trial-mods/automation`):
+
+- *Cables* (`conduit.spans`) are edges of the same networks wires make
+  (`network/spans.rs`), so merging, splitting, freezing and saving are
+  theirs too. Only energy networks have them.
+- *Each wire limits what goes through it* (`network/routing.rs`),
+  which replaces "capped by its weakest wire" below. While everything
+  moved fits through the weakest conduit, which is nearly always, nothing's
+  routed and the old rules give the answer; past that, the network is boiled
+  down to its joints and runs and solved by augmenting paths.
+  This one is the engine's, so the base game has it too.
+- *A machine told what to make* (`recipes.choose`) and *storage told what
+  to keep* (`storage`) go by one part, `Orders`, set on the machine's
+  screen.
+- *Lines are marked* for a player with a wrench or a conduit in hand
+  (`server/line_view.rs`, for networks with a `color`), at most four times
+  a second and only near them.
+
+**What's wrong with it.** The way power takes is the shortest with room,
+not what electricity does, and the arrows show one way of several that
+would do. A cable is drawn as one thing between two voxels, not the land it
+crosses, so a block put in its way later doesn't cut it. Fluid
+networks are still one tank limited by their slowest pipe. A chosen
+recipe's own parts aren't made for it: a Fabricator needs another for each
+step. Crates keep to kinds they've been shown, not tags.
+Tubes still can't be told to go one way, and there's no signal to
+turn a machine off. Pumps use no power.
+
+**When to revisit.** After the user has played the trial. What they keep
+moves into the base game with a recipe of its own; the rest goes.
+
 ## Optional longer visual falloff (2026-12-30)
 
 **Decision.** A source can request `extended_light`. A fixed curve
@@ -4077,6 +4116,9 @@ shows up in saving.
 overlapping recipes.
 
 ## Power is one pool per network, capped by its weakest wire, in joules and watts (2026-11-26)
+
+Since 2027-01-01 each wire caps only what goes through it: see "Automation
+trial" at the top.
 
 **Context.** Before the energy solver (#112), the spike (#110) had to
 decide how much electrical detail the game has: one pool per network,

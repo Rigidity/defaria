@@ -439,6 +439,7 @@ pub fn machines(facts: &Facts) -> Table {
     table.worked("=runs", "Runs", "", "The tags of the recipes it runs");
     table.field(KIND, "machine.recipes.speed", "Recipe speed", "×");
     table.field(KIND, "machine.recipes.energy", "Recipe energy", "×");
+    table.field(KIND, "machine.recipes.power", "Recipe power", "W");
     table.worked(
         "=draw",
         "Hungriest recipe",
@@ -656,6 +657,8 @@ pub fn conduits(facts: &Facts) -> Table {
     table.always();
     table.field(KIND, "conduit.capacity", "Holds", "");
     table.field(KIND, "conduit.max_temperature", "Hottest fluid", "K");
+    table.field(KIND, "conduit.spans.reach", "Cables reach", "blocks");
+    table.field(KIND, "conduit.spans.most", "Cables", "");
     table.field(KIND, "hardness", "Hardness", "");
     table.field(KIND, "weight", "Weight", "");
     let mut rows = Vec::new();

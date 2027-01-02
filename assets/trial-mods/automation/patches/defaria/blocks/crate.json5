@@ -1,0 +1,2 @@
+// Can be told which kinds tubes bring it, and how many of each.
+{ machine: { slots: { items: { storage: true } } } }

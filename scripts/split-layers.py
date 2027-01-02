@@ -36,8 +36,10 @@ Settings:
 - `down`: optional, how many pixels to move the image down, so that a plant
   drawn above the bottom edge stands on the ground. Negative moves up for hanging plants. What it moves off must
   be clear. `split` and `shades` are of the image once it's moved.
+- `mod`: optional, the folder of the mod the layers are for, under assets,
+  such as "trial-mods/automation". The base game's by default.
 - `layers`: each image to write, named as textures name it, under
-  assets/mods/defaria/images. A pixel goes to the layer with the color
+  the mod's images folder. A pixel goes to the layer with the color
   nearest its own (in Oklab), so list a few from each material: a light, a
   middle and an outline color. One layer alone needs none.
 - `key`: the letter for the layer in `split` and in what --show prints.
@@ -65,7 +67,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 SETTINGS = ROOT / "scripts/layers"
-IMAGES = ROOT / "assets/mods/defaria/images"
+ASSETS = ROOT / "assets"
+IMAGES = ASSETS / "mods/defaria/images"
 ART = Path(os.environ.get("DEFARIA_ART", "~/Documents/defaria-art")).expanduser()
 SIZE = 16
 # As `GRAY_LEVELS` and `gray` in crates/defaria_core/src/content/palette.rs.
@@ -235,7 +238,10 @@ def check_layers(layers):
 def split(rows, settings):
     """Which layer each pixel is in and at what level: two grids, holding a
     layer's key or None, and a level or None."""
-    only_keys("the file", settings, ["source", "down", "layers", "split", "shades", "note"])
+    only_keys("the file", settings, ["source", "mod", "down", "layers", "split", "shades", "note"])
+    mod = settings.get("mod", "mods/defaria")
+    if not isinstance(mod, str) or not re.fullmatch(r"(trial-|test-)?mods/[a-z0-9_]+", mod):
+        raise Problem(f"`mod` is {mod!r}; give a mod's folder under assets, like trial-mods/automation")
     layers = settings.get("layers")
     check_layers(layers)
     height = len(rows)
@@ -282,6 +288,11 @@ def split(rows, settings):
                     raise Problem(f"`shades` sets {x}, {y}, which is clear")
                 levels[y][x] = int(shade)
     return keys, levels
+
+
+def images(settings):
+    """The folder the layers go in: the settings' mod's, or the base game's."""
+    return ASSETS / settings["mod"] / "images" if "mod" in settings else IMAGES
 
 
 def layer_images(rows, settings):
@@ -403,7 +414,7 @@ def main():
                 show(rows, settings)
                 continue
             for layer, pixels in layer_images(rows, settings).items():
-                path = IMAGES / f"{layer}.png"
+                path = images(settings) / f"{layer}.png"
                 if not args.check:
                     write_png(path, pixels)
                     print(path.relative_to(ROOT))

@@ -1,0 +1,19 @@
+// Makes whatever it's told of what the player makes by hand.
+{
+  name: "Assembler",
+  model: "cube",
+  textures: { side: "machine_side", end: "item_port" },
+  hardness: 2,
+  weight: 4,
+  category: "machines",
+  machine: {
+    ports: [
+      { faces: ["north", "south", "east", "west"], network: "electric", role: "consume" },
+      { faces: ["up"], network: "item", role: "input", slots: "input" },
+      { faces: ["down"], network: "item", role: "output", slots: "output" },
+    ],
+    energy: { capacity: 1000, max_in: 500 },
+    slots: { input: 4, output: 1 },
+    recipes: { tags: "hand", choose: true, power: 200 },
+  },
+}

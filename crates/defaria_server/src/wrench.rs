@@ -15,6 +15,11 @@
 //! blocks that face, so a joint with no arm to click (a wire lying on the
 //! machine it's joined to) can be parted too.
 //!
+//! A conduit that holds cables (a power pole) is strung with it instead: a
+//! click picks it, and a click on another strings or takes down the cable
+//! between the two ([`use_pole`]), and a notice says what came of it. Its
+//! faces take Shift.
+//!
 //! An item does this when its file says `action: "wrench"`. The faces are
 //! kept in the conduit's block entity, as [`BlockedFaces`] (a part this
 //! plugin adds), which `connections` reads, so the connection properties, the arms drawn and
@@ -30,11 +35,15 @@ use bevy::prelude::*;
 use crate::{
     block_entity::{BlockEntities, RegisterBlockEntityPart},
     connections::{Blocked, BlockedFaces},
+    network::{
+        Networks,
+        spans::{PickedPole, Refused, Used, use_pole},
+    },
     server::{Connection, sides::OpenSides},
 };
 use defaria_core::{
     block_edit::{Hit, WorldRay, ray_box, target_at},
-    content::{Content, Direction, ItemAction, Target},
+    content::{BlockState, Content, Direction, ItemAction, Target},
     game_mode::GameMode,
     hotbar::{ActiveSlot, Hotbar},
     inventory::Inventory,
@@ -49,6 +58,8 @@ pub struct WrenchPlugin;
 impl Plugin for WrenchPlugin {
     fn build(&self, app: &mut App) {
         app.register_block_entity_part::<BlockedFaces>()
+            .register_required_components::<Connection, PickedPole>()
+            .init_resource::<Networks>()
             .add_systems(Update, use_wrench.in_set(UseStep::Wrench));
     }
 }
@@ -140,6 +151,32 @@ fn aimed_at(
     defaria_core::block_edit::crosshair_target(&eyes, content, voxels)
 }
 
+/// What the player's told of a wrench used on `pole`.
+fn words(used: Used, pole: String, name: impl Fn(BlockState) -> String) -> (String, String) {
+    let refused = "Can't string a cable";
+    let (heading, title) = match used {
+        Used::Picked => (
+            pole.as_str(),
+            "Use the wrench on another to string a cable".into(),
+        ),
+        Used::Dropped => (pole.as_str(), "Not picked any more".into()),
+        Used::Strung => (pole.as_str(), "Cable strung".into()),
+        Used::TakenDown => (pole.as_str(), "Cable taken down".into()),
+        Used::Refused(Refused::DontJoin) => (refused, "They don't join".into()),
+        Used::Refused(Refused::TooFar { apart, reach }) => (
+            refused,
+            format!("{} blocks apart, and it reaches {reach}", apart.ceil()),
+        ),
+        Used::Refused(Refused::Full { most, .. }) => {
+            (refused, format!("One of them holds {most} already"))
+        }
+        Used::Refused(Refused::InTheWay(_, state)) => {
+            (refused, format!("{} is in the way", name(state)))
+        }
+    };
+    (heading.into(), title)
+}
+
 /// Blocks or opens the face of the conduit that the wrench is aimed at
 /// ([`wrench_target`]), on a use. It claims every use on a block while in
 /// hand, whether it turns a face or not.
@@ -149,8 +186,15 @@ fn use_wrench(
         &mut UseAction,
         &Hotbar,
         &ActiveSlot,
-        Option<(&mut Connection, Eyes, &Inventory, &GameMode)>,
+        Option<(
+            &mut Connection,
+            Eyes,
+            &Inventory,
+            &GameMode,
+            &mut PickedPole,
+        )>,
     )>,
+    mut networks: ResMut<Networks>,
     content: Res<Content>,
     voxels: Voxels,
     index: Res<BlockEntities>,
@@ -173,7 +217,7 @@ fn use_wrench(
                 .machine(state)
                 .is_some_and(|m| m.side_kinds().next().is_some())
         {
-            if let Some((mut connection, eyes, inventory, mode)) = player
+            if let Some((mut connection, eyes, inventory, mode, _)) = player
                 && defaria_core::hotbar::holds_wrench(&content, hotbar, *active, inventory, *mode)
                 && let Some(entity) = index.get(hit.block)
                 && let Some(target) = aimed_at(
@@ -202,6 +246,34 @@ fn use_wrench(
                     side: Some(side),
                 });
             }
+            continue;
+        }
+        let is_pole = (voxels
+            .get(hit.block)
+            .and_then(|state| content.conduit(state)))
+        .is_some_and(|conduit| conduit.spans.is_some());
+        if is_pole
+            && !using.sneak
+            && let Some((mut connection, _, inventory, mode, mut picked)) = player
+        {
+            if !defaria_core::hotbar::holds_wrench(&content, hotbar, *active, inventory, *mode) {
+                continue;
+            }
+            let used = use_pole(
+                &mut networks,
+                &content,
+                |pos| voxels.get(pos),
+                &mut picked.0,
+                hit.block,
+            );
+            let name = |state| content.state(state).name.clone();
+            let pole = voxels.get(hit.block).map(name).unwrap_or_default();
+            let (heading, title) = words(used, pole, name);
+            connection.send(ServerMessage::Notice {
+                heading,
+                title,
+                replaces: true,
+            });
             continue;
         }
         let ray = WorldRay::new(using.eyes.translation, using.eyes.forward());

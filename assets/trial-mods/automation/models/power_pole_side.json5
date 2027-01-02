@@ -1,0 +1,6 @@
+// From the post to what it joins on its north side. It's a little off the
+// ground, so it meets a wire there but no pole under it.
+{
+  slots: { wire: null, up: "wire", down: "wire", north: "wire", south: "wire", east: "wire", west: "wire" },
+  boxes: [{ from: [0.375, 0.0625, 0], to: [0.625, 0.1875, 0.375] }],
+}

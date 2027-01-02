@@ -1589,6 +1589,9 @@ network, and the conduits joined to each other form a network.
 - **`max_temperature`**, for a conduit of a fluid network, is the hottest
   fluid it carries, in kelvin, an attribute too. Left out, any (see
   [Fluid networks](#fluid-networks)).
+- **`spans`**, optional, makes it a pole that holds
+  [cables](#cables) to others like it. Only on a network whose solver is
+  `energy`.
 
 A network follows the connection properties: two conduits are on the same
 network when their sides facing each other are both joined. A conduit's
@@ -1606,6 +1609,38 @@ its faces are blocked: a [wrench](#items) closes a face, and a blocked
 face is never joined, from either side, whatever is next to it. So two
 pipes side by side can be kept apart, and a wire kept off a machine's
 face. The block doesn't have to ask for the block entity.
+
+#### Cables
+
+A conduit with `spans` holds cables strung through the air to others of its
+network kind and `group` that have `spans` too. A cable joins the two as if
+they touched.
+
+```json5
+conduit: {
+  network: "electric",
+  capacity: 0,
+  throughput: { base: 16000, stat: "conductivity", materials: { metal: 1 } },
+  spans: { reach: 24, most: 6, at: [0.5, 0.9, 0.5] },
+},
+```
+
+- **`reach`** is how long a cable may be, in blocks, 2 to 64. Between two
+  poles that differ, the shorter counts.
+- **`most`** is how many cables it holds, 1 to 16 (6 left out).
+- **`at`** is where they hang from, in blocks within its own (its middle,
+  left out).
+- **`thickness`**, in blocks (0.0625 left out), and **`sag`**, how far down
+  a cable's middle hangs as a part of its length (0.05 left out), are how
+  they look. Their color is their textures'.
+
+One placed is strung to the nearest pole of each line in reach that it
+isn't on yet. Poles on top of each other are a mast: the cables hang
+from its top, moving up as it grows. A [wrench](#items) used on one pole and
+then on another strings a cable between them, or takes down the one there
+is. A solid block in the way of a new cable stops it; one put there later
+doesn't cut it. Cables are saved with the planet's conduits, so a
+line carries on through land that isn't loaded, and go with their poles.
 
 ### Conditions
 
@@ -2423,7 +2458,12 @@ Every field is optional; `machine: {}` is a machine with nothing.
   that a world's crates can always be saved and sent.) Slots a recipe takes its
   inputs from, or that hold what a machine burns, never take an item with
   [something in it](#taking-blocks-up-with-what-they-hold). A group or a tank can also
-  have a **`label`**, what the machine's screen calls it.
+  have a **`label`**, what the machine's screen calls it, and a group
+  **`storage: true`**, which says it only keeps items (not for slots the
+  machine's recipes, fuel or charging use): tubes bring it what no machine
+  on them uses, whatever its ports' roles, and on its screen the player can
+  have tubes bring it only the kinds in it, or so many of each at most.
+  What the player puts in by hand is up to them.
 - **`nesting`**: how many containers deep its slots go, counting itself, 1
   to 3 (the default: a crate in a crate in a crate). A container is an item
   whose block has slots, whether or not there's anything in it, so 1 is a
@@ -2450,6 +2490,13 @@ Every field is optional; `machine: {}` is a machine with nothing.
   what it takes (at least 0, default 1). `recipes: { tags: "smelting",
   speed: 2, energy: 1.5 }` halves every recipe's time and uses half as
   much again. What a recipe makes stays the same, energy too.
+  **`power`** is how many watts it uses while running a recipe that says
+  nothing of energy, such as one made by hand (0 left out). With
+  **`choose: true`** the player picks on its screen what it makes, among
+  what they know how to make: it makes nothing else, takes in only what
+  that needs, and tubes bring it up to 8 times what one takes, so one
+  input can't crowd out another. `recipes: { tags: "hand", choose: true,
+  power: 250 }` is a machine that makes anything the player can.
 - **`filter`**, on an item port: the items it passes, a
   [matcher](#matching-blocks-and-items). An `input` with a filter takes
   only those from the network, and an `output` offers only those. Left
@@ -2731,7 +2778,8 @@ Scripts read them from `world.item_def(id).tags`.
 
 `action` gives the item something built in to do when it's used:
 
-- `"wrench"`: on a [conduit](#conduits), blocks the face aimed at, or
+- `"wrench"`: on a pole, strings or takes down [cables](#cables) (with
+  Shift, it does what follows). On any other [conduit](#conduits), blocks the face aimed at, or
   opens it if it's blocked. On one of the conduit's arms, that's the side
   the arm reaches; on its core, the face clicked. (An arm is a part that
   [reaches](#parts) a side: one whose `when` needs that connection
@@ -3305,8 +3353,15 @@ form.
 {
   name: "Electric",   // required
   solver: "energy",   // required: "energy", "fluid" or "item"
+  color: "#ffd23f",   // optional: its lines are marked in the world
 }
 ```
+
+With a **`color`**, a player holding a wrench, or a block that joins the
+network, sees the line they look at marked in it: arrows along it the way
+things go, moving while they do, a square on each machine's port with an
+arrow in or out, and a box round whatever is full or has something stuck
+in it. Left out, lines aren't marked.
 
 The solver is the engine's code that runs the network: `energy` (power
 from producers to consumers), `fluid` (one shared tank of one fluid) or
@@ -3323,9 +3378,11 @@ running recipe's share) comes before filling buffers, which share what's
 left by their room; in a shortage, those needs are served whole, the
 smallest first, until the power runs out, so some machines run and the
 rest wait.
-All that's moved on a network is capped by its **throughput**: its
-weakest conduit's (in the base game a Luma wire passes 4000 W, a
-Brindle one 680 W), so one Brindle wire anywhere limits the whole network. A
+Each conduit passes on no more than its **throughput** (in the base game a
+Luma wire 4000 W, a Brindle one 680 W), so one Brindle wire holds back only
+what has to go through it: what's on the other side of it runs on as
+before, and a second way round adds to the first. Power takes the shortest
+way with room left. A
 frozen network moves nothing, so its batteries keep their charge. A mod
 can add a kind on any of them, a steam network on the `fluid` solver
 say, and conduits on it join only each other. The test mods' kinds are
@@ -3336,9 +3393,11 @@ machine's slots to another's, one at a time, and you see them go: a
 network sends as many items a second as its slowest tube's
 `throughput`. Each goes from a port that gives (`output` or `store`) to
 one that takes (`input` or `store`), but never from a `store` to a
-`store`, nor back into the slot group it came from. Inputs are filled
-before stores, so machines are fed first and storage takes the rest, and
-items go round-robin between the ports that take them, so two crates on
+`store`, nor back into the slot group it came from. Inputs of machines
+that use items are filled first, then `storage` slots the player has keep
+only some kinds, then other `storage` inputs, and `store` ports last, so
+machines are fed first and each kind goes to the crate it's for. Within
+each of those, items go round-robin between the ports that take them, so two crates on
 one tube fill evenly. A full slot group takes no more (counting what's
 already on its way to it), and the items wait where they are.
 
@@ -5816,6 +5875,14 @@ items, though they're kept for when it's back.
 
 The trials there are now:
 
+- `automation` adds power poles, the Fabricator (a machine that makes what
+  you choose of the recipes made by hand) and crates told what to keep,
+  marks the base game's wires, pipes and tubes as you look at them, lets
+  separators send rock out of their sides, and has solar panels make
+  200 W. In a fresh trial world use `/planet automation:works` for a
+  working factory, from oil and ore to Machine Casings, a small first setup, a line
+  held back by one wire, and crates of parts to build more with. See
+  `scenarios/automation-works.txt`. All of it is provisional.
 - `ship` adds a sample yard and Far World for testing flight range.
   [Ships](#ships), fuel, Alderra and Eshara are in the base game.
   In a fresh trial world use

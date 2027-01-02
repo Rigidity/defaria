@@ -211,5 +211,6 @@ fn analysing_notes_teaches_their_recipes() {
         .map(|text| text.split(' ').next().unwrap().to_owned())
         .collect();
     gives.sort();
-    assert_eq!(gives, ["4", "6"], "sawn, and split");
+    // Each by hand, and in the assembler, which makes what hands do.
+    assert_eq!(gives, ["4", "4", "6", "6"], "sawn, and split");
 }

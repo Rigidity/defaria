@@ -1,0 +1,535 @@
+//! What a player has told a machine to do with items ([`Orders`]): what a
+//! machine whose recipes are chosen makes, and which kinds of item tubes
+//! bring storage, and how many of each. Set on the machine's screen, kept
+//! in its block entity, and gone by wherever items go in: by hand
+//! ([`exchange`](super::exchange)), through tubes, and as recipes start.
+
+use std::collections::BTreeMap;
+
+use bevy::prelude::*;
+use serde::{Deserialize, Serialize};
+
+use super::SlotGroup;
+use crate::{
+    block_entity::{BlockEntityPart, Taking, Value},
+    content::{BlockState, Content, ItemState, Machine, Recipe, RecipeInput},
+    inventory::ItemStack,
+};
+
+/// How many times a chosen recipe takes of each of its items tubes bring
+/// at most, so the next ones are there as it finishes one, and a fast
+/// supply of one kind doesn't fill the machine.
+pub const CRAFTS_AHEAD: u32 = 8;
+
+/// The most recipes, or kinds of item, one order names.
+pub const MAX_NAMED: usize = 256;
+
+/// What a player has told a machine to do with items. Only machines that
+/// can be told anything have one: see [`Orders::new`].
+#[derive(Component, Reflect, Serialize, Deserialize, Debug, Clone, Default, PartialEq, Eq)]
+#[reflect(Component)]
+pub struct Orders {
+    /// The ids of the recipes it makes, if its recipes are chosen
+    /// (`MachineRecipes::choose`): all of them ways to make one item. None
+    /// until it's told.
+    pub make: Vec<String>,
+    /// What tubes bring its slot groups that are `storage`, by their
+    /// index. Those it has nothing for take anything.
+    pub keep: BTreeMap<usize, Keep>,
+}
+
+/// What tubes bring a slot group that's storage. What a player puts in by
+/// hand is up to them.
+#[derive(Reflect, Serialize, Deserialize, Debug, Clone, Default, PartialEq, Eq)]
+pub struct Keep {
+    /// Only these kinds of item, sorted. `None` for any.
+    pub only: Option<Vec<ItemState>>,
+    /// No more than this many of each kind.
+    pub most: Option<u32>,
+}
+
+/// A change a player asks for to a machine's [`Orders`].
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub enum Order {
+    /// Make these recipes ([`Orders::make`]).
+    Make(Vec<String>),
+    /// Bring this slot group only the kinds in it now, or any again.
+    Only { group: usize, kinds_in_it: bool },
+    /// Bring this slot group no more than this many of each kind.
+    Most { group: usize, most: Option<u32> },
+}
+
+impl Keep {
+    /// Whether it says anything.
+    fn is_any(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+impl Orders {
+    /// The recipes it makes, of those there are and `machine` runs.
+    pub fn recipes<'a>(
+        &'a self,
+        content: &'a Content,
+        machine: &'a Machine,
+    ) -> impl Iterator<Item = &'a Recipe> + 'a {
+        (self.make.iter())
+            .filter_map(|id| content.recipe(id))
+            .filter(|recipe| content.can_run(machine, recipe))
+    }
+
+    /// What the recipe it makes still needs of items, for `machine`, which
+    /// holds `slots`: of several ways to make it, the one it has most for.
+    /// Each an item that would do and how many more.
+    pub fn lacks(
+        &self,
+        content: &Content,
+        machine: &Machine,
+        slots: &super::Slots,
+    ) -> Vec<(ItemState, u32)> {
+        let inputs = machine.recipes.iter().flat_map(|spec| &spec.input_slots);
+        let groups = inputs.filter_map(|&group| slots.0.get(group));
+        let held: Vec<&ItemStack> = groups
+            .flat_map(|group| group.slots.iter().flatten())
+            .collect();
+        let lacks = |recipe: &Recipe| -> Vec<(ItemState, u32)> {
+            (recipe.inputs.iter())
+                .filter_map(|input| {
+                    let RecipeInput::Item { items, count, .. } = input else {
+                        return None;
+                    };
+                    let has = (held.iter())
+                        .filter(|stack| items.contains(&stack.item))
+                        .fold(0u32, |sum, stack| sum.saturating_add(stack.count));
+                    let more = count.saturating_sub(has);
+                    (more > 0).then_some((*items.first()?, more))
+                })
+                .collect()
+        };
+        (self.recipes(content, machine))
+            .map(lacks)
+            .min_by_key(Vec::len)
+            .unwrap_or_default()
+    }
+
+    /// Takes `order`, for `machine`, which holds `slots`. Returns whether
+    /// it's one the machine can be given: another changes nothing.
+    pub fn take(
+        &mut self,
+        order: &Order,
+        content: &Content,
+        machine: &Machine,
+        slots: Option<&super::Slots>,
+    ) -> bool {
+        let group = |index: usize| {
+            (machine.slots.get(index))
+                .filter(|spec| spec.storage)
+                .map(|_| index)
+        };
+        match order {
+            Order::Make(make) => {
+                let chooses = machine.recipes.as_ref().is_some_and(|spec| spec.choose);
+                let runs = |id: &String| {
+                    (content.recipe(id)).is_some_and(|recipe| content.can_run(machine, recipe))
+                };
+                if !chooses || make.len() > MAX_NAMED || !make.iter().all(runs) {
+                    return false;
+                }
+                self.make.clone_from(make);
+            }
+            Order::Only {
+                group: index,
+                kinds_in_it,
+            } => {
+                let Some(index) = group(*index) else {
+                    return false;
+                };
+                let there = slots.and_then(|slots| slots.0.get(index));
+                // Kept to nothing, it would take nothing at all.
+                if *kinds_in_it && there.is_none_or(|there| there.total() == 0) {
+                    return false;
+                }
+                let only = kinds_in_it.then(|| {
+                    let stacks = there
+                        .into_iter()
+                        .flat_map(|group| group.slots.iter().flatten());
+                    let mut kinds: Vec<ItemState> = stacks
+                        .map(|stack| stack.item)
+                        .filter(|&item| item != ItemState::MISSING)
+                        .collect();
+                    kinds.sort();
+                    kinds.dedup();
+                    kinds.truncate(MAX_NAMED);
+                    kinds
+                });
+                self.keep.entry(index).or_default().only = only;
+            }
+            Order::Most { group: index, most } => {
+                let Some(index) = group(*index) else {
+                    return false;
+                };
+                self.keep.entry(index).or_default().most = most.filter(|&most| most > 0);
+            }
+        }
+        self.keep.retain(|_, keep| !keep.is_any());
+        true
+    }
+}
+
+/// Whether slot group `group` of `machine` is where recipes the player
+/// chooses take their items from.
+fn chosen_input(machine: &Machine, group: usize) -> bool {
+    (machine.recipes.as_ref()).is_some_and(|spec| spec.choose && spec.input_slots.contains(&group))
+}
+
+impl Content {
+    /// Whether slot group `group` of `machine`, told `orders`, takes
+    /// `item` at all ([`Content::slot_group_takes`]): one whose recipes
+    /// are chosen takes only what they need. (Without `orders`, whatever any
+    /// of its recipes takes: for a script, which moves what it likes.)
+    pub fn group_takes(
+        &self,
+        machine: &Machine,
+        group: usize,
+        item: ItemState,
+        orders: Option<&Orders>,
+    ) -> bool {
+        if !self.slot_group_takes(machine, group, item) {
+            return false;
+        }
+        if !chosen_input(machine, group) {
+            return true;
+        }
+        orders.is_none_or(|orders| {
+            (orders.recipes(self, machine))
+                .any(|recipe| recipe.inputs.iter().any(|input| input.takes(item)))
+        })
+    }
+
+    /// Whether tubes may bring slot group `group` of `machine`, told
+    /// `orders`, any of `item`: what it takes, and, of storage, what the
+    /// player has it keep.
+    pub fn brings(
+        &self,
+        machine: &Machine,
+        group: usize,
+        item: ItemState,
+        orders: Option<&Orders>,
+    ) -> bool {
+        let keep = orders.and_then(|orders| orders.keep.get(&group));
+        self.group_takes(machine, group, item, orders)
+            && (keep.and_then(|keep| keep.only.as_ref()))
+                .is_none_or(|only| only.binary_search(&item).is_ok())
+    }
+
+    /// How many more of `stack`'s kind tubes may bring slot group `group`
+    /// of `machine`, told `orders`, which holds `there` (with what's on
+    /// its way): `None` for as many as fit.
+    ///
+    /// Storage gets up to the `most` of each kind it's told. A machine
+    /// that makes a chosen recipe gets [`CRAFTS_AHEAD`] times what it
+    /// takes of each item, and none in the last empty slots while another
+    /// of its items has none there yet, so they all find room.
+    pub fn brings_up_to(
+        &self,
+        machine: &Machine,
+        group: usize,
+        stack: &ItemStack,
+        orders: Option<&Orders>,
+        there: &SlotGroup,
+    ) -> Option<u32> {
+        let orders = orders?;
+        let held = |takes: &dyn Fn(ItemState) -> bool| -> u32 {
+            (there.slots.iter().flatten())
+                .filter(|held| takes(held.item))
+                .fold(0u32, |sum, held| sum.saturating_add(held.count))
+        };
+        if let Some(most) = orders.keep.get(&group).and_then(|keep| keep.most) {
+            return Some(most.saturating_sub(held(&|item| item == stack.item)));
+        }
+        if !chosen_input(machine, group) {
+            return None;
+        }
+        // Of several ways to make it, the one that lets in the most.
+        let more = (orders.recipes(self, machine)).filter_map(|recipe| {
+            let input = recipe.inputs.iter().position(|i| i.takes(stack.item))?;
+            let RecipeInput::Item { count, keep, .. } = &recipe.inputs[input] else {
+                return None;
+            };
+            let ahead = if *keep { 1 } else { CRAFTS_AHEAD };
+            let wanted = count
+                .saturating_mul(ahead)
+                .saturating_sub(held(&|item| recipe.inputs[input].takes(item)));
+            let missing = (recipe.inputs.iter().enumerate())
+                .filter(|&(i, other)| {
+                    i != input
+                        && matches!(other, RecipeInput::Item { .. })
+                        && held(&|item| other.takes(item)) == 0
+                })
+                .count();
+            let empty = there.slots.iter().filter(|slot| slot.is_none()).count();
+            if empty > missing {
+                return Some(wanted);
+            }
+            // Only onto what's there.
+            let size = there.slot_size(self, stack);
+            let beside = (there.slots.iter().flatten())
+                .filter(|held| held.same_kind(stack))
+                .fold(0u32, |sum, held| {
+                    sum.saturating_add(size.saturating_sub(held.count))
+                });
+            Some(wanted.min(beside))
+        });
+        Some(more.max().unwrap_or(0))
+    }
+}
+
+impl BlockEntityPart for Orders {
+    const KEY: &'static str = "orders";
+
+    fn new(state: BlockState, content: &Content) -> Option<Self> {
+        let machine = content.machine(state)?;
+        let told = machine.recipes.as_ref().is_some_and(|spec| spec.choose)
+            || machine.slots.iter().any(|group| group.storage);
+        told.then(Self::default)
+    }
+
+    /// `{ make: [recipe ids], keep_<group>: { only: [items], most } }`, each
+    /// left out where nothing's said, the groups by their index and the
+    /// items by the names they're saved under.
+    fn save(&self, content: &Content) -> Value {
+        let texts = |texts: Vec<String>| Value::List(texts.into_iter().map(Value::Text).collect());
+        let mut table = BTreeMap::new();
+        if !self.make.is_empty() {
+            table.insert("make".to_string(), texts(self.make.clone()));
+        }
+        for (index, keep) in &self.keep {
+            let mut fields = BTreeMap::new();
+            if let Some(only) = &keep.only {
+                let names = only
+                    .iter()
+                    .filter_map(|&item| content.saved_item_name(item));
+                fields.insert("only".to_string(), texts(names.collect()));
+            }
+            if let Some(most) = keep.most {
+                fields.insert("most".to_string(), Value::Int(most.into()));
+            }
+            table.insert(format!("keep_{index}"), Value::Table(fields));
+        }
+        Value::Table(table)
+    }
+
+    fn load(value: &Value, version: u32, state: BlockState, content: &Content) -> Option<Self> {
+        if version != Self::VERSION {
+            return None;
+        }
+        let mut orders = Self::new(state, content)?;
+        let machine = content.machine(state)?;
+        let texts = |value: &Value| -> Vec<String> {
+            let Value::List(list) = value else {
+                return Vec::new();
+            };
+            (list.iter().take(MAX_NAMED))
+                .filter_map(|value| match value {
+                    Value::Text(text) => Some(text.clone()),
+                    _ => None,
+                })
+                .collect()
+        };
+        let table = value.as_table()?;
+        if let Some(make) = table.get("make") {
+            // Those no mod has are kept: it may be back.
+            orders.make = texts(make);
+        }
+        for (index, spec) in machine.slots.iter().enumerate() {
+            let Some(fields) = table
+                .get(&format!("keep_{index}"))
+                .and_then(Value::as_table)
+            else {
+                continue;
+            };
+            if !spec.storage {
+                continue;
+            }
+            let only = fields.get("only").map(|only| {
+                let mut kinds: Vec<ItemState> = (texts(only).iter())
+                    .filter_map(|name| content.saved_item(name))
+                    .collect();
+                kinds.sort();
+                kinds.dedup();
+                kinds
+            });
+            let most = (fields.get("most"))
+                .and_then(Value::as_int)
+                .and_then(|most| u32::try_from(most).ok());
+            let keep = Keep { only, most };
+            if !keep.is_any() {
+                orders.keep.insert(index, keep);
+            }
+        }
+        Some(orders)
+    }
+
+    /// Told again in a moment, so an empty crate stacks whatever it kept.
+    fn taking(&self) -> Taking {
+        Taking::Along
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        content::{block, fixture},
+        machine::Slots,
+    };
+
+    fn item(id: &str) -> ItemState {
+        fixture().default_item(id).unwrap()
+    }
+
+    fn machine(id: &str) -> (&'static Machine, Slots) {
+        let machine = fixture().machine(block(id)).unwrap();
+        (machine, Slots::new(block(id), fixture()).unwrap())
+    }
+
+    /// The id of the recipe that makes `of`.
+    fn recipe(of: ItemState) -> String {
+        let makes = |recipe: &&Recipe| {
+            recipe.tags.iter().any(|tag| tag == "hand")
+                && recipe.outputs.iter().any(|output| match output {
+                    crate::content::RecipeOutput::Item(output) => output.item == of,
+                    _ => false,
+                })
+        };
+        fixture().recipes.iter().find(makes).unwrap().id.clone()
+    }
+
+    #[test]
+    fn a_machine_takes_only_the_orders_it_can_follow() {
+        let content = fixture();
+        let (assembler, slots) = machine("assembler");
+        let mut orders = Orders::new(block("assembler"), content).unwrap();
+        let sticks = recipe(item("fixture:stick"));
+        let mut take = |order, machine, slots: &Slots| {
+            orders
+                .take(&order, content, machine, Some(slots))
+                .then(|| orders.clone())
+        };
+        for make in [
+            vec!["fixture:none".to_owned()],
+            vec![sticks.clone(); MAX_NAMED + 1],
+        ] {
+            assert_eq!(take(Order::Make(make), assembler, &slots), None);
+        }
+        let told = take(Order::Make(vec![sticks.clone()]), assembler, &slots).unwrap();
+        assert_eq!(told.make, std::slice::from_ref(&sticks));
+        // It has no storage, and storage makes nothing.
+        let most = Order::Most {
+            group: 0,
+            most: Some(5),
+        };
+        assert_eq!(take(most.clone(), assembler, &slots), None);
+        let (store, mut slots) = machine("store");
+        assert_eq!(take(Order::Make(vec![sticks]), store, &slots), None);
+        assert_eq!(
+            take(
+                Order::Most {
+                    group: 9,
+                    most: None
+                },
+                store,
+                &slots
+            ),
+            None
+        );
+        assert!(take(most, store, &slots).is_some());
+        // Kept to what's in it: not to nothing.
+        let only = Order::Only {
+            group: 0,
+            kinds_in_it: true,
+        };
+        assert_eq!(take(only.clone(), store, &slots), None);
+        slots.0[0].slots[3] = Some(ItemStack::new(item("fixture:stone"), 2));
+        let told = take(only, store, &slots).unwrap();
+        assert_eq!(told.keep[&0].only, Some(vec![item("fixture:stone")]));
+    }
+
+    /// What a player's told it is there again after a save.
+    #[test]
+    fn orders_are_saved() {
+        let content = fixture();
+        let (state, stone) = (block("store"), item("fixture:stone"));
+        let mut orders = Orders::new(state, content).unwrap();
+        let keep = Keep {
+            only: Some(vec![stone]),
+            most: Some(50),
+        };
+        orders.keep.insert(0, keep);
+        let saved = orders.save(content);
+        assert_eq!(
+            Orders::load(&saved, Orders::VERSION, state, content),
+            Some(orders)
+        );
+        let state = block("assembler");
+        let orders = Orders {
+            make: vec!["fixture:sticks".into()],
+            ..Default::default()
+        };
+        let saved = orders.save(content);
+        assert_eq!(
+            Orders::load(&saved, Orders::VERSION, state, content),
+            Some(orders)
+        );
+        assert_eq!(Orders::new(block("stone"), content), None);
+        assert_eq!(
+            Orders::new(block("electric_furnace"), content),
+            None,
+            "it's told nothing"
+        );
+    }
+
+    /// Tubes bring a machine what it's told to make needs and no more than
+    /// a few crafts' worth, and storage what it keeps.
+    #[test]
+    fn tubes_bring_what_was_asked_for() {
+        let content = fixture();
+        let (assembler, mut slots) = machine("assembler");
+        let (planks, stone) = (item("fixture:planks"), item("fixture:stone"));
+        let mut orders = Orders::default();
+        let brings = |orders: &Orders, item| content.brings(assembler, 0, item, Some(orders));
+        assert!(!brings(&orders, planks), "it's making nothing");
+        let stick = content.item("fixture:stick").unwrap();
+        let wood = stick.state(&[("wood", "fixture:oak")]).unwrap();
+        orders.make = vec![recipe(wood)];
+        let oak = (content.item("fixture:planks").unwrap()).state(&[("wood", "fixture:oak")]);
+        let oak = oak.unwrap();
+        assert!(brings(&orders, oak) && !brings(&orders, stone));
+        // Two planks each.
+        let stack = ItemStack::one(oak);
+        let more =
+            |slots: &Slots| content.brings_up_to(assembler, 0, &stack, Some(&orders), &slots.0[0]);
+        assert_eq!(more(&slots), Some(2 * CRAFTS_AHEAD));
+        assert_eq!(orders.lacks(content, assembler, &slots), [(oak, 2)]);
+        slots.0[0].slots[0] = Some(ItemStack::new(oak, 2 * CRAFTS_AHEAD - 3));
+        assert_eq!(more(&slots), Some(3));
+        assert!(orders.lacks(content, assembler, &slots).is_empty());
+
+        let (store, mut slots) = machine("store");
+        let mut orders = Orders::default();
+        assert!(content.brings(store, 0, stone, Some(&orders)));
+        orders.keep.insert(
+            0,
+            Keep {
+                only: Some(vec![stone]),
+                most: Some(10),
+            },
+        );
+        assert!(content.brings(store, 0, stone, Some(&orders)));
+        assert!(!content.brings(store, 0, planks, Some(&orders)));
+        slots.0[0].slots[0] = Some(ItemStack::new(stone, 8));
+        let stack = ItemStack::one(stone);
+        let more = content.brings_up_to(store, 0, &stack, Some(&orders), &slots.0[0]);
+        assert_eq!(more, Some(2));
+    }
+}
