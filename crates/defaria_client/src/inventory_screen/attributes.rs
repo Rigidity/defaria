@@ -274,8 +274,9 @@ fn tool_attributes(tool: &ToolStats, broken: bool, all: &mut Vec<Attribute>) {
     }
 }
 
-/// What a loose part brings to `tool` as part `index` of it: those attributes of the tool's that are the part's doing,
-/// which are those another material there would change.
+/// What a loose part brings to `tool` as part `index` of it: those attributes
+/// of the tool's that are the part's doing, which are those another material
+/// there would change.
 pub fn part_attributes(
     content: &Content,
     part: &ItemStack,

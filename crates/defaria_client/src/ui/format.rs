@@ -74,6 +74,21 @@ fn in_thousands(amount: u64, unit: &str) -> String {
 mod tests {
     use super::*;
 
+    #[test]
+    fn seconds_and_ranges_read_briefly() {
+        for (seconds, reads) in [
+            (0.5, "0.5 s"),
+            (3.0, "3 s"),
+            (9.94, "9.9 s"),
+            (12.3, "12 s"),
+        ] {
+            assert_eq!(format_seconds(seconds), reads);
+        }
+        for (least, most, reads) in [(2, 2, "2"), (0, 3, "up to 3"), (1, 3, "1-3")] {
+            assert_eq!(format_range(least, most), reads);
+        }
+    }
+
     /// Neither is rounded so that what's too heavy seems to fit, and they
     /// never read the same.
     #[test]

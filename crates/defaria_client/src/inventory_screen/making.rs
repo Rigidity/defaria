@@ -316,18 +316,21 @@ pub fn making_page(
     })
 }
 
-/// Whether what's made would be too heavy to carry, once what it's made of is
-/// used up: the queue waits for room.
+/// Whether the queue would wait for room before all of it is made, by the
+/// server's own rule: with what it's made of used up, and the most that could
+/// come of it.
 fn too_heavy(content: &Content, inventory: &Inventory, ledger: &Ledger) -> bool {
     let weight = |item: ItemState, count: u32| {
         content.item_state(item).map_or(0.0, |info| info.weight) * count as f32
     };
     let takes: f32 = ledger.takes.iter().map(|&(item, n)| weight(item, n)).sum();
     let gives: f32 = (ledger.gives.iter())
-        .map(|&(item, least, _)| weight(item, least))
+        .map(|&(item, _, most)| weight(item, most))
         .sum();
-    (inventory.max_weight)
-        .is_some_and(|most| gives > takes && inventory.weight(content) - takes + gives > most)
+    let mut after = inventory.clone();
+    // As much more room as what's used up leaves.
+    after.max_weight = after.max_weight.map(|most| most + takes);
+    after.weight_to_free(content, gives).is_some()
 }
 
 /// What making it uses up, and what it leaves alone as it's in `keep`, or what
@@ -1059,7 +1062,8 @@ mod tests {
     }
 
     /// What's made is said to be too heavy only if it is once what it's made of
-    /// is used up, and only to someone with a limit.
+    /// is used up, and only to someone with a limit; but to someone over it
+    /// already, whatever it weighs, as nothing more is handed to them.
     #[test]
     fn more_than_can_be_carried_is_said() {
         let content = fixture();
@@ -1089,6 +1093,44 @@ mod tests {
         assert!(!says(None, u32::MAX));
         assert!(!says(Some(full + more), 1));
         assert!(says(Some(full + more), 2));
+
+        // Of a range, there has to be room for the most.
+        let content = defaria_core::testing::test_content(&[
+            (
+                "recipes/split.json5",
+                r#"{ tags: "hand", inputs: [{ item: "fixture:glass" }],
+                 outputs: [{ item: "fixture:glass", count: [0, 3] }], time: 1 }"#,
+            ),
+            (
+                "recipes/lighter.json5",
+                r#"{ tags: "hand", inputs: [{ item: "fixture:glass", count: 2 }],
+                 outputs: [{ item: "fixture:lamp" }], time: 1 }"#,
+            ),
+        ]);
+        let glass = content.default_item("fixture:glass").unwrap();
+        let weight = |id| {
+            content
+                .item_state(content.default_item(id).unwrap())
+                .unwrap()
+                .weight
+        };
+        let mut inventory = Inventory::new();
+        inventory.add(&content, ItemStack::new(glass, 4));
+        let each = weight("fixture:glass");
+        assert!(weight("fixture:lamp") <= 2.0 * each);
+        let mut says = |id, limit| {
+            inventory.max_weight = Some(limit);
+            let view = page(&content, &inventory, Known::All, id, &mut default());
+            let Foot::Make { says, .. } = view.foot else {
+                panic!("{:?}", view.foot);
+            };
+            says.ends_with("Too much to carry.")
+        };
+        assert!(!says("test:split", 6.0 * each));
+        assert!(says("test:split", 5.0 * each));
+        // It weighs less than what it's made of.
+        assert!(!says("test:lighter", 4.0 * each));
+        assert!(says("test:lighter", each));
     }
 
     /// What varies is offered by the names a mod gives it, in just the

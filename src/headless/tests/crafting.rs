@@ -8,7 +8,10 @@ use defaria_client::inventory_screen::{
     crafting::{CraftQueue, QueueSlot, RecipeEntry, RecipeGrid, ShowButton, ShowRecipes},
     page::{Looking, Page, Tab, draw::PageNodes, view::Act},
 };
-use defaria_client::ui::{Faded, Prominent, UiTheme, scroll::max_scroll};
+use defaria_client::ui::{
+    Faded, Prominent, UiTheme,
+    scroll::{Scrollable, max_scroll},
+};
 use defaria_core::{
     content::{Content, ItemState},
     game_mode::GameMode,
@@ -128,6 +131,56 @@ fn open_crafting(app: &mut App) {
         app,
         "hold MouseLeft 1\nwait 1\nhold KeyC 1\nwait 2\nhold KeyE 1\nwait 3",
     );
+}
+
+/// A list that's scrolled to its end is there still after a page over it,
+/// though with the page open there's more room where the list was.
+#[test]
+fn back_leads_to_the_end_of_a_scrolled_list() {
+    // As many as a player comes to know.
+    let files: Vec<[(String, String); 2]> = (0..150)
+        .map(|n| {
+            let item = format!(
+                r#"{{ name: "Thing {n}", texture: "fixture:mushroom", hardness: 1, category: "fixture:tools" }}"#
+            );
+            let recipe = format!(
+                r#"{{ tags: "hand", inputs: [{{ item: "fixture:stone" }}],
+                      outputs: [{{ item: "thing{n}" }}], time: 1 }}"#
+            );
+            [
+                (format!("items/thing{n}.json5"), item),
+                (format!("recipes/thing{n}.json5"), recipe),
+            ]
+        })
+        .collect();
+    let files: Vec<(&str, &str)> = (files.iter().flatten())
+        .map(|(path, text)| (path.as_str(), text.as_str()))
+        .collect();
+    let mut app = test_game(Script::parse("camera 64.5 70 92.5 0 0\nwait 2").unwrap());
+    app.insert_resource(test_content(&files));
+    open_crafting(&mut app);
+    let world = app.world_mut();
+    let mut lists = world.query_filtered::<Entity, (With<RecipeGrid>, With<Scrollable>)>();
+    let list = lists.single(world).unwrap();
+    let at = |app: &App| app.world().get::<ScrollPosition>(list).unwrap().y;
+    let room = |app: &App| max_scroll(app.world().get::<ComputedNode>(list).unwrap());
+    let over = app
+        .world()
+        .get::<UiGlobalTransform>(list)
+        .unwrap()
+        .translation;
+    run_more(
+        &mut app,
+        &format!("cursor {} {}\nwait 2\nscroll -60\nwait 4", over.x, over.y),
+    );
+    let (end, before) = (at(&app), room(&app));
+    assert!(end > 50.0 && end == before, "{end} of {before}");
+    run_more(&mut app, "click Inventory list: Stone\nwait 4");
+    assert_eq!(app.world().resource::<Page>().at, Looking::Carried);
+    assert!(room(&app) < before, "{} and {before}", room(&app));
+    run_more(&mut app, "click Back\nwait 4");
+    assert_eq!(app.world().resource::<Page>().at, Looking::Nothing);
+    assert_eq!(at(&app), end);
 }
 
 /// Clicking a pickaxe only opens its page; the button there makes the sticks

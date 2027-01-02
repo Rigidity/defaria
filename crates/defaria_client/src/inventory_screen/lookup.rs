@@ -474,7 +474,10 @@ mod tests {
         let make = ("Make".to_owned(), Act::SeeMaking("test:press".to_owned()));
         assert_eq!(made.make, Some(make));
         assert_eq!(takes(made), [Some(carried)]);
+        // And says what else would do.
         let used = press(asked, Tab::Used, &inventory, true);
+        let (slot, _) = used.takes[0].slot.as_ref().unwrap();
+        assert_eq!(slot.note.as_deref(), Some("1 any Planks"));
         assert_eq!(used.make, None);
         assert_eq!(takes(used), [Some(asked)]);
     }

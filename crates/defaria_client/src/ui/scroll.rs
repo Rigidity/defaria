@@ -35,7 +35,11 @@ impl Plugin for ScrollPlugin {
             .add_systems(
                 PostUpdate,
                 (
-                    (show_child, keep_scroll_in_range).chain(),
+                    // Once it's known what's hidden, as what shows in its
+                    // place may leave it another room.
+                    (show_child, keep_scroll_in_range)
+                        .chain()
+                        .after(VisibilitySystems::VisibilityPropagate),
                     // Before visibility is passed down, so a bar shows or
                     // hides on the frame its list changes size.
                     hide_idle_scrollbars.before(VisibilitySystems::VisibilityPropagate),
