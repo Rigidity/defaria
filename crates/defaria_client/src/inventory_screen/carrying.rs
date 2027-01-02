@@ -281,6 +281,22 @@ mod tests {
         assert!(with.about.unwrap().contains("Durable"));
     }
 
+    /// The line under its name says when a tool is broken.
+    #[test]
+    fn a_broken_tool_says_so() {
+        let content = fixture();
+        let mut saw = ItemStack::one(content.default_item("fixture:chainsaw").unwrap());
+        for (wear, broken) in [(0, false), (u32::MAX, true)] {
+            saw.data.wear = wear;
+            let mut inventory = Inventory::new();
+            inventory.add(content, saw.clone());
+            let picked = PickedItem(Some(inventory.entries()[0].clone()));
+            let page = carried_page(content, &inventory, None, None, &picked, &mut None);
+            let line = page.unwrap().line;
+            assert_eq!(line.starts_with("broken, "), broken, "{line}");
+        }
+    }
+
     /// Of several tools a loose part could go on, it's compared on the best,
     /// the less worn of two just alike, which is marked.
     #[test]

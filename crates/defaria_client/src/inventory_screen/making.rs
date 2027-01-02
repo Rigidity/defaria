@@ -1329,11 +1329,36 @@ mod tests {
             " Stone Pickaxe (Handle: Oak), 0 to {} of {uses} uses left",
             uses / 2
         );
-        assert_eq!(lines(&view, "Gives"), [once]);
+        assert_eq!(lines(&view, "Gives"), [once.as_str()]);
+        let foot = |view: PageView| {
+            let Foot::Make { label, says, .. } = view.foot else {
+                panic!("it's mended here");
+            };
+            (label, says)
+        };
+        // Which goes first matters only when there are two to mend.
+        let first = "Mends the most worn first.";
+        let (label, says) = foot(view);
+        assert_eq!(label, "Repair");
+        assert!(says.ends_with(first), "{says}");
+        let mut one = carrying(0, 20);
+        one.add(content, of("fixture:oak", 1.0));
+        let (_, says) = foot(page(content, &one, Known::All, id, &mut choice));
+        assert!(
+            says.starts_with("Takes ") && !says.contains(first),
+            "{says}"
+        );
+        // With the stone kept there's nothing to mend it with.
+        let mut kept = MakeChoice::default();
+        (kept.keep).insert(content.default_item("fixture:stone").unwrap());
+        let (_, says) = foot(page(content, &inventory, Known::All, id, &mut kept));
+        assert_eq!(says, "Nothing else to mend it with.");
+
         choice.amount = 2;
         let view = page(content, &inventory, Known::All, id, &mut choice);
         let twice = format!(" Stone Pickaxe (Handle: Oak), 0 to {uses} of {uses} uses left");
         assert_eq!(lines(&view, "Gives"), [twice]);
+        assert_eq!(foot(view).0, "Repair 2");
 
         // One that's queued is counted in, and with enough there's no more to.
         let queued = |count| CraftView {
@@ -1348,20 +1373,28 @@ mod tests {
             weight_to_free: None,
             repair: true,
         };
-        let mut after = |count| {
+        let mut queue_of = |queue: &[CraftView]| {
             choice.amount = 1;
-            let queue = [queued(count)];
             making_page(
                 content,
                 &inventory,
                 Known::All,
                 id,
                 &mut choice,
-                &queue,
+                queue,
                 true,
             )
             .unwrap()
         };
+        // One of something this doesn't mend isn't.
+        let other = content.default_item("fixture:saw_chain").unwrap();
+        let other = CraftView {
+            item: other,
+            making: other,
+            ..queued(1)
+        };
+        assert_eq!(lines(&queue_of(&[other]), "Gives"), [once]);
+        let mut after = |count| queue_of(&[queued(count)]);
         let next = format!(
             " Stone Pickaxe (Handle: Oak), {} to {uses} of {uses} uses left",
             uses / 2

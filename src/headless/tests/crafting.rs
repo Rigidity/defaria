@@ -11,6 +11,7 @@ use defaria_client::inventory_screen::{
 use defaria_client::ui::{Faded, Prominent, UiTheme, scroll::max_scroll};
 use defaria_core::{
     content::{Content, ItemState},
+    game_mode::GameMode,
     hotbar::Hotbar,
     inventory::{Inventory, ItemStack},
     net::ClientMessage,
@@ -524,8 +525,18 @@ fn a_waiting_batch_shows_the_next_delivery_shortfall() {
 /// asks for, and takes nothing.
 #[test]
 fn creative_crafts_nothing() {
-    let mut app = test_game(Script::parse("camera 64.5 70 92.5 0 0\nwait 2").unwrap());
-    settle(&mut app);
+    use defaria_client::inventory_screen::crafting::KnownByServer;
+    let mut app = crafting();
+    // It could be made in survival: only the mode is in the way.
+    let known = app.world().resource::<KnownByServer>().0.clone().unwrap();
+    assert!(known.contains(PICKAXE));
+    run_more(
+        &mut app,
+        "hold KeyE 1\nwait 2\nhold KeyC 1\nwait 3\nhold KeyE 1\nwait 3",
+    );
+    let world = app.world_mut();
+    let mut mode = world.query_filtered::<&GameMode, With<LocalPlayer>>();
+    assert!(mode.single(world).unwrap().is_creative());
     let before = inventory(&mut app);
     app.world_mut().write_message(defaria_client::net::ToServer(
         defaria_core::net::ClientMessage::Craft {

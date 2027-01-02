@@ -153,6 +153,10 @@ fn a_part_is_looked_at_before_its_fitted() {
         unreachable!();
     };
     assert_eq!(sent(&mut app), [], "looking changes nothing");
+    let Foot::Fit { says, .. } = view(&mut app).foot else {
+        panic!("it can be fitted");
+    };
+    assert_eq!(says, "The Iron Saw Chain on it goes to your pack.");
     let rows = view(&mut app).numbers.unwrap().rows;
     let changed: Vec<bool> = rows.iter().map(|row| row.was.is_some()).collect();
     let first_same = changed.iter().position(|changed| !changed).unwrap();
@@ -192,6 +196,18 @@ fn a_part_is_looked_at_before_its_fitted() {
         Foot::Carried {
             says: Some(_),
             apart: None,
+            ..
+        }
+    ));
+    // Once it's cool it can all be done again.
+    (app.world_mut().entity_mut(player)).insert(ToolHeats::default());
+    app.update();
+    assert_ne!(acts(&mut app, looks), []);
+    assert!(matches!(
+        view(&mut app).foot,
+        Foot::Carried {
+            says: None,
+            apart: Some(_),
             ..
         }
     ));
@@ -424,6 +440,28 @@ fn whats_neither_carried_nor_made_by_hand_has_a_page() {
         assert_eq!(view(&mut app).slot.item, Some(glass));
         let takes = acts(&mut app, |act| matches!(act, Act::Take(_)));
         assert_eq!(takes.is_empty(), !mode.is_creative());
+    }
+}
+
+/// An ingredient the player doesn't know how to make opens what there is of it
+/// in the pack, or a page about it if there's none.
+#[test]
+fn an_ingredient_that_cant_be_made_yet_has_a_page() {
+    let planks = oak("fixture:planks");
+    for (had, known, leads_to) in [
+        (0, vec![STICKS], Looking::Item(planks)),
+        (3, vec![STICKS], Looking::Carried),
+        (3, vec![STICKS, PLANKS], making(PLANKS)),
+    ] {
+        let stacks = (had > 0).then(|| ItemStack::new(planks, had));
+        let (mut app, _) = app(holding(stacks), GameMode::Survival);
+        let known = known.iter().map(|&id| id.to_owned()).collect();
+        app.insert_resource(KnownByServer(Some(known)));
+        pick_recipe(&mut app, STICKS);
+        // From a recipe tab, where clicking one opens it.
+        click(&mut app, |act| *act == Act::Tab(Tab::Made));
+        click(&mut app, |act| *act == Act::See(planks));
+        assert_eq!(at(&app).0, leads_to);
     }
 }
 
