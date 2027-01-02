@@ -22,6 +22,7 @@ mod grave;
 mod identity;
 mod inventory_screen;
 mod item_bar;
+mod item_pages;
 mod joining;
 mod laid_item;
 mod light;
