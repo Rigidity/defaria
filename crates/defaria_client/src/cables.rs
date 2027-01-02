@@ -87,7 +87,7 @@ fn forget(mut strung: ResMut<Strung>) {
     *strung = default();
 }
 
-fn hear_of_cables(mut messages: MessageReader<FromServer>, mut strung: ResMut<Strung>) {
+pub(crate) fn hear_of_cables(mut messages: MessageReader<FromServer>, mut strung: ResMut<Strung>) {
     for FromServer(message) in messages.read() {
         match message {
             ServerMessage::Cables { cables, picked } => {

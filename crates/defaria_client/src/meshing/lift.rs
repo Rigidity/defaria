@@ -3,6 +3,7 @@
 //! No simulation, ray to the sky or height limit.
 use super::{draw_order::MovingCube, *};
 use crate::{
+    cables::{Strung, hear_of_cables},
     fly_camera::{FlyCamera, place_the_camera},
     hand::Hand,
     hotbar_ui::HotbarRoot,
@@ -13,7 +14,10 @@ use crate::{
     ship_outline::ShipOutline,
     ui::{TextField, UiScreen, UiTheme, button, screen::StaysOnEscape, text_field},
 };
-use bevy::{platform::collections::HashMap, transform::TransformSystems};
+use bevy::{
+    platform::collections::{HashMap, HashSet},
+    transform::TransformSystems,
+};
 use defaria_core::{
     content::BlockState,
     net::{ClientMessage, ServerMessage},
@@ -25,7 +29,13 @@ use defaria_core::{
 pub(crate) fn plugin(app: &mut App) {
     app.add_systems(
         Update,
-        (lift.before(RemeshChunks), rise.after(NotePaused), validate).chain(),
+        (
+            lift.before(RemeshChunks),
+            let_go.after(hear_of_cables),
+            rise.after(NotePaused),
+            validate,
+        )
+            .chain(),
     )
     .add_systems(Last, finish_arrival)
     .add_systems(
@@ -54,6 +64,19 @@ struct Lift {
     holding: bool,
     arriving: bool,
     caption: Entity,
+}
+
+/// The cables of a ship that lifts off aren't drawn with it: those to poles
+/// it leaves are gone, and it has its own again once it lands.
+fn let_go(leaving: Query<&Lift, Added<Lift>>, strung: Option<ResMut<Strung>>) {
+    let Some(mut strung) = strung else { return };
+    for ship in &leaving {
+        let removed: HashSet<IVec3> = ship.removed.iter().copied().collect();
+        let aboard = |&(end, _): &(IVec3, BlockState)| removed.contains(&end);
+        if (strung.cables.iter()).any(|cable| cable.ends.iter().any(aboard)) {
+            (strung.cables).retain(|cable| !cable.ends.iter().any(aboard));
+        }
+    }
 }
 
 fn lift(

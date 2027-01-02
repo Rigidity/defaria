@@ -557,7 +557,11 @@ fn to_send(content: &Content, groups: &[SlotGroup], endpoints: &[Endpoint]) -> O
                 continue;
             }
             let wanted = endpoints.iter().any(|taker| {
-                taker.role.takes() && taker.group != giver.group && taker.accepts(content, item)
+                taker.role.takes()
+                    && taker.group != giver.group
+                    && taker.accepts(content, item)
+                    // Were it empty: a recipe takes nothing that's worn.
+                    && groups[taker.group].slot_size(content, stack) > 0
             });
             let unsent = Unsent { item, wanted };
             if !wanted {
@@ -619,7 +623,8 @@ pub fn route_into(
     // taker the giver was kept from: its own group's, or, for a store,
     // other stores. (Room for a unique item is an empty slot, whatever its
     // data, and the weight to spare, so one stands for all that weigh as
-    // much, however many there are.)
+    // much, however many there are; but a worn one not for those as they're
+    // made, which go where it may not.)
     struct Refused {
         stack: ItemStack,
         store: bool,
@@ -655,6 +660,7 @@ pub fn route_into(
                         || is_unique(content, stack.item)
                             && !no.stack.is_loaded()
                             && !stack.is_loaded()
+                            && (no.stack.is_plain() || !stack.is_plain())
                             && no.stack.weight_each(content) <= stack.weight_each(content))
                         && (store || !no.store)
                         && no.own.is_none_or(|own| own == giver.group)

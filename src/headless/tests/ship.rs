@@ -1359,6 +1359,44 @@ mod flight {
         assert!(heights[1] > heights[0], "it doesn't rise: {heights:?}");
     }
 
+    /// The cables of a ship don't hang where it was as it lifts off; those
+    /// it leaves behind do.
+    #[test]
+    fn a_ship_takes_its_cables_out_of_the_air() {
+        use defaria_client::cables::{Hanging, Strung};
+        let mut app = game();
+        run_more(
+            &mut app,
+            "fill 62 76 88 62 76 88 power_pole\n\
+             fill 66 76 88 66 76 88 power_pole\n\
+             fill 58 70 84 58 76 84 power_pole\n\
+             fill 66 70 82 66 76 82 power_pole\n\
+             put 64 71 90 fluid 14 water\nwait 15",
+        );
+        let ends = |app: &App| -> Vec<[IVec3; 2]> {
+            let strung = app.world().resource::<Strung>();
+            let cables = strung.cables.iter();
+            cables.map(|cable| cable.ends.map(|end| end.0)).collect()
+        };
+        let aboard = |ends: &[IVec3; 2]| ends.iter().any(|end| end.z == 88);
+        // One between the two that stay, whatever else was strung.
+        let [a, b] = [IVec3::new(58, 76, 84), IVec3::new(66, 76, 82)];
+        let mut edits =
+            server(&mut app).resource_mut::<defaria_server::network::spans::SpanEdits>();
+        edits.string(a, b);
+        run_more(&mut app, "wait 15");
+        let before = ends(&app);
+        assert!(before.iter().filter(|ends| aboard(ends)).count() > 1);
+        assert!(!before.iter().all(aboard));
+        launch(&mut app);
+        run_more(&mut app, "wait 5");
+        let left = ends(&app);
+        assert!(!left.is_empty() && !left.iter().any(aboard), "{left:?}");
+        let world = app.world_mut();
+        let drawn = world.query::<&Hanging>().iter(world).count();
+        assert_eq!(drawn, left.len());
+    }
+
     /// The player's look can change mid-flight (a server putting them
     /// somewhere). The shot of the ship stays where it was.
     #[test]

@@ -16,7 +16,7 @@ use crate::{
     ui::{ItemIcon, Tooltip, UiTheme, button, button_node, format_count, set_toggle, toggle},
 };
 use defaria_core::{
-    content::{Content, ItemState},
+    content::{Content, ItemState, Machine},
     machine::{Keep, Order, Orders, Slots},
     net::ClientMessage,
 };
@@ -183,15 +183,25 @@ fn show_kept(
     }
 }
 
-/// The next number up or down from `most`, where past the last is any.
-fn stepped(most: Option<u32>, up: bool) -> Option<u32> {
+/// The next number up or down from `most`, where past the last is any, of
+/// those that are less than storage `holds`: the rest would change nothing.
+fn stepped(most: Option<u32>, up: bool, holds: u32) -> Option<u32> {
+    let mut steps = (STEPS.into_iter()).filter(|&step| step < holds || step == STEPS[0]);
     match (most, up) {
         (None, true) => None,
-        (None, false) => STEPS.last().copied(),
-        (Some(most), true) => STEPS.into_iter().find(|&step| step > most),
-        (Some(most), false) => {
-            (STEPS.into_iter().rev().find(|&step| step < most)).or(Some(STEPS[0]))
-        }
+        (None, false) => steps.next_back(),
+        (Some(most), true) => steps.find(|&step| step > most),
+        (Some(most), false) => steps.rfind(|&step| step < most).or(Some(STEPS[0])),
+    }
+}
+
+/// How many of one kind slot group `group` of `machine` may hold, however
+/// light it is.
+fn holds(machine: Option<&Machine>, group: usize) -> u32 {
+    let spec = machine.and_then(|machine| machine.slots.get(group));
+    match spec {
+        Some(spec) if spec.max_weight.is_none() => spec.count.saturating_mul(spec.size),
+        _ => u32::MAX,
     }
 }
 
@@ -208,7 +218,8 @@ fn show_keeping(
     let Ok((orders, slots)) = machines.get(screen.machine) else {
         return;
     };
-    let told = orders.zip(content.machine(screen.state));
+    let machine = content.machine(screen.state);
+    let told = orders.zip(machine);
     let keep = |group: usize| -> Keep {
         (told
             .and_then(|(orders, machine)| orders.kept(machine, group))
@@ -234,7 +245,7 @@ fn show_keeping(
     }
     for (button, &MostButton { group, up }, disabled, mut tooltip) in &mut buttons {
         let most = keep(group).most;
-        let off = stepped(most, up) == most;
+        let off = stepped(most, up, holds(machine, group)) == most;
         disable(&mut commands, button, off, disabled);
         tooltip.set_if_neq(Tooltip("How many of each kind tubes stop at".to_owned()));
     }
@@ -276,9 +287,10 @@ fn change_most(
     else {
         return;
     };
-    let told = (machines.get(screen.machine).ok()).zip(content.machine(screen.state));
+    let machine = content.machine(screen.state);
+    let told = (machines.get(screen.machine).ok()).zip(machine);
     let keep = told.and_then(|(orders, machine)| orders.kept(machine, group));
-    let most = stepped(keep.and_then(|keep| keep.most), up);
+    let most = stepped(keep.and_then(|keep| keep.most), up, holds(machine, group));
     to_server.write(ToServer(ClientMessage::Order {
         pos: screen.pos,
         order: Order::Most { group, most },
@@ -289,19 +301,36 @@ fn change_most(
 mod tests {
     use super::*;
 
+    /// A small bin is offered only what would stop it short of full.
+    #[test]
+    fn the_numbers_are_ones_it_could_hold() {
+        let content = defaria_core::testing::test_content(&[(
+            "blocks/pot.json5",
+            r#"{ model: "fixture:cube", textures: { all: "fixture:crate_side" },
+                 machine: { slots: { items: { count: 2, size: 12, storage: true } } } }"#,
+        )]);
+        let holds = |id| holds(content.machine(content.default_state(id).unwrap()), 0);
+        assert_eq!(holds("test:pot"), 24);
+        assert_eq!(holds("fixture:bin"), u32::MAX);
+        assert_eq!(stepped(None, false, 24), Some(10));
+        assert_eq!(stepped(Some(10), true, 24), None);
+        assert_eq!(stepped(Some(2500), false, 24), Some(10));
+        assert_eq!(stepped(None, false, 1), Some(1));
+    }
+
     #[test]
     fn the_numbers_go_up_to_any_and_back_down_to_one() {
         let mut most = None;
         for step in STEPS.into_iter().rev() {
-            most = stepped(most, false);
+            most = stepped(most, false, u32::MAX);
             assert_eq!(most, Some(step));
         }
-        assert_eq!(stepped(most, false), most);
+        assert_eq!(stepped(most, false, u32::MAX), most);
         for step in &STEPS[1..] {
-            most = stepped(most, true);
+            most = stepped(most, true, u32::MAX);
             assert_eq!(most, Some(*step));
         }
-        assert_eq!(stepped(most, true), None);
-        assert_eq!(stepped(None, true), None);
+        assert_eq!(stepped(most, true, u32::MAX), None);
+        assert_eq!(stepped(None, true, u32::MAX), None);
     }
 }

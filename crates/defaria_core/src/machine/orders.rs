@@ -14,9 +14,11 @@ use crate::{
     block_entity::{BlockEntityPart, Taking, Value},
     content::{BlockState, Content, ItemState, Machine, Recipe, RecipeInput},
     inventory::ItemStack,
+    machine::MAX_KINDS,
 };
 
-/// The most recipes, or kinds of item, one order names.
+/// The most recipes one order names. (Storage is kept to as many kinds as
+/// it may hold, [`MAX_KINDS`].)
 pub const MAX_NAMED: usize = 256;
 
 /// What a player has told a machine to do with items. Only machines that
@@ -166,7 +168,7 @@ impl Orders {
                         .collect();
                     kinds.sort();
                     kinds.dedup();
-                    kinds.truncate(MAX_NAMED);
+                    kinds.truncate(MAX_KINDS);
                     kinds
                 });
                 // Kept to nothing, it would take nothing at all.
@@ -343,11 +345,11 @@ impl BlockEntityPart for Orders {
         }
         let mut orders = Self::new(state, content)?;
         let machine = content.machine(state)?;
-        let texts = |value: &Value| -> Vec<String> {
+        let texts = |value: &Value, most: usize| -> Vec<String> {
             let Value::List(list) = value else {
                 return Vec::new();
             };
-            (list.iter().take(MAX_NAMED))
+            (list.iter().take(most))
                 .filter_map(|value| match value {
                     Value::Text(text) => Some(text.clone()),
                     _ => None,
@@ -357,7 +359,7 @@ impl BlockEntityPart for Orders {
         let table = value.as_table()?;
         if let Some(make) = table.get("make") {
             // Those no mod has are kept: it may be back.
-            orders.make = texts(make);
+            orders.make = texts(make, MAX_NAMED);
         }
         let Some(keeps) = table.get("keep").and_then(Value::as_table) else {
             return Some(orders);
@@ -369,7 +371,7 @@ impl BlockEntityPart for Orders {
             let mut missing = Vec::new();
             let only = fields.get("only").map(|only| {
                 let mut kinds = Vec::new();
-                for name in texts(only) {
+                for name in texts(only, MAX_KINDS) {
                     match content.saved_item(&name) {
                         Some(item) => kinds.push(item),
                         None => missing.push(name),
@@ -586,6 +588,36 @@ mod tests {
         let stack = ItemStack::one(stone);
         let more = content.brings_up_to(store, 0, &stack, Some(&orders), &slots.0[0]);
         assert_eq!(more, Some(2));
+    }
+
+    /// Storage is kept to every kind in it, however many it holds, and is
+    /// still once it's saved and loaded.
+    #[test]
+    fn storage_is_kept_to_all_it_holds() {
+        let content = fixture();
+        let (store, mut slots) = machine("store");
+        let kinds: Vec<ItemState> = (0..content.item_states.len() as u32)
+            .map(ItemState)
+            .filter(|&item| {
+                let name = content.saved_item_name(item);
+                name.is_some_and(|name| content.saved_item(&name) == Some(item))
+            })
+            .take(300)
+            .collect();
+        assert_eq!(kinds.len(), 300);
+        slots.0[0].slots = (kinds.iter())
+            .map(|&item| Some(ItemStack::one(item)))
+            .collect();
+        let mut orders = Orders::default();
+        let only = Order::Only {
+            group: 0,
+            kinds_in_it: true,
+        };
+        assert!(orders.take(&only, content, store, Some(&slots)));
+        assert_eq!(orders.keep["items"].only.as_ref(), Some(&kinds));
+        let saved = orders.save(content);
+        let back = Orders::load(&saved, Orders::VERSION, block("store"), content);
+        assert_eq!(back, Some(orders));
     }
 
     /// A recipe of two things gets both, leaving the last slot for the one

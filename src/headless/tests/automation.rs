@@ -482,7 +482,8 @@ fn a_machine_is_told_by_clicks_on_its_screen() {
     assert_eq!(orders(&app).keep["items"].only, Some(vec![glass]));
     click(&mut app, less);
     click(&mut app, less);
-    assert_eq!(orders(&app).keep["items"].most, Some(1000));
+    // 500, then 250: it holds 900.
+    assert_eq!(orders(&app).keep["items"].most, Some(250));
     click(&mut app, only);
     assert_eq!(orders(&app).keep["items"].only, None);
 }

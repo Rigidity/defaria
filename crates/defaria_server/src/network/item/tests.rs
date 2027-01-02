@@ -11,7 +11,7 @@ use crate::{
     testing::world_app,
 };
 use defaria_core::{
-    content::ItemState,
+    content::{ItemState, RecipeInput},
     testing::{test_content, test_mods},
     world::Voxels,
 };
@@ -2133,6 +2133,7 @@ fn routing_picks_what_a_plain_search_does() {
                     let weight = group.weight(content).ceil() as u32;
                     group.max_weight = Some(weight + pick(8) as u32);
                 }
+                group.plain = pick(3) == 0;
                 group
             })
             .collect();
@@ -2417,6 +2418,49 @@ fn a_machine_is_brought_what_its_told_to_make() {
     };
     // (Two each, and its `ahead` is 8.)
     assert_eq!(brought(&sticks), [0, 16]);
+}
+
+/// A worn part, which the machine doesn't take, leaves the new ones behind
+/// it free to go, and alone is said to be wanted nowhere.
+#[test]
+fn a_worn_part_holds_up_no_new_ones() {
+    let assembler = content().machine(state("fixture:assembler")).unwrap();
+    let recipe = (content().recipes_of(&["hand".into()]))
+        .find(|recipe| recipe.id.starts_with("fixture:chainsaw"))
+        .unwrap();
+    let chain = (recipe.inputs.iter())
+        .find_map(|input| match input {
+            RecipeInput::Item { items, .. } if is_unique(content(), items[0]) => Some(items[0]),
+            _ => None,
+        })
+        .unwrap();
+    let orders = Orders {
+        make: vec![recipe.id.clone()],
+        ..default()
+    };
+    let new = ItemStack::one(chain);
+    let mut worn = new.clone();
+    worn.data.wear = 1;
+    for there in [[&worn, &new], [&new, &worn]] {
+        let mut from = group(2, &[]);
+        from.slots = there.map(|stack| Some(stack.clone())).to_vec();
+        let to = Slots::new(state("fixture:assembler"), content()).unwrap().0[0].clone();
+        let mut groups = [from, to];
+        let taker = Endpoint {
+            machine: Some((assembler, 0)),
+            orders: Some(&orders),
+            ..end(1, PortRole::Input)
+        };
+        let ends = [end(0, PortRole::Output), taker];
+        assert_eq!(
+            route(content(), &mut groups, &ends, &mut Cursor::default(), 9),
+            1
+        );
+        let left: Vec<_> = groups[0].slots.iter().flatten().collect();
+        assert_eq!(left, [&worn]);
+        let unsent = to_send(content(), &groups, &ends).unwrap();
+        assert!(!unsent.wanted);
+    }
 }
 
 /// An item waiting beside storage that's kept to other kinds goes in once
