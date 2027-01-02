@@ -21,7 +21,7 @@ use bevy::prelude::*;
 
 use crate::{
     content::{Content, HAND, ItemState, Recipe, RecipeInput},
-    inventory::{Inventory, ItemStack, model::ItemData},
+    inventory::{Inventory, ItemStack},
     recipe_knowledge::Known,
 };
 
@@ -105,7 +105,7 @@ impl Plan {
 pub fn craftable_items(inventory: &Inventory) -> BTreeMap<ItemState, u32> {
     let mut items = BTreeMap::new();
     for stack in inventory.entries() {
-        if stack.data == ItemData::default() {
+        if stack.is_plain() {
             let count = items.entry(stack.item).or_insert(0u32);
             *count = count.saturating_add(stack.count);
         }

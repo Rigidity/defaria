@@ -78,6 +78,19 @@ impl Plugin for VoxelMaterialPlugin {
 #[derive(Resource, Debug, Clone, Default)]
 pub struct BlockTiles(pub Vec<Vec<u8>>);
 
+/// The average colour of `tiles` at `layers`. None before they've loaded, or
+/// with no layers.
+pub fn mean_color(tiles: &[Vec<u8>], layers: impl IntoIterator<Item = u32>) -> Option<LinearRgba> {
+    let mut sum = Vec4::ZERO;
+    for tile in (layers.into_iter()).filter_map(|layer| tiles.get(layer as usize)) {
+        for &[r, g, b, a] in tile.as_chunks::<4>().0 {
+            let color = Color::srgb_u8(r, g, b).to_linear().to_vec3();
+            sum += color.extend(1.0) * (f32::from(a) / 255.0);
+        }
+    }
+    (sum.w > 0.0).then(|| LinearRgba::from_vec3(sum.truncate() / sum.w))
+}
+
 /// The chunk material: samples the block texture (an array with one layer
 /// per [`Content`] texture) and lights it. Bindings must match
 /// `assets/shaders/voxel.wesl`.

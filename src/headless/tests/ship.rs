@@ -992,14 +992,29 @@ mod flight {
     #[test]
     fn disconnect_and_reload_during_lift_off() {
         use defaria_core::{testing::crate_of, worn::Worn};
-        use defaria_server::laid_item::LaidItem;
+        use defaria_server::{laid_item::LaidItem, network::spans::SpanEdits};
         let folder = temp_folder("ship-in-flight");
         let mut app = game_at(Some(&folder));
         run_more(
             &mut app,
             "give stone 7\nput 64 71 90 fluid 14 water\nput 63 73 89 items 4 stone\n\
-            fill 65 73 90 65 73 90 laid_item\nwait 3",
+            fill 65 73 90 65 73 90 laid_item\n\
+            fill 62 76 88 62 76 88 power_pole\n\
+            fill 66 76 88 66 76 88 power_pole\n\
+            fill 66 76 92 66 76 92 power_pole\nwait 3",
         );
+        // Three poles on the roof, in a row. The cable to the last is down.
+        let poles = [(62, 88), (66, 88), (66, 92)].map(|(x, z)| IVec3::new(x, 76, z));
+        let cables = |world: &World, from: IVec3| -> Vec<[IVec3; 2]> {
+            let all = world.resource::<Networks>().cables();
+            all.map(|(a, b)| [a - from, b - from]).collect()
+        };
+        assert_eq!(cables(server_world(&app), IVec3::ZERO).len(), 2);
+        let mut edits = server(&mut app).resource_mut::<SpanEdits>();
+        edits.take_down(poles[1], poles[2]);
+        run_more(&mut app, "wait 2");
+        let strung = cables(server_world(&app), TANK);
+        assert_eq!(strung, [[poles[0] - TANK, poles[1] - TANK]]);
         use defaria_core::{
             day::WorldTime,
             world::{ChunkCoord, ChunkMap},
@@ -1146,6 +1161,23 @@ mod flight {
         slots["parts"]["slots"]["version"] = serde_json::json!(999);
         std::fs::write(broken.join("flights.json5"), changed.to_string()).unwrap();
         assert!(Flights::open(Some(&broken), defaria_core::content::fixture(), &registry).is_err());
+        // Its cables are between its own blocks, and a flight from before
+        // they were kept has none.
+        for (cables, opens) in [
+            (serde_json::json!([[[0, 0, 0], [99, 0, 0]]]), false),
+            (serde_json::Value::Null, true),
+        ] {
+            let mut changed = data.clone();
+            let ship = changed["ships"][0].as_object_mut().unwrap();
+            assert_eq!(ship["cables"].as_array().unwrap().len(), 1);
+            match cables.is_null() {
+                true => ship.remove("cables"),
+                false => ship.insert("cables".into(), cables),
+            };
+            std::fs::write(broken.join("flights.json5"), changed.to_string()).unwrap();
+            let log = Flights::open(Some(&broken), defaria_core::content::fixture(), &registry);
+            assert_eq!(log.is_ok(), opens);
+        }
         data["ships"][0]["blocks"][1]["offset"] = data["ships"][0]["blocks"][0]["offset"].clone();
         std::fs::write(broken.join("flights.json5"), data.to_string()).unwrap();
         assert!(Flights::open(Some(&broken), defaria_core::content::fixture(), &registry).is_err());
@@ -1179,6 +1211,11 @@ mod flight {
             arrive(&mut app);
             let pos = landed_tank(&mut app);
             let world = server(&mut app);
+            assert_eq!(
+                cables(world, pos),
+                strung,
+                "the cables it left with, and no others"
+            );
             let storage = world
                 .get::<Slots>(machine(world, pos + CRATE - TANK))
                 .unwrap();
@@ -1320,6 +1357,44 @@ mod flight {
             heights.push(cubes[0].1.whole.y);
         }
         assert!(heights[1] > heights[0], "it doesn't rise: {heights:?}");
+    }
+
+    /// The cables of a ship don't hang where it was as it lifts off; those
+    /// it leaves behind do.
+    #[test]
+    fn a_ship_takes_its_cables_out_of_the_air() {
+        use defaria_client::cables::{Hanging, Strung};
+        let mut app = game();
+        run_more(
+            &mut app,
+            "fill 62 76 88 62 76 88 power_pole\n\
+             fill 66 76 88 66 76 88 power_pole\n\
+             fill 58 70 84 58 76 84 power_pole\n\
+             fill 66 70 82 66 76 82 power_pole\n\
+             put 64 71 90 fluid 14 water\nwait 15",
+        );
+        let ends = |app: &App| -> Vec<[IVec3; 2]> {
+            let strung = app.world().resource::<Strung>();
+            let cables = strung.cables.iter();
+            cables.map(|cable| cable.ends.map(|end| end.0)).collect()
+        };
+        let aboard = |ends: &[IVec3; 2]| ends.iter().any(|end| end.z == 88);
+        // One between the two that stay, whatever else was strung.
+        let [a, b] = [IVec3::new(58, 76, 84), IVec3::new(66, 76, 82)];
+        let mut edits =
+            server(&mut app).resource_mut::<defaria_server::network::spans::SpanEdits>();
+        edits.string(a, b);
+        run_more(&mut app, "wait 15");
+        let before = ends(&app);
+        assert!(before.iter().filter(|ends| aboard(ends)).count() > 1);
+        assert!(!before.iter().all(aboard));
+        launch(&mut app);
+        run_more(&mut app, "wait 5");
+        let left = ends(&app);
+        assert!(!left.is_empty() && !left.iter().any(aboard), "{left:?}");
+        let world = app.world_mut();
+        let drawn = world.query::<&Hanging>().iter(world).count();
+        assert_eq!(drawn, left.len());
     }
 
     /// The player's look can change mid-flight (a server putting them

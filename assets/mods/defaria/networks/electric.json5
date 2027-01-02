@@ -1,2 +1,4 @@
-// Power, carried by wires. Run by the engine's energy solver.
-{ name: "Electric", solver: "energy" }
+// Power, carried by wires and poles' cables, run by the engine's energy
+// solver. The color is what its lines are marked in, with a wrench or a
+// wire in hand.
+{ name: "Electric", solver: "energy", color: "#ffd23f" }

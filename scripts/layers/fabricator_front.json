@@ -1,0 +1,7 @@
+{
+  "source": "drafts/machines/ceramic-assembler-claw_2_front.png",
+  "layers": {
+    "fabricator_front": {"key": "m", "levels": [2, 7], "colors": ["#514e4c", "#676461", "#8c8480", "#c7bfb6", "#e5ded2", "#fbf7e8"]},
+    "fabricator_window": {"key": "w", "levels": [0, 2], "colors": ["#0f0f0e", "#121110", "#161514"]}
+  }
+}

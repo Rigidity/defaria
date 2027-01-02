@@ -170,8 +170,10 @@ fn groups_and_rows_read_well() {
             ..default()
         }
     };
-    assert_eq!(ways.len(), 1);
+    // By hand, and in what makes what's made by hand.
+    assert_eq!(ways.len(), 2);
     assert!(ways[0].machines.is_empty());
+    assert_eq!(ways[1].machines, ["Assembler"]);
     assert_eq!(ways[0].gives, [part("fixture:stick", 4, "4 Oak Stick")]);
     assert_eq!(ways[0].takes, [part("fixture:planks", 2, "2 Oak Planks")]);
 }

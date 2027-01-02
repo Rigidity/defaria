@@ -3,7 +3,7 @@
 //! nothing is made or lost, the machine's slots hold no more than they
 //! hold, and the inventory's weight limit holds.
 
-use super::Slots;
+use super::{Orders, Slots};
 use crate::{
     content::{Content, Machine},
     inventory::{Inventory, ItemStack},
@@ -25,6 +25,7 @@ impl Slots {
         &mut self,
         content: &Content,
         machine: Option<&Machine>,
+        orders: Option<&Orders>,
         from: usize,
         index: usize,
         to: usize,
@@ -36,7 +37,7 @@ impl Slots {
         let Some(target) = self.0.get(to) else {
             return 0;
         };
-        if from == to || machine.is_some_and(|m| !content.slot_group_takes(m, to, there.item)) {
+        if from == to || machine.is_some_and(|m| !content.group_takes(m, to, there.item, orders)) {
             return 0;
         }
         let count = count.min(there.count).min(target.room_for(content, there));
@@ -98,15 +99,17 @@ pub fn into_machine(
     kind: &ItemStack,
     count: u32,
 ) -> u32 {
-    into_machine_from(content, inventory, slots, machine, kind, count, None)
+    into_machine_from(content, inventory, slots, machine, None, kind, count, None)
 }
 
-/// [`into_machine`], into group `first` first ([`input_groups_from`]).
+/// [`into_machine`] a machine told `orders`, into group `first` first
+/// ([`input_groups_from`]).
 pub fn into_machine_from(
     content: &Content,
     inventory: &mut Inventory,
     slots: &mut Slots,
     machine: &Machine,
+    orders: Option<&Orders>,
     kind: &ItemStack,
     count: u32,
     first: Option<usize>,
@@ -122,10 +125,10 @@ pub fn into_machine_from(
     // would be burnt.
     let smelted = machine.recipes.as_ref().is_some_and(|recipes| {
         (recipes.input_slots.iter())
-            .any(|&group| content.slot_group_takes(machine, group, kind.item))
+            .any(|&group| content.group_takes(machine, group, kind.item, orders))
     });
     for index in input_groups_from(machine, first) {
-        if !content.slot_group_takes(machine, index, kind.item) {
+        if !content.group_takes(machine, index, kind.item, orders) {
             continue;
         }
         let fuel = (machine.burns.as_ref()).is_some_and(|burns| burns.slots == index);
@@ -262,6 +265,76 @@ mod tests {
             .map(|stack| stack.count as u64)
             .sum();
         inventory.count_kind(kind) as u64 + in_slots
+    }
+
+    /// What's put in by hand or dragged within a machine goes by what it's
+    /// told to make, as what tubes bring does.
+    #[test]
+    fn a_machine_takes_only_what_its_told_to_make_needs() {
+        let state = block("assembler");
+        let machine = fixture().machine(state).unwrap();
+        let mut slots = Slots::new(state, fixture()).unwrap();
+        let planks = |wood| {
+            let planks = fixture().item("fixture:planks").unwrap();
+            ItemStack::one(planks.state(&[("wood", wood)]).unwrap())
+        };
+        let orders = Orders {
+            make: vec!["fixture:sticks[wood=fixture:oak]".into()],
+            ..Orders::default()
+        };
+        let input = machine.slot_group("input").unwrap();
+        let output = machine.slot_group("output").unwrap();
+        for (wood, goes) in [("fixture:birch", 0), ("fixture:oak", 2)] {
+            let planks = planks(wood);
+            let mut pack = with(&planks, 2);
+            let told = Some(&orders);
+            let put = into_machine_from(
+                fixture(),
+                &mut pack,
+                &mut slots,
+                machine,
+                told,
+                &planks,
+                2,
+                None,
+            );
+            assert_eq!((put, pack.count_kind(&planks)), (goes, 2 - goes), "{wood}");
+            slots.0[output].slots[0] = Some(planks);
+            let moved = slots.move_between(fixture(), Some(machine), told, output, 0, input, 1);
+            assert_eq!(moved, goes.min(1), "{wood}");
+            slots.0[output].slots[0] = None;
+        }
+    }
+
+    /// What storage is told to keep is for tubes: a player puts in what
+    /// they like.
+    #[test]
+    fn a_player_puts_anything_in_storage() {
+        let state = block("store");
+        let machine = fixture().machine(state).unwrap();
+        let mut slots = Slots::new(state, fixture()).unwrap();
+        let [glass, stone] = ["fixture:glass", "fixture:stone"]
+            .map(|id| ItemStack::one(fixture().default_item(id).unwrap()));
+        let mut orders = Orders::new(state, fixture()).unwrap();
+        let keep = crate::machine::Keep {
+            only: Some(vec![glass.item]),
+            most: Some(1),
+            ..Default::default()
+        };
+        orders.keep.insert("items".into(), keep);
+        let mut pack = with(&stone, 3);
+        let told = Some(&orders);
+        let put = into_machine_from(
+            fixture(),
+            &mut pack,
+            &mut slots,
+            machine,
+            told,
+            &stone,
+            3,
+            None,
+        );
+        assert_eq!(put, 3);
     }
 
     #[test]
@@ -436,6 +509,7 @@ mod tests {
                 &mut inventory,
                 &mut slots,
                 machine,
+                None,
                 kind,
                 count,
                 first,
@@ -471,8 +545,9 @@ mod tests {
         slots.0[input].slots[0] = Some(ItemStack::new(log, 4));
         let cap = slots.0[fuel].slot_size(&content, &ItemStack::one(log));
         slots.0[fuel].slots[0] = Some(ItemStack::new(log, cap - 1));
-        let mut move_items =
-            |from, index, to, n| slots.move_between(&content, Some(machine), from, index, to, n);
+        let mut move_items = |from, index, to, n| {
+            slots.move_between(&content, Some(machine), None, from, index, to, n)
+        };
         assert_eq!(move_items(input, 0, fuel, 4), 1);
         assert_eq!(move_items(input, 0, fuel, 4), 0);
         assert_eq!(move_items(fuel, 0, input, 2), 2);
@@ -502,12 +577,24 @@ mod tests {
         // All but three of the weight taken: three go, and the rest stay.
         assert_eq!(slots.0[1].insert(content, of(most - 3)), None);
         assert_eq!(slots.0[0].insert(content, of(slot)), None);
-        assert_eq!(slots.move_between(content, None, 0, 0, 1, u32::MAX), 3);
+        assert_eq!(
+            slots.move_between(content, None, None, 0, 0, 1, u32::MAX),
+            3
+        );
         assert_eq!(slots.0[0].slots[0], Some(of(slot - 3)));
-        assert_eq!(slots.move_between(content, None, 0, 0, 1, u32::MAX), 0);
+        assert_eq!(
+            slots.move_between(content, None, None, 0, 0, 1, u32::MAX),
+            0
+        );
         // Back, the one slot takes those three, and no more.
-        assert_eq!(slots.move_between(content, None, 1, 0, 0, u32::MAX), 3);
-        assert_eq!(slots.move_between(content, None, 1, 0, 0, u32::MAX), 0);
+        assert_eq!(
+            slots.move_between(content, None, None, 1, 0, 0, u32::MAX),
+            3
+        );
+        assert_eq!(
+            slots.move_between(content, None, None, 1, 0, 0, u32::MAX),
+            0
+        );
         assert_eq!(slots.0[1].slots, vec![Some(of(most - 3))]);
         assert_eq!(slots.0[0].total(), u64::from(slot));
     }

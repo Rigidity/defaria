@@ -18,10 +18,8 @@ impl OpenSides {
         eyes: bevy::math::DVec3,
         holding: bool,
     ) -> bool {
-        let min = self.pos.as_dvec3();
         index.get(self.pos) == Some(self.entity)
-            && eyes.distance(eyes.clamp(min, min + bevy::math::DVec3::ONE))
-                <= f64::from(content.player_rules().reach)
+            && super::in_reach(content, eyes, self.pos)
             && holding
     }
 }

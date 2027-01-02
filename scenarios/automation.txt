@@ -1,0 +1,156 @@
+# A factory in the base game, on Alderra, that runs itself: Oil becomes the
+# Oil Coke its generators burn, poles carry their power across the yard, and
+# a quarry's ore is separated, smelted and made into Machine Casings and
+# Luma Wire by two Fabricators. What they make is chosen on their screens,
+# and what a crate keeps on its own, as a player does.
+# Run: cargo headless scenarios/automation.txt --radius 8
+camera 49 94 66 0 -25
+settle
+time set noon
+weather clear
+fill 28 80 31 69 80 55 stone
+fill 28 81 31 69 100 55 air
+
+# Oil, pumped and refined. A crate of charcoal starts the generators.
+fill 31 77 46 39 80 52 stone
+fill 32 78 47 38 80 51 oil
+fill 39 80 49 39 80 49 pump[facing=west]
+fill 39 81 49 43 81 49 pipe
+fill 43 81 38 43 81 48 pipe
+fill 43 82 38 43 84 38 pipe
+fill 42 84 38 42 84 38 pipe
+fill 43 82 43 43 82 43 tank
+fill 41 84 38 41 84 38 seep_refinery[facing=south]
+fill 41 82 38 41 83 38 tube
+fill 30 82 38 40 82 38 tube
+fill 30 83 38 30 83 38 tube
+fill 30 84 38 30 84 38 crate
+fill 32 81 38 32 81 38 combustion_generator[facing=south]
+fill 34 81 38 34 81 38 combustion_generator[facing=south]
+fill 36 81 38 36 81 38 combustion_generator[facing=south]
+fill 38 81 38 38 81 38 combustion_generator[facing=south]
+fill 32 81 39 41 81 39 wire[on=down]
+fill 41 81 38 41 81 38 wire[on=down]
+fill 41 81 37 41 85 37 power_pole
+fill 42 81 37 42 81 37 battery[facing=south]
+
+# The quarry, over ore. Chunks leave the separator below, rock at its side.
+fill 54 66 34 56 80 36 stone[ore=brindle]
+fill 54 66 35 56 80 35 stone[ore=luma]
+fill 56 66 36 56 80 36 stone
+fill 55 81 35 55 81 35 quarry
+fill 55 81 34 55 84 34 power_pole
+fill 55 82 35 55 83 35 tube
+fill 56 83 35 62 83 35 tube
+fill 58 82 35 58 82 35 separator[facing=south]
+fill 58 81 34 58 84 34 power_pole
+fill 59 82 35 59 82 35 tube
+fill 62 82 35 62 82 35 crate
+
+# A furnace for each metal, from a crate that starts with some of it.
+fill 58 81 35 58 81 37 tube
+fill 56 81 37 57 81 37 tube
+fill 56 82 37 56 83 37 tube
+fill 56 83 38 56 83 40 tube
+fill 57 83 40 62 83 40 tube
+fill 58 82 40 58 82 40 electric_furnace[facing=south]
+fill 58 81 39 58 84 39 power_pole
+fill 62 82 40 62 82 40 electric_furnace[facing=south]
+fill 62 81 39 62 84 39 power_pole
+fill 57 84 40 57 84 40 crate
+fill 60 84 40 60 84 40 crate
+fill 58 81 40 62 81 40 tube
+fill 58 81 41 58 81 42 tube
+fill 56 81 42 57 81 42 tube
+fill 56 82 42 56 83 42 tube
+fill 56 83 43 56 83 45 tube
+fill 57 83 45 66 83 45 tube
+
+# Two Fabricators, a crate for spare ingots, and one for what they make.
+fill 58 82 45 58 82 45 fabricator[facing=south]
+fill 58 81 44 58 84 44 power_pole
+fill 62 82 45 62 82 45 fabricator[facing=south]
+fill 62 81 44 62 84 44 power_pole
+fill 66 82 45 66 82 45 crate
+fill 58 81 45 62 81 45 tube
+fill 62 81 46 62 81 48 tube
+fill 62 82 48 62 83 48 tube
+fill 63 83 48 66 83 48 tube
+fill 66 82 48 66 82 48 crate
+wait 5
+put 62 82 35 items 1 stone
+put 57 84 40 items 30 metal_chunk[metal=brindle]
+put 60 84 40 items 20 metal_chunk[metal=luma]
+put 66 82 45 items 1 ingot[metal=brindle]
+put 66 82 45 items 1 ingot[metal=luma]
+
+# Each is told on its screen.
+hold MouseLeft 1
+camera 58.5 82.5 48.5 0 0
+wait 5
+hold MouseRight 1
+wait 10
+click What to make: Search
+wait 2
+type casing
+wait 5
+click What it makes: Machine Casing
+wait 10
+screenshot target/scenarios/automation/1-fabricator.png
+wait 1
+hold KeyE 1
+wait 5
+camera 62.5 82.5 47.4 0 0
+wait 5
+hold MouseRight 1
+wait 10
+click What to make: Search
+wait 2
+type luma wire
+wait 5
+click What it makes: Luma Wire
+wait 10
+hold KeyE 1
+wait 5
+camera 66.5 82.5 47.5 0 0
+wait 5
+hold MouseRight 1
+wait 10
+cursor 654 560                   # Only these kinds
+wait 1
+hold MouseLeft 1
+wait 8
+screenshot target/scenarios/automation/2-crate.png
+wait 1
+hold KeyE 1
+wait 5
+camera 62.5 82.5 37.5 0 0
+wait 5
+hold MouseRight 1
+wait 10
+cursor 654 560                   # Only these kinds
+wait 1
+hold MouseLeft 1
+wait 8
+hold KeyE 1
+wait 5
+
+# It starts.
+put 30 84 38 items 60 charcoal
+camera 49 94 66 0 -25
+wait 2400
+settle
+network 58 84 34
+screenshot target/scenarios/automation/3-factory.png
+wait 1
+
+# Lines are marked with a wrench in hand: what each carries, and which way.
+hotbar 1 wrench
+camera 60.5 84.3 48 0 -6
+wait 60
+screenshot target/scenarios/automation/4-ingot-line.png
+wait 1
+camera 55 83.5 51 -28.3 8.5
+wait 60
+screenshot target/scenarios/automation/5-power-line.png
+wait 1

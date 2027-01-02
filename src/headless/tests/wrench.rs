@@ -392,3 +392,137 @@ fn a_survival_player_needs_a_real_wrench_for_every_edit() {
     run_more(&mut app, "hold Escape 1\nwait 4");
     assert_eq!(count::<PauseMenu>(&mut app), 1);
 }
+
+/// The whole game: poles are strung as they're placed, and a wrench takes
+/// the cable between two down and strings it again, for a player who has
+/// one.
+#[test]
+fn a_wrench_strings_cables_between_poles() {
+    use crate::headless::{run_more, server, server_world, settle};
+    use defaria_core::{block_edit::Hit, game_mode::GameMode, net::ClientMessage, use_action::Use};
+    let mut app = test_game(Script::parse("").unwrap());
+    settle(&mut app);
+    run_more(
+        &mut app,
+        "fill 60 66 84 74 76 96 air\n\
+         fill 64 70 88 64 70 88 power_pole\n\
+         fill 70 70 88 70 70 88 power_pole\n\
+         camera 64.5 70.5 91 0 0\n\
+         hotbar 1 wrench\n\
+         hold MouseLeft 1\n\
+         wait 20",
+    );
+    let cables = |app: &App| server_world(app).resource::<Networks>().cables().count();
+    let click = |app: &mut App, x: f32| {
+        run_more(
+            app,
+            &format!("camera {x} 70.5 91 0 0\nwait 3\nhold MouseRight 1\nwait 20"),
+        );
+    };
+    assert_eq!(cables(&app), 1, "strung as they were placed");
+    // And what the player sees, who's told of them a few times a second.
+    let hanging = |app: &mut App| super::menus::count::<defaria_client::cables::Hanging>(app);
+    assert_eq!(hanging(&mut app), 1);
+    let picked = |app: &App| (app.world().resource::<defaria_client::cables::Strung>()).picked;
+    for left in [0, 1] {
+        click(&mut app, 64.5);
+        assert_eq!(picked(&app), Some(IVec3::new(64, 70, 88)));
+        click(&mut app, 70.5);
+        assert_eq!(picked(&app), None);
+        assert_eq!(cables(&app), left);
+        assert_eq!(hanging(&mut app), left);
+    }
+
+    // Nor does one a player only says they aim at.
+    for x in [64, 70] {
+        let away = Transform::from_xyz(64.5, 70.5, 91.0).looking_to(Vec3::Z, Vec3::Y);
+        let using = Use {
+            eyes: away.into(),
+            target: Some(Hit {
+                block: IVec3::new(x, 70, 88),
+                normal: IVec3::Z,
+                shape_box: 0,
+                at: Vec3::new(0.5, 0.5, 1.0),
+            }),
+            sneak: false,
+            on_item: false,
+        };
+        let forged = ClientMessage::Use {
+            using,
+            tick: 0,
+            edit: None,
+        };
+        (app.world_mut()).write_message(defaria_client::net::ToServer(forged));
+        run_more(&mut app, "wait 5");
+    }
+    assert_eq!(cables(&app), 1);
+
+    // A wrench in the hotbar that a survival player doesn't have.
+    let world = server(&mut app);
+    for mut mode in world.query::<&mut GameMode>().iter_mut(world) {
+        *mode = GameMode::Survival;
+    }
+    click(&mut app, 64.5);
+    click(&mut app, 70.5);
+    assert_eq!(cables(&app), 1);
+}
+
+/// Shift and a wrench on a pole closes the side it's aimed at, as on a wire,
+/// and picks no pole.
+#[test]
+fn shift_and_a_wrench_closes_a_poles_side() {
+    use crate::headless::{run_more, server_world, settle};
+    use defaria_server::network::spans::PickedPole;
+    let mut app = test_game(Script::parse("").unwrap());
+    settle(&mut app);
+    run_more(
+        &mut app,
+        "fill 48 20 46 58 26 54 air\n\
+         fill 52 20 50 52 20 50 power_pole\n\
+         fill 53 20 50 53 20 50 wire\n\
+         camera 52.9 23 50.5 0 -89.4\n\
+         hotbar 1 wrench\n\
+         hold MouseLeft 1\n\
+         wait 3\n\
+         press ShiftLeft\n\
+         hold MouseRight 1\n\
+         release ShiftLeft\n\
+         wait 4",
+    );
+    let mut east = BlockedFaces::default();
+    east.toggle(E);
+    assert_eq!(faces(&app, IVec3::new(52, 20, 50)), Some(east));
+    let networks = server_world(&app).resource::<Networks>();
+    let at = |x| networks.at(IVec3::new(x, 20, 50)).unwrap();
+    assert_ne!(at(52), at(53));
+    let world = crate::headless::server(&mut app);
+    let picked = world.query::<&PickedPole>().single(world).unwrap();
+    assert_eq!(picked.0, None);
+}
+
+/// The whole game: mining the top of a mast hands its cables down.
+#[test]
+fn mining_the_top_of_a_mast_lowers_its_cables() {
+    use crate::headless::{run_more, server_world, settle};
+    let mut app = test_game(Script::parse("").unwrap());
+    settle(&mut app);
+    run_more(
+        &mut app,
+        "fill 50 66 84 74 76 96 air\n\
+         fill 56 70 88 56 72 88 power_pole\n\
+         fill 64 70 88 64 72 88 power_pole\n\
+         camera 56.5 72.5 91 0 0\n\
+         hold MouseLeft 1\n\
+         wait 5",
+    );
+    let cables = |app: &App| -> Vec<(IVec3, IVec3)> {
+        server_world(app).resource::<Networks>().cables().collect()
+    };
+    let (near, far) = (IVec3::new(56, 72, 88), IVec3::new(64, 72, 88));
+    assert_eq!(cables(&app), [(near, far)]);
+    run_more(&mut app, "hold MouseLeft 20\nwait 10");
+    let voxels = server_world(&app).resource::<Networks>().state(near);
+    assert_eq!(voxels, None, "the top's still there");
+    assert!(!cables(&app).is_empty(), "the line's cut");
+    assert_eq!(cables(&app), [(near - IVec3::Y, far)]);
+}

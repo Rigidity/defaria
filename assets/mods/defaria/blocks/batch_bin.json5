@@ -17,6 +17,6 @@
       { faces: ["up"], network: "item", role: "input" },
       { faces: ["down"], network: "item", role: "output" },
     ],
-    slots: { items: { count: 2, size: 12 } },
+    slots: { items: { count: 2, size: 12, storage: true } },
   },
 }

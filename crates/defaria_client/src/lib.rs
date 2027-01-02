@@ -6,6 +6,7 @@
 pub mod ambience;
 pub mod arrival;
 pub mod block_texture;
+pub mod cables;
 pub mod chat;
 pub mod connecting;
 pub mod content_swap;
@@ -28,6 +29,7 @@ pub mod inventory_screen;
 pub mod item_target;
 pub mod journal;
 pub mod lighting;
+pub mod line_view;
 pub mod looked_at;
 pub mod machine_screen;
 pub mod map;

@@ -10,7 +10,7 @@ use std::cmp::Reverse;
 
 use bevy::{ecs::system::SystemParam, prelude::*};
 
-use super::{Connection, SendSystems};
+use super::{Connection, SendSystems, line_view::Lines};
 use crate::{
     block_entity::BlockEntities,
     fluid_network::{FluidMoved, FluidNet, capacity, temperature},
@@ -19,7 +19,7 @@ use crate::{
         Carried, ItemRouting, ItemsSent, Network, NetworkClock, NetworkId, NetworkLimits,
         NetworkMap, Networks, Unsent,
         energy::{EnergyMoved, EnergyReport, watts},
-        item_rate,
+        item_rate, spans,
     },
     simulation::Frozen,
 };
@@ -28,10 +28,10 @@ use defaria_core::{
     content::{Content, FULL_FLUID, ItemState, Machine, PortRole, Solver},
     fluid::FluidAmount,
     looked_at::{
-        Doing, FluidLine, FluidState, ItemLine, ItemLineState, LineState, LookedAt, MOST_KINDS,
-        MachineDoing, MachinePower, PowerLine, Supply, has_more, power_role,
+        Chosen, Doing, FluidLine, FluidState, ItemLine, ItemLineState, Keeps, LineState, LookedAt,
+        MOST_KINDS, MachineDoing, MachinePower, PowerLine, Supply, has_more, power_role,
     },
-    machine::{Burning, EnergyBuffer, MachineStatus, Slots, Tank, Tanks},
+    machine::{Burning, EnergyBuffer, MachineStatus, Orders, Slots, Tank, Tanks},
     net::ServerMessage,
     player::Eyes,
     recipe::RecipeProgress,
@@ -95,6 +95,7 @@ struct Known<'w, 's> {
     networks: Res<'w, Networks>,
     limits: Res<'w, NetworkLimits>,
     energy_report: Res<'w, EnergyReport>,
+    lines: Lines<'w, 's>,
     fluid_moved: Res<'w, FluidMoved>,
     fluid_nets: Res<'w, NetworkMap<FluidNet>>,
     items_sent: Res<'w, ItemsSent>,
@@ -114,6 +115,7 @@ struct Known<'w, 's> {
             Option<&'static MachineStatus>,
             Option<&'static Ports>,
             Option<&'static EnergyMoved>,
+            Option<&'static Orders>,
         ),
     >,
 }
@@ -211,7 +213,7 @@ impl Known<'_, '_> {
     }
 
     fn machine(&self, pos: IVec3, machine: &Machine) -> Option<MachineDoing> {
-        let (slots, tanks, energy, progress, burning, status, ports, moved) =
+        let (slots, tanks, energy, progress, burning, status, ports, moved, orders) =
             self.machines.get(self.entities.get(pos)?).ok()?;
         let stacks = slots.into_iter().flat_map(|slots| &slots.0);
         let stacks = stacks.flat_map(|group| group.slots.iter().flatten());
@@ -237,7 +239,29 @@ impl Known<'_, '_> {
         let line = (ports.iter().flat_map(|ports| &ports.0))
             .filter_map(|port| self.power_line(port.network?, pos))
             .min_by_key(|line| Reverse(line.state));
+        let makes = orders.zip(slots).and_then(|(orders, slots)| {
+            let item =
+                (orders.recipes(&self.content, machine)).find_map(|recipe| recipe.makes())?;
+            let lacks = orders.lacks(&self.content, machine, slots);
+            Some(Chosen {
+                item,
+                lacks: lacks.first().copied(),
+                more_lacks: lacks.len().saturating_sub(1) as u32,
+            })
+        });
+        let keeps = orders.and_then(|orders| {
+            let keep = (0..machine.slots.len()).find_map(|group| orders.kept(machine, group))?;
+            let only = keep.only.as_ref().map(|only| {
+                let named = only.iter().copied().take(MOST_KINDS).collect::<Vec<_>>();
+                let more = only.len() - named.len() + keep.missing.len();
+                (named, more as u32)
+            });
+            let most = keep.most;
+            Some(Keeps { only, most })
+        });
         Some(MachineDoing {
+            makes,
+            keeps,
             items,
             more_kinds,
             tanks: tanks.cloned(),
@@ -259,15 +283,16 @@ impl Known<'_, '_> {
         }
         let limits = self.limits.0.get(&id)?;
         // One the solver hasn't run yet has moved nothing.
-        let did = self
-            .energy_report
-            .networks
-            .get(&id)
-            .cloned()
-            .unwrap_or_default();
+        let still = default();
+        let did = self.energy_report.networks.get(&id).unwrap_or(&still);
+        let wire = (self.networks.state(pos)).and_then(|state| self.content.conduit(state));
+        let (carried, limit) = match wire {
+            Some(wire) => (self.lines.through(id, pos).unwrap_or(0), wire.a_second()),
+            None => (did.carried(), watts(limits)),
+        };
         Some(PowerLine {
-            carried: did.carried(),
-            limit: watts(limits),
+            carried: carried.min(limit),
+            limit,
             made: did.produced(),
             needed: did.needed(),
             stored: did.stored,
@@ -285,7 +310,10 @@ impl Known<'_, '_> {
             } else {
                 LineState::Fine
             },
-            weakest: limits.nearest_slowest(&self.networks, pos),
+            weakest: (did.held_back_at().iter())
+                .min_by_key(|at| (at.distance_squared(pos), at.to_array()))
+                .and_then(|&at| Some((at, self.networks.state(at)?))),
+            no_cables: spans::reach_without_cables(&self.networks, &self.content, pos),
         })
     }
 
@@ -443,4 +471,4 @@ fn kinds(stacks: impl Iterator<Item = (ItemState, u32)>) -> (Vec<(ItemState, u32
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

@@ -70,6 +70,8 @@ fn base_machines_have_their_ports_and_stores() {
             label: None,
             nesting: 2,
             loaded: true,
+            plain: false,
+            storage: false,
         }]
     );
     let roles: Vec<_> = machine.ports.iter().map(|p| (p.face, p.role)).collect();
@@ -403,6 +405,22 @@ fn machine_mistakes_are_reported() {
         (
             r##"{ tanks: { a: { capacity: 1, accepts: "#liquid" } } }"##,
             "no fluid has tag `liquid`",
+        ),
+        (
+            r#"{ slots: { input: { count: 1, storage: true }, output: 1 }, recipes: "x" }"#,
+            "slot group `input` is `storage`",
+        ),
+        (
+            r#"{ slots: { input: 1, output: 1 }, recipes: { tags: "x", power: 5 } }"#,
+            "`recipes.power` needs its `energy`",
+        ),
+        (
+            r#"{ slots: { input: 1, output: 1 }, recipes: { tags: "x", ahead: 2 } }"#,
+            "`recipes.ahead` needs `choose: true`",
+        ),
+        (
+            r#"{ slots: { input: 1, output: 1 }, recipes: { tags: "x", choose: true, ahead: 0 } }"#,
+            "`recipes.ahead` is 0",
         ),
         (r#"{ slots: { a: 1 }, nesting: 0 }"#, "nesting"),
         (r#"{ slots: { a: 1 }, nesting: 4 }"#, "nesting"),

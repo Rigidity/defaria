@@ -487,7 +487,9 @@ pub fn bake(mods: Vec<LoadedMod>, errors: &mut Vec<String>) -> Content {
         }
     };
     add_categories(&defs.categories, &mut content);
-    add_networks(&defs.networks, &mut content);
+    for (file, error) in add_networks(&defs.networks, &mut content) {
+        report(&file, Err(error));
+    }
     // Before materials and blocks, which name them.
     add_sounds(&defs.sounds, &dirs, &sound_files, &mut content, &mut report);
     // Before what they come off.

@@ -39,7 +39,7 @@ use crate::{
 use defaria_core::{
     content::{Content, MachineRecipes, Recipe, RecipeInput, RecipeOutput, share},
     inventory::ItemStack,
-    machine::{EnergyBuffer, MachineActive, Slots, Tanks},
+    machine::{EnergyBuffer, MachineActive, Orders, Slots, Tanks},
 };
 
 pub struct RecipePlugin;
@@ -161,18 +161,20 @@ pub fn run_recipes(
             Option<&mut Tanks>,
             Option<&mut EnergyBuffer>,
             Option<&defaria_core::machine::Burning>,
+            Option<&Orders>,
             Option<(&mut MachineActive, &mut Lit)>,
         ),
         Without<crate::simulation::Frozen>,
     >,
     mut rng: ResMut<DropRng>,
 ) {
-    for (block, mut progress, slots, tanks, energy, burning, active) in &mut machines {
+    for (block, mut progress, slots, tanks, energy, burning, orders, active) in &mut machines {
         let mut new = progress.clone();
+        let make = orders.map_or(&[][..], |orders| &orders.make);
         // An idle machine with nothing in its inputs has nothing to start:
         // every recipe takes something.
         if new.recipe.is_none() && !holds_inputs(&new.spec, slots.as_deref(), tanks.as_deref()) {
-            new.status = RecipeStatus::Idle;
+            new.status = idle(&content, &new.spec, make);
             new.start_cost = 0;
             progress.set_if_neq(new);
             if let Some((mut active, _)) = active {
@@ -195,7 +197,7 @@ pub fn run_recipes(
                 .unwrap_or_default(),
             ..default()
         };
-        step(&content, &mut new, &mut holdings, &mut rng.0);
+        step(&content, &mut new, &mut holdings, make, &mut rng.0);
         progress.set_if_neq(new);
         if let (Some(mut slots), Some(new)) = (slots, holdings.slots) {
             slots.set_if_neq(new);
@@ -236,16 +238,18 @@ pub fn run_recipes(
 
 /// One network tick of a recipe machine: starts a recipe if none is
 /// running, runs a tick of it, and finishes it once every tick has run.
-/// Returns whether it's running.
+/// Returns whether it's running. One whose recipes are chosen starts those
+/// in `make` ([`Orders::make`]), by id, and no others.
 /// Outputs by chance are rolled from `rng` (a SplitMix64 state) as it
 /// finishes.
 pub fn step(
     content: &Content,
     progress: &mut RecipeProgress,
     holdings: &mut Holdings,
+    make: &[String],
     rng: &mut u64,
 ) -> bool {
-    if progress.recipe.is_none() && !start(content, progress, holdings) {
+    if progress.recipe.is_none() && !start(content, progress, holdings, make) {
         return false;
     }
     let Some(recipe) = progress.recipe.as_ref().and_then(|id| content.recipe(id)) else {
@@ -282,7 +286,7 @@ pub fn step(
         holdings.tanks = done.tanks;
         holdings.finished.push(recipe.id.clone());
         progress.clear();
-        if !start(content, progress, holdings) {
+        if !start(content, progress, holdings, make) {
             return false;
         }
     }
@@ -296,14 +300,22 @@ pub fn step(
 /// start with more (noting what that first one takes), so it asks for
 /// it, or else waiting for room. One it had started, whose mod is back,
 /// goes on first.
-fn start(content: &Content, progress: &mut RecipeProgress, holdings: &mut Holdings) -> bool {
+fn start(
+    content: &Content,
+    progress: &mut RecipeProgress,
+    holdings: &mut Holdings,
+    make: &[String],
+) -> bool {
     if progress.resume(content) {
         return true;
     }
-    let mut status = RecipeStatus::Idle;
+    let mut status = idle(content, &progress.spec, make);
+    let idle = status;
     let mut cost = 0;
     let mut reachable = false;
-    for recipe in content.recipes_of(&progress.spec.tags) {
+    let told: Vec<&Recipe> = told(content, &progress.spec, make).collect();
+    let any = (!progress.spec.choose).then(|| content.recipes_of(&progress.spec.tags));
+    for recipe in told.into_iter().chain(any.into_iter().flatten()) {
         if !could_take(recipe, &progress.spec, holdings) {
             continue;
         }
@@ -324,7 +336,7 @@ fn start(content: &Content, progress: &mut RecipeProgress, holdings: &mut Holdin
         if !put_outputs(content, recipe, &progress.spec, &mut done, None)
             || holdings.room() < share(recipe.generates(), 0, ticks)
         {
-            if status == RecipeStatus::Idle {
+            if status == idle {
                 status = RecipeStatus::OutputFull;
             }
             continue;
@@ -357,6 +369,28 @@ fn start(content: &Content, progress: &mut RecipeProgress, holdings: &mut Holdin
     false
 }
 
+/// The recipes a machine that's told what to make is to, of those there
+/// are: one's mod may be gone for now.
+fn told<'a>(
+    content: &'a Content,
+    spec: &'a MachineRecipes,
+    make: &'a [String],
+) -> impl Iterator<Item = &'a Recipe> {
+    (make.iter().filter(|_| spec.choose))
+        .filter_map(|id| content.recipe(id))
+        .filter(|recipe| recipe.runs_on(&spec.tags))
+}
+
+/// What a machine that has nothing to do waits for: something to do it
+/// with, or to be told what.
+fn idle(content: &Content, spec: &MachineRecipes, make: &[String]) -> RecipeStatus {
+    if spec.choose && told(content, spec, make).next().is_none() {
+        RecipeStatus::NothingChosen
+    } else {
+        RecipeStatus::Idle
+    }
+}
+
 /// Tells the energy solver what each recipe machine needs on the next
 /// tick ([`RecipeProgress::energy_need`]).
 fn ask_for_energy(
@@ -385,7 +419,7 @@ fn could_take(recipe: &Recipe, spec: &MachineRecipes, holdings: &Holdings) -> bo
                 .input_slots
                 .iter()
                 .flat_map(|&group| slots.0[group].slots.iter().flatten())
-                .filter(|stack| input.takes(stack.item) && !stack.is_loaded())
+                .filter(|stack| input.takes(stack.item) && stack.is_plain())
                 .map(|stack| stack.count as u64)
                 .sum();
             held >= *count as u64
@@ -422,7 +456,7 @@ fn take_inputs(recipe: &Recipe, spec: &MachineRecipes, holdings: &mut Holdings) 
                     for index in 0..group.slots.len() {
                         let matches = group.slots[index]
                             .as_ref()
-                            .is_some_and(|stack| input.takes(stack.item) && !stack.is_loaded());
+                            .is_some_and(|stack| input.takes(stack.item) && stack.is_plain());
                         if need > 0
                             && matches
                             && let Some(taken) = group.take(index, need)

@@ -950,18 +950,36 @@ relative path.
   `on_network_tick` run condition.
   `crates/defaria_server/src/network/energy.rs`: the `energy` solver, first in
   `NetworkTick::Solve`: moves energy between machines' `EnergyBuffer`s
-  by their ports' roles, capped by the network's weakest wire, makes it
+  by their ports' roles, each wire passing on no more than it can
+  (`network/routing.rs`, used only when that matters), makes it
   in generators and uses it up in machines with `use`, and reports each
   network's (`EnergyReport`) and each machine's last second
   (`EnergyMoved`).
   `crates/defaria_server/src/network/item.rs` is the item solver: tubes carry items, as
-  entities (`network/item/transit.rs`), between machines' slot groups, round-robin, inputs before stores,
+  entities (`network/item/transit.rs`), between machines' slot groups, round-robin,
+  by `turn` (machines, then storage told what to keep, then the rest),
   through port filters, at the slowest tube's rate; and creative
   machines with `emits` (`ItemSource`) keep a slot group full. Each
   solver counts what its networks moved in the last second
   (`network/last_second.rs`; `ItemsSent`, `FluidMoved`), and
   `network/limits.rs` works out what a network's conduits allow, for all of
   them (`NetworkLimits`).
+  `crates/defaria_server/src/network/spans.rs` is cables between poles (a
+  conduit's `spans`): strung as poles are placed (`NewPoles`) or with a
+  wrench (`use_pole`), edges of the networks like any joint;
+  `crates/defaria_core/src/cables.rs` is where one can go (`can_string`),
+  for both sides, `server/cables.rs` sends those near a player and
+  `crates/defaria_client/src/cables.rs` draws them.
+- Lines marked in the world: `crates/defaria_core/src/line_view.rs` is what
+  a player with a wrench or conduit in hand is sent of the networks on the
+  block they look at (`LineView`), `crates/defaria_server/src/server/line_view.rs`
+  works it out, and `crates/defaria_client/src/line_view.rs` draws it.
+- What players tell machines: `crates/defaria_core/src/machine/orders.rs`
+  is `Orders` (what a `choose` machine makes, what `storage` keeps) and
+  what goes by it (`Content::group_takes`, by hand; `brings` and
+  `brings_up_to`, by tube); `crates/defaria_server/src/server/orders.rs`
+  takes them (`ClientMessage::Order`), and the machine screen's
+  `makes.rs` and `keeping.rs` are the controls.
 - `crates/defaria_core/src/game_mode.rs`: creative and survival (`GameMode` on the player,
   C switches; saved with the player, and new ones start in survival,
   but in headless runs and tests, `NewPlayerMode`): whether breaking

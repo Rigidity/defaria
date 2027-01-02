@@ -107,8 +107,9 @@ To automate motors, make plates in one press and place a second below it. Route 
 to the second's top and another crate underneath to catch motors. A
 1 kW generator can run both 500 W presses. Check the receiving crate to confirm delivery.
 
-For more yield, a separator frees the chunk and returns the rock. Keep
-both outputs clear. A crusher turns four chunks into five dust. Veyrite
+For more yield, a separator frees the chunk and returns the rock. Tube the
+chunk from its bottom and the rock from its left or right. It stops when
+either has nowhere to go. A crusher turns four chunks into five dust. Veyrite
 lies deep in Ancient Valleys. Try a horizontal dig there before siting
 a quarry.
 
@@ -120,6 +121,27 @@ quarry and tube from its top to a crate lid outside the pit. Stand clear.
 A full 3×3 shaft takes 216 seconds and 108 kJ. It also removes placed
 rock. It skips obstructed columns, including water, Esharan ores and
 blocks supporting a wire, and waits on full output. Move it after 24 layers.
+
+## A factory that runs itself
+
+One log and an ingot of any metal make four **Power Poles** by hand. Put one
+beside a generator and another beside a machine up to 24 blocks away: a cable
+strings itself between them. Stack poles into a mast to clear what's in the
+way: click the top of the last one, and climb on something past the second. With a wrench, click one pole and then another to add or take down a
+cable. Each wire or pole only holds back what goes through it, so a thin wire
+to one lamp leaves the rest of the line alone.
+
+A **Fabricator** takes a casing, a motor and two circuits, by hand. Wire it on
+any side and right-click it to choose what it makes, from what you know how to
+make by hand. Tube parts into its top and take what it makes from below. It
+makes that one thing, so give each step its own.
+
+On a crate's screen, switch on **Only these kinds** to keep it to what's in
+it, and set **Up to** how many of each. Tubes fill machines first, then crates
+told to keep something, then any other.
+
+Hold a wrench, wire, pipe or tube and look at a line to see which way
+things go, and a red box on what's full or stuck.
 
 ## A first harvest
 
@@ -241,7 +263,7 @@ Threads to upgrade a canister.
    shape the ingot by hand into one Silven Plate.
 2. Bring a bucket of Amber Seep to a powered Seep Refinery or face a Pump
    into the pool and pipe it to either side. Look for more pools underground,
-   especially in the Black Basins. Four Solar Panels in full sun can run the
+   especially in the Black Basins. One Solar Panel in full sun can run the
    refinery. A full block of seep makes four binders.
 3. Feed the refinery's output from below to a Fuel Mixer for one block of
    rocket fuel per binder, or send it to the back of a powered Press.
@@ -307,6 +329,7 @@ name below. Screenshots go under `target/scenarios/`.
 | `industry.txt` | Two presses turn one batch into four motors |
 | `first-harvest.txt` | Hoe, plant, refill, water and harvest in Survival |
 | `growing-beds.txt` | Crop stages, furrows, sprinkler, rain storage, food and circuits |
+| `automation.txt` | Oil and ore become casings and wire, over poles and through two Fabricators |
 | `quarry.txt` | Two layers disappear and the crate gets the rock and ore |
 | `field-notes.txt` | Open tasks, an analysed ingot and a running line |
 | `expedition.txt` | Both thruster routes, fuel transfer, launch and arrival |

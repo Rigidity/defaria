@@ -263,11 +263,12 @@ saved (autosaves and stopping), and read as the world opens.
 
 ```json5
 {
-  format: 1,                       // this file's format
+  format: 2,                       // this file's format
   states: ["fixture:wire[...]"],   // block states, saved by name as chunks save them
   conduits: [24, 40, 26, 0, ...],  // x, y, z and an index into `states`, for each conduit
   joined: [5, 2, 1],               // chunks (x, y, z of each) with no conduits but a
                                    // block a conduit is joined to (a machine)
+  spans: [24, 44, 26, 40, 44, 26], // cables between poles: both ends' x, y, z, for each
   fluid: [                         // what each fluid network held, at one of its conduits
     { at: [24, 40, 26], held: [{ fluid: "fixture:water", amount: 9000 }] },
   ],
@@ -299,6 +300,8 @@ destination, landing search box and aim, seconds left, and offsets
 from the ship's lowest corner. The blocks carry their states by name,
 damage, remaining time to a scheduled tick and saved block entity parts.
 Items in tubes keep their relative positions and find routes again.
+`cables` is the two ends of each cable between the ship's own poles, by
+their offsets (none if it's left out).
 Each pipe network's pool travels once, in one pipe. Fuel has already
 been deducted from the tanks.
 
@@ -1041,6 +1044,14 @@ air.
 An all-air or all-dirt chunk takes about 15 bytes and a chunk of hillside a
 few hundred, against 8 KiB in memory; a freshly explored area averages about
 45 bytes a chunk.
+
+## What machines are told
+
+The `orders` block entity part is what a player has told a machine on its
+screen: `{ make: ["fixture:sticks[wood=fixture:oak]"], keep: { items: { only:
+["fixture:stone[...]"], most: 200 } } }`. `make` has recipes' ids and `keep`
+what tubes bring each storage slot group, by its name. What's
+left out isn't said. Recipes and items no loaded mod has are kept.
 
 ## Saved fires
 

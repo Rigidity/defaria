@@ -59,6 +59,8 @@ pub enum RecipeStatus {
     NoEnergy,
     /// Waiting for room: the outputs (or a generator's energy) don't fit.
     OutputFull,
+    /// The player chooses what it makes, and hasn't.
+    NothingChosen,
     /// Waiting for fuel hot enough for the next tick.
     NeedsHeat(u32),
 }

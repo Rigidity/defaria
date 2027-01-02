@@ -231,6 +231,22 @@ pub fn attributes(content: &Content, stack: &ItemStack) -> Vec<Attribute> {
             Solver::Item => format!("{}/s", short(conduit.throughput)),
         };
         all.push(Attribute::new("Carries", conduit.throughput, carries, More));
+        if let Some(spans) = conduit.spans {
+            let reach = format!("{} blocks", spans.reach);
+            all.push(Attribute::new(
+                "Cables reach",
+                spans.reach as f32,
+                reach,
+                More,
+            ));
+            let most = spans.most.to_string();
+            all.push(Attribute::new(
+                "Holds cables",
+                spans.most as f32,
+                most,
+                More,
+            ));
+        }
     }
     let light = (item.light)
         .or(item.wear.as_ref().map(|wear| wear.light))
@@ -758,6 +774,12 @@ mod tests {
         let copper = [("metal", "fixture:copper")];
         let frame = [("frame", "fixture:copper")];
         assert_eq!(said("fixture:wire", &copper), ["Carries: 1 kW"]);
+        let pole = [
+            "Carries: 4 kW",
+            "Cables reach: 12 blocks",
+            "Holds cables: 3",
+        ];
+        assert_eq!(said("fixture:power_pole", &[]), pole);
         assert_eq!(said("fixture:pipe", &copper), ["Carries: 1,250 L/s"]);
         assert_eq!(said("fixture:tube", &frame), ["Carries: 5/s"]);
 

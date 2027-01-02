@@ -217,6 +217,13 @@ impl ItemStack {
         self.data.packed.is_some()
     }
 
+    /// Whether it's as its item is made: not worn, filled, charged or with
+    /// anything packed in it. Recipes, by hand or in a machine, take only
+    /// those, since what they make would have none of it.
+    pub fn is_plain(&self) -> bool {
+        self.data == ItemData::default()
+    }
+
     /// Whether it's what a client, which isn't told what's packed in items
     /// but only what that's about, has as `seen`.
     pub fn looks_like(&self, seen: &ItemStack) -> bool {

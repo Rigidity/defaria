@@ -1,0 +1,43 @@
+// Carries power through the air, four times what a wire of its metal does:
+// a cable is strung to the nearest pole of each other line as it's placed,
+// and with a wrench from one to another. Wires and machines join its sides.
+// Another pole on it makes a mast, whose cables hang from the top.
+{
+  name: "{metal} Power Pole",
+  description: "Strings a cable to the nearest pole of each line it isn't on yet. Use a wrench on two poles to add or take down a cable.",
+  properties: {
+    metal: { materials: "#metal", default: "luma" },
+    connect: { connections: true },
+  },
+  textures: {
+    side: { texture: "log_side", materials: { wood: "sailwood" } },
+    end: { texture: "log_top", materials: { wood: "sailwood" } },
+    wire: { texture: "wire", materials: { metal: "{metal}" } },
+    metal: { texture: "wire", materials: { metal: "{metal}" } },
+  },
+  parts: [
+    { model: "power_pole" },
+    { when: { up: "false" }, model: "power_pole_arm" },
+    // To what's beside it: a wire on the ground, or a machine.
+    { when: { north: "true" }, model: "power_pole_side" },
+    { when: { south: "true" }, model: "power_pole_side", rotate: [0, 180, 0] },
+    { when: { east: "true" }, model: "power_pole_side", rotate: [0, 270, 0] },
+    { when: { west: "true" }, model: "power_pole_side", rotate: [0, 90, 0] },
+  ],
+  hardness: { base: 0.3, materials: { metal: 1 } },
+  weight: { base: 0.5, materials: { metal: 1 } },
+  category: "building",
+  conduit: {
+    network: "electric",
+    capacity: 0,
+    throughput: { base: 16000, stat: "conductivity", materials: { metal: 1 } },
+    // At its longest, a cable between poles one block high clears the ground.
+    spans: {
+      reach: 24,
+      most: 6,
+      at: [0.5, 0.9375, 0.5],
+      texture: { texture: "wire", materials: { metal: "{metal}" } },
+      sag: 0.035,
+    },
+  },
+}

@@ -1,0 +1,43 @@
+// Makes one thing of those you make by hand, chosen on its screen from the
+// recipes you know. Its front faces you as you place it. Wires join any
+// side, tubes put items in through the top and take them out of the bottom.
+// It asks for no more than a few crafts' worth of each part, so several on
+// one line share what comes.
+{
+  name: "Fabricator",
+  description: "Choose what it makes. Parts go in the top, and what it makes comes out below.",
+  properties: {
+    lit: ["false", "true"],
+    // Face the player on placement. South shows the front in the icon.
+    facing: {
+      values: ["south", "north", "east", "west"],
+      place: { from: "look", values: { north: "south", south: "north", east: "west", west: "east" } },
+    },
+  },
+  model: "cube",
+  // The cube's north face is the front; it turns to face `facing`.
+  textures: { side: "machine_seam", end: "machine_side", north: "fabricator_front" },
+  variants: [
+    { when: { lit: "true" }, textures: { north: "fabricator_front_lit" }, light: [6, 5, 3], glows: { north: 9 } },
+    { when: { facing: "south" }, rotate: [0, 180, 0] },
+    { when: { facing: "east" }, rotate: [0, 270, 0] },
+    { when: { facing: "west" }, rotate: [0, 90, 0] },
+  ],
+  hardness: 2,
+  made_of: "brindle",
+  weight: 4,
+  category: "machines",
+  machine: {
+    facing: "facing",
+    ports: [
+      { faces: ["front", "back", "left", "right", "up", "down"], network: "electric", role: "consume" },
+      { faces: ["up"], network: "item", role: "input", slots: "input" },
+      { faces: ["down"], network: "item", role: "output", slots: "output" },
+    ],
+    energy: { capacity: 2000, max_in: 500 },
+    slots: { input: 6, output: 2 },
+    recipes: { tags: "hand", choose: true, ahead: 8, power: 240 },
+    active_state: { lit: "true" },
+    sound: "machine",
+  },
+}

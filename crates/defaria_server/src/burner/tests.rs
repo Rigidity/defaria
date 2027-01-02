@@ -588,6 +588,7 @@ fn smeltable_fuel_goes_in_the_fuel_slot_only_when_put_there() {
             inventory,
             slots,
             hearth,
+            None,
             &ItemStack::one(item),
             136,
             first,
@@ -856,7 +857,7 @@ fn heat_does_not_reorder_electricity_requests() {
         energy: EnergyBuffer::new(state, content()),
         ..default()
     };
-    assert!(!step(content(), &mut progress, &mut holdings, &mut 0));
+    assert!(!step(content(), &mut progress, &mut holdings, &[], &mut 0));
     assert_eq!(progress.energy_need(content()), 25);
 }
 

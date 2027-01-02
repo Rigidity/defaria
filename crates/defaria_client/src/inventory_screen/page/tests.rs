@@ -482,7 +482,8 @@ fn survival_shows_only_known_recipes() {
             .map(|(_, name)| name)
     };
     assert_eq!(tabs(GameMode::Survival, &[]), None);
-    let one = Some("Used in 1".to_owned());
+    // One recipe, by hand and in an assembler.
+    let one = Some("Used in 2".to_owned());
     assert_eq!(tabs(GameMode::Survival, &[&planks]), one);
     let all = tabs(GameMode::Creative, &[&planks]);
     assert!(all.is_some() && all != one, "{all:?}");
@@ -1025,7 +1026,8 @@ fn a_tab_with_nothing_left_in_it_closes() {
     app.insert_resource(KnownByServer(Some([PLANKS.to_owned()].into())));
     pick(&mut app, log);
     click(&mut app, |act| *act == Act::Tab(Tab::Used));
-    assert_eq!(view(&mut app).recipes.len(), 1);
+    // By hand, and in an assembler.
+    assert_eq!(view(&mut app).recipes.len(), 2);
     app.insert_resource(KnownByServer(Some(default())));
     app.update();
     assert_eq!(at(&app), (Looking::Carried, Tab::About));

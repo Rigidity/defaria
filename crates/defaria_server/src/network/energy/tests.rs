@@ -454,10 +454,18 @@ fn block_lit() -> BlockState {
         .unwrap()
 }
 
-/// An iron wire carries 170 W, less than ten lamps' 200 W: the network
-/// consumes exactly what the wire carries.
+/// Five lamps over the wire from x = 8 to 12, and five under it.
+fn ten_lamps() -> impl Iterator<Item = IVec3> {
+    [5, 3]
+        .into_iter()
+        .flat_map(|y| (8..13).map(move |x| v(x, y, 4)))
+}
+
+/// An iron wire carries 170 W, less than the 200 W the ten lamps past it
+/// need: they get exactly what it carries, and those before it go without
+/// nothing.
 #[test]
-fn a_thin_wire_limits_the_whole_network() {
+fn a_thin_wire_limits_what_is_past_it() {
     let mut app = app();
     let iron = fixture()
         .block_state("fixture:wire", &[("metal", "fixture:iron")])
@@ -465,30 +473,40 @@ fn a_thin_wire_limits_the_whole_network() {
     let mut voxels = vec![(GENERATOR, block("creative_generator"))];
     voxels.extend(line(v(3, 4, 4), v(12, 4, 4), wire()));
     voxels.push((v(7, 4, 4), iron));
-    voxels.extend((3..13).map(|x| (v(x, 5, 4), lamp())));
+    let before = [v(3, 5, 4), v(4, 5, 4), v(5, 5, 4)];
+    voxels.extend(before.map(|at| (at, lamp())));
+    voxels.extend(ten_lamps().map(|at| (at, lamp())));
     set(&mut app, &voxels);
     ticks(&mut app, 40);
     let energy = report(&app, v(3, 4, 4));
     assert_eq!(energy.limit, 170);
-    assert_eq!(energy.consumed(), 170);
+    assert_eq!(energy.consumed(), 60 + 170);
     // It says so: the ten needed more, and which wire's to blame.
-    assert_eq!((energy.carried(), energy.needed()), (170, 200));
+    assert_eq!((energy.carried(), energy.needed()), (230, 260));
     assert!(energy.is_short() && energy.is_held_back());
+    assert_eq!(energy.held_back_at(), [v(7, 4, 4)]);
     let id = app.world().resource::<Networks>().at(v(3, 4, 4)).unwrap();
     let limits = app.world().resource::<NetworkLimits>();
     assert_eq!(limits.0[&id].slowest, [v(7, 4, 4)]);
     assert!(!moved(&app, v(3, 5, 4)).is_short());
-    let last = moved(&app, v(12, 5, 4));
-    assert!(last.is_short() && last.got < 20, "{last:?}");
-    assert_eq!((last.needed, last.given), (20, 0));
+    let short: Vec<_> = ten_lamps()
+        .filter(|&at| moved(&app, at).is_short())
+        .collect();
+    assert!(!short.is_empty());
+    for &at in &short {
+        let last = moved(&app, at);
+        assert!(last.got < 20, "{last:?}");
+        assert_eq!((last.needed, last.given), (20, 0));
+    }
     // Short of power, the lamps it can light stay lit, tick after tick
     // (8 J a tick, 160 W), and the last ones wait, dark.
+    let dark = |app: &App| -> Vec<_> { ten_lamps().filter(|&at| !lit(app, at)).collect() };
+    let first = dark(&app);
+    assert!((1..=2).contains(&first.len()), "{first:?}");
     for _ in 0..10 {
         ticks(&mut app, 1);
-        for x in 3..11 {
-            assert!(lit(&app, v(x, 5, 4)), "lamp {x}");
-        }
-        assert!(!lit(&app, v(12, 5, 4)));
+        assert!(before.iter().all(|&at| lit(&app, at)));
+        assert_eq!(dark(&app), first);
     }
 }
 
@@ -503,7 +521,7 @@ fn a_thin_wire_is_to_blame_at_once() {
     let mut voxels = vec![(GENERATOR, block("creative_generator"))];
     voxels.extend(line(v(3, 4, 4), v(12, 4, 4), wire()));
     voxels.push((v(7, 4, 4), iron));
-    voxels.extend((3..13).map(|x| (v(x, 5, 4), lamp())));
+    voxels.extend(ten_lamps().map(|at| (at, lamp())));
     set(&mut app, &voxels);
     ticks(&mut app, 4);
     let energy = report(&app, v(3, 4, 4));
@@ -888,4 +906,113 @@ fn a_network_in_a_far_patch_runs() {
     ticks(&mut app, 20);
     assert!(lit(&app, lamp));
     assert_eq!(report(&app, center).consumed(), 20);
+}
+
+/// A line that's too much to route shares out what its weakest conduits
+/// carry, and says it's them when something goes without.
+#[test]
+fn a_line_too_big_to_route_goes_by_its_weakest_conduits() {
+    use crate::network::routing::{Joint, Layout};
+    let joint = |x, throughput| Joint {
+        pos: IVec3::new(x, 0, 0),
+        throughput,
+    };
+    let mut layout = Layout::default();
+    layout.joints = vec![joint(0, 99), joint(1, 20), joint(2, 99)];
+    let routed = as_one(&[producer(50), consumer(15), consumer(30)], 20, &layout);
+    assert_eq!(routed.flow.taken, [0, 15, 5]);
+    assert_eq!(routed.held_back_at[..], [IVec3::new(1, 0, 0)]);
+    // Short of energy, not of a way there.
+    let routed = as_one(&[producer(10), consumer(15)], 20, &layout);
+    assert_eq!(routed.flow.taken, [0, 10]);
+    assert!(routed.held_back_at.is_empty());
+}
+
+/// Ten lamps past one iron wire, which carries 170 W of their 200.
+fn held_back() -> Vec<(IVec3, BlockState)> {
+    let mut voxels = vec![(GENERATOR, block("creative_generator"))];
+    voxels.extend(line(v(3, 4, 4), v(12, 4, 4), wire()));
+    voxels.push((v(7, 4, 4), iron()));
+    voxels.extend(ten_lamps().map(|at| (at, lamp())));
+    voxels
+}
+
+fn iron() -> BlockState {
+    let iron = [("metal", "fixture:iron")];
+    fixture().block_state("fixture:wire", &iron).unwrap()
+}
+
+/// A second thin wire beside a full one is a second way round, while the
+/// line's working.
+#[test]
+fn a_second_way_round_helps_at_once() {
+    let mut app = app();
+    set(&mut app, &held_back());
+    ticks(&mut app, 40);
+    assert_eq!(report(&app, v(3, 4, 4)).consumed(), 170);
+    let round = [(6, wire()), (7, iron()), (8, wire())];
+    set(&mut app, &round.map(|(x, state)| (v(x, 4, 5), state)));
+    ticks(&mut app, 60);
+    assert_eq!(report(&app, v(3, 4, 4)).consumed(), 200);
+}
+
+/// A line that's too much to route leaves the others enough: it goes by its
+/// weakest wire, and they still find their ways round.
+#[test]
+fn a_line_past_the_budget_leaves_the_others_theirs() {
+    let mut app = app();
+    app.insert_resource(routing::Budget(2000));
+    // A floor of iron wires with lamps all along the far side.
+    let mut floor = vec![(v(1, 10, 7), block("creative_generator"))];
+    for z in 2..14 {
+        floor.extend(line(v(2, 10, z), v(13, 10, z), iron()));
+        floor.extend([9, 11].map(|y| (v(12, y, z), lamp())));
+    }
+    set(&mut app, &floor);
+    ticks(&mut app, 60);
+    set(&mut app, &held_back());
+    let round = [(6, wire()), (7, iron()), (8, wire())];
+    set(&mut app, &round.map(|(x, state)| (v(x, 4, 5), state)));
+    ticks(&mut app, 60);
+    let [floor, small] = [v(2, 10, 2), v(3, 4, 4)].map(|at| report(&app, at));
+    assert_eq!((floor.consumed(), floor.is_short()), (170, true));
+    assert_eq!(small.consumed(), 200);
+}
+
+/// The lines share one budget: with just enough for the first to be
+/// routed, the second goes by its weakest wire.
+#[test]
+fn lines_share_the_budget() {
+    let consumed = |budget: f64| {
+        let mut app = app();
+        app.insert_resource(routing::Budget(budget as u64));
+        let round = [(6, wire()), (7, iron()), (8, wire())];
+        for up in [0, 6] {
+            let line = (held_back().into_iter())
+                .chain(round.map(|(x, state)| (v(x, 4, 5), state)))
+                .map(|(pos, state)| (pos + IVec3::Y * up, state));
+            set(&mut app, &line.collect::<Vec<_>>());
+        }
+        ticks(&mut app, 60);
+        [4, 10].map(|y| report(&app, v(3, y, 4)).consumed())
+    };
+    let budgets = std::iter::successors(Some(50.0), |budget| Some(budget * 1.2));
+    let first = (budgets.take(40).map(consumed))
+        .find(|lines| lines.contains(&200))
+        .unwrap();
+    assert!(first.contains(&170), "{first:?}");
+    assert_eq!(consumed(routing::WORK as f64), [200, 200]);
+}
+
+/// With no time to route it, a line still carries what its weakest wire
+/// does.
+#[test]
+fn a_line_past_the_budget_still_carries_power() {
+    let mut app = app();
+    app.insert_resource(routing::Budget(1));
+    set(&mut app, &held_back());
+    let round = [(6, wire()), (7, iron()), (8, wire())];
+    set(&mut app, &round.map(|(x, state)| (v(x, 4, 5), state)));
+    ticks(&mut app, 60);
+    assert_eq!(report(&app, v(3, 4, 4)).consumed(), 170);
 }

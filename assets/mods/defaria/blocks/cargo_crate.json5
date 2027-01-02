@@ -1,5 +1,6 @@
 // Holds any number of any items, up to a weight. Tubes put items in through
-// its top and take them out of its bottom.
+// its top and take them out of its bottom. It can be told which kinds tubes
+// bring it, and how many of each.
 {
   name: "Silven Cargo Crate",
   model: "cube",
@@ -14,6 +15,6 @@
       { faces: ["down"], network: "item", role: "output" },
     ],
     // What nine slots of 100 held.
-    slots: { items: { max_weight: 900 } },
+    slots: { items: { max_weight: 900, storage: true } },
   },
 }

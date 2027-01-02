@@ -1098,3 +1098,65 @@ fn base_crusher_turns_four_matching_chunks_into_five_ingots_via_dust() {
         assert_eq!(melt.outputs, recipe("smelt_metal_chunk").outputs);
     }
 }
+
+/// The base game as it is.
+fn base() -> Content {
+    let (mods, errors) = read_mods(&assets_dir().join(MODS_DIR), MODS_DIR);
+    assert!(errors.is_empty(), "{errors:?}");
+    Content::from_mods(mods)
+}
+
+/// A machine that makes what's made by hand takes only what a hand does: a
+/// worn part or a full bucket would come out of it mended or be lost.
+#[test]
+fn a_base_machine_takes_no_worn_parts_or_full_buckets() {
+    use crate::inventory::{ItemStack, model::ItemData};
+    let content = base();
+    let state = content.default_state("defaria:fabricator").unwrap();
+    let machine = content.machine(state).unwrap();
+    let input = machine.recipes.as_ref().unwrap().input_slots[0];
+    let slots = crate::machine::Slots::of(&machine.slots);
+    let room = |stack: &ItemStack| slots.0[input].room_for(&content, stack);
+    for id in ["defaria:pickaxe_head", "defaria:bucket"] {
+        let mut stack = ItemStack::one(content.default_item(id).unwrap());
+        assert!(content.slot_group_takes(machine, input, stack.item), "{id}");
+        assert!(room(&stack) > 0, "{id}");
+        if id == "defaria:bucket" {
+            stack.data = ItemData::holding("defaria:water", 1000);
+        } else {
+            stack.data.wear = 30;
+        }
+        assert_eq!(room(&stack), 0, "{id}");
+    }
+}
+
+/// Every base machine that only keeps items says so, or tubes would fill it
+/// as if it worked with them, before the crates told what to keep.
+#[test]
+fn base_machines_that_only_keep_items_are_storage() {
+    let content = base();
+    let mut stores = BTreeSet::new();
+    for block in &content.blocks {
+        for state in block.states() {
+            let Some(machine) = content.machine(state) else {
+                continue;
+            };
+            let works = machine.recipes.is_some()
+                || machine.burns.is_some()
+                || machine.charges.is_some()
+                || machine.drill.is_some()
+                || block.script.is_some();
+            for group in &machine.slots {
+                assert!(works || group.storage, "{}: {}", block.id, group.name);
+                if group.storage {
+                    stores.insert(block.id.as_str());
+                }
+            }
+        }
+    }
+    let stores: Vec<&str> = stores.into_iter().collect();
+    assert_eq!(
+        stores,
+        ["defaria:batch_bin", "defaria:cargo_crate", "defaria:crate"]
+    );
+}

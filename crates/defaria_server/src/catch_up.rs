@@ -41,7 +41,7 @@ use defaria_core::{
     block_entity::{BlockEntityPart, SavedPart},
     content::{Burns, Content},
     day::WorldTime,
-    machine::{Burning, EnergyBuffer, Slots, Tanks},
+    machine::{Burning, EnergyBuffer, Orders, Slots, Tanks},
     network::TICKS_PER_SECOND,
     recipe::RecipeProgress,
     script::hook::{ON_CATCH_UP, ON_RECIPE_FINISHED, ON_TICK},
@@ -154,6 +154,7 @@ type MachineParts<'a> = (
     Option<&'a mut Tanks>,
     Option<&'a mut EnergyBuffer>,
     Option<&'a mut Burning>,
+    Option<&'a Orders>,
     Option<&'a Ports>,
     &'a mut SavedParts,
 );
@@ -180,7 +181,7 @@ fn catch_up(
             continue;
         };
         for &child in children.into_iter().flatten() {
-            let Ok((block, progress, slots, tanks, energy, burning, ports, mut saved)) =
+            let Ok((block, progress, slots, tanks, energy, burning, orders, ports, mut saved)) =
                 machines.get_mut(child)
             else {
                 continue;
@@ -224,6 +225,7 @@ fn catch_up(
                     tanks: tanks.as_deref_mut(),
                     energy: energy.as_deref_mut(),
                     burner,
+                    orders,
                 },
                 &mut rng.0,
             );
@@ -269,6 +271,8 @@ pub struct Alone<'a> {
     pub energy: Option<&'a mut EnergyBuffer>,
     /// What it burns, and what's burning, if it burns fuel.
     pub burner: Option<(&'a Burns, &'a mut Burning)>,
+    /// What the player's told it.
+    pub orders: Option<&'a Orders>,
 }
 
 /// How many network ticks it takes for all a machine does by the clock to
@@ -301,6 +305,7 @@ fn run(content: &Content, ticks: u64, parts: Alone, rng: &mut u64, stops: bool) 
         tanks,
         energy,
         burner,
+        orders,
     } = parts;
     let mut holdings = Holdings {
         slots: slots.as_deref().cloned(),
@@ -308,6 +313,7 @@ fn run(content: &Content, ticks: u64, parts: Alone, rng: &mut u64, stops: bool) 
         energy: energy.as_deref().copied(),
         ..default()
     };
+    let make = orders.map_or(&[][..], |orders| &orders.make);
     let mut recipe = progress.as_deref().cloned();
     let (burns, mut burning) = match burner {
         Some((burns, burning)) => (Some(burns), Some(burning)),
@@ -371,7 +377,7 @@ fn run(content: &Content, ticks: u64, parts: Alone, rng: &mut u64, stops: bool) 
             && (stuck != Some(stored) || !stops)
         {
             let before = progress.clone();
-            let running = step(content, progress, &mut holdings, rng);
+            let running = step(content, progress, &mut holdings, make, rng);
             let went_on = running || !holdings.finished.is_empty() || *progress != before;
             // Only `run_recipes` reports what finished; kept, it'd grow
             // and be copied with every recipe.

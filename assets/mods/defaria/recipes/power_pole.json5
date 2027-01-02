@@ -1,0 +1,9 @@
+// Four poles from a log and an ingot of the metal their cables are, by
+// hand.
+{
+  tags: ["hand"],
+  materials: { metal: "#metal" },
+  inputs: [{ item: "log" }, { item: "ingot", when: { metal: "{metal}" } }],
+  outputs: [{ item: "power_pole", properties: { metal: "{metal}" }, count: 4 }],
+  time: 1,
+}

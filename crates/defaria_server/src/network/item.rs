@@ -12,16 +12,21 @@
 //!   to one that takes (`input` and `store`), never between two `store`s
 //!   (which would pass items back and forth for ever) or within one slot
 //!   group;
-//! - to `input`s before `store`s, so machines are fed first and storage
-//!   takes what's left;
+//! - to `input`s of machines that use items first, then to storage the
+//!   player has keep only some kinds ([`Keep::only`](defaria_core::machine::Keep)), then to other
+//!   storage's `input`s, and last to `store`s, so machines are fed first,
+//!   each kind goes to the storage it's for, and the rest takes what's
+//!   left ([`Turn`]);
 //! - round-robin: each move starts looking after the giver and the taker
 //!   the last one used, so items spread across every port that takes them;
 //! - through the ports' filters ([`ItemFilter`]): an output offers, and an
 //!   input takes, only what passes its filter;
 //! - into a recipe machine's input groups only what one of its recipes
 //!   takes ([`Content::slot_group_takes`]), so a furnace never fills with
-//!   glass. An item nothing takes stays where it is, and the next one is
-//!   tried.
+//!   glass; into one whose recipes the player chooses only what the chosen
+//!   one needs, and a few times that; and into storage what the player has
+//!   it keep ([`Orders`]). An item nothing takes stays where it is, and the
+//!   next one is tried.
 //!
 //! A frozen network sends nothing. An item is taken out of its giver's
 //! slot as it's sent and put in its taker's as it arrives (or dropped,
@@ -59,7 +64,7 @@ use defaria_core::{
     block_entity::{BlockEntityPart, Value},
     content::{BlockState, Content, Direction, ItemFilter, ItemState, Machine, PortRole, Solver},
     inventory::{ItemStack, model::is_unique},
-    machine::{SlotGroup, Slots},
+    machine::{Load, Orders, SlotGroup, Slots},
     world::ChunkMap,
 };
 pub use pace::Pace;
@@ -236,6 +241,7 @@ fn move_items(
     mut routing: ResMut<NetworkMap<ItemRouting>>,
     mut items_sent: ResMut<ItemsSent>,
     mut slots: Query<&mut Slots, Without<crate::simulation::Frozen>>,
+    orders: Query<&Orders>,
     carried: Query<(Entity, &Carried)>,
     freed: Res<transit::Freed>,
     map: Res<ChunkMap>,
@@ -283,7 +289,7 @@ fn move_items(
             };
             (tubes, transit::incoming(&count.index, items()))
         });
-        let (keys, mut groups, mut endpoints) = gather(&content, ports.on(id), &slots);
+        let (keys, mut groups, mut endpoints) = gather(&content, ports.on(id), &slots, &orders);
         // A port sends only into the room its tube has.
         for endpoint in &mut endpoints {
             if let Some(at) = endpoint.at {
@@ -376,6 +382,8 @@ pub struct Endpoint<'a> {
     /// takes ([`Content::slot_group_takes`]: a recipe machine's input
     /// groups take only what one of its recipes takes).
     pub machine: Option<(&'a Machine, usize)>,
+    /// What the player has told its machine.
+    pub orders: Option<&'a Orders>,
     /// Where it is in the world: its machine, the face its tube is on,
     /// its block entity and the slot group's index in it. `None` in tests
     /// of routing alone.
@@ -418,6 +426,7 @@ fn gather<'a>(
     content: &'a Content,
     ports: &[MachinePortRef],
     slots: &Query<&mut Slots, Without<crate::simulation::Frozen>>,
+    orders: &'a Query<&Orders>,
 ) -> (Vec<(Entity, usize)>, Vec<SlotGroup>, Vec<Endpoint<'a>>) {
     let mut keys: Vec<(Entity, usize)> = Vec::new();
     let mut known: HashMap<(Entity, usize), usize> = HashMap::new();
@@ -439,12 +448,45 @@ fn gather<'a>(
                 groups.len() - 1
             }
         };
-        let machine = content.machine(port.state);
-        endpoints.push(Endpoint {
+        endpoints.extend(Endpoint::of(content, port, orders, group));
+    }
+    (keys, groups, endpoints)
+}
+
+/// When a port gets its turn to take an item, the first here first: see the
+/// module's docs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Turn {
+    /// A machine that uses it.
+    Machine,
+    /// Storage that's told to keep only some kinds.
+    Kept,
+    /// Other storage, by an `input`.
+    Storage,
+    /// A `store`.
+    Store,
+}
+
+impl Turn {
+    const ALL: [Self; 4] = [Self::Machine, Self::Kept, Self::Storage, Self::Store];
+}
+
+impl<'a> Endpoint<'a> {
+    /// The end `port` is, on slot group `group` of those being routed.
+    /// `None` for a port with no slots.
+    fn of(
+        content: &'a Content,
+        port: &MachinePortRef,
+        orders: &'a Query<&Orders>,
+        group: usize,
+    ) -> Option<Self> {
+        let (entity, index) = (port.entity?, port.slots?);
+        Some(Self {
             group,
             role: port.role,
             filter: port.item_filter(content),
-            machine: machine.map(|machine| (machine, index)),
+            machine: content.machine(port.state).map(|machine| (machine, index)),
+            orders: orders.get(entity).ok(),
             at: Some(PortAt {
                 machine: port.pos,
                 face: port.face,
@@ -452,18 +494,54 @@ fn gather<'a>(
                 group: index,
             }),
             room: None,
-        });
+        })
     }
-    (keys, groups, endpoints)
-}
 
-impl Endpoint<'_> {
     /// Whether it lets `item` through, and its machine takes it there if it
     /// has room.
     fn accepts(&self, content: &Content, item: ItemState) -> bool {
         self.filter.is_none_or(|filter| filter.passes(item))
             && (self.machine)
-                .is_none_or(|(machine, index)| content.slot_group_takes(machine, index, item))
+                .is_none_or(|(machine, index)| content.brings(machine, index, item, self.orders))
+    }
+
+    /// When it gets its turn to take an item.
+    fn turn(&self) -> Turn {
+        let kept = (self.orders.zip(self.machine))
+            .and_then(|(orders, (machine, group))| orders.kept(machine, group))
+            .is_some_and(|keep| keep.only.is_some());
+        let storage = (self.machine)
+            .and_then(|(machine, index)| machine.slots.get(index))
+            .is_some_and(|group| group.storage);
+        match self.role {
+            _ if kept => Turn::Kept,
+            PortRole::Store => Turn::Store,
+            // (Energy's aren't on an item network.)
+            PortRole::Input | PortRole::Output | PortRole::Produce | PortRole::Consume => {
+                if storage {
+                    Turn::Storage
+                } else {
+                    Turn::Machine
+                }
+            }
+        }
+    }
+
+    /// Whether another of `stack` may be sent to it, whose group holds
+    /// `there`, as full as `load`.
+    fn has_room(
+        &self,
+        content: &Content,
+        stack: &ItemStack,
+        there: &SlotGroup,
+        load: Load,
+    ) -> bool {
+        there.room_beside(content, stack, load) > 0
+            && (self.machine)
+                .and_then(|(machine, index)| {
+                    content.brings_up_to(machine, index, stack, self.orders, there)
+                })
+                .is_none_or(|more| more > 0)
     }
 }
 
@@ -479,7 +557,11 @@ fn to_send(content: &Content, groups: &[SlotGroup], endpoints: &[Endpoint]) -> O
                 continue;
             }
             let wanted = endpoints.iter().any(|taker| {
-                taker.role.takes() && taker.group != giver.group && taker.accepts(content, item)
+                taker.role.takes()
+                    && taker.group != giver.group
+                    && taker.accepts(content, item)
+                    // Were it empty: a recipe takes nothing that's worn.
+                    && groups[taker.group].slot_size(content, stack) > 0
             });
             let unsent = Unsent { item, wanted };
             if !wanted {
@@ -531,6 +613,7 @@ pub fn route_into(
     let takers: Vec<usize> = (0..endpoints.len())
         .filter(|&i| endpoints[i].role.takes())
         .collect();
+    let turns: Vec<Turn> = takers.iter().map(|&t| endpoints[t].turn()).collect();
     let mut moves = Vec::new();
     if givers.is_empty() || takers.is_empty() {
         return moves;
@@ -540,7 +623,8 @@ pub fn route_into(
     // taker the giver was kept from: its own group's, or, for a store,
     // other stores. (Room for a unique item is an empty slot, whatever its
     // data, and the weight to spare, so one stands for all that weigh as
-    // much, however many there are.)
+    // much, however many there are; but a worn one not for those as they're
+    // made, which go where it may not.)
     struct Refused {
         stack: ItemStack,
         store: bool,
@@ -576,23 +660,27 @@ pub fn route_into(
                         || is_unique(content, stack.item)
                             && !no.stack.is_loaded()
                             && !stack.is_loaded()
+                            && (no.stack.is_plain() || !stack.is_plain())
                             && no.stack.weight_each(content) <= stack.weight_each(content))
                         && (store || !no.store)
                         && no.own.is_none_or(|own| own == giver.group)
                 }) {
                     continue;
                 }
-                // Inputs first, then stores.
-                for stores in [false, true] {
+                for now in Turn::ALL {
                     for t in 0..takers.len() {
                         let t = (cursor.taker + t) % takers.len();
                         let taker = &endpoints[takers[t]];
-                        if (taker.role == PortRole::Store) != stores
+                        if turns[t] != now
                             || taker.group == giver.group
                             || (store && taker.role == PortRole::Store)
                             || !taker.accepts(content, stack.item)
-                            || rooms[taker.group].room_beside(content, stack, loads[taker.group])
-                                == 0
+                            || !taker.has_room(
+                                content,
+                                stack,
+                                &rooms[taker.group],
+                                loads[taker.group],
+                            )
                         {
                             continue;
                         }

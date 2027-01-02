@@ -6,7 +6,7 @@
 
 use bevy::{picking::hover::Hovered, prelude::*};
 
-use super::{MachineScreen, MachineSlot, moving};
+use super::{MachineScreen, MachineSlot, keeping, moving};
 use crate::{
     frame::RIGHT_COLUMNS,
     inventory_screen::{
@@ -43,7 +43,7 @@ pub struct GroupWeight(pub usize);
 
 /// The slots of slot group `group`, under its name and what it weighs.
 /// `alone` in a machine with nothing else to show. `take` as for
-/// [`super::group_section`].
+/// [`super::group_section`], and `storage` too.
 pub fn weight_section(
     row: &mut ChildSpawnerCommands,
     theme: &UiTheme,
@@ -51,9 +51,12 @@ pub fn weight_section(
     group: usize,
     alone: bool,
     take: Option<bool>,
+    storage: bool,
 ) {
     let (slot, gap) = (theme.slot_size, theme.slot_gap);
-    let rows = if alone { ROWS_ALONE } else { ROWS_BESIDE } as f32;
+    // What says which items tubes bring takes the room of a row.
+    let rows = if alone { ROWS_ALONE } else { ROWS_BESIDE } - usize::from(storage);
+    let rows = rows as f32;
     row.spawn(Node {
         flex_direction: FlexDirection::Column,
         row_gap: px(10),
@@ -96,6 +99,9 @@ pub fn weight_section(
             section
                 .spawn(middle)
                 .with_children(|middle| moving::take_button(middle, theme, group, made));
+        }
+        if storage {
+            keeping::keep_controls(section, theme, group);
         }
     });
 }

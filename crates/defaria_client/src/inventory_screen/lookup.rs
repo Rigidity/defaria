@@ -295,7 +295,8 @@ mod tests {
         let pickaxes = |inventory: &Inventory, whole: &[&str]| -> Vec<RecipeView> {
             let whole = whole.iter().map(|&file| file.to_owned()).collect();
             let views = lookup.views(content, inventory, Tab::Used, &whole, false);
-            (views.into_iter())
+            // Each is made by hand, and the same in an assembler.
+            (views.into_iter().filter(|view| view.who == "Assembler"))
                 .filter(|view| {
                     let makes = |id: &str| {
                         content

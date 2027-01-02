@@ -49,6 +49,7 @@ fn the_file_is_written_and_read_back() {
                 .into(),
         )],
         gone: vec![(IVec3::new(2, 2, 3), "gone:pipe[metal=gone:tin]".into())],
+        spans: vec![(IVec3::new(-3, 40, 7), IVec3::new(1, 2, 3))],
     };
     write(&WorldFiles::at_once(), &folder, &saved, &names);
     let mut back = read(&folder, content, &names).unwrap();
@@ -57,10 +58,11 @@ fn the_file_is_written_and_read_back() {
     want.conduits.sort_by_key(|(pos, _)| pos.to_array());
     assert_eq!(back, want);
     for bad in [
-        "{ format: 2, states: [], conduits: [] }",
-        "{ format: 1, states: [], conduits: [1, 2, 3] }",
-        "{ format: 1, states: [], conduits: [1, 2, 3, 0] }",
-        "{ format: 1, states: [\"fixture:wire\"], conduits: [1, 2, 3, 0], joined: [1] }",
+        "{ format: 3, states: [], conduits: [] }",
+        "{ format: 2, states: [], conduits: [1, 2, 3] }",
+        "{ format: 2, states: [], conduits: [1, 2, 3, 0] }",
+        "{ format: 2, states: [], conduits: [], spans: [1, 2, 3, 4, 5] }",
+        "{ format: 2, states: [\"fixture:wire\"], conduits: [1, 2, 3, 0], joined: [1] }",
         "not json",
     ] {
         std::fs::write(folder.join(CONDUITS_FILE), bad).unwrap();
@@ -69,7 +71,7 @@ fn the_file_is_written_and_read_back() {
     // A state that isn't a conduit any more is left out.
     std::fs::write(
         folder.join(CONDUITS_FILE),
-        "{ format: 1, states: [\"fixture:stone\"], conduits: [1, 2, 3, 0] }",
+        "{ format: 2, states: [\"fixture:stone\"], conduits: [1, 2, 3, 0] }",
     )
     .unwrap();
     assert_eq!(read(&folder, content, &names), Ok(SavedConduits::default()));
@@ -621,4 +623,125 @@ fn repeated_saves_keep_the_latest_conduits() {
         // The next save must write the file even without an edit.
         std::fs::remove_file(planet.join(CONDUITS_FILE)).unwrap();
     }
+}
+
+/// Cables are saved with the world, over the stretch nobody has loaded:
+/// back in it, they carry power, and the poles they're on are full again.
+#[test]
+fn cables_come_back_with_the_world() {
+    let folder = temp_folder("cables");
+    let mut first = app(Some(&folder), HOME);
+    let pole = block("power_pole");
+    let at = |x: i32| HOME.as_ivec3() + IVec3::X * x;
+    let lamp = at(10) + IVec3::X;
+    let voxels = [
+        (at(0) - IVec3::X, block("creative_generator")),
+        (at(0), pole),
+        (at(10), pole),
+        (lamp, block("powered_lamp")),
+    ];
+    set(&mut first, &voxels);
+    ticks(&mut first, 20);
+    let cables = |app: &App| -> Vec<(IVec3, IVec3)> {
+        app.world().resource::<Networks>().cables().collect()
+    };
+    let strung = cables(&first);
+    assert_eq!(strung.len(), 1);
+    assert!(lit(&first, lamp));
+    first.world_mut().write_message(AppExit::Success);
+    first.update();
+    drop(first);
+
+    let mut again = app(Some(&folder), HOME);
+    until(&mut again, "loaded", |app| loaded(app, lamp));
+    ticks(&mut again, 20);
+    assert_eq!(cables(&again), strung);
+    assert!(lit(&again, lamp));
+    // Gone for good with its pole.
+    set(&mut again, &[(at(10), BlockState::AIR)]);
+    assert_eq!(cables(&again), []);
+}
+
+/// The cable between two poles of a mod that's gone for a while is there
+/// again with it, unless something's built over one.
+#[test]
+fn poles_no_mod_defines_come_back_with_their_cable() {
+    gone_poles_come_back("remembered-gone-poles", false);
+}
+
+#[test]
+fn a_cable_goes_with_a_missing_pole_thats_built_over() {
+    gone_poles_come_back("remembered-built-over-poles", true);
+}
+
+fn gone_poles_come_back(name: &str, built_over: bool) {
+    let folder = temp_folder(name);
+    let with = test_content(&[(
+        "blocks/pole.json5",
+        r#"{
+            name: "Pole", model: "fixture:cube", textures: { all: "fixture:crate_side" },
+            properties: { connect: { connections: true } },
+            conduit: { network: "fixture:electric", capacity: 0, throughput: 100,
+                       spans: { reach: 12, texture: "fixture:crate_side" } },
+        }"#,
+    )]);
+    let pole = with.default_state("test:pole").unwrap();
+    let ends = [IVec3::new(2, 40, Z), IVec3::new(10, 40, Z)];
+    let cables = |app: &App| -> Vec<_> { app.world().resource::<Networks>().cables().collect() };
+    let exit = |mut app: App| {
+        app.world_mut().write_message(AppExit::Success);
+        app.update();
+    };
+    let mut app = app_with(with.clone(), Some(&folder), HOME);
+    set(&mut app, &ends.map(|pos| (pos - IVec3::Y, block("stone"))));
+    set(&mut app, &ends.map(|pos| (pos, pole)));
+    ticks(&mut app, 5);
+    assert_eq!(cables(&app), [(ends[0], ends[1])]);
+    exit(app);
+
+    // Without them, in land that's saved again.
+    let mut app = self::app(Some(&folder), HOME);
+    assert!(cables(&app).is_empty());
+    let over = if built_over {
+        ends[1]
+    } else {
+        IVec3::new(5, 42, Z)
+    };
+    set(&mut app, &[(over, block("stone"))]);
+    ticks(&mut app, 5);
+    exit(app);
+
+    let app = self::app(Some(&folder), HOME);
+    let left = usize::from(!built_over);
+    assert_eq!(remembered(&app).gone_spans.len(), left);
+    exit(app);
+
+    let mut app = app_with(with, Some(&folder), HOME);
+    ticks(&mut app, 5);
+    assert_eq!(cables(&app).len(), left);
+}
+
+/// A cable a player took down is still down when the world's opened again.
+#[test]
+fn a_cable_taken_down_stays_down() {
+    let folder = temp_folder("cable-down");
+    let mut first = app(Some(&folder), HOME);
+    let pole = block("power_pole");
+    let at = |x: i32| HOME.as_ivec3() + IVec3::X * x;
+    set(&mut first, &[(at(0), pole), (at(10), pole)]);
+    ticks(&mut first, 20);
+    let cables = |app: &App| app.world().resource::<Networks>().cables().count();
+    assert_eq!(cables(&first), 1);
+    (first.world_mut().resource_mut::<SpanEdits>()).take_down(at(0), at(10));
+    ticks(&mut first, 5);
+    assert_eq!(cables(&first), 0);
+    first.world_mut().write_message(AppExit::Success);
+    first.update();
+    drop(first);
+
+    let mut again = app(Some(&folder), HOME);
+    until(&mut again, "loaded", |app| loaded(app, at(10)));
+    ticks(&mut again, 20);
+    assert!(again.world().resource::<Networks>().has(at(10)));
+    assert_eq!(cables(&again), 0);
 }

@@ -3,6 +3,64 @@
 Choices made deliberately simple for now, with what's wrong with them and
 what should replace them. Newest first.
 
+## Automation: cables, local limits, chosen recipes and sorting crates (2027-01-01)
+
+**Context.** Machines worked one at a time, but joining them up didn't
+scale: power only went along the ground, one thin wire slowed every machine
+on its network, nothing made what the player makes by hand, every crate
+took everything, and nothing in the world showed which way a line ran.
+
+**Decision.** The user had all of it put in the base game after seeing it as
+a trial mod (2027-01-02), to tune once they've played it. They settled three
+things on their own: each wire limits its own stretch; a block built through
+a cable leaves it up; and solar panels make 200 W. What a Power Pole and a
+Fabricator cost, carry and use is a first guess.
+
+- *Cables* (`conduit.spans`) are edges of the same networks wires make
+  (`network/spans.rs`), so merging, splitting, freezing and saving are
+  theirs too. Only energy networks have them.
+- *Each wire limits what goes through it* (`network/routing.rs`),
+  which replaces "capped by its weakest wire" below. While everything
+  moved fits through the weakest conduit, which is nearly always, nothing's
+  routed and the old rules give the answer; past that, the network is boiled
+  down to its joints and runs and solved by augmenting paths, all lines
+  together within a fixed amount of work a tick (`routing::WORK`), each at
+  most half of what's left. One that would take more goes by its weakest
+  wire, as it did before. Nothing tells
+  the player that: it takes a floor of hundreds of wires.
+- *A machine told what to make* (`recipes.choose`) and *storage told what
+  to keep* (`storage`) go by one part, `Orders`, set on the machine's
+  screen.
+- *What a wrench says of cables* ("Cable strung", "Use the wrench on
+  another") is in the engine, as its other words are (`wrench.rs`,
+  `looked_at.rs`), so a mod with vines and a pruner says cables and wrench
+  too. Names in `spans`, for what it strings, would replace them.
+- *Lines are marked* for a player with a wrench or a conduit in hand
+  (`server/line_view.rs`, for networks with a `color`), at most four times
+  a second and only near them.
+- *A separator's rock* comes out of its left and right, and only what was in
+  it below, so neither needs sorting. One built before this, emptied only
+  from below, stops once it's full of rock, until a tube joins its side.
+
+**What's wrong with it.** The way power takes is the shortest with room,
+not what electricity does, and the arrows show one way of several that
+would do. A cable is drawn as one thing between two voxels, not the land it
+crosses, so nothing notices a block put in its way later. Fluid
+networks are still one tank limited by their slowest pipe. A chosen
+recipe's own parts aren't made for it: a Fabricator needs another for each
+step. Crates keep to kinds they've been shown, not tags.
+Tubes still can't be told to go one way, and there's no signal to
+turn a machine off. Pumps use no power. Scripts can't read or set what a
+machine's told (`Orders`), or string cables: a `machine.orders` table and a
+call for cables should come with the first script that wants them. The
+numbers a crate's **Up to** steps through (`STEPS` in
+`machine_screen/keeping.rs`) are the screen's, the same for every mod; a
+field to type one in would do away with them.
+
+**When to revisit.** Once the user has played it, for what things cost and
+make, and whether the steps (wire, then poles, then a Fabricator) come at the
+right time.
+
 ## Crafting asks for a result, which the client splits by recipe (2027-01-01)
 
 **Context.** Several hand recipes can make the same thing: a metal's chunks
@@ -4125,6 +4183,9 @@ shows up in saving.
 overlapping recipes.
 
 ## Power is one pool per network, capped by its weakest wire, in joules and watts (2026-11-26)
+
+Since 2027-01-01 each wire caps only what goes through it: see "Automation"
+at the top.
 
 **Context.** Before the energy solver (#112), the spike (#110) had to
 decide how much electrical detail the game has: one pool per network,

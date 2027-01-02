@@ -276,6 +276,13 @@ pub(super) fn add_block(
                     .as_ref()
                     .map(|conduit| conduit.value(&properties, value_index, values, content))
                     .transpose()?;
+                if let Some(spans) = (state.conduit.as_mut()).and_then(|own| own.spans.as_mut())
+                    && let Some(own) = block.conduit.as_ref().and_then(|own| own.spans.as_ref())
+                {
+                    spans.texture = textures
+                        .bake_ref(&own.texture, values, &def.namespace, content)
+                        .map_err(|error| format!("conduit `spans`: {error}"))?;
+                }
                 state.machine = machine
                     .as_ref()
                     .map(|machine| {

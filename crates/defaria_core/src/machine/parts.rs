@@ -548,6 +548,10 @@ pub struct SlotGroup {
     /// Whether items with something packed in them go in: not where it
     /// would be used up with them, as a recipe's ingredient or fuel.
     pub loaded: bool,
+    /// Whether only items as they're made go in ([`ItemStack::is_plain`]):
+    /// a recipe's ingredients, whose wear or fluid what it makes wouldn't
+    /// have.
+    pub plain: bool,
 }
 
 /// How full a [`SlotGroup`] is, to ask about many items without weighing it
@@ -581,13 +585,17 @@ impl SlotGroup {
             max_weight: spec.max_weight,
             nesting: spec.nesting,
             loaded: spec.loaded,
+            plain: spec.plain,
         }
     }
 
     /// How many of `stack`'s item one of its slots holds: none of what's
     /// too many containers deep, or holds something it can't take.
     pub fn slot_size(&self, content: &Content, stack: &ItemStack) -> u32 {
-        if too_deep(content, stack, self.nesting) || (stack.is_loaded() && !self.loaded) {
+        if too_deep(content, stack, self.nesting)
+            || (stack.is_loaded() && !self.loaded)
+            || (self.plain && !stack.is_plain())
+        {
             return 0;
         }
         match self.max_weight {

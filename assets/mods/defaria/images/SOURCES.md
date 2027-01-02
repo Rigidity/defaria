@@ -231,3 +231,4 @@ machines share the pump's housing to show that they work with pipes.
 | `can_shell.png`, `can_level.png` | Draft `tools/container-water-canister_1` (Retro Diffusion `rd_craft__item`, request `d055605f-258d-4ec3-9cb3-65929041aad6`), via `scripts/split-layers.py watering_can` | 2026-12-31 |
 | `basin_rim.png`, `basin_inlet.png` | Draft `machines/ceramic-water-purifier_2_front` (Retro Diffusion `rd_craft__block`, request `04269076-5add-4bb6-8d3c-1712e0cf5533`), via `scripts/split-layers.py rain_basin` | 2026-12-31 |
 | `spray_head.png` | Draft `machines/ceramic-pump-grate_2_front` (Retro Diffusion `rd_craft__block`, request `379cc2d5-b5b4-4563-8f5a-d69c2af83e77`), via `scripts/split-layers.py spray_head` | 2026-12-31 |
+| `fabricator_front.png`, `fabricator_window.png` | Draft `machines/ceramic-assembler-claw_2_front` (Retro Diffusion `rd_craft__block`), via `scripts/split-layers.py fabricator_front` | 2027-01-01 |

@@ -130,7 +130,7 @@ impl ItemQuery {
 
     /// The crafting grid groups item states, so allow searching for the
     /// values listed beside the name as well as those in the name itself.
-    pub(super) fn matches_recipe(&self, content: &Content, item: ItemState) -> bool {
+    pub(crate) fn matches_recipe(&self, content: &Content, item: ItemState) -> bool {
         if self.words.is_empty() {
             return self.matches_filters(content, item);
         }

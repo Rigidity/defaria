@@ -10,8 +10,11 @@
 //! movement: the client predicts it, and the server steps it from the
 //! client's inputs ([`movement`]).
 
+pub mod cables;
+pub mod line_view;
 pub mod looked_at;
 pub(crate) mod movement;
+mod orders;
 pub(crate) mod replication;
 pub(crate) mod sides;
 
@@ -23,11 +26,12 @@ use crate::{
     block_entity::BlockEntities,
     mining::SwitchTools,
     ship::OpenShip,
+    stats::Dead,
     streaming::{ChunkLoader, ChunkUnloaded, Chunks, loader_chunk},
     tool_heat::ToolHeated,
 };
 use defaria_core::{
-    content::Content,
+    content::{Content, Machine},
     effect::{BlockEffect, ParticlesAt, SoundAt},
     game_mode::GameMode,
     hotbar::{ActiveSlot, HOTBAR_SLOTS, Hotbar, SlotEdit},
@@ -35,14 +39,14 @@ use defaria_core::{
     inventory::{Inventory, transfer::transfer},
     light::ChunkLight,
     machine::{
-        Burning, EnergyBuffer, MachineActive, MachineStatus, Slots, Tanks,
+        Burning, EnergyBuffer, MachineActive, MachineStatus, Orders, Slots, Tanks,
         exchange::{all_out_of_machine, can_put, into_machine_from, out_of_machine},
         has_screen,
     },
     mining::{HitBlocked, Mining},
     net::{Bind, ClientMessage, MachineContents, PlayerState, ServerLink, ServerMessage, Transfer},
     physics::Body,
-    player::{Look, MovedByInputs, player},
+    player::{Eyes, Look, MovedByInputs, player},
     recipe::RecipeProgress,
     replication::{Kind, Replicated},
     streaming::{Reach, StreamingSettings, StreamingStatus},
@@ -83,7 +87,7 @@ impl Plugin for ServerNetPlugin {
                         note_pauses,
                         take_uses.after(movement::move_by_inputs),
                     ),
-                    sides::apply,
+                    (sides::apply, orders::apply),
                     close_screens,
                     pause_with_players,
                 )
@@ -462,6 +466,7 @@ fn apply_transfers(
     voxels: Voxels,
     mut players: Query<(&Connection, &mut Inventory, Option<&GameMode>, &mut Hotbar)>,
     mut machines: Query<&mut Slots>,
+    orders: Query<&Orders>,
 ) {
     for (connection, mut inventory, mode, mut hotbar) in &mut players {
         for message in &connection.inbox {
@@ -504,6 +509,7 @@ fn apply_transfers(
                             &mut inventory,
                             &mut slots,
                             machine,
+                            index.get(pos).and_then(|e| orders.get(e).ok()),
                             kind,
                             *count,
                             *first,
@@ -566,6 +572,7 @@ fn apply_transfers(
                             slots.move_between(
                                 &content,
                                 Some(machine),
+                                index.get(pos).and_then(|e| orders.get(e).ok()),
                                 *group,
                                 *slot,
                                 *to,
@@ -1043,8 +1050,23 @@ fn send_look(mut commands: Commands, mut players: Query<(Entity, &mut Connection
     }
 }
 
+/// How much further than they can reach a player may be from the block
+/// whose screen they have open, in blocks: they may have jumped to open it,
+/// or be carried a little by water.
+const LEEWAY: f64 = 2.0;
+
+/// Whether a player with their eyes here may go on using the screen of the
+/// block at `pos`.
+fn in_reach(content: &Content, eyes: bevy::math::DVec3, pos: IVec3) -> bool {
+    let min = pos.as_dvec3();
+    let apart = eyes.distance(eyes.clamp(min, min + bevy::math::DVec3::ONE));
+    apart <= f64::from(content.player_rules().reach) + LEEWAY
+}
+
 /// Sends a client with a machine's screen open what the machine holds
-/// when it changes, and closes the screen when the machine goes.
+/// when it changes, and closes the screen when the machine goes or the
+/// player dies or is taken out of its reach: what they ask of it then is
+/// refused.
 fn send_machine_contents(
     content: Res<Content>,
     voxels: Voxels,
@@ -1057,18 +1079,22 @@ fn send_machine_contents(
         Option<&MachineActive>,
         Option<&Burning>,
         Option<&MachineStatus>,
+        Option<&Orders>,
     )>,
-    mut connections: Query<&mut Connection>,
+    mut connections: Query<(&mut Connection, Option<Eyes>, Has<Dead>)>,
 ) {
-    for mut connection in &mut connections {
+    for (mut connection, eyes, dead) in &mut connections {
         let Some((pos, last)) = connection.machine.clone() else {
             continue;
         };
-        let machine = voxels
-            .get(pos)
-            .is_some_and(|state| content.machine(state).is_some());
+        let near = eyes.is_none_or(|eyes| in_reach(&content, eyes.transform().translation, pos));
+        let machine = !dead
+            && near
+            && voxels
+                .get(pos)
+                .is_some_and(|state| content.machine(state).is_some());
         let parts = index.get(pos).and_then(|entity| parts.get(entity).ok());
-        let (true, Some((slots, tanks, energy, progress, active, burning, status))) =
+        let (true, Some((slots, tanks, energy, progress, active, burning, status, orders))) =
             (machine, parts)
         else {
             connection.machine = None;
@@ -1083,6 +1109,7 @@ fn send_machine_contents(
             active: active.copied(),
             burning: burning.cloned(),
             status: status.cloned(),
+            orders: orders.cloned(),
         };
         if !contents.identical(&last) {
             connection.machine = Some((pos, contents.clone()));

@@ -1,0 +1,40 @@
+// Carries power through the air: a cable is strung to the nearest pole as
+// it's placed, and with a wrench from one to another. Wires join its
+// sides, and another pole on it makes a mast, whose cables hang from the
+// top.
+{
+  name: "{metal} Power Pole",
+  properties: {
+    metal: { materials: "#metal", default: "copper" },
+    connect: { connections: true },
+  },
+  textures: {
+    all: { texture: "wire", materials: { metal: "{metal}" } },
+    wire: { texture: "wire", materials: { metal: "{metal}" } },
+  },
+  parts: [
+    { model: "power_pole" },
+    { when: { up: "false" }, model: "power_pole_arm" },
+    // To what's beside it: a wire on the ground, or a machine.
+    { when: { north: "true" }, model: "power_pole_side" },
+    { when: { south: "true" }, model: "power_pole_side", rotate: [0, 180, 0] },
+    { when: { east: "true" }, model: "power_pole_side", rotate: [0, 270, 0] },
+    { when: { west: "true" }, model: "power_pole_side", rotate: [0, 90, 0] },
+  ],
+  hardness: { base: 0.2, materials: { metal: 1 } },
+  weight: { base: 0.2, materials: { metal: 1 } },
+  category: "building",
+  conduit: {
+    network: "electric",
+    capacity: 0,
+    throughput: { base: 4000, stat: "conductivity", materials: { metal: 1 } },
+    spans: {
+      reach: 12,
+      most: 3,
+      at: [0.5, 0.875, 0.5],
+      texture: { texture: "wire", materials: { metal: "{metal}" } },
+      thickness: 0.07,
+      sag: 0.06,
+    },
+  },
+}

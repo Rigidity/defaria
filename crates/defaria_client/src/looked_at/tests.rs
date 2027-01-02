@@ -99,6 +99,7 @@ fn held_back() -> PowerLine {
         capacity: 100_000,
         state: LineState::HeldBack,
         weakest: Some((IVec3::new(3, 0, 0), iron)),
+        no_cables: None,
     }
 }
 
@@ -140,9 +141,9 @@ fn a_wire_says_how_its_line_is_doing() {
     assert_eq!(
         words("wire", wire(held_back())),
         [
-            "Can't carry enough",
+            "Its line can't carry enough",
             "Held back by Iron Wire, 6 blocks west",
-            "Carries: 680 W of 680 W",
+            "Through it: 680 W of 680 W",
             "Needed: 2 kW",
             "Made: 680 W",
             "Stored: 0 J of 100 kJ",
@@ -151,7 +152,7 @@ fn a_wire_says_how_its_line_is_doing() {
     let mut at_it = held_back();
     at_it.weakest = at_it.weakest.map(|(_, state)| (IVec3::new(9, 0, 0), state));
     let said = words("wire", wire(at_it));
-    assert_eq!(said[1], "This is its weakest part");
+    assert_eq!(said[1], "This is full");
     // Too little made, on a line that could carry more.
     let too_little = PowerLine {
         limit: 1000,
@@ -171,7 +172,7 @@ fn a_wire_says_how_its_line_is_doing() {
         limit: 1000,
         ..default()
     };
-    assert_eq!(words("wire", wire(idle)), ["Carries: 0 W of 1 kW"]);
+    assert_eq!(words("wire", wire(idle)), ["Through it: 0 W of 1 kW"]);
 }
 
 /// What's said of the block at (9, 0, 0).
@@ -602,4 +603,81 @@ fn what_does_not_fit_above_the_crosshair_is_left_out() {
     let most = [&[&status; 3][..], &[&meter; 6]].concat();
     assert_eq!(fits(&most, 0.0), 7);
     assert_eq!(fits(&most, 1000.0), 0);
+}
+
+/// A pole that's strung to nothing says what strings it.
+#[test]
+fn a_pole_with_no_cables_says_so() {
+    let line = PowerLine {
+        no_cables: Some(16),
+        limit: 1000,
+        ..default()
+    };
+    assert_eq!(
+        words("power_pole", wire(line))[0],
+        "No cables: use a wrench on this and another within 16 blocks"
+    );
+}
+
+/// A crate that's told what to keep says which kinds, and how many of each.
+#[test]
+fn a_crate_says_what_its_told_to_keep() {
+    let kinds = ["fixture:stone", "fixture:planks", "fixture:glass"]
+        .map(|id| fixture().default_item(id).unwrap());
+    let [stone, planks, _] = kinds.map(|item| fixture().item_name(item).unwrap());
+    let says = |only, most| {
+        let keeps = Some(defaria_core::looked_at::Keeps { only, most });
+        let of = machine(MachineDoing { keeps, ..default() });
+        words("store", of)
+    };
+    let one = says(Some((kinds[..1].to_vec(), 0)), Some(10));
+    assert_eq!(
+        one[..2],
+        [format!("Only: {stone}"), "Up to: 10 of each".into()]
+    );
+    let many = says(Some((kinds.to_vec(), 4)), None);
+    assert_eq!(many[0], format!("Only: {stone}, {planks} and 5 more"));
+    let gone = says(Some((Vec::new(), 1)), None);
+    assert_eq!(gone[0], "Only: Nothing there is now");
+    assert!(!says(None, Some(5)).iter().any(|line| line.contains("Only")));
+}
+
+/// A machine that's told what to make says what, what it still needs for
+/// it, and that its line has no power before it has anything to make.
+#[test]
+fn a_machine_says_what_its_told_to_make_and_what_it_waits_for() {
+    let [stick, planks] =
+        ["fixture:stick", "fixture:planks"].map(|id| fixture().default_item(id).unwrap());
+    let name = |item| fixture().item_name(item).unwrap();
+    let says = |status, lacks, more_lacks, stored| {
+        let of = machine(MachineDoing {
+            progress: Some(RecipeProgress {
+                status,
+                ..default()
+            }),
+            energy: Some(EnergyBuffer {
+                stored,
+                capacity: 1000,
+                ..default()
+            }),
+            makes: Some(defaria_core::looked_at::Chosen {
+                item: stick,
+                lacks,
+                more_lacks,
+            }),
+            line: Some(default()),
+            ..default()
+        });
+        words("assembler", of)
+    };
+    let waiting = says(RecipeStatus::Idle, Some((planks, 2)), 0, 500);
+    let makes = format!("Makes: {}", name(stick));
+    let waits = format!("Waiting for 2 {}", name(planks));
+    assert_eq!(waiting[..2], [makes.clone(), waits.clone()]);
+    let both = says(RecipeStatus::Idle, Some((planks, 2)), 1, 500);
+    assert_eq!(both[1], format!("{waits} and 1 other item"));
+    let full = says(RecipeStatus::OutputFull, Some((planks, 2)), 0, 500);
+    assert_eq!(full[..2], [makes.clone(), "Output full".to_owned()]);
+    let dark = says(RecipeStatus::Idle, None, 0, 0);
+    assert_eq!(dark[..2], [makes, "No power on its line".to_owned()]);
 }

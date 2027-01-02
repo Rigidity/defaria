@@ -820,7 +820,7 @@ impl Call<'_, '_, '_> {
                     .voxels
                     .get(pos)
                     .and_then(|state| content.machine(state));
-                lua.pack(slots.move_between(content, machine, a, index, b, want))?
+                lua.pack(slots.move_between(content, machine, None, a, index, b, want))?
             }
             _ => unreachable!("not a machine op"),
         })

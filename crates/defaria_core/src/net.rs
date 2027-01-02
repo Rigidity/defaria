@@ -23,6 +23,7 @@ use bevy::prelude::*;
 
 use crate::{
     block_entity::Value,
+    cables::Cable,
     chat::{ChatLine, CommandReply},
     content::{BlockState, ItemState},
     crafting::CraftView,
@@ -30,8 +31,9 @@ use crate::{
     hotbar::{ActiveSlot, HOTBAR_SLOTS, Hotbar, SlotEdit},
     inventory::{Inventory, ItemStack},
     light::ChunkLight,
+    line_view::LineView,
     looked_at::LookedAt,
-    machine::{Burning, EnergyBuffer, MachineActive, MachineStatus, Slots, Tanks},
+    machine::{Burning, EnergyBuffer, MachineActive, MachineStatus, Orders, Slots, Tanks},
     player::{Controls, Look, Motion},
     recipe::RecipeProgress,
     replication::{EntityPose, Kind, Pose},
@@ -90,6 +92,12 @@ pub enum ClientMessage {
     SetSide {
         pos: IVec3,
         change: Option<crate::machine::sides::Side>,
+    },
+    /// Tell the machine at this voxel, whose screen is open, what to do
+    /// with items.
+    Order {
+        pos: IVec3,
+        order: crate::machine::Order,
     },
     /// Launch from the controller the player has open. Everything aboard and
     /// the cost are decided on the server.
@@ -358,6 +366,16 @@ pub enum ServerMessage {
     /// What the server knows of the block the player looks at, when it
     /// changes: `None` once that's nothing.
     LookedAt(Option<LookedAt>),
+    /// The lines on what the player looks at while they hold what works on
+    /// them (`line_view`), when it changes: `None` once there are none.
+    LineView(Option<LineView>),
+    /// Every cable with an end in a chunk the client has, when that
+    /// changes, and the pole the player has picked with a wrench, to string
+    /// one from.
+    Cables {
+        cables: Vec<Cable>,
+        picked: Option<IVec3>,
+    },
     /// A replicated entity (`replication`) came into the client's range:
     /// which (its id, for as long as it's in range), what kind, and where.
     Spawn { id: u64, kind: Kind, pose: Pose },
@@ -558,6 +576,7 @@ pub struct MachineContents {
     pub active: Option<MachineActive>,
     pub burning: Option<Burning>,
     pub status: Option<MachineStatus>,
+    pub orders: Option<Orders>,
 }
 
 impl MachineContents {
@@ -1228,6 +1247,30 @@ mod tests {
             ServerMessage::Graves(vec![IVec3::new(-3, 70, 12), IVec3::ZERO]),
             ServerMessage::Clues(crate::clue::ClueLog(["fixture:plaque".to_string()].into())),
             ServerMessage::ReadClue("fixture:plaque".into()),
+            ServerMessage::LineView(Some(crate::line_view::LineView {
+                lines: vec![crate::line_view::Line {
+                    network: 1,
+                    runs: vec![crate::line_view::LineRun {
+                        path: vec![IVec3::ZERO, IVec3::new(5, 0, 0)],
+                        way: -1,
+                    }],
+                    moving: true,
+                    trouble: vec![IVec3::X],
+                }],
+                ports: vec![crate::line_view::LinePort {
+                    pos: IVec3::NEG_X,
+                    face: Direction::East,
+                    network: 1,
+                    role: PortRole::Output,
+                    joined: true,
+                }],
+            })),
+            ServerMessage::Cables {
+                cables: vec![crate::cables::Cable {
+                    ends: [IVec3::ZERO, IVec3::new(0, 3, 12)].map(|pos| (pos, block("power_pole"))),
+                }],
+                picked: Some(IVec3::ZERO),
+            },
             ServerMessage::Notice {
                 replaces: false,
                 heading: "Signal found".into(),
@@ -1333,6 +1376,13 @@ mod tests {
                 with: part.clone(),
             }),
             ClientMessage::ChangeParts(PartsChange::TakeApart { tool: 5 }),
+            ClientMessage::Order {
+                pos: IVec3::new(1, -2, 3),
+                order: crate::machine::Order::Only {
+                    group: 1,
+                    kinds_in_it: true,
+                },
+            },
             ClientMessage::Craft {
                 recipe: "fixture:planks".into(),
                 count: 3,

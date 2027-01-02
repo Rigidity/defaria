@@ -26,22 +26,25 @@ use defaria_core::{
     world::Chunk,
 };
 
-fn v(x: i32, y: i32, z: i32) -> IVec3 {
+pub(in crate::server) fn v(x: i32, y: i32, z: i32) -> IVec3 {
     IVec3::new(x, y, z)
 }
 
-fn iron_wire() -> BlockState {
+pub(in crate::server) fn iron_wire() -> BlockState {
     fixture()
         .block_state("fixture:wire", &[("metal", "fixture:iron")])
         .unwrap()
 }
 
 /// A world with these blocks, and a player in it looking at nothing.
-fn app(voxels: Vec<(IVec3, BlockState)>) -> (App, ClientLink) {
+pub(in crate::server) fn app(voxels: Vec<(IVec3, BlockState)>) -> (App, ClientLink) {
     app_in(fixture().clone(), voxels)
 }
 
-fn app_in(content: Content, voxels: Vec<(IVec3, BlockState)>) -> (App, ClientLink) {
+pub(in crate::server) fn app_in(
+    content: Content,
+    voxels: Vec<(IVec3, BlockState)>,
+) -> (App, ClientLink) {
     let mut app = chunk_app(content, Duration::from_millis(10));
     // What streaming gives the solvers, which save what they hold.
     app.init_resource::<ChunksSaving>()
@@ -56,6 +59,8 @@ fn app_in(content: Content, voxels: Vec<(IVec3, BlockState)>) -> (App, ClientLin
         ItemNetworkPlugin,
         RecipePlugin,
         LookedAtPlugin,
+        crate::server::line_view::LineViewPlugin,
+        crate::server::cables::CablesPlugin,
     ));
     insert_chunk(&mut app, IVec3::ZERO, Chunk::default());
     app.update();
@@ -82,12 +87,16 @@ fn app_in(content: Content, voxels: Vec<(IVec3, BlockState)>) -> (App, ClientLin
 
 /// Turns the player to look down at the floor of the voxel at `pos` from
 /// the south, and says what they're told on the next frame.
-fn look_at(app: &mut App, client: &mut ClientLink, pos: IVec3) -> Option<Option<LookedAt>> {
+pub(in crate::server) fn look_at(
+    app: &mut App,
+    client: &mut ClientLink,
+    pos: IVec3,
+) -> Option<Option<LookedAt>> {
     look_at_height(app, client, pos, 0.03)
 }
 
 /// [`look_at`], but this far above the floor.
-fn look_at_height(
+pub(in crate::server) fn look_at_height(
     app: &mut App,
     client: &mut ClientLink,
     pos: IVec3,
@@ -118,6 +127,40 @@ fn machine(app: &mut App, client: &mut ClientLink, pos: IVec3) -> MachineDoing {
     match look_at(app, client, pos).unwrap().unwrap().doing {
         Doing::Machine(machine) => *machine,
         other => panic!("{other:?}"),
+    }
+}
+
+/// A pole that joins nothing yet says how far a cable can go from it; one
+/// that's strung, or joins two things by its sides, doesn't.
+#[test]
+fn a_pole_that_does_nothing_says_so() {
+    let pole = block("power_pole");
+    let (at, top) = (v(4, 4, 4), v(4, 5, 4));
+    let reach = fixture().spans(pole).map(|spans| spans.reach);
+    let generator = (v(3, 4, 4), block("creative_generator"));
+    for (others, expected) in [
+        (vec![], reach),
+        (vec![generator], reach),
+        (vec![generator, (v(5, 4, 4), block("assembler"))], None),
+        (
+            vec![(v(3, 4, 4), iron_wire()), (v(5, 4, 4), iron_wire())],
+            None,
+        ),
+        (vec![(v(12, 4, 4), pole)], None),
+        // A mast, looked at by its foot: what its poles join is what counts,
+        // and not that they join each other.
+        (vec![(top, pole)], reach),
+        (vec![(top, pole), generator], reach),
+        (
+            vec![(top, pole), generator, (v(5, 5, 4), block("assembler"))],
+            None,
+        ),
+        (vec![(top, pole), (v(12, 4, 4), pole)], None),
+    ] {
+        let voxels = [vec![(at, pole)], others.clone()].concat();
+        let (mut app, mut client) = app(voxels);
+        let line = wire(&mut app, &mut client, at);
+        assert_eq!(line.no_cables, expected, "{others:?}");
     }
 }
 
@@ -161,28 +204,38 @@ fn told(client: &mut ClientLink) -> Option<Option<LookedAt>> {
         .next_back()
 }
 
-/// Ten lamps on a copper wire with two iron pieces in it: the line is
-/// short, and says by how much and where the nearest iron is; the last lamp
-/// is short too, and the first isn't.
+/// Ten lamps past two iron pieces in a copper wire, and one before them:
+/// the line is short, and says by how much and which iron is the nearest;
+/// the last lamp is short too, and the one before them isn't. Each wire
+/// says what goes through it.
 #[test]
 fn a_line_says_what_holds_it_back() {
     let mut voxels = vec![(v(2, 4, 4), block("creative_generator"))];
     voxels.extend((3..13).map(|x| (v(x, 4, 4), block("wire"))));
-    voxels.extend([(v(7, 4, 4), iron_wire()), (v(11, 4, 4), iron_wire())]);
-    voxels.extend((3..13).map(|x| (v(x, 5, 4), block("powered_lamp"))));
+    voxels.extend([(v(5, 4, 4), iron_wire()), (v(7, 4, 4), iron_wire())]);
+    voxels.push((v(3, 5, 4), block("powered_lamp")));
+    voxels.extend(
+        [5, 3]
+            .into_iter()
+            .flat_map(|y| (8..13).map(move |x| v(x, y, 4)))
+            .map(|at| (at, block("powered_lamp"))),
+    );
     let (mut app, mut client) = app(voxels);
 
     let line = wire(&mut app, &mut client, v(3, 4, 4));
-    assert_eq!((line.carried, line.limit), (170, 170));
-    assert_eq!((line.made, line.needed), (170, 200));
+    assert_eq!((line.carried, line.limit), (190, 1000));
+    assert_eq!((line.made, line.needed), (190, 220));
     assert_eq!(line.state, LineState::HeldBack);
     let (at, weakest) = line.weakest.unwrap();
-    assert_eq!(at, v(7, 4, 4));
+    assert_eq!(at, v(5, 4, 4));
     assert_eq!(fixture().state(weakest).name, "Iron Wire");
+    let line = wire(&mut app, &mut client, v(7, 4, 4));
+    assert_eq!((line.carried, line.limit), (170, 170));
     let line = wire(&mut app, &mut client, v(12, 4, 4));
-    assert_eq!(line.weakest.unwrap().0, v(11, 4, 4));
+    assert!(line.carried < 40, "only the last lamps'");
+    assert_eq!(line.weakest.unwrap().0, v(7, 4, 4));
 
-    let last = machine(&mut app, &mut client, v(12, 5, 4));
+    let last = machine(&mut app, &mut client, v(12, 3, 4));
     assert!(last.line.is_some());
     let power = last.power.unwrap();
     assert_eq!(power.needed, 20);
@@ -194,7 +247,7 @@ fn a_line_says_what_holds_it_back() {
     // Mended, it's not said to be held back for what it did before.
     app.world_mut()
         .run_system_once(|mut world: Voxels| {
-            for x in [7, 11] {
+            for x in [5, 7] {
                 assert!(world.set(v(x, 4, 4), block("wire")));
             }
         })
@@ -204,6 +257,30 @@ fn a_line_says_what_holds_it_back() {
     }
     let line = wire(&mut app, &mut client, v(3, 4, 4));
     assert_eq!((line.state, line.limit), (LineState::Fine, 1000));
+}
+
+/// Two weak wires side by side both say what they carry: as much as they
+/// can, where one wouldn't do.
+#[test]
+fn wires_side_by_side_each_say_what_they_carry() {
+    let mut voxels = vec![(v(2, 4, 4), block("creative_generator"))];
+    voxels.extend((3..14).map(|x| (v(x, 4, 4), block("wire"))));
+    // Another way from 5 to 7.
+    let round = [v(5, 4, 5), v(5, 4, 6), v(7, 4, 6), v(7, 4, 5)];
+    voxels.extend(round.map(|pos| (pos, block("wire"))));
+    let weak = [v(6, 4, 4), v(6, 4, 6)];
+    voxels.extend(weak.map(|pos| (pos, iron_wire())));
+    for (y, z) in [(5, 4), (3, 4), (4, 3), (4, 5)] {
+        voxels.extend((8..14).map(|x| (v(x, y, z), block("powered_lamp"))));
+    }
+    let (mut app, mut client) = app(voxels);
+    for pos in weak {
+        let line = wire(&mut app, &mut client, pos);
+        assert_eq!((line.carried, line.limit), (170, 170), "{pos}");
+        assert_eq!(line.weakest.unwrap().0, pos);
+    }
+    let line = wire(&mut app, &mut client, v(4, 4, 4));
+    assert_eq!((line.carried, line.needed), (340, 480));
 }
 
 /// Stops the machine at `pos`, as when no player's near enough for it to
@@ -255,7 +332,11 @@ fn machines_say_what_they_give_and_get() {
     // Nothing to smelt, so all that's asked for is what fills buffers.
     let generator = machine(&mut app, &mut client, v(2, 4, 4));
     let power = generator.power.unwrap();
-    assert_eq!((power.given, power.got), (170, 0));
+    assert_eq!(
+        (power.given, power.got),
+        (1000, 0),
+        "the battery's before the thin wire"
+    );
     let battery = machine(&mut app, &mut client, v(4, 4, 5));
     assert_eq!(battery.power.unwrap().given, 0);
     assert_eq!(battery.energy.unwrap().capacity, 100_000);
@@ -285,7 +366,7 @@ fn machines_say_what_they_give_and_get() {
 
 /// Joins more of `conduit` in the chunk to the east, which is loaded for
 /// it, to the line at z = 4, and runs it for over a second.
-fn reach_east(app: &mut App, conduit: BlockState) {
+pub(in crate::server) fn reach_east(app: &mut App, conduit: BlockState) {
     insert_chunk(app, IVec3::X, Chunk::default());
     app.update();
     app.world_mut()
@@ -444,6 +525,37 @@ fn a_crate_says_what_it_holds_a_few_times_a_second() {
         app.update();
     }
     assert_eq!(told(&mut client), None);
+}
+
+/// A crate says what it's been told to keep, kinds of mods that are gone
+/// counted.
+#[test]
+fn a_crate_says_what_its_told_to_keep() {
+    use defaria_core::{looked_at::Keeps, machine::Keep};
+    let at = v(4, 4, 4);
+    let (mut app, mut client) = app(vec![(at, block("store"))]);
+    assert_eq!(machine(&mut app, &mut client, at).keeps, None);
+    let kinds: Vec<ItemState> = (0..MOST_KINDS as u32 + 2).map(ItemState).collect();
+    let keep = Keep {
+        only: Some(kinds.clone()),
+        most: Some(10),
+        missing: vec!["gone:gem".into()],
+    };
+    let entity = app.world().resource::<BlockEntities>().get(at).unwrap();
+    let mut orders = app.world_mut().get_mut::<Orders>(entity).unwrap();
+    orders.keep.insert("items".into(), keep);
+    for _ in 0..30 {
+        app.update();
+    }
+    let Some(Some(of)) = told(&mut client) else {
+        panic!("never told");
+    };
+    let Doing::Machine(holds) = of.doing else {
+        panic!("{of:?}");
+    };
+    let only = Some((kinds[..MOST_KINDS].to_vec(), 3));
+    let most = Some(10);
+    assert_eq!(holds.keeps, Some(Keeps { only, most }));
 }
 
 /// Only the first few kinds are named; the rest are counted.

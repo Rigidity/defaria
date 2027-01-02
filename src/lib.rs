@@ -104,6 +104,10 @@ impl Plugin for ClientPlugin {
                 cracks::CracksPlugin,
                 mining_hint::MiningHintPlugin,
                 defaria_client::looked_at::LookedAtPlugin,
+                (
+                    defaria_client::cables::CablesPlugin,
+                    defaria_client::line_view::LineViewPlugin,
+                ),
                 defaria_client::tool_heat::ToolHeatPlugin,
             ),
             machine_screen::MachineScreenPlugin,
@@ -205,6 +209,8 @@ impl Plugin for ServerPlugin {
                 (
                     defaria_server::server::ServerNetPlugin,
                     defaria_server::server::looked_at::LookedAtPlugin,
+                    defaria_server::server::line_view::LineViewPlugin,
+                    defaria_server::server::cables::CablesPlugin,
                 ),
                 defaria_server::chat::ChatPlugin,
                 defaria_server::command::CommandPlugin,

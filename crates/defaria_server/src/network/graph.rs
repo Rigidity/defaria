@@ -13,6 +13,12 @@
 //! - a port, where it's joined to any other block: a machine's face on
 //!   the network (#114).
 //!
+//! A conduit that holds cables (`Conduit::spans`) may also be joined to
+//! others like it far off: [spans](Networks::spans), which join their
+//! networks as links do, but follow no property: whoever strings one
+//! ([`spans`](super::spans)) says so, and it lasts until it's taken down or
+//! either end goes.
+//!
 //! The edges follow the connection properties the `connections` plugin
 //! sets, so anything that changes what joins (a wrench blocking a face,
 //! #121) changes the networks too, with no rule of its own here.
@@ -39,6 +45,8 @@ use defaria_core::{
     content::{BlockState, Content, Direction},
     world::ChunkCoord,
 };
+
+use super::spans::SpanEdit;
 
 /// A network, for as long as it lasts: ids are never reused. A network that
 /// merges into another is gone; one that splits keeps its id for one part.
@@ -182,6 +190,11 @@ pub struct Networks {
     networks: HashMap<NetworkId, Network>,
     /// The conduits in each chunk, by chunk coordinate.
     by_chunk: HashMap<IVec3, HashSet<IVec3>>,
+    /// The cables strung through the air, both ways: each end's others,
+    /// sorted.
+    spans: HashMap<IVec3, Vec<IVec3>>,
+    /// The conduits that hold cables.
+    poles: HashSet<IVec3>,
     next: u64,
     /// Counts the changes made to the networks, so an update that changes
     /// nothing can be told apart (see [`Networks::revision`]).
@@ -241,6 +254,25 @@ impl Networks {
             .map(move |side| pos + side.normal())
     }
 
+    /// Where the cables of the conduit at `pos` go, in (x, y, z) order.
+    pub fn spans(&self, pos: IVec3) -> &[IVec3] {
+        self.spans.get(&pos).map_or(&[], Vec::as_slice)
+    }
+
+    /// Every cable, once: its ends, in order.
+    pub fn cables(&self) -> impl Iterator<Item = (IVec3, IVec3)> + '_ {
+        self.spans.iter().flat_map(|(&a, ends)| {
+            (ends.iter().copied())
+                .filter(move |b| a.to_array() < b.to_array())
+                .map(move |b| (a, b))
+        })
+    }
+
+    /// The conduits that hold cables, strung or not.
+    pub fn poles(&self) -> impl Iterator<Item = IVec3> + '_ {
+        self.poles.iter().copied()
+    }
+
     /// Every conduit, loaded or remembered, and its state.
     pub fn states(&self) -> impl Iterator<Item = (IVec3, BlockState)> + '_ {
         self.nodes.iter().map(|(&pos, node)| (pos, node.state))
@@ -254,12 +286,13 @@ impl Networks {
     }
 
     /// Brings the networks up to date with the world at the voxels in
-    /// `dirty`, and at whatever else that touches. `world` gives the block
-    /// at a position, or `None` where the chunk isn't loaded. Returns how
-    /// the networks changed, in order.
+    /// `dirty`, and at whatever else that touches, then strings and takes
+    /// down `cables`. `world` gives the block at a position, or `None` where
+    /// the chunk isn't loaded. Returns how the networks changed, in order.
     pub fn update(
         &mut self,
         dirty: impl IntoIterator<Item = IVec3>,
+        cables: impl IntoIterator<Item = SpanEdit>,
         content: &Content,
         world: impl Fn(IVec3) -> Option<BlockState>,
     ) -> Vec<NetworkChanged> {
@@ -280,6 +313,13 @@ impl Networks {
         while let Some(pos) = pass.queue.pop_front() {
             pass.queued.remove(&pos);
             pass.evaluate(pos);
+        }
+        // Once every conduit they may join is there.
+        for edit in cables {
+            match edit {
+                SpanEdit::String(a, b) => pass.string(a, b),
+                SpanEdit::TakeDown(a, b) => pass.unstring(a, b),
+            }
         }
         pass.split();
         pass.changes
@@ -347,6 +387,7 @@ impl<W: Fn(IVec3) -> Option<BlockState>> Pass<'_, W> {
                     self.networks.revision += 1;
                 }
                 self.networks.nodes.get_mut(&pos).unwrap().state = want;
+                self.note_pole(pos, want);
                 self.refresh_edges(pos);
             }
             (Some(_), want) => {
@@ -396,11 +437,72 @@ impl<W: Fn(IVec3) -> Option<BlockState>> Pass<'_, W> {
                 edges: [Edge::None; 6],
             },
         );
+        self.note_pole(pos, state);
         self.refresh_edges(pos);
+    }
+
+    /// Keeps the conduits that hold cables, and takes down those of one
+    /// that holds none.
+    fn note_pole(&mut self, pos: IVec3, state: BlockState) {
+        let holds = self.content.spans(state).is_some();
+        if holds {
+            self.networks.poles.insert(pos);
+        } else {
+            self.networks.poles.remove(&pos);
+            self.drop_spans(pos);
+        }
+    }
+
+    /// Takes down every cable of the conduit at `pos`.
+    fn drop_spans(&mut self, pos: IVec3) {
+        for next in self.networks.spans(pos).to_vec() {
+            self.unstring(pos, next);
+        }
+    }
+
+    fn string(&mut self, a: IVec3, b: IVec3) {
+        let holds = |pos: IVec3| {
+            let node = self.networks.nodes.get(&pos)?;
+            let conduit = self.content.conduit(node.state)?;
+            conduit.spans?;
+            Some((node.network, conduit))
+        };
+        let (Some((first, one)), Some((second, other))) = (holds(a), holds(b)) else {
+            return;
+        };
+        if a == b || !one.joins(other) || self.networks.spans(a).contains(&b) {
+            return;
+        }
+        for (from, to) in [(a, b), (b, a)] {
+            let ends = self.networks.spans.entry(from).or_default();
+            ends.push(to);
+            ends.sort_by_key(|pos| pos.to_array());
+        }
+        self.networks.revision += 1;
+        self.merge(first, second);
+    }
+
+    fn unstring(&mut self, a: IVec3, b: IVec3) {
+        if !self.networks.spans(a).contains(&b) {
+            return;
+        }
+        for (from, to) in [(a, b), (b, a)] {
+            if let Some(ends) = self.networks.spans.get_mut(&from) {
+                ends.retain(|&end| end != to);
+                if ends.is_empty() {
+                    self.networks.spans.remove(&from);
+                }
+            }
+            // The network may have come apart there.
+            self.seeds.insert(from);
+        }
+        self.networks.revision += 1;
     }
 
     fn remove_node(&mut self, pos: IVec3) {
         self.networks.revision += 1;
+        self.networks.poles.remove(&pos);
+        self.drop_spans(pos);
         let node = self.networks.nodes.remove(&pos).unwrap();
         let capacity = self.capacity(node.state);
         let network = self.networks.networks.get_mut(&node.network).unwrap();
@@ -680,12 +782,8 @@ impl<W: Fn(IVec3) -> Option<BlockState>> Pass<'_, W> {
                     found.push(std::mem::take(&mut search.members[root]));
                     continue;
                 };
-                let node = &self.networks.nodes[&pos];
-                for side in Direction::ALL {
-                    if node.edges[side as usize] != Edge::Link {
-                        continue;
-                    }
-                    let next = pos + side.normal();
+                let links = self.networks.links(pos);
+                for next in links.chain(self.networks.spans(pos).iter().copied()) {
                     let on = self
                         .networks
                         .nodes

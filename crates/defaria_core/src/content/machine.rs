@@ -147,6 +147,13 @@ pub struct MachineRecipes {
     pub speed: f32,
     /// How many times the energy a recipe takes it uses.
     pub energy: f32,
+    /// The watts it uses while it runs a recipe that takes no energy.
+    pub power: u32,
+    /// Whether the player chooses what it makes
+    /// ([`Orders::make`](crate::machine::Orders)).
+    pub choose: bool,
+    /// How many times what that takes of each item tubes bring at most.
+    pub ahead: u32,
 }
 
 impl Default for MachineRecipes {
@@ -159,6 +166,9 @@ impl Default for MachineRecipes {
             output_tanks: Vec::new(),
             speed: 1.0,
             energy: 1.0,
+            power: 0,
+            choose: false,
+            ahead: 1,
         }
     }
 }
@@ -183,6 +193,10 @@ impl MachineRecipes {
 
     /// The energy it uses to run `recipe`, over its time.
     pub fn uses(&self, recipe: &Recipe) -> u64 {
+        if self.power > 0 && recipe.uses() == 0 && recipe.generates() == 0 {
+            let second = u64::from(crate::network::TICKS_PER_SECOND);
+            return (u64::from(self.power) * u64::from(self.ticks(recipe))).div_ceil(second);
+        }
         (recipe.uses() as f64 * f64::from(self.energy)).round() as u64
     }
 }
@@ -280,6 +294,12 @@ pub struct SlotGroupSpec {
     pub nesting: u32,
     /// Whether items with something packed in them go in it.
     pub loaded: bool,
+    /// Whether only items as they're made go in it
+    /// ([`ItemStack::is_plain`](crate::inventory::ItemStack::is_plain)).
+    pub plain: bool,
+    /// Whether it only keeps items: tubes fill it last, and the player
+    /// says what they bring it ([`Keep`](crate::machine::Keep)).
+    pub storage: bool,
 }
 
 impl SlotGroupSpec {
@@ -487,6 +507,8 @@ impl MachineMix {
                     label: group.label.clone(),
                     nesting: nesting - 1,
                     loaded: true,
+                    plain: false,
+                    storage: group.storage,
                 });
                 continue;
             }
@@ -513,6 +535,8 @@ impl MachineMix {
                 label: group.label.clone(),
                 nesting: nesting - 1,
                 loaded: true,
+                plain: false,
+                storage: group.storage,
             });
         }
 
@@ -852,11 +876,27 @@ impl MachineMix {
                 ));
             }
         }
+        let busy = (recipes.iter())
+            .flat_map(|recipes| recipes.input_slots.iter().chain(&recipes.output_slots))
+            .chain(burns.iter().map(|burns| &burns.slots))
+            .chain(&charges);
+        for &group in busy {
+            if slots[group].storage {
+                return Err(format!(
+                    "machine slot group `{}` is `storage`, but its recipes, fuel or charging use it",
+                    slots[group].name
+                ));
+            }
+        }
         // What's packed in an item would go with it.
         let used_up = (recipes.iter().flat_map(|recipes| &recipes.input_slots))
             .chain(burns.iter().map(|burns| &burns.slots));
         for &group in used_up {
             slots[group].loaded = false;
+        }
+        // And so would its wear, or what fills it.
+        for &group in recipes.iter().flat_map(|recipes| &recipes.input_slots) {
+            slots[group].plain = true;
         }
 
         Ok(MachineMix {
@@ -1072,6 +1112,17 @@ fn machine_recipes(
             "machine `recipes.energy` is {energy}; it must be at least 0"
         ));
     }
+    let power = def.power.unwrap_or(0);
+    if power > 0 && machine.energy.is_none() {
+        return Err("machine `recipes.power` needs its `energy`: the buffer it's paid from".into());
+    }
+    if def.ahead.is_some() && !def.choose {
+        return Err("machine `recipes.ahead` needs `choose: true`".into());
+    }
+    let ahead = def.ahead.unwrap_or(1);
+    if ahead == 0 {
+        return Err("machine `recipes.ahead` is 0; it must be at least 1".into());
+    }
     let (input_slots, input_tanks) = find(&def.inputs, "input")?;
     let (output_slots, output_tanks) = find(&def.outputs, "output")?;
     Ok(MachineRecipes {
@@ -1082,6 +1133,9 @@ fn machine_recipes(
         output_tanks,
         speed,
         energy,
+        power,
+        choose: def.choose,
+        ahead,
     })
 }
 

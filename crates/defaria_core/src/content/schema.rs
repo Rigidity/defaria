@@ -1220,7 +1220,8 @@ pub struct MachineDef {
     /// Its item slots: how many in each named group, or `{ count, size,
     /// label }` for slots that hold more or less than 100, or a group its
     /// screen calls something else. `{ max_weight }` is a group limited by
-    /// weight alone, with as many slots as it needs.
+    /// weight alone, with as many slots as it needs. `storage: true` is a
+    /// group that only keeps items, which the player can tell what to keep.
     #[serde(default)]
     pub slots: BTreeMap<String, SlotGroupDef>,
     /// How many containers deep its slots go, itself included, 1 to 3: a
@@ -1234,7 +1235,7 @@ pub struct MachineDef {
     #[serde(default)]
     pub active_state: BTreeMap<String, String>,
     /// The recipes it runs: a recipe tag or a list of them, or
-    /// `{ tags, inputs, outputs, speed, energy }` naming where it takes
+    /// `{ tags, inputs, outputs, speed, energy, power, choose, ahead }` naming where it takes
     /// and puts things, and how fast it runs them.
     #[serde(default)]
     pub recipes: Option<MachineRecipesDef>,
@@ -1273,14 +1274,15 @@ pub struct MachineDef {
     pub sound: Option<String>,
 }
 
-/// A group of a machine's slots: how many, or `{ count, size, label }`, or
-/// `{ max_weight, label }`.
+/// A group of a machine's slots: how many, or `{ count, size, label,
+/// storage }`, or `{ max_weight, label, storage }`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SlotGroupDef {
     pub count: Option<u32>,
     pub size: Option<u32>,
     pub max_weight: Option<u32>,
     pub label: Option<String>,
+    pub storage: bool,
 }
 
 #[derive(Deserialize, JsonSchema, Debug, Clone)]
@@ -1304,6 +1306,12 @@ struct SlotGroupSpec {
     /// title case.
     #[serde(default)]
     label: Option<String>,
+    /// It only keeps items. Tubes bring it what no machine on them uses,
+    /// and the player can say on its screen which kinds tubes bring it and
+    /// how many of each. Not for slots the machine's recipes, fuel or
+    /// charging use. Default false.
+    #[serde(default)]
+    storage: bool,
 }
 
 /// What a machine's script can reach with `m:drill()`.
@@ -1390,6 +1398,11 @@ pub struct MachineRecipesDef {
     pub speed: Option<f32>,
     /// Left out, 1.
     pub energy: Option<f32>,
+    /// Left out, 0.
+    pub power: Option<u32>,
+    pub choose: bool,
+    /// Left out, 1.
+    pub ahead: Option<u32>,
 }
 
 #[derive(Deserialize, JsonSchema, Debug, Clone)]
@@ -1408,6 +1421,19 @@ struct MachineRecipesSpec {
     /// Default 1. What a recipe makes stays the same.
     #[serde(default)]
     energy: Option<f32>,
+    /// Watts it uses while it runs a recipe that says nothing of energy,
+    /// such as one made by hand. Default 0.
+    #[serde(default)]
+    power: Option<u32>,
+    /// The player chooses on its screen what it makes, among the recipes
+    /// they know. It makes nothing else and takes in only what that needs.
+    /// Default false: it makes whatever its inputs allow.
+    #[serde(default)]
+    choose: bool,
+    /// With `choose`, how many times what it takes of each item tubes bring
+    /// it: over 1, the next is there as it finishes one. Default 1.
+    #[serde(default)]
+    ahead: Option<u32>,
 }
 
 /// `recipes/<name>.json5`: what a recipe takes and makes, and who makes
@@ -1791,6 +1817,58 @@ pub struct ConduitDef {
     /// `temperature`. Left out, any.
     #[serde(default)]
     pub max_temperature: Option<Attribute>,
+    /// It holds cables strung through the air to others like it, which
+    /// join them as if they touched: a power pole. Only on a network whose
+    /// solver is `energy`, for now.
+    #[serde(default)]
+    pub spans: Option<SpansDef>,
+}
+
+/// A conduit's `spans`: the cables it holds to others of its network kind
+/// and group that hold them too. One placed is strung to the nearest of
+/// each line in reach that it isn't on yet, and a wrench used on one and
+/// then another strings or takes down the cable between them.
+#[derive(Deserialize, JsonSchema, Debug, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct SpansDef {
+    /// How far its cables reach, in blocks, 2 to 64. Between two that
+    /// differ, the shorter.
+    pub reach: u32,
+    /// What they're drawn in the color of: a texture, as the block's own
+    /// are named, by its average. One between two that differ is between
+    /// their colors, and as thick and slack as both are on average.
+    pub texture: TextureRef,
+    /// How many cables it holds, 1 to 16. Default 6.
+    #[serde(default = "six")]
+    pub most: u32,
+    /// Where they hang from, in blocks within its own, as a model's
+    /// corners are. Default its middle, `[0.5, 0.5, 0.5]`.
+    #[serde(default = "block_middle")]
+    pub at: [f32; 3],
+    /// How thick they're drawn, in blocks, over 0 and up to 0.5. Default
+    /// 0.0625.
+    #[serde(default = "one_sixteenth")]
+    pub thickness: f32,
+    /// How far down a cable's middle hangs, as a part of its length, 0 to
+    /// 0.5. Default 0.05.
+    #[serde(default = "slight_sag")]
+    pub sag: f32,
+}
+
+fn six() -> u32 {
+    6
+}
+
+fn block_middle() -> [f32; 3] {
+    [0.5; 3]
+}
+
+fn one_sixteenth() -> f32 {
+    0.0625
+}
+
+fn slight_sag() -> f32 {
+    0.05
 }
 
 /// `networks/<name>.json5`: a kind of network conduits form.
@@ -1800,6 +1878,11 @@ pub struct NetworkDef {
     pub name: String,
     /// The engine's solver that runs it.
     pub solver: Solver,
+    /// The color its lines are marked in while a player looks one over
+    /// with a wrench or a conduit in hand, as `"#rrggbb"`. Left out,
+    /// they aren't marked.
+    #[serde(default)]
+    pub color: Option<String>,
 }
 
 /// The engine's network solvers.
@@ -5164,9 +5247,9 @@ schema_forms! {
             g.subschema_for::<StructureFormDef>(),
             g.subschema_for::<ScriptFormDef>(),
         ];
-    SlotGroupDef => "A group of a machine's slots: how many, `{ count, size, label }` to say how many of an item each holds and what the group is called, or `{ max_weight, label }` for one limited by weight alone.":
+    SlotGroupDef => "A group of a machine's slots: how many, `{ count, size, label, storage }` to say how many of an item each holds, what the group is called and whether it's storage, or `{ max_weight, label, storage }` for one limited by weight alone.":
         |g| [g.subschema_for::<u32>(), g.subschema_for::<SlotGroupSpec>()];
-    MachineRecipesDef => "A machine's `recipes`: a recipe tag, a list of them, or `{ tags, inputs, outputs, speed, energy }`.":
+    MachineRecipesDef => "A machine's `recipes`: a recipe tag, a list of them, or `{ tags, inputs, outputs, speed, energy, power, choose, ahead }`.":
         |g| [
             g.subschema_for::<String>(),
             g.subschema_for::<Vec<String>>(),
@@ -5283,7 +5366,7 @@ impl Forms for CountDef {
 
 impl Forms for SlotGroupDef {
     const EXPECTING: &'static str =
-        "how many slots, `{ count, size, label }` or `{ max_weight, label }`";
+        "how many slots, `{ count, size, label, storage }` or `{ max_weight, label, storage }`";
 
     fn from_u64<E: de::Error>(value: u64) -> Result<Self, E> {
         Self::from_f64(value as f64)
@@ -5300,6 +5383,7 @@ impl Forms for SlotGroupDef {
                 size: None,
                 max_weight: None,
                 label: None,
+                storage: false,
             })
         } else {
             Err(E::custom(format!(
@@ -5314,12 +5398,14 @@ impl Forms for SlotGroupDef {
             size,
             max_weight,
             label,
+            storage,
         } = map(m)?;
         Ok(SlotGroupDef {
             count,
             size,
             max_weight,
             label,
+            storage,
         })
     }
 }
@@ -5410,13 +5496,15 @@ impl MachineRecipesDef {
             outputs: None,
             speed: None,
             energy: None,
+            power: None,
+            choose: false,
+            ahead: None,
         }
     }
 }
 
 impl Forms for MachineRecipesDef {
-    const EXPECTING: &'static str =
-        "a recipe tag, a list of them, or `{ tags, inputs, outputs, speed, energy }`";
+    const EXPECTING: &'static str = "a recipe tag, a list of them, or `{ tags, inputs, outputs, speed, energy, power, choose, ahead }`";
 
     fn from_str<E: de::Error>(value: &str) -> Result<Self, E> {
         Ok(Self::of(vec![value.into()]))
@@ -5434,6 +5522,9 @@ impl Forms for MachineRecipesDef {
             outputs: spec.outputs,
             speed: spec.speed,
             energy: spec.energy,
+            power: spec.power,
+            choose: spec.choose,
+            ahead: spec.ahead,
         })
     }
 }

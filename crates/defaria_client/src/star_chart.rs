@@ -24,7 +24,11 @@ use bevy::{
 };
 
 use crate::{
-    frame::dim_label, pause::SubMenu, sky::SkyClock, ui::UiTheme, voxel_material::BlockTiles,
+    frame::dim_label,
+    pause::SubMenu,
+    sky::SkyClock,
+    ui::UiTheme,
+    voxel_material::{BlockTiles, mean_color},
 };
 use defaria_core::{
     content::{BlockState, Content, MAX_MOONS, MAX_ORBITS, Planet, Sky, StarSystem},
@@ -416,16 +420,8 @@ fn time_here(planet: &Planet, clock: &SkyClock) -> String {
 fn block_color(content: &Content, tiles: &[Vec<u8>], state: BlockState) -> Option<Color> {
     let faces = &content.state(state).faces;
     let up = (faces.iter()).fold(f32::MIN, |up, face| up.max(face.normal.y));
-    let mut sum = Vec4::ZERO;
-    for face in faces.iter().filter(|face| face.normal.y > up - 0.01) {
-        let texels = tiles.get(face.layer as usize).into_iter();
-        for texel in texels.flat_map(|tile| tile.as_chunks::<4>().0) {
-            let [r, g, b, a] = *texel;
-            let color = Color::srgb_u8(r, g, b).to_linear().to_vec3();
-            sum += color.extend(1.0) * (f32::from(a) / 255.0);
-        }
-    }
-    (sum.w > 0.0).then(|| Color::from(LinearRgba::from_vec3(sum.truncate() / sum.w)))
+    let top = faces.iter().filter(|face| face.normal.y > up - 0.01);
+    mean_color(tiles, top.map(|face| face.layer)).map(Color::from)
 }
 
 /// All the chart's shader needs, of the world as it is. None on a planet

@@ -37,6 +37,7 @@
 //!   with a click on it ([`makes`]).
 
 pub mod by_weight;
+pub mod keeping;
 pub mod makes;
 pub mod moving;
 pub mod sides;
@@ -71,7 +72,8 @@ use defaria_core::{
     inventory::{Inventory, ItemStack},
     looked_at::power_role,
     machine::{
-        Burning, EnergyBuffer, MachineActive, MachineStatus, Slots, Tanks, exchange::input_groups,
+        Burning, EnergyBuffer, MachineActive, MachineStatus, Orders, Slots, Tanks,
+        exchange::input_groups,
     },
     net::{ClientMessage, MachineContents, ServerMessage, Transfer},
     network::TICKS_PER_SECOND,
@@ -106,6 +108,7 @@ impl Plugin for MachineScreenPlugin {
             .add_plugins((
                 makes::MakesPlugin,
                 moving::MovingPlugin,
+                keeping::KeepingPlugin,
                 sides::SideScreenPlugin,
             ))
             .init_resource::<PressedMachineSlots>()
@@ -223,7 +226,7 @@ pub struct SendsToMachine;
 /// The client's copy of the machine whose screen is open: the parts the
 /// server sends of it ([`Slots`], [`Tanks`], [`EnergyBuffer`],
 /// [`RecipeProgress`], [`MachineActive`], [`Burning`],
-/// [`MachineStatus`]), as it sends them.
+/// [`MachineStatus`], [`Orders`]), as it sends them.
 #[derive(Component, Debug, Clone, Copy, Default)]
 pub struct MachineView;
 
@@ -293,6 +296,7 @@ pub fn show_machine_contents(
             active,
             burning,
             status,
+            orders,
         } = contents.clone();
         for view in &views {
             let mut view = commands.entity(view);
@@ -323,6 +327,10 @@ pub fn show_machine_contents(
             match status.clone() {
                 Some(status) => view.insert(status),
                 None => view.remove::<MachineStatus>(),
+            };
+            match orders.clone() {
+                Some(orders) => view.insert(orders),
+                None => view.remove::<Orders>(),
             };
         }
     }
@@ -420,7 +428,8 @@ pub fn section(
 /// The slots of slot group `group`, `count` of them, under its name. A
 /// group of more than [`MACHINE_ROWS`] rows scrolls, that many rows tall,
 /// so a big one still fits on the screen. `take` has a button under it that
-/// empties it, and says whether it's what the machine made.
+/// empties it, and says whether it's what the machine made. `storage` has
+/// what says which items tubes bring it ([`keeping`]).
 pub fn group_section(
     row: &mut ChildSpawnerCommands,
     theme: &UiTheme,
@@ -428,6 +437,7 @@ pub fn group_section(
     group: usize,
     count: usize,
     take: Option<bool>,
+    storage: bool,
 ) {
     let columns = group_columns(count);
     let rows = count.div_ceil(columns);
@@ -462,6 +472,9 @@ pub fn group_section(
         }
         if let Some(made) = take {
             moving::take_button(section, theme, group, made);
+        }
+        if storage {
+            keeping::keep_controls(section, theme, group);
         }
     });
 }
@@ -551,11 +564,20 @@ pub fn spawn_machine_screen(
         let take = (made || machine.recipes.is_none()).then_some(made);
         if spec.max_weight.is_some() {
             let alone = machine.slots.len() == 1 && machine.tanks.is_empty();
-            by_weight::weight_section(row, theme, &spec.display_name(), index, alone, take);
+            let name = spec.display_name();
+            by_weight::weight_section(row, theme, &name, index, alone, take, spec.storage);
             return;
         }
         let count = spec.count as usize;
-        group_section(row, theme, &spec.display_name(), index, count, take);
+        group_section(
+            row,
+            theme,
+            &spec.display_name(),
+            index,
+            count,
+            take,
+            spec.storage,
+        );
     };
     let title = FrameTitle {
         name: name.clone(),
@@ -626,7 +648,8 @@ pub fn spawn_machine_screen(
             }
             if machine.recipes.is_some() {
                 half.spawn(rule(theme));
-                makes::makes_section(half, theme, state);
+                let choose = machine.recipes.as_ref().is_some_and(|spec| spec.choose);
+                makes::makes_section(half, theme, state, choose);
             }
         });
         // Its line is kept while it says nothing, so nothing moves as it
@@ -770,6 +793,7 @@ pub fn working_text(
 pub fn status_text(progress: &RecipeProgress, fire: Option<&Burning>) -> String {
     match progress.status {
         RecipeStatus::Idle => "Idle".to_owned(),
+        RecipeStatus::NothingChosen => "Nothing chosen".to_owned(),
         RecipeStatus::Running => progress_text(progress),
         RecipeStatus::NoEnergy if fire.is_some_and(Burning::is_lit) => "Heating up".to_owned(),
         RecipeStatus::NoEnergy if fire.is_some() => "Needs fuel".to_owned(),

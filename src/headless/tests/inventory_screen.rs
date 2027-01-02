@@ -75,10 +75,11 @@ fn cursor(app: &mut App) -> CursorGrabMode {
 
 /// Where on screen the entry for `item` in the list of `source` is.
 fn entry_at(app: &mut App, source: ListSource, item: ItemState) -> Vec2 {
-    let mut entries = app.world_mut().query::<(&ListEntry, &UiGlobalTransform)>();
-    entries
-        .iter(app.world())
-        .find(|(entry, _)| entry.source == source && entry.stack.item == item)
+    let mut entries =
+        (app.world_mut()).query::<(&ListEntry, &UiGlobalTransform, &InheritedVisibility)>();
+    // The list behind an open page has one too, out of sight.
+    (entries.iter(app.world()))
+        .find(|(entry, _, seen)| seen.get() && entry.source == source && entry.stack.item == item)
         .expect("no entry for the item")
         .1
         .translation

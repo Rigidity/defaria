@@ -11,7 +11,7 @@ use crate::{
     testing::world_app,
 };
 use defaria_core::{
-    content::ItemState,
+    content::{ItemState, RecipeInput},
     testing::{test_content, test_mods},
     world::Voxels,
 };
@@ -135,6 +135,7 @@ fn end(group: usize, role: PortRole) -> Endpoint<'static> {
     Endpoint {
         group,
         role,
+        orders: None,
         filter: None,
         machine: None,
         at: None,
@@ -1103,6 +1104,80 @@ fn items_dont_go_on_to_a_machine_thats_gone() {
     assert_eq!(total(&mut app, &[line.from, side], planks()), 4);
 }
 
+/// Items turned to storage that's told to stop at so many count each
+/// other: no more than that go there, and the rest wait, without one that's
+/// stuck ahead keeping it from getting there.
+#[test]
+fn items_turned_to_storage_stop_at_the_most_its_told() {
+    use defaria_core::machine::Keep;
+    let mut app = app();
+    let line = line(&mut app, IVec3::new(0, 50, -5), 6);
+    on_their_way(&mut app, &line);
+    let side_tube = line.tubes[1] + IVec3::Z;
+    let side = side_tube + IVec3::Z;
+    set(&mut app, side, state("fixture:store"));
+    let store = app.world().resource::<BlockEntities>().get(side).unwrap();
+    let keep = Keep {
+        most: Some(1),
+        ..default()
+    };
+    let mut orders = app.world_mut().get_mut::<Orders>(store).unwrap();
+    orders.keep.insert("items".into(), keep);
+    // Joined up as the hold goes, so all of them look at once.
+    set(&mut app, line.to, BlockState::AIR);
+    set(&mut app, side_tube, state("fixture:tube"));
+    run_ticks(&mut app, 1);
+    let bound = (carried(&mut app).iter())
+        .filter(|item| item.to.is_some_and(|to| to.machine == side))
+        .count();
+    assert_eq!(bound, 1);
+    run_ticks(&mut app, 100);
+    assert_eq!(held(&app, &[side], planks()), 1);
+    assert_eq!(total(&mut app, &[line.from, side], planks()), 4);
+}
+
+/// An item that's stuck takes the way of one behind it only if they're of a
+/// kind: another may not be let in where that one's going.
+#[test]
+fn a_stuck_item_doesnt_take_the_way_of_another_kind() {
+    use defaria_core::machine::Keep;
+    let stone = item("fixture:stone", &[]);
+    let mut app = app();
+    let line = line(&mut app, IVec3::new(0, 50, -5), 6);
+    fill(&mut app, line.from, ItemStack::new(planks(), 1));
+    run_ticks(&mut app, 2);
+    fill(&mut app, line.from, ItemStack::new(stone, 1));
+    for _ in 0..100 {
+        run_ticks(&mut app, 1);
+        if carried(&mut app).len() == 2 {
+            break;
+        }
+    }
+    let ahead = |app: &mut App, kind: ItemState| {
+        let items = carried(app);
+        let of = items.iter().find(|item| item.stack.item == kind);
+        of.unwrap().tube.x
+    };
+    assert!(ahead(&mut app, planks()) > ahead(&mut app, stone));
+    set(&mut app, line.to, BlockState::AIR);
+    run_ticks(&mut app, 40);
+    // A store that only takes stone, past both of them.
+    let side_tube = *line.tubes.last().unwrap() + IVec3::Z;
+    let side = side_tube + IVec3::Z;
+    set(&mut app, side, state("fixture:store"));
+    let store = app.world().resource::<BlockEntities>().get(side).unwrap();
+    let keep = Keep {
+        only: Some(vec![stone]),
+        ..default()
+    };
+    let mut orders = app.world_mut().get_mut::<Orders>(store).unwrap();
+    orders.keep.insert("items".into(), keep);
+    set(&mut app, side_tube, state("fixture:tube"));
+    run_ticks(&mut app, 200);
+    assert_eq!(held(&app, &[side], planks()), 0);
+    assert_eq!(in_tubes(&mut app, planks()), 1);
+}
+
 /// Items don't go in by a face that's been closed with a wrench since
 /// they left for it, and do once it's open again.
 #[test]
@@ -2058,6 +2133,7 @@ fn routing_picks_what_a_plain_search_does() {
                     let weight = group.weight(content).ceil() as u32;
                     group.max_weight = Some(weight + pick(8) as u32);
                 }
+                group.plain = pick(3) == 0;
                 group
             })
             .collect();
@@ -2268,4 +2344,219 @@ fn a_waiting_item_stays_at_the_end_of_its_tube_in_json5() {
     let text = json5::to_string(&transit::save(content(), &item).unwrap()).unwrap();
     let data = json5::from_str(&text).unwrap();
     assert_eq!(transit::load(content(), &data).unwrap().along, 1.);
+}
+
+/// Storage told to keep only some kinds gets those first, up to the most
+/// it's told, and storage told nothing takes the rest.
+#[test]
+fn items_go_to_the_storage_thats_for_them() {
+    use defaria_core::machine::Keep;
+    let store = content().machine(state("fixture:store")).unwrap();
+    let stone = item("fixture:stone", &[]);
+    let told = |keep: Keep| Orders {
+        keep: [("items".into(), keep)].into(),
+        ..default()
+    };
+    let only_stone = told(Keep {
+        only: Some(vec![stone]),
+        most: Some(20),
+        ..default()
+    });
+    let to = |group: usize, orders| Endpoint {
+        machine: Some((store, 0)),
+        orders,
+        ..end(group, PortRole::Input)
+    };
+    let mut groups = [
+        group(9, &[(stone, 30), (planks(), 30)]),
+        group(9, &[]),
+        group(9, &[]),
+    ];
+    // The one told nothing is first in line: it's its turn all the same.
+    let ends = [
+        end(0, PortRole::Output),
+        to(1, None),
+        to(2, Some(&only_stone)),
+    ];
+    let mut cursor = Cursor::default();
+    assert_eq!(route(content(), &mut groups, &ends, &mut cursor, 100), 60);
+    let held = |groups: &[SlotGroup], at: usize, item| count(&groups[at..=at], item);
+    assert_eq!(held(&groups, 2, stone), 20, "up to the most it's told");
+    assert_eq!(held(&groups, 2, planks()), 0);
+    assert_eq!(held(&groups, 1, stone), 10);
+    assert_eq!(held(&groups, 1, planks()), 30);
+
+    // With nowhere else to go, what's too many stays where it is.
+    let mut groups = [group(9, &[(stone, 30)]), group(9, &[])];
+    let ends = [end(0, PortRole::Output), to(1, Some(&only_stone))];
+    assert_eq!(route(content(), &mut groups, &ends, &mut cursor, 100), 20);
+    assert_eq!(held(&groups, 0, stone), 10);
+}
+
+/// A machine whose recipes are chosen is brought nothing until it's told
+/// what to make, then what that takes, and no more than some ahead.
+#[test]
+fn a_machine_is_brought_what_its_told_to_make() {
+    let assembler = content().machine(state("fixture:assembler")).unwrap();
+    let oak = item("fixture:planks", &[("wood", "fixture:oak")]);
+    let birch = item("fixture:planks", &[("wood", "fixture:birch")]);
+    let brought = |orders: &Orders| {
+        let mut groups = [group(9, &[(birch, 64), (oak, 64)]), group(4, &[])];
+        let taker = Endpoint {
+            machine: Some((assembler, 0)),
+            orders: Some(orders),
+            ..end(1, PortRole::Input)
+        };
+        let ends = [end(0, PortRole::Output), taker];
+        route(content(), &mut groups, &ends, &mut Cursor::default(), 200);
+        [birch, oak].map(|item| count(&groups[1..], item))
+    };
+    assert_eq!(brought(&Orders::default()), [0, 0]);
+    let sticks = Orders {
+        make: vec!["fixture:sticks[wood=fixture:oak]".into()],
+        ..default()
+    };
+    // (Two each, and its `ahead` is 8.)
+    assert_eq!(brought(&sticks), [0, 16]);
+}
+
+/// A worn part, which the machine doesn't take, leaves the new ones behind
+/// it free to go, and alone is said to be wanted nowhere.
+#[test]
+fn a_worn_part_holds_up_no_new_ones() {
+    let assembler = content().machine(state("fixture:assembler")).unwrap();
+    let recipe = (content().recipes_of(&["hand".into()]))
+        .find(|recipe| recipe.id.starts_with("fixture:chainsaw"))
+        .unwrap();
+    let chain = (recipe.inputs.iter())
+        .find_map(|input| match input {
+            RecipeInput::Item { items, .. } if is_unique(content(), items[0]) => Some(items[0]),
+            _ => None,
+        })
+        .unwrap();
+    let orders = Orders {
+        make: vec![recipe.id.clone()],
+        ..default()
+    };
+    let new = ItemStack::one(chain);
+    let mut worn = new.clone();
+    worn.data.wear = 1;
+    for there in [[&worn, &new], [&new, &worn]] {
+        let mut from = group(2, &[]);
+        from.slots = there.map(|stack| Some(stack.clone())).to_vec();
+        let to = Slots::new(state("fixture:assembler"), content()).unwrap().0[0].clone();
+        let mut groups = [from, to];
+        let taker = Endpoint {
+            machine: Some((assembler, 0)),
+            orders: Some(&orders),
+            ..end(1, PortRole::Input)
+        };
+        let ends = [end(0, PortRole::Output), taker];
+        assert_eq!(
+            route(content(), &mut groups, &ends, &mut Cursor::default(), 9),
+            1
+        );
+        let left: Vec<_> = groups[0].slots.iter().flatten().collect();
+        assert_eq!(left, [&worn]);
+        let unsent = to_send(content(), &groups, &ends).unwrap();
+        assert!(!unsent.wanted);
+    }
+}
+
+/// An item waiting beside storage that's kept to other kinds goes in once
+/// the player has it take any.
+#[test]
+fn a_waiting_item_goes_in_once_storage_is_told_to_take_it() {
+    use defaria_core::machine::Keep;
+    let mut app = app();
+    let line = line(&mut app, IVec3::new(0, 50, -5), 3);
+    on_their_way(&mut app, &line);
+    set(&mut app, line.to, BlockState::AIR);
+    // Closed to what's coming before it can go in.
+    let side_tube = line.tubes[1] + IVec3::Z;
+    let side = side_tube + IVec3::Z;
+    set(&mut app, side, state("fixture:store"));
+    let store = app.world().resource::<BlockEntities>().get(side).unwrap();
+    let keep = Keep {
+        only: Some(vec![item("fixture:stone", &[])]),
+        ..default()
+    };
+    let orders = |app: &mut App, keep: Option<Keep>| {
+        let mut orders = app.world_mut().get_mut::<Orders>(store).unwrap();
+        orders.keep = keep
+            .map(|keep| ("items".into(), keep))
+            .into_iter()
+            .collect();
+    };
+    orders(&mut app, Some(keep));
+    set(&mut app, side_tube, state("fixture:tube"));
+    run_ticks(&mut app, 60);
+    assert_eq!(held(&app, &[side], planks()), 0);
+    assert!(in_tubes(&mut app, planks()) > 0);
+    orders(&mut app, None);
+    run_ticks(&mut app, 100);
+    assert_eq!(held(&app, &[side], planks()), 4);
+    assert_eq!(in_tubes(&mut app, planks()), 0);
+}
+
+/// Items that lose their machine on the way go to storage that's for them
+/// before storage that takes anything, however near that is.
+#[test]
+fn items_turned_away_go_to_the_storage_thats_for_them() {
+    use defaria_core::machine::Keep;
+    let mut app = app();
+    let line = line(&mut app, IVec3::new(0, 50, -5), 6);
+    on_their_way(&mut app, &line);
+    // The near one's told nothing, the far one to keep planks.
+    let [near, far] = [2, 5].map(|i| line.tubes[i] + IVec3::Z * 2);
+    for side in [near, far] {
+        set(&mut app, side, state("fixture:store"));
+    }
+    let store = app.world().resource::<BlockEntities>().get(far).unwrap();
+    let keep = Keep {
+        only: Some(vec![planks()]),
+        ..default()
+    };
+    let mut orders = app.world_mut().get_mut::<Orders>(store).unwrap();
+    orders.keep.insert("items".into(), keep);
+    // Joined up as the hold goes.
+    let joins = [near, far].map(|side| side - IVec3::Z);
+    app.world_mut()
+        .run_system_once(move |mut voxels: Voxels| {
+            voxels.set(line.to, BlockState::AIR);
+            for join in joins {
+                voxels.set(join, state("fixture:tube"));
+            }
+        })
+        .unwrap();
+    run_ticks(&mut app, 150);
+    assert_eq!(held(&app, &[far], planks()), 4);
+    assert_eq!(held(&app, &[near], planks()), 0);
+}
+
+/// What's on its way to storage down a tube counts towards the most it's
+/// told to hold.
+#[test]
+fn the_most_counts_whats_on_its_way() {
+    use defaria_core::machine::Keep;
+    let mut app = app();
+    let line = line(&mut app, IVec3::new(0, 50, -5), 6);
+    // Down into the store's top from over it.
+    set(&mut app, line.to, BlockState::AIR);
+    set(&mut app, line.to, state("fixture:tube"));
+    let store_at = line.to - IVec3::Y;
+    set(&mut app, store_at, state("fixture:store"));
+    let store = (app.world().resource::<BlockEntities>())
+        .get(store_at)
+        .unwrap();
+    let mut orders = app.world_mut().get_mut::<Orders>(store).unwrap();
+    let keep = Keep {
+        most: Some(3),
+        ..default()
+    };
+    orders.keep.insert("items".into(), keep);
+    fill(&mut app, line.from, ItemStack::new(planks(), 20));
+    run_ticks(&mut app, 400);
+    assert_eq!(held(&app, &[store_at], planks()), 3);
+    assert_eq!(held(&app, &[line.from], planks()), 17);
 }
