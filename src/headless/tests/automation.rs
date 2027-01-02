@@ -457,7 +457,7 @@ fn a_machines_screen_shows_what_its_told_to_make() {
     let place = names(&all).iter().position(|name| *name == wrench).unwrap();
     assert!(place > 10, "it'd be in view anyway: {place}");
     click(&mut app, at);
-    assert_eq!(marked(&rows(&mut app)), [wrench.clone()]);
+    assert_eq!(marked(&rows(&mut app)), std::slice::from_ref(&wrench));
     assert!(!says(&mut app, pick));
     // Looked through for something else and back, it's in the same order.
     click(&mut app, box_at);
