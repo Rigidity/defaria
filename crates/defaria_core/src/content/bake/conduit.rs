@@ -67,6 +67,8 @@ fn spans(def: &SpansDef) -> Result<Spans, String> {
     }
     Ok(Spans {
         reach: def.reach,
+        // Each state's own, once its textures bake.
+        texture: 0,
         most: def.most,
         at: Vec3::from_array(def.at),
         thickness: def.thickness,
@@ -169,7 +171,7 @@ mod tests {
             let pole = format!(
                 r#"{{ model: "quad", textures: {{ all: "a" }},
                      properties: {{ connect: {{ connections: true }} }},
-                     conduit: {{ network: "net", capacity: 1, throughput: 1, spans: {{ {spans} }} }} }}"#
+                     conduit: {{ network: "net", capacity: 1, throughput: 1, spans: {{ texture: "a", {spans} }} }} }}"#
             );
             test_mod(&[
                 ("networks/net.json5", &network),

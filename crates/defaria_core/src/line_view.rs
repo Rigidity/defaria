@@ -1,19 +1,15 @@
 //! What a player holding a wrench, or a conduit to build with, is shown of
 //! the lines they look at ([`ServerMessage::LineView`]): which way things
 //! go along them, where they're full or stuck, and where machines join
-//! them; and the cables strung between power poles, which everyone sees
-//! ([`ServerMessage::Cables`]). `defaria_server`'s `server::line_view` and
-//! `server::cables` work them out, and `defaria_client`'s modules of the
-//! same names draw them.
+//! them. `defaria_server`'s `server::line_view` works it out, and
+//! `defaria_client`'s `line_view` draws it.
 //!
 //! [`ServerMessage::LineView`]: crate::net::ServerMessage::LineView
-//! [`ServerMessage::Cables`]: crate::net::ServerMessage::Cables
 
-use bevy::{math::DVec3, prelude::*};
+use bevy::prelude::*;
 
 use crate::{
-    block_edit::{WorldRay, raycast},
-    content::{BlockBox, BlockState, Content, Direction, PortRole},
+    content::{Content, Direction, PortRole},
     game_mode::GameMode,
     hotbar::{ActiveSlot, Hotbar, held_item, holds_wrench},
     inventory::Inventory,
@@ -60,33 +56,6 @@ pub struct LinePort {
     pub role: PortRole,
     /// Whether a conduit's joined to it.
     pub joined: bool,
-}
-
-/// What's in the way of a cable strung straight between the conduits at
-/// `a` and `b`, which hang cables at `from` and `to`. What `voxel` doesn't
-/// know isn't.
-pub fn in_the_way(
-    content: &Content,
-    voxel: impl Fn(IVec3) -> Option<BlockState>,
-    (a, from): (IVec3, DVec3),
-    (b, to): (IVec3, DVec3),
-) -> Option<IVec3> {
-    let direction = Dir3::new((to - from).as_vec3()).ok()?;
-    let solid = |pos: IVec3| {
-        let solid = pos != a
-            && pos != b
-            && voxel(pos).is_some_and(|state| content.state(state).is_opaque());
-        if solid { &[BlockBox::FULL][..] } else { &[] }
-    };
-    let ray = WorldRay::new(from, direction);
-    raycast(ray, from.distance(to) as f32, solid).map(|hit| hit.block)
-}
-
-/// A cable between two conduits that hold them, with the states they're in:
-/// one may be in land the client doesn't have.
-#[derive(Reflect, Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct Cable {
-    pub ends: [(IVec3, BlockState); 2],
 }
 
 /// Whether a player is shown lines: they hold a wrench, or a block that

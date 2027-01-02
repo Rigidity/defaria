@@ -596,8 +596,14 @@ fn solve(
                             takes_at: joints(&takes_at, entity),
                         })
                         .collect();
-                    routing::route(&layout, &placed, |watts| clock.share(watts), &mut work)
-                        .unwrap_or_else(|| as_one(&members, clock.share(limit), &layout))
+                    // Half of what's left at most, so one that's too much
+                    // leaves the rest enough to be routed.
+                    let most = work.div_ceil(2);
+                    let mut left = most;
+                    let routed =
+                        routing::route(&layout, &placed, |watts| clock.share(watts), &mut left);
+                    work -= most - left;
+                    routed.unwrap_or_else(|| as_one(&members, clock.share(limit), &layout))
                 };
             let carried = flow.consumed + flow.charged;
             let mut unmet = 0;

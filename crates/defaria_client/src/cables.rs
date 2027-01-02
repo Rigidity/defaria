@@ -1,8 +1,8 @@
 //! The cables strung between power poles, as the server says where they
 //! are ([`ServerMessage::Cables`]): each hangs between its ends, as thick
-//! and slack as their `spans` say, in the colour of the pole's textures,
-//! lit by the light halfway along it. While the player has a pole picked
-//! with a wrench, a line goes from it to where they look.
+//! and slack and in the colour their `spans` say, lit by the light halfway
+//! along it. While the player has a pole picked with a wrench, a line goes
+//! from it to where they look.
 
 use bevy::{
     asset::RenderAssetUsages,
@@ -28,9 +28,9 @@ use crate::{
 };
 use defaria_core::{
     block_edit::crosshair_target,
+    cables::{Cable, can_string},
     content::{BlockState, Content, Spans},
     light::{ChunkLight, Light, SkyLight},
-    line_view::{Cable, in_the_way},
     net::ServerMessage,
     player::{Eyes, LocalPlayer},
     world::{ChunkCoord, ChunkMap, Voxels},
@@ -104,15 +104,56 @@ fn hear_of_cables(mut messages: MessageReader<FromServer>, mut strung: ResMut<St
     }
 }
 
-/// Where the ends of `cable` hang, in the world, and how: as the first
-/// says.
-fn ends(content: &Content, cable: &Cable) -> Option<([DVec3; 2], Spans)> {
+/// Where the ends of `cable` hang, in the world, and how each says it
+/// looks.
+fn ends(content: &Content, cable: &Cable) -> Option<([DVec3; 2], [Spans; 2])> {
     let [a, b] = cable.ends;
-    let (here, there) = (content.spans(a.1)?, content.spans(b.1)?);
-    Some(([here.hangs_at(a.0), there.hangs_at(b.0)], here))
+    let spans = [content.spans(a.1)?, content.spans(b.1)?];
+    Some(([spans[0].hangs_at(a.0), spans[1].hangs_at(b.0)], spans))
+}
+
+/// How slack and how thick a cable between two is: halfway between them.
+fn slack([a, b]: &[Spans; 2]) -> f32 {
+    (a.sag + b.sag) / 2.0
+}
+
+fn thickness([a, b]: &[Spans; 2]) -> f32 {
+    (a.thickness + b.thickness) / 2.0
+}
+
+/// The colour of one: halfway between theirs. Black before the block
+/// textures have loaded.
+fn color(tiles: &[Vec<u8>], spans: &[Spans; 2]) -> LinearRgba {
+    let [a, b] = spans.map(|spans| mean_color(tiles, [spans.texture]));
+    a.zip(b).map_or(LinearRgba::BLACK, |(a, b)| a.mix(&b, 0.5))
 }
 
 impl Strung {
+    /// How many cables the conduit at `pos` holds.
+    fn count_at(&self, pos: IVec3) -> usize {
+        let on = |cable: &&Cable| cable.ends.iter().any(|&(end, _)| end == pos);
+        self.cables.iter().filter(on).count()
+    }
+
+    /// The colour of a line between the tops of two masts: that of trouble
+    /// where no cable can go, and dim where there's one already.
+    fn picked_color(
+        &self,
+        content: &Content,
+        theme: &UiTheme,
+        voxel: impl Fn(IVec3) -> Option<BlockState>,
+        ends: [(IVec3, BlockState); 2],
+    ) -> Color {
+        let [(from, _), (to, _)] = ends;
+        if self.joins(content, &voxel, from, to) {
+            return theme.text_dim;
+        }
+        match can_string(content, voxel, |pos| self.count_at(pos), ends) {
+            Ok(()) => theme.energy,
+            Err(_) => theme.missing,
+        }
+    }
+
     /// Whether a cable's strung between the masts whose tops are at `from`
     /// and `to`.
     fn joins(
@@ -142,7 +183,7 @@ impl Strung {
             ends == [from, to] || ends == [to, from]
         })?;
         let ([a, b], spans) = ends(content, cable)?;
-        let mut points = curve(origin.local(a), origin.local(b), spans.sag);
+        let mut points = curve(origin.local(a), origin.local(b), slack(&spans));
         if cable.ends[0].0 == to {
             points.reverse();
         }
@@ -237,12 +278,11 @@ fn hang_cables(
             let points = curve(
                 (from - middle).as_vec3(),
                 (to - middle).as_vec3(),
-                spans.sag,
+                slack(&spans),
             );
-            let faces = &content.state(cable.ends[0].1).faces;
-            let color = mean_color(&tiles.0, faces.iter()).unwrap_or(LinearRgba::BLACK);
+            let color = color(&tiles.0, &spans);
             entity.insert((
-                Mesh3d(meshes.add(tube(&points, spans.thickness, color))),
+                Mesh3d(meshes.add(tube(&points, thickness(&spans), color))),
                 MeshMaterial3d(materials.add(StandardMaterial {
                     unlit: true,
                     // The fog's falloff tints StandardMaterial up close:
@@ -318,8 +358,8 @@ fn light_cables(
 const AHEAD: f64 = 3.0;
 
 /// The line from the pole that's picked to the one looked at, or to just
-/// ahead. It's in the colour of trouble where no cable can go, and dim where
-/// there's one already, which using the wrench takes down.
+/// ahead, in the colour that says whether a cable can go there
+/// ([`Strung::picked_color`]).
 fn show_picked(
     origin: Origin,
     content: Res<Content>,
@@ -332,36 +372,32 @@ fn show_picked(
     let (Some(from), Some(eyes)) = (strung.picked, eyes) else {
         return;
     };
-    let spans = |pos: IVec3| content.spans(voxels.get(pos)?);
-    let Some(here) = spans(from) else {
+    let pole = |pos: IVec3| {
+        let state = voxels.get(pos)?;
+        Some((state, content.spans(state)?))
+    };
+    let Some((state, here)) = pole(from) else {
         return;
     };
     let eyes = eyes.transform();
     let target = crosshair_target(&eyes, &content, &voxels)
         .map(|hit| content.mast_top(hit.block, |pos| voxels.get(pos)))
         .filter(|&pos| pos != from)
-        .and_then(|pos| Some((pos, spans(pos)?)));
+        .and_then(|pos| Some((pos, pole(pos)?)));
     let start = here.hangs_at(from);
-    let voxel = |pos| voxels.get(pos);
-    let (end, color) = match target {
-        Some((pos, there)) => {
-            let end = there.hangs_at(pos);
-            let reaches = start.distance(end) <= here.reach_to(&there).into();
-            let color = if strung.joins(&content, voxel, from, pos) {
-                theme.text_dim
-            } else if reaches && in_the_way(&content, voxel, (from, start), (pos, end)).is_none() {
-                theme.energy
-            } else {
-                theme.missing
-            };
-            (end, color)
+    let (end, sag, color) = match target {
+        Some((pos, (other, there))) => {
+            let ends = [(from, state), (pos, other)];
+            let color = strung.picked_color(&content, &theme, |pos| voxels.get(pos), ends);
+            (there.hangs_at(pos), slack(&[here, there]), color)
         }
         None => (
             eyes.translation + eyes.forward().as_dvec3() * AHEAD,
+            here.sag,
             theme.energy,
         ),
     };
-    let points = curve(origin.local(start), origin.local(end), here.sag);
+    let points = curve(origin.local(start), origin.local(end), sag);
     gizmos.linestrip(points, color);
 }
 
@@ -378,6 +414,28 @@ mod tests {
         let lowest = points.iter().map(|point| point.y).fold(0.0, f32::min);
         assert!((lowest + 1.0).abs() < 0.05, "{lowest}");
         assert!(points.windows(2).all(|ends| ends[1].x > ends[0].x));
+    }
+
+    /// A cable's in the colour its poles' `spans` name, halfway between
+    /// those of two that differ, whatever their blocks look like.
+    #[test]
+    fn a_cable_is_the_color_its_poles_say() {
+        let content = defaria_core::content::fixture();
+        let pole = |metal: &str| {
+            let metal = [("metal", metal)];
+            let state = content.block_state("fixture:power_pole", &metal).unwrap();
+            content.spans(state).unwrap()
+        };
+        let (copper, gold) = (pole("fixture:copper"), pole("fixture:gold"));
+        assert_ne!(copper.texture, gold.texture);
+        let mut tiles = vec![vec![0; 4]; content.textures.len()];
+        tiles[copper.texture as usize] = vec![255, 0, 0, 255];
+        tiles[gold.texture as usize] = vec![0, 0, 255, 255];
+        let red = color(&tiles, &[copper, copper]);
+        assert_eq!(red, LinearRgba::rgb(1.0, 0.0, 0.0));
+        let [one, other] = [[copper, gold], [gold, copper]].map(|ends| color(&tiles, &ends));
+        assert_eq!(one, LinearRgba::rgb(0.5, 0.0, 0.5));
+        assert_eq!(one, other);
     }
 
     /// Two poles are joined by a cable between any of the poles of their
@@ -402,6 +460,48 @@ mod tests {
         assert!(strung.joins(content, voxel, top, there));
         assert!(strung.joins(content, voxel, there, top));
         assert!(!strung.joins(content, voxel, top, there + IVec3::Y));
+    }
+
+    /// The line from a picked pole says whether using the wrench strings a
+    /// cable: not to one that's full, too far or behind a wall.
+    #[test]
+    fn a_picked_poles_line_says_where_a_cable_can_go() {
+        let content = defaria_core::content::fixture();
+        let theme = UiTheme::of(content.theme.as_ref().unwrap());
+        let pole = defaria_core::content::block("power_pole");
+        let stone = defaria_core::content::block("stone");
+        let most = content.spans(pole).unwrap().most as i32;
+        let at = |x: i32, z: i32| IVec3::new(x, 0, z);
+        let color = |strung: &Strung, to: IVec3, wall: Option<IVec3>| {
+            let voxel = |pos: IVec3| {
+                Some(if Some(pos) == wall {
+                    stone
+                } else {
+                    BlockState::AIR
+                })
+            };
+            strung.picked_color(content, &theme, voxel, [(at(0, 0), pole), (to, pole)])
+        };
+        let cables = |count: i32, from: IVec3| Strung {
+            cables: (1..=count)
+                .map(|i| Cable {
+                    ends: [(from + IVec3::Z * i, pole), (from, pole)],
+                })
+                .collect(),
+            picked: None,
+        };
+        let none = Strung::default();
+        assert_eq!(color(&none, at(8, 0), None), theme.energy);
+        assert_eq!(color(&none, at(8, 0), Some(at(4, 0))), theme.missing);
+        assert_eq!(color(&none, at(200, 0), None), theme.missing);
+        for end in [at(0, 0), at(8, 0)] {
+            assert_eq!(color(&cables(most - 1, end), at(8, 0), None), theme.energy);
+            assert_eq!(color(&cables(most, end), at(8, 0), None), theme.missing);
+        }
+        assert_eq!(
+            color(&cables(most, at(0, 0)), at(0, 1), None),
+            theme.text_dim
+        );
     }
 
     /// Another planet's are forgotten at once.

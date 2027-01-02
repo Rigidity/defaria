@@ -5,13 +5,16 @@ use bevy::ecs::system::RunSystemOnce;
 
 use super::*;
 use crate::network::spans::PickedPole;
-use crate::server::looked_at::tests::{app, app_in, iron_wire, look_at, look_at_height, v};
+use crate::server::looked_at::tests::{
+    app, app_in, iron_wire, look_at, look_at_height, reach_east, v,
+};
 use defaria_core::{
+    cables::Cable,
     content::{BlockState, Direction, PortRole, block, fixture},
     hotbar::{ActiveSlot, Hotbar},
-    line_view::Cable,
     net::ClientLink,
-    testing::{insert_chunk, test_content},
+    testing::{insert_chunk, test_content, unload_chunk},
+    world::Chunk,
 };
 
 /// Puts `item` in the player's hand, in creative.
@@ -91,6 +94,26 @@ fn a_line_shows_which_way_it_goes_and_where_its_full() {
     assert_eq!(shown(&mut app, &mut client, 300), Some(None));
 }
 
+/// A line that's stopped, as part of it isn't loaded, doesn't move.
+#[test]
+fn a_stopped_line_stands_still() {
+    let mut voxels = line();
+    voxels.push((v(13, 4, 4), block("wire")));
+    let (mut app, mut client) = app(voxels);
+    hold(&mut app, "fixture:wrench");
+    reach_east(&mut app, block("wire"));
+    look_at(&mut app, &mut client, v(4, 4, 4));
+    let moving = |app: &mut App, client: &mut ClientLink| {
+        let view = shown(app, client, 40).unwrap().unwrap();
+        only_line(&view, "fixture:electric").moving
+    };
+    assert!(moving(&mut app, &mut client));
+    // Just stopped, so some of what moved is still counted.
+    unload_chunk(&mut app, IVec3::X);
+    crate::network::remembered::forget_unloaded(app.world_mut(), IVec3::X);
+    assert!(!moving(&mut app, &mut client));
+}
+
 /// Of a row that goes far off and comes back, only what's near is shown.
 #[test]
 fn a_long_row_is_shown_where_its_near() {
@@ -113,9 +136,20 @@ fn a_long_row_is_shown_where_its_near() {
 /// Players hear of a cable once it's strung and once it's gone.
 #[test]
 fn players_are_told_of_cables() {
-    let (a, b) = (v(3, 4, 4), v(12, 4, 4));
+    // One end is in land they have, the other isn't.
+    let (a, b) = (v(11, 4, 4), v(18, 4, 4));
     let pole = block("power_pole");
-    let (mut app, mut client) = app(vec![(a, pole), (b, pole)]);
+    let (mut app, mut client) = app(vec![(a, pole)]);
+    insert_chunk(&mut app, IVec3::X, Chunk::default());
+    app.update();
+    let put = move |app: &mut App, state: BlockState| {
+        app.world_mut()
+            .run_system_once(move |mut world: defaria_core::world::Voxels| {
+                assert!(world.set(b, state));
+            })
+            .unwrap();
+    };
+    put(&mut app, pole);
     let told = |client: &mut ClientLink| -> Option<Vec<Cable>> {
         (client.receive().into_iter())
             .filter_map(|message| match message {
@@ -142,11 +176,7 @@ fn players_are_told_of_cables() {
     let cables = told(&mut client).unwrap();
     assert_eq!(cables.len(), 1);
     assert_eq!(cables[0].ends.map(|(pos, _)| pos), [a, b]);
-    app.world_mut()
-        .run_system_once(move |mut world: defaria_core::world::Voxels| {
-            assert!(world.set(b, BlockState::AIR));
-        })
-        .unwrap();
+    put(&mut app, BlockState::AIR);
     for _ in 0..20 {
         app.update();
     }

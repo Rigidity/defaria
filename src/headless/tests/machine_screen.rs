@@ -2258,10 +2258,11 @@ fn the_screen_closes_out_of_reach() {
     open(&mut app);
     put(&mut app);
     assert_eq!(input(&app), Some(ItemStack::new(ore, 1)));
-    // A step back is fine.
-    run_more(&mut app, "camera 64.5 70.5 93.5 0 0\nwait 5");
+    // A step back is fine, a little further than it can be opened from
+    // (8 blocks) too.
+    run_more(&mut app, "camera 64.5 70.5 99 0 0\nwait 5");
     assert!(is_open(&mut app));
-    run_more(&mut app, "camera 64.5 70.5 110.5 0 0\nwait 5");
+    run_more(&mut app, "camera 64.5 70.5 100.5 0 0\nwait 5");
     assert!(!is_open(&mut app));
     put(&mut app);
     assert_eq!(input(&app), Some(ItemStack::new(ore, 1)));
@@ -2274,6 +2275,9 @@ fn the_screen_closes_out_of_reach() {
     server
         .entity_mut(player)
         .insert(defaria_server::stats::Dead("Fell".into()));
-    run_more(&mut app, "wait 3");
+    // Asked before their game knows, which then closes the screen itself.
+    app.update();
+    put(&mut app);
+    assert_eq!(input(&app), Some(ItemStack::new(ore, 1)));
     assert!(!is_open(&mut app));
 }

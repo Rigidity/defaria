@@ -21,13 +21,18 @@ took everything, and nothing in the world showed which way a line ran.
   moved fits through the weakest conduit, which is nearly always, nothing's
   routed and the old rules give the answer; past that, the network is boiled
   down to its joints and runs and solved by augmenting paths, all lines
-  together within a fixed amount of work a tick (`routing::WORK`). One that
-  would take more goes by its weakest wire, as it did before. Nothing tells
+  together within a fixed amount of work a tick (`routing::WORK`), each at
+  most half of what's left. One that would take more goes by its weakest
+  wire, as it did before. Nothing tells
   the player that: it takes a floor of hundreds of wires.
   This one is the engine's, so the base game has it too.
 - *A machine told what to make* (`recipes.choose`) and *storage told what
   to keep* (`storage`) go by one part, `Orders`, set on the machine's
   screen.
+- *What a wrench says of cables* ("Cable strung", "Use the wrench on
+  another") is in the engine, as its other words are (`wrench.rs`,
+  `looked_at.rs`), so a mod with vines and a pruner says cables and wrench
+  too. Names in `spans`, for what it strings, would replace them.
 - *Lines are marked* for a player with a wrench or a conduit in hand
   (`server/line_view.rs`, for networks with a `color`), at most four times
   a second and only near them.

@@ -1,9 +1,10 @@
 // A working factory. Oil is pumped, refined into Oil Coke and burned by four
 // generators (the crate of Charcoal starts them). Poles carry their power to
 // a quarry over ore. The ore is separated, smelted and made into Machine
-// Casings and Luma Wire, which end up in the last crate. Two crates of
-// chunks over the furnaces keep them going once the quarry has cut its shaft,
-// one for each metal: a crate gives what's first in it until that runs out.
+// Casings and Luma Wire, which end up in the last crate. The chunks wait for
+// the furnaces in a crate for each metal, as a crate gives what's first in it
+// until that runs out. Each starts with a few. The quarry's shaft lasts about
+// four minutes; then it says to move it.
 {
   key: {
     ".": "air",
@@ -602,11 +603,11 @@
   ],
   block_entities: [
     { at: [1, 19, 6], parts: {"slots": {"version": 3, "value": {"items": [{"item": "defaria:charcoal", "count": 60}]}}} },
-    { at: [28, 19, 8], parts: {"slots": {"version": 3, "value": {"items": [{"item": "defaria:metal_chunk[metal=defaria:brindle]", "count": 600}]}}} },
+    { at: [28, 19, 8], parts: {"slots": {"version": 3, "value": {"items": [{"item": "defaria:metal_chunk[metal=defaria:brindle]", "count": 30}]}}} },
     { at: [29, 17, 13], parts: {"orders": {"version": 1, "value": {"make": ["defaria:machine_casing"]}}} },
-    { at: [31, 19, 8], parts: {"slots": {"version": 3, "value": {"items": [{"item": "defaria:metal_chunk[metal=defaria:luma]", "count": 400}]}}} },
-    { at: [33, 17, 3], parts: {"orders": {"version": 1, "value": {"keep_0": {"only": ["defaria:stone[ore=none,rock=defaria:greystone]"]}}}} },
+    { at: [31, 19, 8], parts: {"slots": {"version": 3, "value": {"items": [{"item": "defaria:metal_chunk[metal=defaria:luma]", "count": 20}]}}} },
+    { at: [33, 17, 3], parts: {"orders": {"version": 1, "value": {"keep": {"items": {"only": ["defaria:stone[ore=none,rock=defaria:greystone]"]}}}}} },
     { at: [33, 17, 13], parts: {"orders": {"version": 1, "value": {"make": ["defaria:wire[metal=defaria:luma]"]}}} },
-    { at: [37, 17, 13], parts: {"orders": {"version": 1, "value": {"keep_0": {"only": ["defaria:ingot[metal=defaria:brindle]", "defaria:ingot[metal=defaria:luma]"], "most": 200}}}} },
+    { at: [37, 17, 13], parts: {"orders": {"version": 1, "value": {"keep": {"items": {"only": ["defaria:ingot[metal=defaria:brindle]", "defaria:ingot[metal=defaria:luma]"], "most": 200}}}}} },
   ],
 }

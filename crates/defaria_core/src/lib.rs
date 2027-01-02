@@ -15,6 +15,7 @@ use bevy_egui as _;
 
 pub mod block_edit;
 pub mod block_entity;
+pub mod cables;
 pub mod chat;
 pub mod clue;
 pub mod content;

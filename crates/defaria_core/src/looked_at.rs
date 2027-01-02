@@ -163,8 +163,9 @@ pub struct PowerLine {
     pub state: LineState,
     /// The nearest of the full wires that hold it back, if some do.
     pub weakest: Option<(IVec3, BlockState)>,
-    /// Whether it's from a power pole that holds no cables.
-    pub no_cables: bool,
+    /// How far a cable can go from it, if it's from a power pole that holds
+    /// none and so joins nothing yet.
+    pub no_cables: Option<u32>,
 }
 
 /// How a power line is doing: each more of a reason than the one before

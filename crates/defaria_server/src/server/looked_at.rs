@@ -309,7 +309,7 @@ impl Known<'_, '_> {
             weakest: (did.held_back_at().iter())
                 .min_by_key(|at| (at.distance_squared(pos), at.to_array()))
                 .and_then(|&at| Some((at, self.networks.state(at)?))),
-            no_cables: spans::has_no_cables(&self.networks, &self.content, pos),
+            no_cables: spans::reach_without_cables(&self.networks, &self.content, pos),
         })
     }
 

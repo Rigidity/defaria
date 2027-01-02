@@ -399,7 +399,7 @@ fn a_survival_player_needs_a_real_wrench_for_every_edit() {
 #[test]
 fn a_wrench_strings_cables_between_poles() {
     use crate::headless::{run_more, server, server_world, settle};
-    use defaria_core::game_mode::GameMode;
+    use defaria_core::{block_edit::Hit, game_mode::GameMode, net::ClientMessage, use_action::Use};
     let mut app = test_game(Script::parse("").unwrap());
     settle(&mut app);
     run_more(
@@ -410,17 +410,17 @@ fn a_wrench_strings_cables_between_poles() {
          camera 64.5 70.5 91 0 0\n\
          hotbar 1 wrench\n\
          hold MouseLeft 1\n\
-         wait 5",
+         wait 20",
     );
     let cables = |app: &App| server_world(app).resource::<Networks>().cables().count();
     let click = |app: &mut App, x: f32| {
         run_more(
             app,
-            &format!("camera {x} 70.5 91 0 0\nwait 3\nhold MouseRight 1\nwait 5"),
+            &format!("camera {x} 70.5 91 0 0\nwait 3\nhold MouseRight 1\nwait 20"),
         );
     };
     assert_eq!(cables(&app), 1, "strung as they were placed");
-    // And what the player sees.
+    // And what the player sees, who's told of them a few times a second.
     let hanging = |app: &mut App| super::menus::count::<defaria_client::cables::Hanging>(app);
     assert_eq!(hanging(&mut app), 1);
     for left in [0, 1] {
@@ -429,6 +429,30 @@ fn a_wrench_strings_cables_between_poles() {
         assert_eq!(cables(&app), left);
         assert_eq!(hanging(&mut app), left);
     }
+
+    // Nor does one a player only says they aim at.
+    for x in [64, 70] {
+        let away = Transform::from_xyz(64.5, 70.5, 91.0).looking_to(Vec3::Z, Vec3::Y);
+        let using = Use {
+            eyes: away.into(),
+            target: Some(Hit {
+                block: IVec3::new(x, 70, 88),
+                normal: IVec3::Z,
+                shape_box: 0,
+                at: Vec3::new(0.5, 0.5, 1.0),
+            }),
+            sneak: false,
+            on_item: false,
+        };
+        let forged = ClientMessage::Use {
+            using,
+            tick: 0,
+            edit: None,
+        };
+        (app.world_mut()).write_message(defaria_client::net::ToServer(forged));
+        run_more(&mut app, "wait 5");
+    }
+    assert_eq!(cables(&app), 1);
 
     // A wrench in the hotbar that a survival player doesn't have.
     let world = server(&mut app);

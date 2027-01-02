@@ -1621,7 +1621,12 @@ conduit: {
   network: "electric",
   capacity: 0,
   throughput: { base: 16000, stat: "conductivity", materials: { metal: 1 } },
-  spans: { reach: 24, most: 6, at: [0.5, 0.9, 0.5] },
+  spans: {
+    reach: 24,
+    most: 6,
+    at: [0.5, 0.9, 0.5],
+    texture: { texture: "wire", materials: { metal: "{metal}" } },
+  },
 },
 ```
 
@@ -1632,14 +1637,16 @@ conduit: {
   left out).
 - **`thickness`**, in blocks (0.0625 left out), and **`sag`**, how far down
   a cable's middle hangs as a part of its length (0.05 left out), are how
-  they look. Their color is their textures'.
+  they look, with **`texture`**, whose average color they are. It's named as
+  the block's own textures are, and may be one the block doesn't show. A cable
+  between two poles that differ looks halfway between them.
 
 One placed is strung to the nearest pole of each line in reach that it
 isn't on yet. Poles on top of each other are a mast: the cables hang
 from its top, moving up as it grows. A [wrench](#items) used on one pole and
 then on another strings a cable between them, or takes down the one there
-is. A solid block in the way of a new cable stops it; one put there later
-doesn't cut it. Cables are saved with the planet's conduits, so a
+is. A full, opaque block in the way of a new cable stops it, not a slab, glass
+or leaves; one put there later doesn't cut it. Cables are saved with the planet's conduits, so a
 line carries on through land that isn't loaded, and go with their poles.
 
 ### Conditions
@@ -3362,7 +3369,8 @@ With a **`color`**, a player holding a wrench, or a block that joins the
 network, sees the line they look at marked in it: arrows along it the way
 things go, moving while they do, a square on each machine's port with an
 arrow in or out, and a box round whatever is full or has something stuck
-in it. Left out, lines aren't marked.
+in it. They go through the middle of the first box of each block's
+collision, its core. Left out, lines aren't marked.
 
 The solver is the engine's code that runs the network: `energy` (power
 from producers to consumers), `fluid` (one shared tank of one fluid) or

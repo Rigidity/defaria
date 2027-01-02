@@ -233,8 +233,9 @@ pub struct Placed {
 }
 
 /// How much work routing does in a network tick at most, for all networks
-/// together: as many looks along a conduit. A few milliseconds' worth, so
-/// that no line, however big or tangled, holds up the game.
+/// together, each at most half of what those before it left: as many looks
+/// along a conduit. A few milliseconds' worth, so that no line, however big
+/// or tangled, holds up the game.
 pub const WORK: u64 = 400_000;
 
 /// How much work the energy solver may do a network tick: [`WORK`], but in

@@ -1828,12 +1828,16 @@ pub struct ConduitDef {
 /// and group that hold them too. One placed is strung to the nearest of
 /// each line in reach that it isn't on yet, and a wrench used on one and
 /// then another strings or takes down the cable between them.
-#[derive(Deserialize, JsonSchema, Debug, Clone, Copy, PartialEq)]
+#[derive(Deserialize, JsonSchema, Debug, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct SpansDef {
     /// How far its cables reach, in blocks, 2 to 64. Between two that
     /// differ, the shorter.
     pub reach: u32,
+    /// What they're drawn in the color of: a texture, as the block's own
+    /// are named, by its average. One between two that differ is between
+    /// their colors, and as thick and slack as both are on average.
+    pub texture: TextureRef,
     /// How many cables it holds, 1 to 16. Default 6.
     #[serde(default = "six")]
     pub most: u32,
@@ -1842,7 +1846,7 @@ pub struct SpansDef {
     #[serde(default = "block_middle")]
     pub at: [f32; 3],
     /// How thick they're drawn, in blocks, over 0 and up to 0.5. Default
-    /// 0.0625. Their color is its texture's.
+    /// 0.0625.
     #[serde(default = "one_sixteenth")]
     pub thickness: f32,
     /// How far down a cable's middle hangs, as a part of its length, 0 to

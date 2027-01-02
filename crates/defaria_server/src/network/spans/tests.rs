@@ -229,6 +229,35 @@ fn a_wrench_strings_and_takes_down() {
     assert_eq!(use_on(&mut app, &mut picked, near), Used::Dropped);
 }
 
+/// A new pole beside a mast that stands is strung to its top, though its
+/// foot is nearer.
+#[test]
+fn a_new_pole_is_strung_to_the_top_of_a_mast() {
+    let mut app = app();
+    let (foot, new) = (v(2, 4, 4), v(10, 4, 4));
+    for up in 0..3 {
+        set(&mut app, &[(foot + IVec3::Y * up, pole())]);
+    }
+    set(&mut app, &[(new, pole())]);
+    assert_eq!(cables(&app), [(foot + IVec3::Y * 2, new)]);
+}
+
+/// A pole that's made into a wire loses its cables, and one that's gone
+/// isn't picked any more.
+#[test]
+fn a_pole_thats_replaced_has_no_cables() {
+    let mut app = app();
+    let (a, b) = (v(2, 4, 4), v(10, 4, 4));
+    set(&mut app, &[(a - IVec3::Y, block("stone"))]);
+    set(&mut app, &[(a, pole()), (b, pole())]);
+    assert_eq!(cables(&app), [(a, b)]);
+    set(&mut app, &[(a, block("wire"))]);
+    assert_eq!(cables(&app), []);
+    let mut picked = Some(a);
+    assert_eq!(use_on(&mut app, &mut picked, b), Used::Picked);
+    assert_eq!(picked, Some(b));
+}
+
 /// A pole holds so many, and says so.
 #[test]
 fn a_full_pole_takes_no_more() {
@@ -398,4 +427,25 @@ fn poles_the_land_grew_with_are_strung_once() {
     }
     assert!(networks(&app).has(b + low));
     assert_eq!(cables(&app), []);
+}
+
+/// Very many poles at once are strung over several updates, every one of
+/// them, and each looks at only so many others.
+#[test]
+fn very_many_poles_are_strung_a_few_at_a_time() {
+    let mut app = app();
+    let apart = |x: i32, y: i32, z: i32| (x + z) % 2 == 0 && y % 2 == 0;
+    let poles: Vec<IVec3> = (0..48)
+        .flat_map(|x| (0..8).flat_map(move |y| (0..16).map(move |z| v(x, y, z))))
+        .filter(|at| apart(at.x, at.y, at.z))
+        .collect();
+    assert!(poles.len() > MOST_AT_ONCE);
+    let all: Vec<_> = poles.iter().map(|&pos| (pos, pole())).collect();
+    set(&mut app, &all);
+    for _ in 0..3 {
+        app.update();
+    }
+    assert!(app.world().resource::<NewPoles>().0.is_empty());
+    let left = (poles.iter()).filter(|&&pos| networks(&app).spans(pos).is_empty());
+    assert_eq!(left.count(), 0);
 }

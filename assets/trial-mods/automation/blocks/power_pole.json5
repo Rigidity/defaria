@@ -32,6 +32,12 @@
     capacity: 0,
     throughput: { base: 16000, stat: "conductivity", materials: { metal: 1 } },
     // At its longest, a cable between poles one block high clears the ground.
-    spans: { reach: 24, most: 6, at: [0.5, 0.9375, 0.5], sag: 0.035 },
+    spans: {
+      reach: 24,
+      most: 6,
+      at: [0.5, 0.9375, 0.5],
+      texture: { texture: "defaria:wire", materials: { metal: "{metal}" } },
+      sag: 0.035,
+    },
   },
 }

@@ -933,6 +933,9 @@ pub struct Conduit {
 pub struct Spans {
     /// How far they reach, in blocks.
     pub reach: u32,
+    /// The texture whose average color they are, by its layer in the block
+    /// texture array.
+    pub texture: u32,
     /// How many it holds.
     pub most: u32,
     /// Where they hang from, in blocks from its voxel's corner.

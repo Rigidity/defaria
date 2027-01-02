@@ -663,17 +663,26 @@ fn cables_come_back_with_the_world() {
 }
 
 /// The cable between two poles of a mod that's gone for a while is there
-/// again with it.
+/// again with it, unless something's built over one.
 #[test]
 fn poles_no_mod_defines_come_back_with_their_cable() {
-    let folder = temp_folder("remembered-gone-poles");
+    gone_poles_come_back("remembered-gone-poles", false);
+}
+
+#[test]
+fn a_cable_goes_with_a_missing_pole_thats_built_over() {
+    gone_poles_come_back("remembered-built-over-poles", true);
+}
+
+fn gone_poles_come_back(name: &str, built_over: bool) {
+    let folder = temp_folder(name);
     let with = test_content(&[(
         "blocks/pole.json5",
         r#"{
             name: "Pole", model: "fixture:cube", textures: { all: "fixture:crate_side" },
             properties: { connect: { connections: true } },
             conduit: { network: "fixture:electric", capacity: 0, throughput: 100,
-                       spans: { reach: 12 } },
+                       spans: { reach: 12, texture: "fixture:crate_side" } },
         }"#,
     )]);
     let pole = with.default_state("test:pole").unwrap();
@@ -693,13 +702,23 @@ fn poles_no_mod_defines_come_back_with_their_cable() {
     // Without them, in land that's saved again.
     let mut app = self::app(Some(&folder), HOME);
     assert!(cables(&app).is_empty());
-    set(&mut app, &[(IVec3::new(5, 42, Z), block("stone"))]);
+    let over = if built_over {
+        ends[1]
+    } else {
+        IVec3::new(5, 42, Z)
+    };
+    set(&mut app, &[(over, block("stone"))]);
     ticks(&mut app, 5);
+    exit(app);
+
+    let app = self::app(Some(&folder), HOME);
+    let left = usize::from(!built_over);
+    assert_eq!(remembered(&app).gone_spans.len(), left);
     exit(app);
 
     let mut app = app_with(with, Some(&folder), HOME);
     ticks(&mut app, 5);
-    assert_eq!(cables(&app), [(ends[0], ends[1])]);
+    assert_eq!(cables(&app).len(), left);
 }
 
 /// A cable a player took down is still down when the world's opened again.

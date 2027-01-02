@@ -130,6 +130,31 @@ fn machine(app: &mut App, client: &mut ClientLink, pos: IVec3) -> MachineDoing {
     }
 }
 
+/// A pole that joins nothing yet says how far a cable can go from it; one
+/// that's strung, or joins two things by its sides, doesn't.
+#[test]
+fn a_pole_that_does_nothing_says_so() {
+    let pole = block("power_pole");
+    let at = v(4, 4, 4);
+    let reach = fixture().spans(pole).map(|spans| spans.reach);
+    let generator = (v(3, 4, 4), block("creative_generator"));
+    for (others, expected) in [
+        (vec![], reach),
+        (vec![generator], reach),
+        (vec![generator, (v(5, 4, 4), block("assembler"))], None),
+        (
+            vec![(v(3, 4, 4), iron_wire()), (v(5, 4, 4), iron_wire())],
+            None,
+        ),
+        (vec![(v(12, 4, 4), pole)], None),
+    ] {
+        let voxels = [vec![(at, pole)], others.clone()].concat();
+        let (mut app, mut client) = app(voxels);
+        let line = wire(&mut app, &mut client, at);
+        assert_eq!(line.no_cables, expected, "{others:?}");
+    }
+}
+
 /// How the line of the wire at `pos` is doing.
 fn wire(app: &mut App, client: &mut ClientLink, pos: IVec3) -> PowerLine {
     let of = look_at(app, client, pos).unwrap().unwrap();
@@ -332,7 +357,7 @@ fn machines_say_what_they_give_and_get() {
 
 /// Joins more of `conduit` in the chunk to the east, which is loaded for
 /// it, to the line at z = 4, and runs it for over a second.
-fn reach_east(app: &mut App, conduit: BlockState) {
+pub(in crate::server) fn reach_east(app: &mut App, conduit: BlockState) {
     insert_chunk(app, IVec3::X, Chunk::default());
     app.update();
     app.world_mut()

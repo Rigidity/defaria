@@ -31,6 +31,8 @@ pub struct Orders {
     /// What tubes bring its slot groups that are `storage`, by their
     /// index. Those it has nothing for take anything.
     pub keep: BTreeMap<usize, Keep>,
+    /// Its slot groups' names, in order, which `keep` is saved by.
+    pub groups: Vec<String>,
 }
 
 /// What tubes bring a slot group that's storage. What a player puts in by
@@ -299,19 +301,28 @@ impl BlockEntityPart for Orders {
         let machine = content.machine(state)?;
         let told = machine.recipes.as_ref().is_some_and(|spec| spec.choose)
             || machine.slots.iter().any(|group| group.storage);
-        told.then(Self::default)
+        told.then(|| Self {
+            groups: (machine.slots.iter())
+                .map(|group| group.name.clone())
+                .collect(),
+            ..Self::default()
+        })
     }
 
-    /// `{ make: [recipe ids], keep_<group>: { only: [items], most } }`, each
-    /// left out where nothing's said, the groups by their index and the
-    /// items by the names they're saved under.
+    /// `{ make: [recipe ids], keep: { <group>: { only: [items], most } } }`,
+    /// each left out where nothing's said, the groups by name and the items
+    /// by the names they're saved under.
     fn save(&self, content: &Content) -> Value {
         let texts = |texts: Vec<String>| Value::List(texts.into_iter().map(Value::Text).collect());
         let mut table = BTreeMap::new();
         if !self.make.is_empty() {
             table.insert("make".to_string(), texts(self.make.clone()));
         }
-        for (index, keep) in &self.keep {
+        let mut groups = BTreeMap::new();
+        for (&index, keep) in &self.keep {
+            let Some(name) = self.groups.get(index) else {
+                continue;
+            };
             let mut fields = BTreeMap::new();
             if let Some(only) = &keep.only {
                 let names = (only.iter())
@@ -322,7 +333,10 @@ impl BlockEntityPart for Orders {
             if let Some(most) = keep.most {
                 fields.insert("most".to_string(), Value::Int(most.into()));
             }
-            table.insert(format!("keep_{index}"), Value::Table(fields));
+            groups.insert(name.clone(), Value::Table(fields));
+        }
+        if !groups.is_empty() {
+            table.insert("keep".to_string(), Value::Table(groups));
         }
         Value::Table(table)
     }
@@ -349,11 +363,11 @@ impl BlockEntityPart for Orders {
             // Those no mod has are kept: it may be back.
             orders.make = texts(make);
         }
+        let Some(keeps) = table.get("keep").and_then(Value::as_table) else {
+            return Some(orders);
+        };
         for (index, spec) in machine.slots.iter().enumerate() {
-            let Some(fields) = table
-                .get(&format!("keep_{index}"))
-                .and_then(Value::as_table)
-            else {
+            let Some(fields) = (keeps.get(&spec.name)).and_then(Value::as_table) else {
                 continue;
             };
             if !spec.storage {
@@ -503,11 +517,11 @@ mod tests {
             Orders::load(&saved, Orders::VERSION, state, content),
             Some(orders)
         );
+        let keep = saved.as_table().unwrap()["keep"].as_table().unwrap();
+        assert!(keep.contains_key("items"), "by its group's name: {keep:?}");
         let state = block("assembler");
-        let orders = Orders {
-            make: vec!["fixture:sticks".into()],
-            ..Default::default()
-        };
+        let mut orders = Orders::new(state, content).unwrap();
+        orders.make = vec!["fixture:sticks".into()];
         let saved = orders.save(content);
         assert_eq!(
             Orders::load(&saved, Orders::VERSION, state, content),

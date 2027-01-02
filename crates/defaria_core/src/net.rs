@@ -23,6 +23,7 @@ use bevy::prelude::*;
 
 use crate::{
     block_entity::Value,
+    cables::Cable,
     chat::{ChatLine, CommandReply},
     content::{BlockState, ItemState},
     crafting::CraftView,
@@ -30,7 +31,7 @@ use crate::{
     hotbar::{ActiveSlot, HOTBAR_SLOTS, Hotbar, SlotEdit},
     inventory::{Inventory, ItemStack},
     light::ChunkLight,
-    line_view::{Cable, LineView},
+    line_view::LineView,
     looked_at::LookedAt,
     machine::{Burning, EnergyBuffer, MachineActive, MachineStatus, Orders, Slots, Tanks},
     player::{Controls, Look, Motion},
@@ -1260,7 +1261,7 @@ mod tests {
                 }],
             })),
             ServerMessage::Cables {
-                cables: vec![crate::line_view::Cable {
+                cables: vec![crate::cables::Cable {
                     ends: [IVec3::ZERO, IVec3::new(0, 3, 12)].map(|pos| (pos, block("power_pole"))),
                 }],
                 picked: Some(IVec3::ZERO),

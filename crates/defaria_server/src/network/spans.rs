@@ -14,19 +14,27 @@
 //! Each client is told of the cables with an end in a chunk it has
 //! (`server::cables`).
 
+use std::cmp::Ordering;
+
 use bevy::{math::DVec3, platform::collections::HashMap, prelude::*};
 
-use super::{NetworkId, Networks, RememberedConduits};
+use super::{NetworkId, Networks, Port, RememberedConduits};
 use defaria_core::{
+    cables::{self, Refused},
     content::{BlockState, Conduit, Content, Spans},
-    line_view::in_the_way,
-    world::{Chunk, ChunkMap, ChunkReader, VoxelChanged},
+    world::{Chunk, ChunkCoord, ChunkMap, ChunkReader, VoxelChanged},
 };
 
 /// Poles the land grew with, in chunks that loaded for the first time,
-/// for [`string_new_poles`].
+/// and those there wasn't time for yet, for [`string_new_poles`].
 #[derive(Resource, Debug, Default)]
 pub struct NewPoles(pub Vec<IVec3>);
+
+/// How many new poles are strung an update at most, the rest on the next
+/// ones, and how many others each looks at, the nearest: however many come
+/// at once, they don't hold up the server.
+const MOST_AT_ONCE: usize = 1024;
+const MOST_LOOKED_AT: usize = 64;
 
 /// A change to a cable between two conduits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -35,62 +43,68 @@ pub enum SpanEdit {
     TakeDown(IVec3, IVec3),
 }
 
+impl SpanEdit {
+    fn ends(&self) -> [IVec3; 2] {
+        let (Self::String(a, b) | Self::TakeDown(a, b)) = *self;
+        [a, b]
+    }
+}
+
 /// Cables to string and take down when the networks are next updated, in
 /// order. Whoever adds one reads what cables there are through it, so
 /// several changes made before then go by each other.
 #[derive(Resource, Debug, Default)]
-pub struct SpanEdits(Vec<SpanEdit>);
+pub struct SpanEdits {
+    edits: Vec<SpanEdit>,
+    /// Which of them are at each conduit, in order.
+    at: HashMap<IVec3, Vec<usize>>,
+}
 
 impl SpanEdits {
     /// Strings a cable between the conduits at `a` and `b`, if they're there
     /// then and hold cables that join. Whether it's allowed is whoever asks'
     /// to check ([`can_string`]).
     pub fn string(&mut self, a: IVec3, b: IVec3) {
-        self.0.push(SpanEdit::String(a, b));
+        self.push(SpanEdit::String(a, b));
     }
 
     pub fn take_down(&mut self, a: IVec3, b: IVec3) {
-        self.0.push(SpanEdit::TakeDown(a, b));
+        self.push(SpanEdit::TakeDown(a, b));
+    }
+
+    fn push(&mut self, edit: SpanEdit) {
+        for end in edit.ends() {
+            self.at.entry(end).or_default().push(self.edits.len());
+        }
+        self.edits.push(edit);
+    }
+
+    /// Takes back the last one.
+    fn undo(&mut self) {
+        for end in self.edits.pop().iter().flat_map(SpanEdit::ends) {
+            self.at.get_mut(&end).and_then(Vec::pop);
+        }
     }
 
     /// What's to be done, which it then forgets.
     pub(super) fn take(&mut self) -> Vec<SpanEdit> {
-        match self.0.is_empty() {
-            true => Vec::new(),
-            false => std::mem::take(&mut self.0),
-        }
+        std::mem::take(self).edits
     }
 
     /// Where the cables of the conduit at `pos` will go once they're done.
     pub fn cables_at(&self, networks: &Networks, pos: IVec3) -> Vec<IVec3> {
-        let mut ends = networks.spans(pos).to_vec();
-        for &edit in &self.0 {
-            let (SpanEdit::String(a, b) | SpanEdit::TakeDown(a, b)) = edit;
-            let end = match pos {
-                _ if pos == a => b,
-                _ if pos == b => a,
-                _ => continue,
-            };
-            ends.retain(|&other| other != end);
+        let mut cables = networks.spans(pos).to_vec();
+        for &edit in self.at.get(&pos).into_iter().flatten() {
+            let edit = self.edits[edit];
+            let [a, b] = edit.ends();
+            let end = if pos == a { b } else { a };
+            cables.retain(|&other| other != end);
             if matches!(edit, SpanEdit::String(..)) {
-                ends.push(end);
+                cables.push(end);
             }
         }
-        ends
+        cables
     }
-}
-
-/// Why no cable can be strung between two conduits.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Refused {
-    /// One of them holds no cables, or they're of networks that don't join.
-    DontJoin,
-    /// They're this far apart, and it only reaches so far.
-    TooFar { apart: f32, reach: u32 },
-    /// The one here holds as many as it can.
-    Full { pos: IVec3, most: u32 },
-    /// This block's in the way.
-    InTheWay(IVec3, BlockState),
 }
 
 /// The conduit at `pos` and the cables it may hold.
@@ -100,8 +114,7 @@ fn pole<'a>(networks: &Networks, content: &'a Content, pos: IVec3) -> Option<(&'
 }
 
 /// Whether a cable can be strung between the conduits at `a` and `b`, once
-/// `edits` are done. What's in a chunk that isn't loaded isn't known
-/// to be in the way.
+/// `edits` are done ([`cables::can_string`]).
 pub fn can_string(
     networks: &Networks,
     edits: &SpanEdits,
@@ -110,35 +123,11 @@ pub fn can_string(
     a: IVec3,
     b: IVec3,
 ) -> Result<(), Refused> {
-    let (Some((one, here)), Some((other, there))) =
-        (pole(networks, content, a), pole(networks, content, b))
-    else {
+    let (Some(here), Some(there)) = (networks.state(a), networks.state(b)) else {
         return Err(Refused::DontJoin);
     };
-    if a == b || !one.joins(other) {
-        return Err(Refused::DontJoin);
-    }
-    let (from, to) = (here.hangs_at(a), there.hangs_at(b));
-    let apart = from.distance(to) as f32;
-    let reach = here.reach_to(&there);
-    if apart > reach as f32 {
-        return Err(Refused::TooFar { apart, reach });
-    }
-    for (pos, spans) in [(a, here), (b, there)] {
-        if edits.cables_at(networks, pos).len() as u32 >= spans.most {
-            return Err(Refused::Full {
-                pos,
-                most: spans.most,
-            });
-        }
-    }
-    match in_the_way(content, &voxel, (a, from), (b, to)) {
-        Some(pos) => Err(Refused::InTheWay(
-            pos,
-            voxel(pos).unwrap_or(BlockState::AIR),
-        )),
-        None => Ok(()),
-    }
+    let strung = |pos| edits.cables_at(networks, pos).len();
+    cables::can_string(content, voxel, strung, [(a, here), (b, there)])
 }
 
 /// Whether the conduit at `pos` is the top of a mast: no other that holds
@@ -151,6 +140,12 @@ fn is_top(networks: &Networks, content: &Content, pos: IVec3) -> bool {
 fn on_mast(networks: &Networks, content: &Content, a: IVec3, b: IVec3) -> bool {
     let states = networks.state(a).zip(networks.state(b));
     states.is_some_and(|(a, b)| content.same_mast(a, b))
+}
+
+/// The conduits of the mast whose top is at `top`, from there down.
+fn mast(networks: &Networks, content: &Content, top: IVec3) -> Vec<IVec3> {
+    let under = under(networks, content, top);
+    std::iter::once(top).chain(under).collect()
 }
 
 /// The conduits under the one at `pos` on its mast, from the top down.
@@ -167,13 +162,22 @@ fn holds(content: &Content, state: BlockState) -> bool {
     content.spans(state).is_some()
 }
 
-/// Whether the conduit at `pos` is on a mast with no cables at all.
-pub fn has_no_cables(networks: &Networks, content: &Content, pos: IVec3) -> bool {
+/// How far a cable can go from the conduit at `pos`, if it's on a mast with
+/// none that does nothing yet: one that joins two things by its sides, such
+/// as a generator and a furnace, needs no cables.
+pub fn reach_without_cables(networks: &Networks, content: &Content, pos: IVec3) -> Option<u32> {
+    let (_, spans) = pole(networks, content, pos)?;
     let top = content.mast_top(pos, |at| networks.state(at));
-    pole(networks, content, pos).is_some()
-        && std::iter::once(top)
-            .chain(under(networks, content, top))
-            .all(|pos| networks.spans(pos).is_empty())
+    let mast = mast(networks, content, top);
+    if mast.iter().any(|&pos| !networks.spans(pos).is_empty()) {
+        return None;
+    }
+    let links = mast.iter().flat_map(|&pos| networks.links(pos));
+    let conduits = links.filter(|link| !mast.contains(link)).count();
+    let network = networks.at(pos).and_then(|id| networks.get(id))?;
+    let on_mast = |port: &&Port| mast.contains(&(port.pos + port.face.normal()));
+    let machines = network.ports().iter().filter(on_mast).count();
+    (conduits + machines < 2).then_some(spans.reach)
 }
 
 /// Before the networks lose a pole that's broken: if it was the top of a
@@ -191,9 +195,7 @@ pub(super) fn lower_cables(
     // have those that are gone. One that isn't loaded is as it was.)
     let left = |pos: IVec3| {
         let there = |&pos: &IVec3| blocks.get(pos).is_none_or(|state| holds(&content, state));
-        std::iter::once(pos)
-            .chain(under(&networks, &content, pos))
-            .find(there)
+        (mast(&networks, &content, pos).into_iter()).find(there)
     };
     for edit in broken.read() {
         if !holds(&content, edit.before) || holds(&content, edit.after) {
@@ -221,13 +223,12 @@ fn move_cables(
 ) {
     for end in edits.cables_at(networks, from) {
         // Taken down first, which makes room at the far end.
-        let before = edits.0.len();
         edits.take_down(from, end);
         let next = (ends(end).into_iter())
             .find(|&end| can_string(networks, edits, content, &voxel, to, end).is_ok());
         match next {
             Some(end) => edits.string(to, end),
-            None => edits.0.truncate(before),
+            None => edits.undo(),
         }
     }
 }
@@ -257,8 +258,20 @@ pub(super) fn string_new_poles(
     }
     new.sort_by_key(|pos| (pos.y, pos.x, pos.z));
     new.dedup();
+    if new.len() > MOST_AT_ONCE {
+        grown.bypass_change_detection().0 = new.split_off(MOST_AT_ONCE);
+    }
     let blocks = ChunkReader::new(&map, &chunks);
     let voxel = |pos| blocks.get(pos);
+    // Each that could be strung to, by its chunk. One that isn't loaded
+    // can't be seen to be free.
+    let mut tops: HashMap<IVec3, Vec<IVec3>> = HashMap::new();
+    for pos in networks.poles() {
+        if (blocks.get(pos).is_some() || remembered.has(pos)) && is_top(&networks, &content, pos) {
+            let chunk = ChunkCoord::split(pos).0.0;
+            tops.entry(chunk).or_default().push(pos);
+        }
+    }
     let mut near: Vec<(f64, IVec3, IVec3)> = Vec::new();
     for &pos in &new {
         if !is_top(&networks, &content, pos) {
@@ -276,23 +289,28 @@ pub(super) fn string_new_poles(
             continue;
         };
         let here = spans.hangs_at(pos);
-        let reach = f64::from(spans.reach);
-        near.extend(
-            (networks.poles())
-                .filter(|&other| other != pos)
-                // One that isn't loaded can't be seen to be free.
-                .filter(|&other| blocks.get(other).is_some() || remembered.has(other))
-                .map(|other| {
-                    let there = other.as_dvec3() + DVec3::splat(0.5);
-                    (here.distance(there), pos, other)
-                })
-                .filter(|&(apart, ..)| apart <= reach + 1.0),
-        );
+        let reach = spans.reach as i32 + 1;
+        let [low, high] = [-reach, reach].map(|by| ChunkCoord::split(pos + by).0.0);
+        let chunks = (low.x..=high.x).flat_map(|x| {
+            (low.y..=high.y).flat_map(move |y| (low.z..=high.z).map(move |z| IVec3::new(x, y, z)))
+        });
+        // (Most of many that come at once touch, and so are of one line.)
+        let line = networks.at(pos);
+        let mut others: Vec<(f64, IVec3, IVec3)> = chunks
+            .filter_map(|chunk| tops.get(&chunk))
+            .flatten()
+            .filter(|&&other| networks.at(other) != line)
+            .map(|&other| {
+                let there = other.as_dvec3() + DVec3::splat(0.5);
+                (here.distance(there), pos, other)
+            })
+            .filter(|&(apart, ..)| apart <= f64::from(reach))
+            .collect();
+        others.sort_by(nearest_first);
+        others.truncate(MOST_LOOKED_AT);
+        near.append(&mut others);
     }
-    near.sort_by(|a, b| {
-        let places = |at: &(f64, IVec3, IVec3)| (at.1.to_array(), at.2.to_array());
-        a.0.total_cmp(&b.0).then_with(|| places(a).cmp(&places(b)))
-    });
+    near.sort_by(nearest_first);
     // Cables are strung on the next update: until then, the lines those
     // found here join count as one.
     let mut joined = Joined::default();
@@ -300,7 +318,7 @@ pub(super) fn string_new_poles(
         let (Some(own), Some(line)) = (networks.at(pos), networks.at(other)) else {
             continue;
         };
-        if joined.find(own) == joined.find(line) || !is_top(&networks, &content, other) {
+        if joined.find(own) == joined.find(line) {
             continue;
         }
         if can_string(&networks, &edits, &content, voxel, pos, other).is_ok() {
@@ -308,6 +326,12 @@ pub(super) fn string_new_poles(
             joined.join(own, line);
         }
     }
+}
+
+/// By how far apart they are, then where.
+fn nearest_first(a: &(f64, IVec3, IVec3), b: &(f64, IVec3, IVec3)) -> Ordering {
+    let places = |at: &(f64, IVec3, IVec3)| (at.1.to_array(), at.2.to_array());
+    a.0.total_cmp(&b.0).then_with(|| places(a).cmp(&places(b)))
 }
 
 /// Which networks are about to be one.
@@ -377,12 +401,7 @@ pub fn use_pole(
     if from == pos {
         return Used::Dropped;
     }
-    let mast = |top: IVec3| -> Vec<IVec3> {
-        std::iter::once(top)
-            .chain(under(networks, content, top))
-            .collect()
-    };
-    let (ours, theirs) = (mast(from), mast(pos));
+    let [ours, theirs] = [from, pos].map(|top| mast(networks, content, top));
     let strung: Vec<(IVec3, IVec3)> = (ours.iter())
         .flat_map(|&a| (edits.cables_at(networks, a).into_iter()).map(move |b| (a, b)))
         .filter(|(_, b)| theirs.contains(b))

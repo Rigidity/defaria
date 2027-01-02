@@ -130,6 +130,15 @@ fn the_works_make_casings_and_wire_through_a_power_cut() {
     let content = content(&app);
     let before = metal(&mut app);
     assert!(before.iter().all(|&metal| metal > 6 * 10), "{before:?}");
+    // Its crates and Fabricators are told what the structure says.
+    let world = server(&mut app);
+    let orders: Vec<&Orders> = world.query::<&Orders>().iter(world).collect();
+    let told = |told: fn(&&&Orders) -> bool| orders.iter().filter(told).count();
+    assert_eq!(told(|orders| !orders.make.is_empty()), 2);
+    assert_eq!(
+        told(|orders| orders.keep.values().any(|k| k.only.is_some())),
+        2
+    );
 
     let made = |app: &App| {
         let stacks = held(app, PRODUCTS);
@@ -187,6 +196,7 @@ fn a_machine_makes_what_its_told_on_its_screen() {
         &mut app,
         "fill 60 66 84 68 74 92 air\n\
          fill 64 70 89 64 70 89 assembler\n\
+         fill 67 70 89 67 70 89 assembler\n\
          fill 65 70 89 65 70 89 creative_generator[facing=south]\n\
          fill 63 69 88 66 69 88 stone\n\
          fill 64 70 88 65 70 88 wire\n\
@@ -221,6 +231,14 @@ fn a_machine_makes_what_its_told_on_its_screen() {
         .find(|recipe| recipe.id.starts_with("fixture:sticks") && recipe.id.contains("oak"))
         .unwrap();
     tell(&mut app, &sticks.id);
+    // Only the one whose screen is open.
+    let beside = IVec3::new(67, 70, 89);
+    let order = Order::Make(vec![sticks.id.clone()]);
+    (app.world_mut()).write_message(ToServer(ClientMessage::Order { pos: beside, order }));
+    run_more(&mut app, "wait 5");
+    let world = server_world(&app);
+    let entity = world.resource::<BlockEntities>().get(beside).unwrap();
+    assert!(world.get::<Orders>(entity).unwrap().make.is_empty());
     run_more(&mut app, "put 64 70 89 input 7 planks[wood=oak]\nwait 120");
     let oak = [("wood", "fixture:oak")];
     let stacks = held(&app, pos);
@@ -311,8 +329,21 @@ fn a_machine_is_told_by_clicks_on_its_screen() {
         .map(|(row, at)| (row.clone(), at.translation))
         .min_by(|(_, a), (_, b)| a.y.total_cmp(&b.y))
         .unwrap();
-    click(&mut app, at);
     let told: Vec<String> = row.recipes().cloned().collect();
+    // None of what it takes goes in, though they carry it.
+    let content_now = content(&app);
+    let recipe = content_now.recipe(&told[0]).unwrap();
+    let world = server(&mut app);
+    let mut players = world.query_filtered::<&mut Inventory, With<Player>>();
+    let mut inventory = players.single_mut(world).unwrap();
+    for input in &recipe.inputs {
+        if let defaria_core::content::RecipeInput::Item { items, count, .. } = input {
+            inventory.add(&content_now, ItemStack::new(items[0], *count));
+        }
+    }
+    run_more(&mut app, "wait 2");
+    click(&mut app, at);
+    assert!(held(&app, pos).is_empty());
     assert!(!told.is_empty());
     assert_eq!(orders(&app).make, told);
     click(&mut app, at);

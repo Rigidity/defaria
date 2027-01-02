@@ -956,6 +956,54 @@ fn a_second_way_round_helps_at_once() {
     assert_eq!(report(&app, v(3, 4, 4)).consumed(), 200);
 }
 
+/// A line that's too much to route leaves the others enough: it goes by its
+/// weakest wire, and they still find their ways round.
+#[test]
+fn a_line_past_the_budget_leaves_the_others_theirs() {
+    let mut app = app();
+    app.insert_resource(routing::Budget(2000));
+    // A floor of iron wires with lamps all along the far side.
+    let mut floor = vec![(v(1, 10, 7), block("creative_generator"))];
+    for z in 2..14 {
+        floor.extend(line(v(2, 10, z), v(13, 10, z), iron()));
+        floor.extend([9, 11].map(|y| (v(12, y, z), lamp())));
+    }
+    set(&mut app, &floor);
+    ticks(&mut app, 60);
+    set(&mut app, &held_back());
+    let round = [(6, wire()), (7, iron()), (8, wire())];
+    set(&mut app, &round.map(|(x, state)| (v(x, 4, 5), state)));
+    ticks(&mut app, 60);
+    let [floor, small] = [v(2, 10, 2), v(3, 4, 4)].map(|at| report(&app, at));
+    assert_eq!((floor.consumed(), floor.is_short()), (170, true));
+    assert_eq!(small.consumed(), 200);
+}
+
+/// The lines share one budget: with just enough for the first to be
+/// routed, the second goes by its weakest wire.
+#[test]
+fn lines_share_the_budget() {
+    let consumed = |budget: f64| {
+        let mut app = app();
+        app.insert_resource(routing::Budget(budget as u64));
+        let round = [(6, wire()), (7, iron()), (8, wire())];
+        for up in [0, 6] {
+            let line = (held_back().into_iter())
+                .chain(round.map(|(x, state)| (v(x, 4, 5), state)))
+                .map(|(pos, state)| (pos + IVec3::Y * up, state));
+            set(&mut app, &line.collect::<Vec<_>>());
+        }
+        ticks(&mut app, 60);
+        [4, 10].map(|y| report(&app, v(3, y, 4)).consumed())
+    };
+    let budgets = std::iter::successors(Some(50.0), |budget| Some(budget * 1.2));
+    let first = (budgets.take(40).map(consumed))
+        .find(|lines| lines.contains(&200))
+        .unwrap();
+    assert!(first.contains(&170), "{first:?}");
+    assert_eq!(consumed(routing::WORK as f64), [200, 200]);
+}
+
 /// With no time to route it, a line still carries what its weakest wire
 /// does.
 #[test]

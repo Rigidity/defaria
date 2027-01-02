@@ -37,12 +37,13 @@ use crate::{
     connections::{Blocked, BlockedFaces},
     network::{
         Networks,
-        spans::{PickedPole, Refused, SpanEdits, Used, use_pole},
+        spans::{PickedPole, SpanEdits, Used, use_pole},
     },
     server::{Connection, sides::OpenSides},
 };
 use defaria_core::{
     block_edit::{Hit, WorldRay, ray_box, target_at},
+    cables::Refused,
     content::{BlockState, Content, Direction, ItemAction, Target},
     game_mode::GameMode,
     hotbar::{ActiveSlot, Hotbar},
@@ -254,8 +255,14 @@ fn use_wrench(
         let is_pole = (voxels.get(hit.block)).is_some_and(|state| content.spans(state).is_some());
         if is_pole
             && !using.sneak
-            && let Some((mut connection, _, inventory, mode, mut picked)) = player
+            && let Some((mut connection, eyes, inventory, mode, mut picked)) = player
         {
+            // Only one they can reach: a cable is often someone else's.
+            let eyes = eyes.transform().translation;
+            let aimed = aimed_at(eyes, using.eyes.rotation, &content, &voxels);
+            if aimed.is_none_or(|aimed| aimed.block != hit.block) {
+                continue;
+            }
             if !defaria_core::hotbar::holds_wrench(&content, hotbar, *active, inventory, *mode) {
                 continue;
             }

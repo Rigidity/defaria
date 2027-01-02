@@ -1050,10 +1050,18 @@ fn send_look(mut commands: Commands, mut players: Query<(Entity, &mut Connection
     }
 }
 
-/// How much further than they can reach a player may be from the machine
+/// How much further than they can reach a player may be from the block
 /// whose screen they have open, in blocks: they may have jumped to open it,
 /// or be carried a little by water.
 const LEEWAY: f64 = 2.0;
+
+/// Whether a player with their eyes here may go on using the screen of the
+/// block at `pos`.
+fn in_reach(content: &Content, eyes: bevy::math::DVec3, pos: IVec3) -> bool {
+    let min = pos.as_dvec3();
+    let apart = eyes.distance(eyes.clamp(min, min + bevy::math::DVec3::ONE));
+    apart <= f64::from(content.player_rules().reach) + LEEWAY
+}
 
 /// Sends a client with a machine's screen open what the machine holds
 /// when it changes, and closes the screen when the machine goes or the
@@ -1079,11 +1087,7 @@ fn send_machine_contents(
         let Some((pos, last)) = connection.machine.clone() else {
             continue;
         };
-        let near = eyes.is_none_or(|eyes| {
-            let (eyes, min) = (eyes.transform().translation, pos.as_dvec3());
-            let apart = eyes.distance(eyes.clamp(min, min + bevy::math::DVec3::ONE));
-            apart <= f64::from(content.player_rules().reach) + LEEWAY
-        });
+        let near = eyes.is_none_or(|eyes| in_reach(&content, eyes.transform().translation, pos));
         let machine = !dead
             && near
             && voxels

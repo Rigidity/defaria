@@ -306,6 +306,37 @@ mod tests {
         }
     }
 
+    /// What storage is told to keep is for tubes: a player puts in what
+    /// they like.
+    #[test]
+    fn a_player_puts_anything_in_storage() {
+        let state = block("store");
+        let machine = fixture().machine(state).unwrap();
+        let mut slots = Slots::new(state, fixture()).unwrap();
+        let [glass, stone] = ["fixture:glass", "fixture:stone"]
+            .map(|id| ItemStack::one(fixture().default_item(id).unwrap()));
+        let mut orders = Orders::new(state, fixture()).unwrap();
+        let keep = crate::machine::Keep {
+            only: Some(vec![glass.item]),
+            most: Some(1),
+            ..Default::default()
+        };
+        orders.keep.insert(0, keep);
+        let mut pack = with(&stone, 3);
+        let told = Some(&orders);
+        let put = into_machine_from(
+            fixture(),
+            &mut pack,
+            &mut slots,
+            machine,
+            told,
+            &stone,
+            3,
+            None,
+        );
+        assert_eq!(put, 3);
+    }
+
     #[test]
     fn a_furnace_takes_items_into_its_input_only() {
         let (machine, mut slots) = furnace();

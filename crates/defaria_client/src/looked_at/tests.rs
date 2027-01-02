@@ -99,7 +99,7 @@ fn held_back() -> PowerLine {
         capacity: 100_000,
         state: LineState::HeldBack,
         weakest: Some((IVec3::new(3, 0, 0), iron)),
-        no_cables: false,
+        no_cables: None,
     }
 }
 
@@ -605,17 +605,17 @@ fn what_does_not_fit_above_the_crosshair_is_left_out() {
     assert_eq!(fits(&most, 1000.0), 0);
 }
 
-/// A pole that's strung to nothing says how to string it.
+/// A pole that's strung to nothing says what strings it.
 #[test]
 fn a_pole_with_no_cables_says_so() {
     let line = PowerLine {
-        no_cables: true,
+        no_cables: Some(16),
         limit: 1000,
         ..default()
     };
     assert_eq!(
         words("power_pole", wire(line))[0],
-        "No cables: use a wrench on it, then on another"
+        "No cables: place another within 16 blocks"
     );
 }
 

@@ -43,7 +43,7 @@ use crate::{
     block_texture,
     meshing::{ATTRIBUTE_FLOW, ATTRIBUTE_PACKED, ModelFaces},
 };
-use defaria_core::content::{BakedFace, Content};
+use defaria_core::content::Content;
 
 /// The most dynamic lights drawn at once: the ones nearest the camera.
 /// Must match `MAX_DYNAMIC_LIGHTS` in the shader.
@@ -78,14 +78,11 @@ impl Plugin for VoxelMaterialPlugin {
 #[derive(Resource, Debug, Clone, Default)]
 pub struct BlockTiles(pub Vec<Vec<u8>>);
 
-/// The average colour of `tiles` on `faces`. None before they've loaded, or
-/// with no faces.
-pub fn mean_color<'a>(
-    tiles: &[Vec<u8>],
-    faces: impl Iterator<Item = &'a BakedFace>,
-) -> Option<LinearRgba> {
+/// The average colour of `tiles` at `layers`. None before they've loaded, or
+/// with no layers.
+pub fn mean_color(tiles: &[Vec<u8>], layers: impl IntoIterator<Item = u32>) -> Option<LinearRgba> {
     let mut sum = Vec4::ZERO;
-    for tile in faces.filter_map(|face| tiles.get(face.layer as usize)) {
+    for tile in (layers.into_iter()).filter_map(|layer| tiles.get(layer as usize)) {
         for &[r, g, b, a] in tile.as_chunks::<4>().0 {
             let color = Color::srgb_u8(r, g, b).to_linear().to_vec3();
             sum += color.extend(1.0) * (f32::from(a) / 255.0);

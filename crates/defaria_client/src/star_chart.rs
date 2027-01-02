@@ -421,7 +421,7 @@ fn block_color(content: &Content, tiles: &[Vec<u8>], state: BlockState) -> Optio
     let faces = &content.state(state).faces;
     let up = (faces.iter()).fold(f32::MIN, |up, face| up.max(face.normal.y));
     let top = faces.iter().filter(|face| face.normal.y > up - 0.01);
-    mean_color(tiles, top).map(Color::from)
+    mean_color(tiles, top.map(|face| face.layer)).map(Color::from)
 }
 
 /// All the chart's shader needs, of the world as it is. None on a planet

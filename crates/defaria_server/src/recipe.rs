@@ -170,9 +170,7 @@ pub fn run_recipes(
 ) {
     for (block, mut progress, slots, tanks, energy, burning, orders, active) in &mut machines {
         let mut new = progress.clone();
-        let make = orders
-            .filter(|_| new.spec.choose)
-            .map_or(&[][..], |orders| &orders.make);
+        let make = orders.map_or(&[][..], |orders| &orders.make);
         // An idle machine with nothing in its inputs has nothing to start:
         // every recipe takes something.
         if new.recipe.is_none() && !holds_inputs(&new.spec, slots.as_deref(), tanks.as_deref()) {

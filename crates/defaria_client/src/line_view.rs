@@ -15,10 +15,11 @@ use crate::{
     origin::Origin, session::GameState, ui::UiTheme,
 };
 use defaria_core::{
-    content::Content,
+    content::{BlockBox, Content},
     line_view::{Line, LinePort, LineView},
     net::ServerMessage,
     player::{Eyes, LocalPlayer},
+    world::Voxels,
 };
 
 /// How far apart the marks along a line are, in blocks, and how fast they
@@ -32,6 +33,8 @@ const ARM: f32 = 0.22;
 const MARKS_WITHIN: f32 = 32.0;
 /// The most marks along one row of conduits.
 const MOST_MARKS: usize = 1000;
+/// The most conduits of a straight row that are followed one by one.
+const MOST_IN_A_ROW: i64 = 1024;
 /// How wide a port's square is, and how long its arrow.
 const PORT: f32 = 0.5;
 const ARROW: f32 = 0.45;
@@ -130,6 +133,40 @@ fn marks(points: &[Vec3], eye: Vec3, time: f32, moving: bool) -> Vec<(Vec3, Vec3
     marks
 }
 
+/// Adds `point` to `points`, in place of the last if it only carries it on.
+fn add(points: &mut Vec<Vec3>, point: Vec3) {
+    if let [.., before, last] = points[..] {
+        let (way, on) = (last - before, point - last);
+        if way.cross(on).length_squared() < 1e-9 && way.dot(on) >= 0.0 {
+            points.pop();
+        }
+    }
+    if points.last() != Some(&point) {
+        points.push(point);
+    }
+}
+
+/// Goes from the end of `points` through the conduits in a straight row from
+/// `from` to `to`, where `middle` says the middle of each is: along at the
+/// height of the one before, then across to its own, as a wire on the floor
+/// goes up a pole at the pole.
+fn follow(points: &mut Vec<Vec3>, from: IVec3, to: IVec3, middle: impl Fn(IVec3) -> Vec3) {
+    let apart = to.saturating_sub(from);
+    let steps = apart.as_i64vec3().abs().max_element();
+    let way = apart.signum();
+    let along = way.abs().as_vec3();
+    if along.element_sum() == 1.0 && steps <= MOST_IN_A_ROW {
+        for step in 1..=steps as i32 {
+            let next = middle(from + way * step);
+            let last = points.last().copied().unwrap_or(next);
+            add(points, next * along + last * (Vec3::ONE - along));
+            add(points, next);
+        }
+    } else {
+        add(points, middle(to));
+    }
+}
+
 fn draw_lines(
     origin: Origin,
     time: Res<Time>,
@@ -137,6 +174,7 @@ fn draw_lines(
     theme: Res<UiTheme>,
     shown: Res<ShownLines>,
     strung: Option<Res<Strung>>,
+    voxels: Voxels,
     eyes: Option<Single<Eyes, With<LocalPlayer>>>,
     mut gizmos: Gizmos<LineShapes>,
 ) {
@@ -149,7 +187,16 @@ fn draw_lines(
             .and_then(|n| n.color)
             .unwrap_or(theme.text)
     };
-    let middle = |pos: IVec3| pos.saturating_sub(origin.offset()).as_vec3() + Vec3::splat(0.5);
+    let corner = |pos: IVec3| pos.saturating_sub(origin.offset()).as_vec3();
+    // What the conduit at `pos` is made of, its core first.
+    let boxes = |pos: IVec3| -> &[BlockBox] {
+        let state = voxels.get(pos);
+        state.map_or(&[], |state| &content.state(state).collision)
+    };
+    let middle = |pos: IVec3| {
+        let core = boxes(pos).first().unwrap_or(&BlockBox::FULL);
+        corner(pos) + (core.min + core.max) / 2.0
+    };
     // Along each cable as it hangs, and through the middles of the rest.
     let points = |path: &[IVec3]| -> Vec<Vec3> {
         let cable = |ends: &[IVec3]| {
@@ -158,10 +205,14 @@ fn draw_lines(
             let strung = strung.as_ref().filter(|_| far)?;
             strung.between(&content, &origin, ends[0], ends[1])
         };
-        let first = path.first().map(|&pos| middle(pos));
-        let rest =
-            (path.windows(2)).flat_map(|ends| cable(ends).unwrap_or_else(|| vec![middle(ends[1])]));
-        first.into_iter().chain(rest).collect()
+        let mut points: Vec<Vec3> = path.first().map(|&pos| middle(pos)).into_iter().collect();
+        for ends in path.windows(2) {
+            match cable(ends) {
+                Some(cable) => points.extend(cable),
+                None => follow(&mut points, ends[0], ends[1], middle),
+            }
+        }
+        points
     };
     for line in &view.lines {
         draw_line(
@@ -173,8 +224,14 @@ fn draw_lines(
             &points,
         );
         for &pos in &line.trouble {
+            let around = (boxes(pos).iter().copied()).reduce(|a, b| BlockBox {
+                min: a.min.min(b.min),
+                max: a.max.max(b.max),
+            });
+            let BlockBox { min, max } = around.unwrap_or(BlockBox::FULL);
             gizmos.cube(
-                Transform::from_translation(middle(pos)).with_scale(Vec3::splat(1.04)),
+                Transform::from_translation(corner(pos) + (min + max) / 2.0)
+                    .with_scale(max - min + 0.06),
                 theme.missing,
             );
         }
@@ -183,10 +240,11 @@ fn draw_lines(
         // One nothing's joined to shows only on the sides that are seen, or
         // those of a machine with one on every side would hide it.
         let out = port.face.normal().as_vec3();
-        if !port.joined && (eye - middle(port.pos)).dot(out) < 0.5 {
+        let middle = corner(port.pos) + Vec3::splat(0.5);
+        if !port.joined && (eye - middle).dot(out) < 0.5 {
             continue;
         }
-        draw_port(&mut gizmos, port, color(port.network), middle(port.pos));
+        draw_port(&mut gizmos, port, color(port.network), middle);
     }
 }
 
@@ -284,6 +342,31 @@ mod tests {
             assert!(near(&found, &still), "{found:?}");
         }
         assert!(marks(0.2, true)[0].0.x > marks(0.1, true)[0].0.x);
+    }
+
+    /// A line lies along wires on the floor and goes up a pole at the pole,
+    /// however long the row is.
+    #[test]
+    fn a_line_follows_what_it_goes_through() {
+        let pole = IVec3::new(6, 0, 0);
+        let middle = |pos: IVec3| {
+            let height = if pos.x == pole.x { 0.5 } else { 0.0625 };
+            pos.as_vec3() + Vec3::new(0.5, height, 0.5)
+        };
+        let line = |path: &[IVec3]| {
+            let mut points = vec![middle(path[0])];
+            for ends in path.windows(2) {
+                follow(&mut points, ends[0], ends[1], middle);
+            }
+            points
+        };
+        let (start, up) = (IVec3::ZERO, pole + IVec3::Y * 3);
+        let foot = Vec3::new(6.5, 0.0625, 0.5);
+        assert_eq!(line(&[start, pole, up]), [middle(start), foot, middle(up)]);
+        assert_eq!(line(&[pole, start]).last(), Some(&middle(start)));
+        // One that's too long to follow goes straight there.
+        let far = IVec3::new(i32::MAX, 0, 0);
+        assert_eq!(line(&[start, far]), [middle(start), middle(far)]);
     }
 
     /// However far a path goes, only what's near the eye takes time.

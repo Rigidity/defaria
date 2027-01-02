@@ -7,11 +7,11 @@ use bevy::prelude::*;
 use super::{Connection, SendSystems};
 use crate::network::{Networks, spans::PickedPole};
 use defaria_core::{
+    cables::Cable,
     content::Content,
     game_mode::GameMode,
     hotbar::{ActiveSlot, Hotbar, holds_wrench},
     inventory::Inventory,
-    line_view::Cable,
     net::ServerMessage,
     world::ChunkCoord,
 };

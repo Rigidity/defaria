@@ -672,9 +672,9 @@ fn part(
 /// How a power line is doing, looking at the wire at `pos`.
 fn wire_lines(content: &Content, theme: &UiTheme, pos: IVec3, line: &PowerLine) -> Vec<Line> {
     let mut lines = Vec::new();
-    if line.no_cables {
-        let says = "No cables: use a wrench on it, then on another";
-        lines.push(Line::Status(says.into(), theme.made_first));
+    if let Some(reach) = line.no_cables {
+        let says = format!("No cables: place another within {reach} blocks");
+        lines.push(Line::Status(says, theme.made_first));
     }
     let mut color = theme.energy;
     match line.state {
