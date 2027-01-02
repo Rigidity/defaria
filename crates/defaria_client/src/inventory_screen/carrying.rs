@@ -175,7 +175,7 @@ fn part_section(
             Some(offer) if offer.note.is_empty() => offer.name.clone(),
             Some(offer) => format!("{}, {}", offer.name, offer.note),
             None if nothing => section.none,
-            None => String::new(),
+            None => section.note,
         },
         slots,
         rows: Vec::new(),
@@ -279,6 +279,31 @@ mod tests {
             });
         let with = page(&mut Some(spare.expect("the iron blade fits")));
         assert!(with.about.unwrap().contains("Durable"));
+    }
+
+    /// Beside the tools a loose part could go on, it's said that another is
+    /// too hot to change.
+    #[test]
+    fn a_hot_tool_is_missed_beside_the_others() {
+        let content = fixture();
+        let state = |id: &str, values: &[(&str, &str)]| {
+            ItemStack::one(content.item(id).unwrap().state(values).unwrap())
+        };
+        let saw = |body| state("fixture:chainsaw", &[("body", body)]);
+        let (hot, cold) = (saw("fixture:iron"), saw("fixture:copper"));
+        let chain = state("fixture:saw_chain", &[("metal", "fixture:copper")]);
+        let mut heats = ToolHeats::default();
+        heats.add(content, hot.item, 0.5);
+        let mut inventory = Inventory::new();
+        for stack in [hot, cold, chain] {
+            inventory.add(content, stack);
+        }
+        let picked = PickedItem(Some(inventory.entries()[2].clone()));
+        let page =
+            carried_page(content, &inventory, None, Some(&heats), &picked, &mut None).unwrap();
+        let onto = &page.sections[0];
+        assert_eq!(onto.slots.len(), 1);
+        assert!(onto.says.ends_with("is too hot: let it cool."), "{onto:?}");
     }
 
     /// The line under its name says when a tool is broken.

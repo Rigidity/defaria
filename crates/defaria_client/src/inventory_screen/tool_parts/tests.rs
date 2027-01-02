@@ -108,6 +108,15 @@ fn a_tools_parts_are_listed_with_what_fits() {
     let hot = onto(Some(&heats));
     assert_eq!(hot.offers.len(), 0);
     assert_eq!(hot.none, "Your Iron Chainsaw is too hot: let it cool.");
+    // Though there's another it could go on.
+    let two = holding([saw(IRON, IRON), saw(IRON, COPPER), chain(COPPER, 0)]);
+    let onto = |heats| view(&two, heats, 2).unwrap().sections.remove(0);
+    let (cold, one_hot) = (onto(None), onto(Some(&heats)));
+    assert_eq!((cold.offers.len(), cold.note.as_str()), (2, ""));
+    assert_eq!(
+        (one_hot.offers.len(), one_hot.note.as_str()),
+        (1, "Your Iron Chainsaw is too hot: let it cool.")
+    );
 }
 
 /// A part a script keeps something on can't be fitted, nor a tool taken apart,

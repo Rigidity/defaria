@@ -39,6 +39,8 @@ pub struct Section {
     pub offers: Vec<Offer>,
     /// What's said without any.
     pub none: String,
+    /// What's said beside them while none is looked at.
+    pub note: String,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -122,6 +124,7 @@ fn fitted(content: &Content, inventory: &Inventory, tool: &ItemStack) -> Vec<Sec
                 "no other that fits".to_owned()
             },
             title: content.part_name(tool.item, index).unwrap_or_default(),
+            note: String::new(),
         });
     }
     // What wears first: it's what's changed most.
@@ -268,13 +271,15 @@ fn loose(
             }
         }
     }
+    let too_hot = too_hot.map(|tool| format!("Your {tool} is too hot: let it cool."));
     vec![
         Section {
             title: "Fit it to".to_owned(),
             has: None,
             offers: onto,
+            note: too_hot.clone().unwrap_or_default(),
             none: match too_hot {
-                Some(tool) => format!("Your {tool} is too hot: let it cool."),
+                Some(too_hot) => too_hot,
                 None if loses => "It would lose what it keeps.".to_owned(),
                 None => "You carry no tool it would change.".to_owned(),
             },
@@ -284,6 +289,7 @@ fn loose(
             has: None,
             offers: together,
             none: "You carry no other parts that go with it.".to_owned(),
+            note: String::new(),
         },
     ]
 }

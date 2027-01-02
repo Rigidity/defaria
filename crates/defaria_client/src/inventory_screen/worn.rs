@@ -18,7 +18,6 @@
 use bevy::{picking::events::PointerClick, prelude::*};
 
 use super::{
-    carried::full_name,
     list::{ListSource, ListSystems, Owner, entry_slot},
     page::view::Wear,
 };
@@ -195,9 +194,13 @@ fn show_worn(
         });
     }
     for (WornName(slot), mut text) in &mut names {
-        let name =
-            (worn.0.get(slot)).map_or("Nothing".to_owned(), |stack| full_name(&content, stack));
-        text.set_if_neq(Text(name));
+        // There's no room for what sets its kind apart, which is in the tooltip.
+        let name = worn.0.get(slot).map(|stack| {
+            (stack.data.missing_name())
+                .or_else(|| content.item_name(stack.item).map(str::to_owned))
+                .unwrap_or_default()
+        });
+        text.set_if_neq(Text(name.unwrap_or("Nothing".to_owned())));
     }
 }
 

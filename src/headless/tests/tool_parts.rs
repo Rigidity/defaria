@@ -183,3 +183,53 @@ fn long_names_stay_on_the_page() {
         right((node, at))
     );
 }
+
+/// A machine that's made and used in making others has a tab for each, on as
+/// many rows as it takes to stay on the page and clear of Back.
+#[test]
+fn every_tab_stays_on_the_page() {
+    const FURNACE: &str = "fixture:electric_furnace";
+    let content = test_content(&[
+        (
+            "recipes/furnace.json5",
+            r#"{ tags: "hand", inputs: [{ item: "fixture:stone" }],
+                 outputs: [{ item: "fixture:electric_furnace" }], time: 1 }"#,
+        ),
+        (
+            "recipes/better.json5",
+            r#"{ tags: "hand", inputs: [{ item: "fixture:electric_furnace" }],
+                 outputs: [{ item: "fixture:lamp" }], time: 1 }"#,
+        ),
+    ]);
+    let furnace = content.default_item(FURNACE).unwrap();
+    let mut app = test_game(Script::parse("camera 64.5 70 92.5 0 0\nwait 2").unwrap());
+    app.insert_resource(content);
+    settle(&mut app);
+    run_more(&mut app, "hold KeyE 1\nwait 3");
+    (app.world_mut().resource_mut::<Page>()).open(Looking::Catalog(furnace));
+    run_more(&mut app, "wait 3");
+    let world = app.world_mut();
+    let mut nodes = world.query::<&PageNodes>();
+    let foot = nodes.single(world).unwrap().foot;
+    let side = |(node, at): (&ComputedNode, &UiGlobalTransform), way: f32| {
+        at.translation.x + way * node.size().x / 2.0
+    };
+    let mut places = world.query::<(&ComputedNode, &UiGlobalTransform)>();
+    let foot = places.get(world, foot).unwrap();
+    let right = side(foot, 1.0) + 1.0;
+    let mut backs = world.query::<(&Act, &ComputedNode, &UiGlobalTransform)>();
+    let (_, node, at) = (backs.iter(world))
+        .find(|(act, ..)| **act == Act::Back)
+        .unwrap();
+    let left = side((node, at), 1.0);
+    let mut tabs = world.query::<(&Act, &ComputedNode, &UiGlobalTransform)>();
+    let tabs: Vec<(f32, f32)> = (tabs.iter(world))
+        .filter(|(act, ..)| matches!(act, Act::Tab(_)))
+        .map(|(_, node, at)| (side((node, at), -1.0), side((node, at), 1.0)))
+        .collect();
+    assert_eq!(tabs.len(), 4);
+    assert!(
+        (tabs.iter()).all(|tab| tab.0 >= left && tab.1 <= right),
+        "{tabs:?} in {left} to {right}"
+    );
+}

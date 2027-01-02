@@ -51,7 +51,7 @@ pub fn page(pane: &mut ChildSpawnerCommands, theme: &UiTheme) -> PageParts {
     let head = Node {
         flex_shrink: 0.0,
         column_gap: px(6),
-        align_items: AlignItems::Center,
+        align_items: AlignItems::Start,
         ..default()
     };
     let head = pane.spawn((Name::new("Page head"), head)).id();
@@ -111,18 +111,31 @@ pub fn draw(
 fn fill_head(head: &mut ChildSpawnerCommands, theme: &UiTheme, view: &PageView) {
     head.spawn((Act::Back, button(theme, "Back"))).insert(Node {
         margin: UiRect::right(auto()),
+        flex_shrink: 0.0,
         ..button_node(theme)
     });
     // One by itself leads nowhere.
     if view.tabs.len() < 2 {
         return;
     }
-    for (tab, name) in &view.tabs {
-        let mut button = head.spawn((Act::Tab(*tab), button(theme, name.as_str())));
-        if *tab == view.tab {
-            button.insert(Prominent);
+    // Under each other when there are too many for a row, as a machine that's
+    // made and used has.
+    let tabs = Node {
+        flex_wrap: FlexWrap::Wrap,
+        justify_content: JustifyContent::FlexEnd,
+        column_gap: px(6),
+        row_gap: px(6),
+        min_width: px(0),
+        ..default()
+    };
+    head.spawn(tabs).with_children(|tabs| {
+        for (tab, name) in &view.tabs {
+            let mut button = tabs.spawn((Act::Tab(*tab), button(theme, name.as_str())));
+            if *tab == view.tab {
+                button.insert(Prominent);
+            }
         }
-    }
+    });
 }
 
 fn words(theme: &UiTheme, text: impl Into<String>, color: Color) -> impl Bundle {

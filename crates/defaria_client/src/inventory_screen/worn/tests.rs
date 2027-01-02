@@ -134,3 +134,28 @@ fn the_wear_button_is_for_what_is_worn() {
     let does = fixture().wear_text(one("fixture:lamp_cap").item);
     assert_eq!((cap.able, Some(cap.says)), (true, does));
 }
+
+/// What's worn is called by its name alone, which there's room for, and its
+/// tooltip, by its item, has the rest.
+#[test]
+fn whats_worn_is_named_briefly() {
+    let content = defaria_core::testing::test_content(&[(
+        "items/rig.json5",
+        r#"{ name: "Rig", texture: "fixture:thatch", hardness: 1, category: "fixture:tools",
+             properties: { strap: { name: "Strap", values: ["long", "short"] } },
+             wear: { slots: ["back"], adds: { max_weight: 10 } } }"#,
+    )]);
+    let rig = ItemStack::one(content.default_item("test:rig").unwrap());
+    let full = content.item_full_name(rig.item).unwrap();
+    assert!(full.len() > "Rig".len(), "{full}");
+    let (mut app, _) = app(
+        Inventory::new(),
+        Worn([("back".to_owned(), rig.clone())].into()),
+    );
+    app.insert_resource(content);
+    app.update();
+    let world = app.world_mut();
+    let mut names = world.query::<(&WornName, &Text)>();
+    let name = (names.iter(world)).find(|(WornName(slot), _)| slot == "back");
+    assert_eq!(name.unwrap().1.0, "Rig");
+}

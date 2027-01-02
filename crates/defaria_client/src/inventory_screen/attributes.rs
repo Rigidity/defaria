@@ -19,14 +19,20 @@ use defaria_core::{
     tool_parts::part_on,
 };
 
-use crate::ui::format::{format_energy, format_power, format_seconds, format_weight};
 use crate::{
     stats_hud::HEALTH_NAME,
-    ui::{fluid_name, format_fluid},
+    ui::{
+        fluid_name,
+        format::{format_energy, format_power, format_seconds, format_weight},
+        format_fluid,
+        slot::charge_text,
+    },
 };
 
 /// The one attribute everything has.
 const WEIGHT: &str = "Weight";
+const USES: &str = "Uses left";
+const CHARGE: &str = "Charge";
 
 /// Which way a number goes for the better.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -56,6 +62,9 @@ pub struct Attribute {
     /// The value in words, with its unit.
     pub text: String,
     pub better: Better,
+    /// What a broken tool's would be once it's mended, which the words say,
+    /// while `value` is what it is now: none.
+    pub mended: Option<f32>,
 }
 
 impl Attribute {
@@ -66,6 +75,7 @@ impl Attribute {
             value,
             text: text.into(),
             better,
+            mended: None,
         }
     }
 
@@ -118,12 +128,8 @@ pub fn attributes(content: &Content, stack: &ItemStack) -> Vec<Attribute> {
         tool_attributes(&tool, durability::is_broken(content, stack), &mut all);
     }
     if let Some(cell) = Cell::read(content, stack) {
-        let charge = format!(
-            "{} of {}",
-            format_energy(cell.charge.into()),
-            format_energy(cell.capacity.into())
-        );
-        all.push(Attribute::new("Charge", cell.charge as f32, charge, More));
+        let charge = charge_text(cell);
+        all.push(Attribute::new(CHARGE, cell.charge as f32, charge, More));
         let rated = info.stat(CAPACITY).unwrap_or_default();
         let holds = format_energy(rated as u64);
         all.push(Attribute::new("Holds, new", rated, holds, More));
@@ -133,7 +139,7 @@ pub fn attributes(content: &Content, stack: &ItemStack) -> Vec<Attribute> {
             true => format!("{uses} of {most}"),
             false => most.to_string(),
         };
-        all.push(Attribute::new("Uses left", uses as f32, text, More));
+        all.push(Attribute::new(USES, uses as f32, text, More));
     }
     if let Some(watts) = info.stat(WORK_WATTS) {
         all.push(Attribute::new(
@@ -252,7 +258,10 @@ fn tool_attributes(tool: &ToolStats, broken: bool, all: &mut Vec<Attribute>) {
             continue;
         };
         all.push(match broken {
-            true => Attribute::new(name, 0.0, format!("{} once mended", short(value)), More),
+            true => Attribute {
+                mended: Some(value),
+                ..Attribute::new(name, 0.0, format!("{} once mended", short(value)), More)
+            },
             false => Attribute::new(name, value, short(value), More),
         });
     }
@@ -293,17 +302,22 @@ pub fn part_attributes(
         })
         .collect();
     let mut fitted = ItemStack::one(with(part.item)?);
-    if content.parts(tool)[index].wears {
+    let wears = content.parts(tool)[index].wears;
+    if wears {
         fitted.data.wear = part.data.wear;
         fitted.data.table = part.data.table.clone();
     }
     let mut own = attributes(content, &fitted);
     own.retain(|attribute| {
-        !attribute.is_weight()
-            && others.iter().any(|other| {
+        // How worn it is is its own, whatever it's made of.
+        let own = wears && [USES, CHARGE].map(Key::Own).contains(&attribute.key);
+        let differs = || {
+            others.iter().any(|other| {
                 (other.iter().find(|other| other.key == attribute.key))
                     .is_none_or(|other| other.text != attribute.text)
             })
+        };
+        !attribute.is_weight() && (own || differs())
     });
     Some(own)
 }
@@ -475,6 +489,10 @@ pub fn compare(was: &[Attribute], now: Vec<Attribute>) -> Vec<Compared> {
             let differs = old.filter(|old| old.text != now.text);
             let change = match (differs, now.better) {
                 (None, _) => Change::Same,
+                // More than a broken one does now, but less than it says.
+                (Some(old), _) if old.mended.is_some_and(|mended| mended > now.value) => {
+                    Change::Same
+                }
                 (Some(old), Better::More) if now.value > old.value => Change::Better,
                 (Some(old), Better::Less) if now.value < old.value => Change::Better,
                 (Some(old), _) if now.value == old.value => Change::Same,
@@ -621,6 +639,18 @@ mod tests {
             .unwrap();
         assert!(speed.now.text.ends_with(" once mended"), "{speed:?}");
         assert_eq!(speed.change, Change::Worse);
+        // Nor is one that works better than what a broken one would be, if it
+        // isn't.
+        let change = |was: &ItemStack, now: &ItemStack| {
+            let rows = compare(&attributes(content, was), attributes(content, now));
+            let speed = rows.iter().find(|row| row.now.name == "Mining speed");
+            speed.unwrap().change
+        };
+        assert_eq!(change(&iron, &stone), Change::Same);
+        let mut broken_stone = stone.clone();
+        broken_stone.data.wear = durability::most(content, stone.item).unwrap();
+        let working = pickaxe("fixture:iron");
+        assert_eq!(change(&broken_stone, &working), Change::Better);
     }
 
     /// What's in something is among its numbers, and in what it weighs.
@@ -749,6 +779,36 @@ mod tests {
             .map(|row| row.now.name.as_str())
             .collect();
         assert_eq!(changed, ["Uses left"]);
+        // Though there's only the one material it comes in.
+        let plain = defaria_core::testing::test_content(&[
+            (
+                "items/edge.json5",
+                r##"{ name: "Edge", texture: "fixture:mushroom", hardness: 1, unique: true,
+                     category: "fixture:materials",
+                     properties: { metal: { materials: ["fixture:iron"], default: "fixture:iron" } } }"##,
+            ),
+            (
+                "items/reaper.json5",
+                r##"{ name: "Reaper", texture: "fixture:mushroom", hardness: 1, unique: true,
+                     category: "fixture:tools",
+                     properties: { edge: { materials: ["fixture:iron"], default: "fixture:iron" } },
+                     parts: { edge: { item: "edge", wears: true } },
+                     tool: { kind: "axe", interval: 0.1, damage: 5, durability: 300 } }"##,
+            ),
+        ]);
+        let of = |id, wear| {
+            let mut stack = ItemStack::one(plain.default_item(id).unwrap());
+            stack.data.wear = wear * durability::WEAR_PER_USE;
+            stack
+        };
+        let mut inventory = Inventory::new();
+        inventory.add(&plain, of("test:reaper", 50));
+        let beside = numbers(&plain, &inventory, &of("test:edge", 0)).unwrap();
+        let row = &beside.rows[0];
+        assert_eq!(
+            (row.was.as_deref(), row.now.text.as_str(), row.change),
+            (Some("250 of 300"), "300", Change::Better)
+        );
         inventory.add(content, saw("fixture:copper"));
         assert!(title(&inventory).starts_with("Beside the Copper "));
     }
