@@ -225,7 +225,7 @@ pub fn making_page(
     let all = plan_outcome(content, inventory, recipe, known, keep, MAX_REQUEST);
     let most = all.crafts();
     let amount = choice.amount.clamp(1, most.max(1));
-    let batch = plan_outcome(content, inventory, recipe, known, keep, amount);
+    let batch = all.first(amount);
     let have = usable(inventory, keep);
     // Of one, if there isn't enough for any.
     let ledger = match batch.parts.is_empty() {
@@ -282,7 +282,9 @@ pub fn making_page(
             make: (most > 0 && fits).then(|| Act::Make(requests(&batch, keep))),
             says: match most {
                 0 if worn == 0 => "Nothing left to mend.".to_owned(),
+                0 if only_kept && repair.is_some() => "Nothing else to mend it with.".to_owned(),
                 0 if only_kept => "Nothing else to make it of.".to_owned(),
+                0 if repair.is_some() => "You can't mend it yet.".to_owned(),
                 0 => "You can't make it yet.".to_owned(),
                 _ if !fits => "The queue is full.".to_owned(),
                 _ if repair.is_some() && worn > 1 => {
@@ -345,7 +347,7 @@ fn uses(
                 note: format!("have {}", count(item)),
                 tone: Tone::Dim,
                 act: Some(Act::Keep(item)),
-                tooltip: Some("Click to keep these and use something else.".into()),
+                tooltip: Some("Click to keep these, and use others if there are any.".into()),
                 ..named(content, item)
             });
         }
@@ -1134,7 +1136,7 @@ mod tests {
         let done = "Nothing left to mend.".to_owned();
         assert_eq!(
             says(&inventory),
-            (birch.item, "You can't make it yet.".to_owned())
+            (birch.item, "You can't mend it yet.".to_owned())
         );
         inventory.copy_mut(copy).unwrap().data.wear = 0;
         let first = crafting::shown_item(content, &inventory, content.recipe(id).unwrap());

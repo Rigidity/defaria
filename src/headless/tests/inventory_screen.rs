@@ -455,6 +455,22 @@ fn a_pick_is_marked_while_its_page_is_open() {
     assert_eq!(marked(&mut app), 0);
     run_more(&mut app, &format!("{}\nwait 3", click("MouseLeft", at)));
     assert_eq!(marked(&mut app), 1);
+    // The slot at the top of its page is as good as the one in the pack.
+    let world = app.world_mut();
+    let mut slots = world
+        .query_filtered::<(&ListEntry, &ItemSlot, &UiGlobalTransform), Without<CatalogGroup>>();
+    let (.., on_page) = (slots.iter(world))
+        .find(|(entry, slot, _)| entry.stack.item == stone && !slot.selected)
+        .expect("the page's slot");
+    let Vec2 { x, y } = on_page.translation;
+    run_more(
+        &mut app,
+        &format!("cursor {x} {y}\nwait 2\nhold Digit9 1\nwait 2"),
+    );
+    let world = app.world_mut();
+    let bar = world.query_filtered::<&Hotbar, With<LocalPlayer>>();
+    let bound = { bar }.single(world).unwrap().0[8];
+    assert_eq!(bound, Some(stone));
     act(&mut app, |act| *act == Act::Back);
     assert_eq!(marked(&mut app), 0);
 

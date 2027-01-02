@@ -66,8 +66,18 @@ const PICKED_HEIGHT: f32 = 40.0;
 
 /// What the player picked of what they carry: a kind of item, or one copy
 /// of a unique one (as it was when it was picked).
-#[derive(Resource, Debug, Clone, Default, PartialEq)]
+#[derive(Resource, Debug, Clone, Default)]
 pub struct PickedItem(pub Option<ItemStack>);
+
+/// Two copies just alike aren't the same pick.
+impl PartialEq for PickedItem {
+    fn eq(&self, other: &Self) -> bool {
+        match (&self.0, &other.0) {
+            (Some(a), Some(b)) => a.identical(b),
+            (a, b) => a.is_none() && b.is_none(),
+        }
+    }
+}
 
 impl PickedItem {
     pub fn is(&self, stack: &ItemStack) -> bool {

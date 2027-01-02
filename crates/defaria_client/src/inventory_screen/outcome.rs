@@ -56,6 +56,24 @@ impl<'a> Batch<'a> {
         Self { parts }
     }
 
+    /// The first `crafts` of it, which is what planning so many gives: each is
+    /// planned from what those before it leave.
+    pub fn first(&self, crafts: u32) -> Self {
+        let mut left = crafts;
+        let mut parts = Vec::new();
+        for (way, plan) in &self.parts {
+            let units = plan.units.min(left);
+            if units == 0 {
+                break;
+            }
+            left -= units;
+            let steps = plan.steps.iter().filter(|step| step.unit < units);
+            let steps = steps.cloned().collect();
+            parts.push((*way, Plan { steps, units }));
+        }
+        Self { parts }
+    }
+
     /// How many times the item's made.
     pub fn crafts(&self) -> u32 {
         self.parts.iter().map(|(_, plan)| plan.units).sum()
@@ -219,9 +237,13 @@ mod tests {
         // Four crafts of a second, at the network's ticks.
         assert_eq!(ledger.ticks, 4 * ways[0].ticks);
 
-        // Fewer are made by the first way alone.
-        let batch = Batch::plan(&content, &have, &ways, Known::All, 1);
-        assert_eq!(batch.parts.len(), 1);
+        // Fewer are the start of the same plan, by the first way alone if it's
+        // enough.
+        for crafts in 0..=4 {
+            let fewer = Batch::plan(&content, &have, &ways, Known::All, crafts);
+            assert_eq!(batch.first(crafts), fewer);
+            assert_eq!(fewer.parts.len() as u32, crafts.div_ceil(2).min(2));
+        }
     }
 
     /// Two ways that take the same have only what there is of it between them.

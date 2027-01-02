@@ -512,6 +512,19 @@ fn way(content: &Content, recipe: &Recipe, machine: Option<(&MachineRecipes, boo
     }
 }
 
+/// How the machine in `state` makes `recipe`, if it can.
+pub fn way_in(content: &Content, recipe: &Recipe, state: BlockState) -> Option<Way> {
+    let machine = content.machine(state)?;
+    if !content.can_run(machine, recipe) {
+        return None;
+    }
+    let by = (machine.recipes.as_ref()?, fuel_only(content, machine));
+    Some(Way {
+        machines: vec![machine_name(content, state)],
+        ..way(content, recipe, Some(by))
+    })
+}
+
 /// Every way to make `recipe`: by hand, then in each machine that can, those
 /// it's the same in together.
 pub fn ways(content: &Content, recipe: &Recipe) -> Vec<Way> {
@@ -520,19 +533,11 @@ pub fn ways(content: &Content, recipe: &Recipe) -> Vec<Way> {
         ways.push(way(content, recipe, None));
     }
     for block in &content.blocks {
-        let Some((state, machine, spec)) = (0..block.state_count).find_map(|offset| {
-            let state = BlockState(block.first_state + offset);
-            let machine = content.machine(state)?;
-            let spec = machine.recipes.as_ref()?;
-            (spec.tags.iter().any(|tag| recipe.tags.contains(tag))
-                && content.can_run(machine, recipe))
-            .then_some((state, machine, spec))
-        }) else {
+        let mut states =
+            (0..block.state_count).map(|offset| BlockState(block.first_state + offset));
+        let Some(mut way) = states.find_map(|state| way_in(content, recipe, state)) else {
             continue;
         };
-        let fuel = fuel_only(content, machine);
-        let mut way = way(content, recipe, Some((spec, fuel)));
-        way.machines.push(machine_name(content, state));
         let same = ways.iter_mut().find(|other| {
             !other.machines.is_empty()
                 && (&other.gives, &other.takes, &other.time) == (&way.gives, &way.takes, &way.time)

@@ -20,8 +20,7 @@ use super::{
     },
 };
 use crate::{
-    machine_screen::machine_name,
-    recipe_book::{Part, Way, by_file, ways},
+    recipe_book::{Part, Way, by_file, way_in, ways},
     ui::{ItemSlot, fluid_color},
 };
 use defaria_core::{
@@ -90,13 +89,13 @@ impl<'a> Lookup<'a> {
     /// The ways to make `recipe` that `tab` shows: on a machine's own, only
     /// how it does.
     fn ways(&self, content: &Content, tab: Tab, recipe: &Recipe) -> Vec<Way> {
-        let mut ways = ways(content, recipe);
-        let block = (content.item_state(self.item)).and_then(|info| info.block);
-        if let Some(block) = block.filter(|_| tab == Tab::Runs) {
-            let own = machine_name(content, block);
-            ways.retain(|way| way.machines.contains(&own));
+        if tab != Tab::Runs {
+            return ways(content, recipe);
         }
-        ways
+        let block = (content.item_state(self.item)).and_then(|info| info.block);
+        (block.into_iter())
+            .filter_map(|block| way_in(content, recipe, block))
+            .collect()
     }
 
     /// The tabs there's something in, by name, with how many ways there are:
@@ -405,6 +404,39 @@ mod tests {
             most, 3,
             "a tab with both several alike and several machines"
         );
+    }
+
+    /// A machine named after what it's made of makes the same in every one.
+    #[test]
+    fn every_variant_of_a_machine_says_what_it_makes() {
+        let content = defaria_core::testing::test_content(&[
+            (
+                "blocks/kiln.json5",
+                r##"{ name: "{metal} Kiln", properties: { metal: { materials: "#metal" } },
+                     model: "fixture:cube", textures: { all: "fixture:lamp" }, hardness: 1, weight: 1,
+                     category: "fixture:machines",
+                     machine: { slots: { input: 1, output: 1 }, recipes: "baking" } }"##,
+            ),
+            (
+                "recipes/bake.json5",
+                r#"{ tags: "baking", inputs: [{ item: "fixture:stone" }],
+                     outputs: [{ item: "fixture:glass" }], time: 4 }"#,
+            ),
+        ]);
+        let kilns = content.item("test:kiln").unwrap();
+        assert!(kilns.state_count > 1);
+        for state in kilns.first_state..kilns.first_state + kilns.state_count {
+            let kiln = ItemState(state);
+            let lookup = Lookup::of(&content, Known::All, kiln);
+            let tabs = lookup.tabs(&content, false);
+            assert!(
+                tabs.contains(&(Tab::Runs, "Makes 1".to_owned())),
+                "{tabs:?}"
+            );
+            let (none, whole) = (Inventory::new(), BTreeSet::new());
+            let views = lookup.views(&content, &none, Tab::Runs, &whole, true);
+            assert_eq!(views[0].who, content.item_name(kiln).unwrap());
+        }
     }
 
     /// Where several things would do, a slot shows what the page is of, or

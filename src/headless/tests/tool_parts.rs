@@ -2,7 +2,10 @@
 //! the client's inventory screen, and on the server that does it.
 
 use bevy::{prelude::*, ui::UiGlobalTransform};
-use defaria_client::inventory_screen::page::{Looking, Page, view::Act};
+use defaria_client::inventory_screen::{
+    carried::PickedItem,
+    page::{Looking, Page, view::Act},
+};
 use defaria_core::{
     content::{ItemState, fixture},
     durability::is_broken,
@@ -127,5 +130,11 @@ fn a_broken_chain_is_changed_in_the_pack() {
         parts.latest(chain("fixture:iron")).unwrap()
     ));
     let page = app.world().resource::<Page>();
-    assert_eq!(page.at, Looking::Nothing, "the list shows again");
+    assert_eq!(page.at, Looking::Carried);
+    let picked = app.world().resource::<PickedItem>().0.as_ref();
+    assert_eq!(
+        picked.map(|stack| stack.item),
+        Some(chain("fixture:copper")),
+        "the part that wears is what's open now"
+    );
 }

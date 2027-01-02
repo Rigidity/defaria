@@ -92,10 +92,9 @@ pub struct PageView {
     pub tab: Tab,
     /// What it's of.
     pub slot: ItemSlot,
-    /// Which copy it's of, if it's of one carried: the buttons are of that
-    /// one, and not of another just like it.
-    pub copy: Option<u64>,
-    /// In the catalog, the entry its slot is, to be taken and dragged.
+    /// The entry its slot is, of something carried or in the catalog, to be
+    /// dragged and bound as it is in its list. The buttons are of that copy,
+    /// not of another just like it.
     pub entry: Option<ListEntry>,
     pub name: String,
     pub line: String,

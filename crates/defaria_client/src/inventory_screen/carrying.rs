@@ -12,7 +12,7 @@ use bevy::utils::default;
 use super::{
     attributes::{Numbers, attributes, beside_worn, changes, compare, numbers},
     carried::{PickedItem, amount_text, full_name, picked_stack},
-    list::entry_slot,
+    list::{ListEntry, entry_slot},
     page::view::{Act, Foot, OWN, PageView, Section, SlotView},
     tool_parts::{self, Offer, PartsView},
     trash::also_inside,
@@ -103,7 +103,10 @@ pub fn carried_page(
     }
     Some(PageView {
         slot: entry_slot(content, OWN, stack),
-        copy: stack.data.copy,
+        entry: Some(ListEntry {
+            source: OWN,
+            stack: stack.clone(),
+        }),
         name: full_name(content, stack),
         line: match durability::is_broken(content, stack) {
             true => format!("broken, {}", amount_text(content, stack)),

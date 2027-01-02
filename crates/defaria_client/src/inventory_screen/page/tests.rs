@@ -107,15 +107,18 @@ fn sent(app: &mut App) -> Vec<ClientMessage> {
     sent.drain().map(|ToServer(message)| message).collect()
 }
 
+/// The panes that show, in the order they're declared in.
 fn shown_panes(app: &mut App) -> Vec<Pane> {
     let world = app.world_mut();
     let mut panes = world.query::<(&Pane, &Visibility, &Node)>();
-    (panes.iter(world))
+    let mut shown: Vec<Pane> = (panes.iter(world))
         .filter(|(_, visibility, node)| {
             **visibility != Visibility::Hidden && node.display != Display::None
         })
         .map(|(pane, ..)| *pane)
-        .collect()
+        .collect();
+    shown.sort_by_key(|pane| *pane as u8);
+    shown
 }
 
 /// A part that fits is only looked at when it's clicked: the numbers are of
@@ -194,7 +197,7 @@ fn a_part_is_looked_at_before_its_fitted() {
     ));
 
     // Once it's gone there's the list again.
-    assert_eq!(shown_panes(&mut app), [Pane::Foot, Pane::Page]);
+    assert_eq!(shown_panes(&mut app), [Pane::Page, Pane::Foot]);
     *app.world_mut().get_mut::<Inventory>(player).unwrap() = Inventory::new();
     app.update();
     app.update();
@@ -250,7 +253,73 @@ fn whats_put_together_is_looked_at() {
     assert_eq!(at(&app), (Looking::Carried, Tab::About));
     let view = view(&mut app);
     assert_eq!(view.slot.item, Some(had.item));
-    assert_ne!(view.copy, had.data.copy);
+    assert_ne!(view.entry.unwrap().stack.data.copy, had.data.copy);
+
+    // Taken apart, it's the part that wears, not another like it.
+    let chain = ItemStack::one(state("fixture:saw_chain", &iron));
+    let mut inventory = app.world_mut().get_mut::<Inventory>(player).unwrap();
+    inventory.add(fixture(), chain.clone());
+    app.update();
+    let apart = |act: &Act| matches!(act, Act::Change(PartsChange::TakeApart { .. }));
+    let Act::Change(asks) = click(&mut app, apart) else {
+        unreachable!();
+    };
+    let mut inventory = app.world_mut().get_mut::<Inventory>(player).unwrap();
+    let others: Vec<_> = (inventory.entries().iter()).map(|s| s.data.copy).collect();
+    *inventory = tool_parts::change(fixture(), &inventory, None, &asks).unwrap();
+    app.update();
+    let view = self::view(&mut app);
+    assert_eq!(view.slot.item, Some(chain.item));
+    assert!(!others.contains(&view.entry.unwrap().stack.data.copy));
+    assert_eq!(at(&app), (Looking::Carried, Tab::About));
+}
+
+/// What comes of a change that was asked for isn't waited for once the player
+/// has clicked something else.
+#[test]
+fn whats_put_together_isnt_waited_for_past_another_click() {
+    let iron = [("metal", "fixture:iron")];
+    let [chain, body] =
+        ["fixture:saw_chain", "fixture:chainsaw_body"].map(|id| ItemStack::one(state(id, &iron)));
+    let inventory = holding([chain, body]);
+    let chain = inventory.entries()[0].clone();
+    let (mut app, player) = app(inventory, GameMode::Survival);
+    pick(&mut app, chain.clone());
+    let together = |act: &Act| matches!(act, Act::Preview(PartsChange::Assemble { .. }));
+    click(&mut app, together);
+    click(&mut app, |act| matches!(act, Act::Change(_)));
+    click(&mut app, |act| *act == Act::Tab(Tab::Used));
+    let saw = [("chain", "fixture:iron"), ("body", "fixture:iron")];
+    let saw = ItemStack::one(state("fixture:chainsaw", &saw));
+    let mut inventory = app.world_mut().get_mut::<Inventory>(player).unwrap();
+    inventory.add(fixture(), saw);
+    app.update();
+    assert!(app.world().resource::<PickedItem>().is(&chain));
+    assert_eq!(at(&app), (Looking::Carried, Tab::Used));
+}
+
+/// Back goes to the very copy that was open, not to another just like it.
+#[test]
+fn back_goes_to_the_same_copy() {
+    let pickaxe = [("head", "fixture:stone"), ("handle", "fixture:oak")];
+    let pickaxe = ItemStack::one(state("fixture:pickaxe", &pickaxe));
+    let inventory = holding([pickaxe.clone(), pickaxe]);
+    let [first, second] = [0, 1].map(|at| inventory.entries()[at].clone());
+    let (mut app, _) = app(inventory, GameMode::Survival);
+    pick(&mut app, first.clone());
+    click(&mut app, |act| *act == Act::Tab(Tab::Made));
+    click(&mut app, |act| matches!(act, Act::See(_)));
+    let was = app.world().resource::<PickedItem>().clone();
+    let mut page = app.world_mut().resource_mut::<Page>();
+    page.open_carried(&was, Vec2::ZERO);
+    app.insert_resource(PickedItem(Some(second.clone())));
+    app.update();
+    let copy = |app: &mut App| view(app).entry.map(|entry| entry.stack.data.copy);
+    assert_eq!(copy(&mut app), Some(second.data.copy));
+    click(&mut app, |act| *act == Act::Back);
+    click(&mut app, |act| *act == Act::Back);
+    assert_eq!(at(&app), (Looking::Carried, Tab::Made));
+    assert_eq!(copy(&mut app), Some(first.data.copy));
 }
 
 /// The second click of a double click on **Repair** doesn't mend something

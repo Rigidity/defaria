@@ -93,8 +93,7 @@ impl Plugin for CraftingPlugin {
             .add_systems(
                 Update,
                 (
-                    take_queue,
-                    take_known.before(ListSystems),
+                    (take_queue, take_known).before(ListSystems),
                     refresh_recipes.in_set(ListSystems),
                     (describe_recipes, label_show_buttons).after(ListSystems),
                     // After the screen spawns (`ListSystems` comes after
@@ -625,14 +624,18 @@ pub fn describe(content: &Content, inventory: &Inventory, recipe: &Recipe, known
     }
     // As the page says it: how many there'd be, not how many times it's made.
     let of = |batch| shown.map_or_else(String::new, |item| how_many(content, recipe, batch, item));
-    lines.push(format!("Can make {}", of(&all)));
-    let few = plan_outcome(content, inventory, recipe, known, &default(), CRAFT_BATCH);
+    let does = match recipe.repair {
+        Some(_) => "repair",
+        None => "make",
+    };
+    lines.push(format!("Can {does} {}", of(&all)));
+    let few = all.first(CRAFT_BATCH);
     let all = match unique_output(content, recipe) && most > UNIQUE_BATCH {
         true => UNIQUE_BATCH.to_string(),
         false => "all".to_owned(),
     };
     lines.push("Click to see what it takes".to_owned());
-    lines.push(format!("Right click: make {}, Shift: {all}", of(&few)));
+    lines.push(format!("Right click: {does} {}, Shift: {all}", of(&few)));
     lines.join("\n")
 }
 
@@ -1139,6 +1142,18 @@ mod tests {
              Click to see what it takes\n\
              Right click: make 2, Shift: all"
         );
+        // One that mends says so.
+        let mend = content.recipe("fixture:repair_pickaxe[rock=fixture:stone]");
+        let mut worn = ItemStack::one(pickaxe.makes().unwrap());
+        worn.data.wear = 9;
+        let mut with_worn = inventory.clone();
+        with_worn.add(content, worn);
+        let text = describe(content, &with_worn, mend.unwrap(), Known::All);
+        assert!(text.contains("\nCan repair 1\n"), "{text}");
+        assert!(
+            text.ends_with("Right click: repair 1, Shift: all"),
+            "{text}"
+        );
         let text = describe(content, &Inventory::new(), pickaxe, Known::All);
         assert_eq!(
             text,
@@ -1489,7 +1504,7 @@ mod tests {
             "{text}"
         );
         // Once for the one worn pickaxe.
-        assert!(text.contains("Can make 1\n"), "{text}");
+        assert!(text.contains("Can repair 1\n"), "{text}");
     }
 
     /// Repairs are each a tile of their own, and never a way to make the

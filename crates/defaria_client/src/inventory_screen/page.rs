@@ -81,7 +81,7 @@ impl Plugin for PagePlugin {
             // After the screen spawns, so it opens showing the pick.
             .add_systems(
                 Update,
-                (let_go, show_page, show_pane)
+                (let_go, look_at_what_came, show_page, show_pane)
                     .chain()
                     .in_set(PageSystems)
                     .after(ListSystems)
@@ -143,11 +143,33 @@ pub struct Page {
     scroll: Option<Vec2>,
     /// What **Make** last said it would use, and when it was clicked.
     made: Option<(Uses, Duration)>,
-    /// What's being put together, and the copies there were already: it's
-    /// what to look at once it's there.
-    puts_together: Option<(ItemState, BTreeSet<u64>)>,
+    /// What to look at once the server has changed a tool's parts.
+    awaits: Option<Awaited>,
     /// Whether **Back** was clicked to get there, this frame.
     went_back: bool,
+}
+
+/// What comes of putting a tool together, or taking one apart.
+#[derive(Debug, Clone, PartialEq)]
+struct Awaited {
+    item: ItemState,
+    /// The tool that goes, if one does.
+    gone: Option<u64>,
+    /// The copies there were already.
+    before: BTreeSet<u64>,
+}
+
+impl Awaited {
+    /// What there is to look at, if it's there.
+    fn there<'a>(&self, inventory: &'a Inventory) -> Option<&'a ItemStack> {
+        if (self.gone).is_some_and(|gone| inventory.copy(gone).is_some()) {
+            return None;
+        }
+        let new = |stack: &&ItemStack| {
+            stack.item == self.item && (stack.data.copy).is_none_or(|c| !self.before.contains(&c))
+        };
+        inventory.entries().iter().find(new)
+    }
 }
 
 /// What a page says is made or mended, and how many of each are used up.
@@ -417,6 +439,44 @@ fn page_view(content: &Content, has: &Has, open: &mut Page) -> Option<PageView> 
     })
 }
 
+/// What to look at once `change` is made, if that's something else: the tool
+/// that was put together, or the part that wears of one that was taken apart.
+fn awaited(content: &Content, inventory: &Inventory, change: &PartsChange) -> Option<Awaited> {
+    let (item, gone) = match change {
+        PartsChange::Swap { .. } => return None,
+        PartsChange::Assemble { item, parts } => {
+            let items: Vec<ItemState> = parts.iter().map(|part| part.item).collect();
+            (content.assembled(*item, &items)?, None)
+        }
+        PartsChange::TakeApart { tool } => {
+            let item = inventory.copy(*tool)?.item;
+            let part = content.wearing_part(item).unwrap_or(0);
+            (content.part(item, part)?, Some(*tool))
+        }
+    };
+    let copies = inventory.entries().iter().filter_map(|s| s.data.copy);
+    Some(Awaited {
+        item,
+        gone,
+        before: copies.collect(),
+    })
+}
+
+/// Picks what came of putting a tool together or taking it apart.
+fn look_at_what_came(
+    mut page: ResMut<Page>,
+    mut item: ResMut<PickedItem>,
+    player: Option<Single<&Inventory, With<LocalPlayer>>>,
+) {
+    let (Some(awaited), Some(inventory)) = (&page.awaits, player) else {
+        return;
+    };
+    if let Some(stack) = awaited.there(&inventory) {
+        item.0 = Some(stack.clone());
+        page.awaits = None;
+    }
+}
+
 /// Keeps the page in step with what's picked and what the player carries.
 fn show_page(
     mut guard: Guard,
@@ -448,15 +508,6 @@ fn show_page(
     let Some((inventory, heats, worn, mode)) = player.map(|player| player.into_inner()) else {
         return;
     };
-    if let Some((tool, before)) = &page.puts_together {
-        let new = (inventory.entries().iter()).find(|stack| {
-            stack.item == *tool && stack.data.copy.is_some_and(|copy| !before.contains(&copy))
-        });
-        if let Some(new) = new {
-            item.0 = Some(new.clone());
-            page.puts_together = None;
-        }
-    }
     let picks = page.is_changed() || item.is_changed();
     // The jobs in the queue get on all the time, but that's all that counts.
     let repairs = queued_repairs(&queue.0).map(|(_, count)| u64::from(count));
@@ -571,6 +622,7 @@ fn act(
     let scrolled = shown.as_ref().map_or(Vec2::ZERO, |shown| shown.0.0);
     let here = page.place(&item, scrolled);
     page.made = None;
+    page.awaits = None;
     match act {
         Act::Back => {
             page.go_back(&mut item);
@@ -659,13 +711,8 @@ fn act(
             {
                 item.0 = Some(tool.clone());
             }
-            if let PartsChange::Assemble { item, parts } = change
-                && let Some(player) = &player
-            {
-                let items: Vec<ItemState> = parts.iter().map(|part| part.item).collect();
-                let there = player.0.entries().iter().filter_map(|s| s.data.copy);
-                page.puts_together =
-                    (content.assembled(*item, &items)).map(|tool| (tool, there.collect()));
+            if let Some(player) = &player {
+                page.awaits = awaited(&content, player.0, change);
             }
             // What came off is offered where what was clicked was.
             guard.ignore_second_click(Pane::Page, false);

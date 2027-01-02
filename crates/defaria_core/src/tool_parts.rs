@@ -164,7 +164,7 @@ fn swap(
     if !only_worn(content, entry) {
         return Err(Refused::HasData);
     }
-    let mut off = ItemStack::one(content.part(before.item, part).ok_or(Refused::DoesntFit)?);
+    let off = part_on(content, &before, part).ok_or(Refused::DoesntFit)?;
     let wears = content.parts(before.item)[part].wears;
     if item == before.item && (!wears || entry.data == before.data) {
         return Err(Refused::Same);
@@ -177,10 +177,8 @@ fn swap(
             if !only_worn(content, &before) {
                 return Err(Refused::HasData);
             }
-            off.data.table = after.data.table.take();
             after.data.table = on.data.table;
         }
-        off.data.wear = after.data.wear;
         after.data.wear = on.data.wear;
     }
     inventory.add(content, off);
@@ -192,8 +190,11 @@ fn swap(
 pub fn part_on(content: &Content, tool: &ItemStack, index: usize) -> Option<ItemStack> {
     let mut part = ItemStack::one(content.part(tool.item, index)?);
     if content.parts(tool.item)[index].wears {
-        part.data.table = tool.data.table.clone();
         part.data.wear = tool.data.wear;
+        // Anything else the tool has is its own.
+        if crate::portable::Cell::read(content, tool).is_some() {
+            part.data.table = tool.data.table.clone();
+        }
     }
     Some(part)
 }
