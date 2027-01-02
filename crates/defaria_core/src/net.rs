@@ -116,8 +116,13 @@ pub enum ClientMessage {
     Command { id: u32, line: String },
     /// Make a hand recipe (`crafting`) up to `count` times, by its id,
     /// making its missing ingredients first: as many as the player's items
-    /// allow.
-    Craft { recipe: String, count: u32 },
+    /// allow. None of `keep` is used, in the recipe or what's made first
+    /// (at most [`crafting::MAX_KEEP`](crate::crafting::MAX_KEEP) kinds).
+    Craft {
+        recipe: String,
+        count: u32,
+        keep: Vec<crate::content::ItemState>,
+    },
     /// Cancel the job of the player's crafting queue numbered `job`
     /// ([`CraftView::id`]): its last recipe asked for, or with `all`
     /// every one; what they took is given back.

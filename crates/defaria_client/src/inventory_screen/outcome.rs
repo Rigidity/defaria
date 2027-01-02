@@ -1,0 +1,218 @@
+//! Crafting by what's wanted rather than by recipe: a [`Batch`] makes some
+//! of one item by every way the player knows and has the makings for, and
+//! its [`Ledger`] is exactly what that takes from them and gives.
+//!
+//! The server makes one recipe a request, so a batch is a request for each
+//! way it uses, one after another. Each is planned here from what those
+//! before it leave, by the same rules (`defaria_core::crafting`), so what
+//! the ledger says is what happens.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use defaria_core::{
+    content::{Content, ItemState, Recipe},
+    crafting::{Plan, plan_known},
+    recipe_knowledge::Known,
+};
+
+/// What the player carries that recipes can take.
+pub type Have = BTreeMap<ItemState, u32>;
+
+/// Some crafts of one item, by one or more recipes.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Batch<'a> {
+    pub parts: Vec<(&'a Recipe, Plan)>,
+}
+
+impl<'a> Batch<'a> {
+    /// Up to `crafts` by `ways`, the first as far as it goes, then the next.
+    pub fn plan(
+        content: &Content,
+        have: &Have,
+        ways: &[&'a Recipe],
+        known: Known,
+        crafts: u32,
+    ) -> Self {
+        let mut have = have.clone();
+        let mut parts = Vec::new();
+        let mut left = crafts;
+        for &way in ways {
+            if left == 0 {
+                break;
+            }
+            let plan = plan_known(content, &have, way, left, known);
+            if plan.units == 0 {
+                continue;
+            }
+            left -= plan.units;
+            for (item, count) in plan.taken() {
+                if let Some(there) = have.get_mut(&item) {
+                    *there = there.saturating_sub(count);
+                }
+            }
+            have.retain(|_, count| *count > 0);
+            parts.push((way, plan));
+        }
+        Self { parts }
+    }
+
+    /// How many times the item's made.
+    pub fn crafts(&self) -> u32 {
+        self.parts.iter().map(|(_, plan)| plan.units).sum()
+    }
+}
+
+/// What comes of a [`Batch`], with what's made on the way and used up again
+/// left out of both sides.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Ledger {
+    pub takes: Vec<(ItemState, u32)>,
+    /// Needed, and there again afterwards.
+    pub keeps: Vec<ItemState>,
+    /// The least and most of each thing it gives.
+    pub gives: Vec<(ItemState, u32, u32)>,
+    /// What's made first, to be used in the rest.
+    pub on_the_way: Vec<(ItemState, u32)>,
+    /// Network ticks it takes.
+    pub ticks: u32,
+}
+
+impl Ledger {
+    /// What `recipe` gives, made once, with nothing said of what it takes.
+    pub fn once(recipe: &Recipe) -> Self {
+        let gives = recipe.item_outputs();
+        Self {
+            gives: gives
+                .map(|output| (output.item, output.sure(), output.max))
+                .collect(),
+            ticks: recipe.ticks,
+            ..Self::default()
+        }
+    }
+
+    pub fn of(content: &Content, batch: &Batch) -> Self {
+        let mut least: BTreeMap<ItemState, i64> = BTreeMap::new();
+        let mut extra: BTreeMap<ItemState, i64> = BTreeMap::new();
+        let mut on_the_way: BTreeMap<ItemState, u32> = BTreeMap::new();
+        let mut kept = BTreeSet::new();
+        let mut ticks = 0u32;
+        for step in batch.parts.iter().flat_map(|(_, plan)| &plan.steps) {
+            ticks = ticks.saturating_add(step.ticks);
+            for &(item, count) in step.from_player.iter().chain(&step.from_job) {
+                *least.entry(item).or_default() -= i64::from(count);
+            }
+            for &(item, count) in step.outputs.iter().chain(&step.kept) {
+                *least.entry(item).or_default() += i64::from(count);
+            }
+            kept.extend(step.kept.iter().map(|(item, _)| *item));
+            if !step.last {
+                for &(item, count) in &step.outputs {
+                    *on_the_way.entry(item).or_default() += count;
+                }
+            }
+            for output in (content.recipe(&step.recipe).into_iter()).flat_map(Recipe::item_outputs)
+            {
+                *extra.entry(output.item).or_default() += i64::from(output.max - output.sure());
+            }
+        }
+        // A chance of some more of what it takes still takes it.
+        let takes = (least.iter())
+            .filter(|(_, count)| **count < 0)
+            .map(|(&item, &count)| (item, count.unsigned_abs() as u32))
+            .collect();
+        let gives = (extra.iter())
+            .filter_map(|(&item, &extra)| {
+                let least = least.get(&item).copied().unwrap_or(0).max(0);
+                let most = least + extra;
+                (most > 0).then_some((item, least as u32, most as u32))
+            })
+            .collect();
+        let keeps = (kept.into_iter())
+            .filter(|item| least.get(item).is_none_or(|count| *count == 0))
+            .collect();
+        Self {
+            takes,
+            keeps,
+            gives,
+            on_the_way: on_the_way.into_iter().collect(),
+            ticks,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use defaria_core::testing::test_content;
+
+    /// Ways are used one after another, each with what the others left, and
+    /// the ledger adds them all up: what's made and used again on the way is
+    /// on neither side, what isn't used up is there still, and what may or
+    /// may not come is a range.
+    #[test]
+    fn a_batch_adds_up_what_every_way_takes_and_gives() {
+        let recipe = |takes: &str, gives: &str| {
+            format!(r#"{{ tags: "hand", inputs: [{takes}], outputs: [{gives}], time: 1 }}"#)
+        };
+        let content = test_content(&[
+            (
+                "recipes/melt.json5",
+                &recipe(
+                    r#"{ item: "fixture:lamp" }, { item: "fixture:wrench", keep: true }"#,
+                    r#"{ item: "fixture:glass" }, { item: "fixture:cobblestone", count: [0, 2] }"#,
+                ),
+            ),
+            (
+                "recipes/scrape.json5",
+                &recipe(
+                    r#"{ item: "fixture:mossy_stone", count: 2 }"#,
+                    r#"{ item: "fixture:glass" }"#,
+                ),
+            ),
+            (
+                "recipes/grow.json5",
+                &recipe(
+                    r#"{ item: "fixture:bluebell" }"#,
+                    r#"{ item: "fixture:mossy_stone", count: 3 }"#,
+                ),
+            ),
+        ]);
+        let item = |id: &str| content.default_item(&format!("fixture:{id}")).unwrap();
+        let have = Have::from([
+            (item("lamp"), 2),
+            (item("wrench"), 1),
+            (item("bluebell"), 1),
+        ]);
+        let ways = ["test:melt", "test:scrape"].map(|id| content.recipe(id).unwrap());
+        let batch = Batch::plan(&content, &have, &ways, Known::All, 10);
+        let units: Vec<u32> = batch.parts.iter().map(|(_, plan)| plan.units).collect();
+        assert_eq!(units, [2, 1]);
+        assert_eq!(batch.crafts(), 3);
+
+        let ledger = Ledger::of(&content, &batch);
+        let sorted = |mut all: Vec<(ItemState, u32)>| {
+            all.sort();
+            all
+        };
+        assert_eq!(
+            sorted(ledger.takes),
+            sorted(vec![(item("lamp"), 2), (item("bluebell"), 1)])
+        );
+        assert_eq!(ledger.keeps, [item("wrench")]);
+        assert_eq!(ledger.on_the_way, [(item("mossy_stone"), 3)]);
+        let given = |id| {
+            let mut gives = ledger.gives.iter();
+            let found = gives.find(|(given, ..)| *given == item(id));
+            found.map(|&(_, least, most)| (least, most))
+        };
+        assert_eq!(given("glass"), Some((3, 3)));
+        assert_eq!(given("cobblestone"), Some((0, 4)));
+        assert_eq!(given("mossy_stone"), Some((1, 1)), "what's left over");
+        // Four crafts of a second, at the network's ticks.
+        assert_eq!(ledger.ticks, 4 * ways[0].ticks);
+
+        // Fewer are made by the first way alone.
+        let batch = Batch::plan(&content, &have, &ways, Known::All, 1);
+        assert_eq!(batch.parts.len(), 1);
+    }
+}

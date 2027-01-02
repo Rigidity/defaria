@@ -1,0 +1,484 @@
+//! What an item is like, in numbers: how fast a tool mines and how long it
+//! lasts, what food gives back, what a wire carries. Every menu that shows
+//! an item in full shows these ([`attributes`]), and two alike are compared
+//! by them ([`compare`]): a tool with another part, or what's to be made
+//! with what the player carries.
+//!
+//! They're of what the engine itself reads from an item's file, so another
+//! mod's tools, food and wires have them without saying anything.
+
+use defaria_core::{
+    content::{Content, FULL_FLUID, ItemState, Solver, ToolStats, title_case},
+    durability,
+    inventory::{Inventory, ItemStack},
+    portable::{CAPACITY, Cell},
+};
+
+use crate::ui::format::{format_energy, format_power, format_weight};
+use crate::ui::format_fluid;
+
+/// The one attribute everything has.
+const WEIGHT: &str = "Weight";
+
+/// Which way a number goes for the better.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Better {
+    More,
+    Less,
+}
+
+/// One number of an item's.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Attribute {
+    pub name: String,
+    pub value: f32,
+    /// The value in words, with its unit.
+    pub text: String,
+    pub better: Better,
+}
+
+impl Attribute {
+    fn new(name: impl Into<String>, value: f32, text: impl Into<String>, better: Better) -> Self {
+        Self {
+            name: name.into(),
+            value,
+            text: text.into(),
+            better,
+        }
+    }
+}
+
+/// How an attribute changes, from one item to another.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Change {
+    Better,
+    Worse,
+    Same,
+}
+
+/// An attribute of an item, and what it was of the one it's compared with.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Compared {
+    pub now: Attribute,
+    /// The other's, in words, if it has it and it reads differently.
+    pub was: Option<String>,
+    pub change: Change,
+}
+
+/// A number to two digits after the point, with none it doesn't need.
+fn short(value: f32) -> String {
+    let text = format!("{value:.2}");
+    text.trim_end_matches('0').trim_end_matches('.').to_owned()
+}
+
+/// What `stack` is like. What it weighs is last, and everything has that.
+pub fn attributes(content: &Content, stack: &ItemStack) -> Vec<Attribute> {
+    use Better::{Less, More};
+    let (Some(info), Some(item)) = (content.item_state(stack.item), content.item_of(stack.item))
+    else {
+        return Vec::new();
+    };
+    let mut all = Vec::new();
+    if let Some(tool) = content.tool(stack.item) {
+        tool_attributes(&tool, &mut all);
+    }
+    if let Some(cell) = Cell::read(content, stack) {
+        let charge = format!(
+            "{} of {}",
+            format_energy(cell.charge.into()),
+            format_energy(cell.capacity.into())
+        );
+        all.push(Attribute::new("Charge", cell.charge as f32, charge, More));
+        let rated = info.stat(CAPACITY).unwrap_or_default();
+        let holds = format_energy(rated as u64);
+        all.push(Attribute::new("Holds, new", rated, holds, More));
+    } else if let Some(left) = durability::durability(content, stack) {
+        let (uses, most) = left.uses();
+        let text = match left.is_worn() {
+            true => format!("{uses} of {most}"),
+            false => most.to_string(),
+        };
+        all.push(Attribute::new("Uses left", uses as f32, text, More));
+    }
+    if let Some(watts) = info.stat("work_watts") {
+        all.push(Attribute::new(
+            "Power used",
+            watts,
+            format_power(watts as u64),
+            Less,
+        ));
+    }
+    if let Some(food) = &item.food {
+        for (stat, amount) in &food.feeds {
+            let name = (content.stat(stat)).map_or("Health", |stat| stat.name.as_str());
+            all.push(Attribute::new(name, *amount, format!("{amount:+}"), More));
+        }
+    }
+    if let Some(wear) = &item.wear {
+        let share = |value: f32| format!("{}%", (value * 100.0).round());
+        for (name, value, text) in [
+            (
+                "Carry more",
+                wear.max_weight,
+                format!("+{}", format_weight(wear.max_weight)),
+            ),
+            (
+                "Stops contact harm",
+                wear.contact_protection,
+                share(wear.contact_protection),
+            ),
+            (
+                "Saves breath",
+                wear.breath_protection,
+                share(wear.breath_protection),
+            ),
+        ] {
+            if value > 0.0 {
+                all.push(Attribute::new(name, value, text, More));
+            }
+        }
+    }
+    if let Some(capacity) = item.fluid_capacity {
+        let text = format_fluid(capacity);
+        all.push(Attribute::new("Holds", capacity as f32, text, More));
+    }
+    if let Some(conduit) = info.block.and_then(|block| content.conduit(block)) {
+        let carries = match content.networks[conduit.network].solver {
+            Solver::Energy => format_power(conduit.throughput as u64),
+            Solver::Fluid => {
+                let amount = conduit.throughput * f32::from(FULL_FLUID);
+                format!("{}/s", format_fluid(amount as u64))
+            }
+            Solver::Item => format!("{}/s", short(conduit.throughput)),
+        };
+        all.push(Attribute::new("Carries", conduit.throughput, carries, More));
+    }
+    let light = (item.light)
+        .or(item.wear.as_ref().map(|wear| wear.light))
+        .or(info.block.map(|block| content.state(block).light));
+    let light = light.and_then(|light| light.into_iter().max()).unwrap_or(0);
+    if light > 0 {
+        let value = f32::from(light);
+        all.push(Attribute::new("Light", value, light.to_string(), More));
+    }
+    all.push(Attribute::new(
+        WEIGHT,
+        info.weight,
+        format_weight(info.weight),
+        Less,
+    ));
+    all
+}
+
+fn tool_attributes(tool: &ToolStats, all: &mut Vec<Attribute>) {
+    use Better::{Less, More};
+    let speed = tool.damage / tool.interval;
+    all.push(Attribute::new("Mining speed", speed, short(speed), More));
+    if let Some(heat) = tool.heat {
+        let hot = speed * heat.speed;
+        all.push(Attribute::new("Speed once hot", hot, short(hot), More));
+    }
+    all.push(Attribute::new(
+        "Tool level",
+        tool.level,
+        short(tool.level),
+        More,
+    ));
+    if let Some(heat) = tool.heat {
+        for (name, rate, better) in [
+            ("Overheats after", heat.heating, More),
+            ("Cools down in", heat.cooling, Less),
+        ] {
+            if rate > 0.0 {
+                let seconds = 1.0 / rate;
+                all.push(Attribute::new(
+                    name,
+                    seconds,
+                    format!("{seconds:.1} s"),
+                    better,
+                ));
+            }
+        }
+    }
+}
+
+/// What a loose part brings to the first tool it goes on, and that tool's
+/// name: those attributes of the tool's that are the part's doing, which are
+/// those another material there would change. `None` for what's no part.
+pub fn part_attributes(content: &Content, part: &ItemStack) -> Option<(String, Vec<Attribute>)> {
+    let (tool, index) = content.part_of(part.item).next()?;
+    let with = |part: ItemState| content.with_part(tool, index, part);
+    let kind = content.item_of(part.item)?;
+    let others: Vec<Vec<Attribute>> = (kind.first_state..kind.first_state + kind.state_count)
+        .filter_map(|state| {
+            Some(attributes(
+                content,
+                &ItemStack::one(with(ItemState(state))?),
+            ))
+        })
+        .collect();
+    let mut fitted = ItemStack::one(with(part.item)?);
+    if content.parts(tool)[index].wears {
+        fitted.data.wear = part.data.wear;
+        fitted.data.table = part.data.table.clone();
+    }
+    let mut own = attributes(content, &fitted);
+    own.retain(|attribute| {
+        attribute.name != WEIGHT
+            && others.iter().any(|other| {
+                (other.iter().find(|other| other.name == attribute.name))
+                    .is_none_or(|other| other.text != attribute.text)
+            })
+    });
+    let id = &content.item_of(tool)?.id;
+    let name = title_case(id.split(':').next_back()?);
+    Some((name, own))
+}
+
+/// Numbers under a title that says what they're of, and what they're beside.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Numbers {
+    pub title: String,
+    pub rows: Vec<Compared>,
+}
+
+/// What `stack` is like, beside the closest thing the player carries that it
+/// could take the place of: for a part, the one on a tool of theirs, and
+/// otherwise the best they have of the same item. `None` for what has
+/// nothing to say but its weight.
+pub fn numbers(content: &Content, inventory: &Inventory, stack: &ItemStack) -> Option<Numbers> {
+    let name = |stack: &ItemStack| content.item_name(stack.item).unwrap_or_default();
+    if let Some((tool, own)) = part_attributes(content, stack) {
+        if own.is_empty() {
+            return None;
+        }
+        let fitted = (inventory.entries().iter())
+            .filter_map(|tool| Some((tool, fitted_like(content, tool, stack.item)?)))
+            .find(|(_, part)| part.item != stack.item);
+        let beside = fitted
+            .map(|(tool, part)| (name(tool), name(&part).to_owned(), part))
+            .and_then(|(tool, had, part)| Some((tool, had, part_attributes(content, &part)?.1)));
+        return Some(match beside {
+            Some((on, had, was)) => Numbers {
+                title: format!("Beside the {had} on your {on}"),
+                rows: compare(&was, own),
+            },
+            None => Numbers {
+                title: format!("On a {tool}"),
+                rows: compare(&[], own),
+            },
+        });
+    }
+    let own = attributes(content, stack);
+    if own.iter().all(|attribute| attribute.name == WEIGHT) {
+        return None;
+    }
+    let kind = |item: ItemState| content.item_state(item).map(|info| info.item);
+    let carried = (inventory.entries().iter())
+        .filter(|other| kind(other.item) == kind(stack.item) && other.item != stack.item)
+        .map(|other| (other, attributes(content, other)))
+        .max_by(|(_, a), (_, b)| {
+            let first = |all: &[Attribute]| all.first().map_or(0.0, |first| first.value);
+            first(a).total_cmp(&first(b))
+        });
+    Some(match carried {
+        Some((other, was)) => Numbers {
+            title: format!("Beside your {}", name(other)),
+            rows: compare(&was, own),
+        },
+        None => Numbers {
+            title: "What it's like".to_owned(),
+            rows: compare(&[], own),
+        },
+    })
+}
+
+/// The part `tool` has where one of `part`'s kind goes, as worn as it is.
+fn fitted_like(content: &Content, tool: &ItemStack, part: ItemState) -> Option<ItemStack> {
+    let kind = content.item_state(part)?.item;
+    let parts = content.parts(tool.item);
+    let index = parts.iter().position(|place| place.item == kind)?;
+    part_on(content, tool, index)
+}
+
+/// Part `index` of `tool`, as worn as it is.
+pub fn part_on(content: &Content, tool: &ItemStack, index: usize) -> Option<ItemStack> {
+    let mut part = ItemStack::one(content.part(tool.item, index)?);
+    if content.parts(tool.item)[index].wears {
+        part.data.table = tool.data.table.clone();
+        part.data.wear = tool.data.wear;
+    }
+    Some(part)
+}
+
+/// What becomes of one thing as it changes: every attribute that does, first,
+/// with those it loses, and then the rest.
+pub fn changes(was: &[Attribute], now: Vec<Attribute>) -> Vec<Compared> {
+    let lost = was
+        .iter()
+        .filter(|old| now.iter().all(|now| now.name != old.name));
+    let lost: Vec<Compared> = lost
+        .map(|old| Compared {
+            now: Attribute {
+                value: 0.0,
+                text: "none".to_owned(),
+                ..old.clone()
+            },
+            was: Some(old.text.clone()),
+            change: match old.better {
+                Better::More => Change::Worse,
+                Better::Less => Change::Better,
+            },
+        })
+        .collect();
+    let mut rows = compare(was, now);
+    for row in &mut rows {
+        // What it gains it had none of.
+        let new = was.iter().all(|old| old.name != row.now.name);
+        if new && !was.is_empty() {
+            row.was = Some("none".to_owned());
+            row.change = match row.now.better {
+                Better::More => Change::Better,
+                Better::Less => Change::Worse,
+            };
+        }
+    }
+    rows.extend(lost);
+    rows.sort_by_key(|row| row.was.is_none());
+    rows
+}
+
+/// `now` beside `was`, attribute by attribute. What only `was` has is left
+/// out: they're compared to choose `now`.
+pub fn compare(was: &[Attribute], now: Vec<Attribute>) -> Vec<Compared> {
+    (now.into_iter())
+        .map(|now| {
+            let old = was.iter().find(|old| old.name == now.name);
+            let differs = old.filter(|old| old.text != now.text);
+            let change = match (differs, now.better) {
+                (None, _) => Change::Same,
+                (Some(old), Better::More) if now.value > old.value => Change::Better,
+                (Some(old), Better::Less) if now.value < old.value => Change::Better,
+                (Some(old), _) if now.value == old.value => Change::Same,
+                _ => Change::Worse,
+            };
+            Compared {
+                was: differs.map(|old| old.text.clone()),
+                now,
+                change,
+            }
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use defaria_core::content::fixture;
+
+    fn attribute(name: &str, value: f32, better: Better) -> Attribute {
+        Attribute::new(name, value, value.to_string(), better)
+    }
+
+    fn one(id: &str, values: &[(&str, &str)]) -> ItemStack {
+        ItemStack::one(fixture().item(id).unwrap().state(values).unwrap())
+    }
+
+    /// More is better of some things and worse of others. What changes is
+    /// first, with what's gained and lost, which was or is none.
+    #[test]
+    fn what_changes_comes_first_and_says_which_way() {
+        use Better::{Less, More};
+        let was = [
+            attribute("Speed", 2.0, More),
+            attribute("Level", 1.0, More),
+            attribute("Light", 5.0, More),
+            attribute("Weight", 3.0, Less),
+        ];
+        let now = vec![
+            attribute("Level", 1.0, More),
+            attribute("Speed", 4.0, More),
+            attribute("Charge", 9.0, More),
+            attribute("Weight", 6.0, Less),
+        ];
+        let rows: Vec<_> = (changes(&was, now).into_iter())
+            .map(|row| (row.now.name, row.was, row.now.text, row.change))
+            .collect();
+        let row = |name: &str, was: Option<&str>, now: &str, change| {
+            (
+                name.to_owned(),
+                was.map(str::to_owned),
+                now.to_owned(),
+                change,
+            )
+        };
+        assert_eq!(
+            rows,
+            [
+                row("Speed", Some("2"), "4", Change::Better),
+                row("Charge", Some("none"), "9", Change::Better),
+                row("Weight", Some("3"), "6", Change::Worse),
+                row("Light", Some("5"), "none", Change::Worse),
+                row("Level", None, "1", Change::Same),
+            ]
+        );
+    }
+
+    /// A tool's numbers are of this copy, as worn as it is. What a part
+    /// brings is only what it decides: a chain how fast and long it cuts, a
+    /// body how soon it's hot.
+    #[test]
+    fn a_part_has_the_numbers_it_decides() {
+        let content = fixture();
+        let names = |all: &[Attribute]| -> Vec<String> {
+            all.iter().map(|attribute| attribute.name.clone()).collect()
+        };
+        let iron = [("chain", "fixture:iron"), ("body", "fixture:iron")];
+        let mut saw = one("fixture:chainsaw", &iron);
+        saw.data.wear = 10;
+        let all = attributes(content, &saw);
+        let left = all.iter().find(|a| a.name == "Uses left").unwrap();
+        let (uses, most) = durability::durability(content, &saw).unwrap().uses();
+        assert_eq!(left.text, format!("{uses} of {most}"));
+
+        let of = |id| part_attributes(content, &one(id, &[("metal", "fixture:iron")])).unwrap();
+        let (tool, chain) = of("fixture:saw_chain");
+        assert_eq!(tool, "Chainsaw");
+        let (_, body) = of("fixture:chainsaw_body");
+        for name in ["Mining speed", "Uses left"] {
+            assert!(names(&chain).contains(&name.to_owned()), "{chain:?}");
+            assert!(!names(&body).contains(&name.to_owned()), "{body:?}");
+        }
+        assert!(
+            names(&body).contains(&"Overheats after".to_owned()),
+            "{body:?}"
+        );
+        assert!(part_attributes(content, &saw).is_none());
+    }
+
+    /// What's looked at is beside what the player has of its kind; something
+    /// with nothing to say but its weight says nothing.
+    #[test]
+    fn numbers_are_beside_what_the_player_has() {
+        let content = fixture();
+        let pickaxe = |head| {
+            one(
+                "fixture:pickaxe",
+                &[("head", head), ("handle", "fixture:oak")],
+            )
+        };
+        let (stone, iron) = (pickaxe("fixture:stone"), pickaxe("fixture:iron"));
+        let mut inventory = Inventory::new();
+        let alone = numbers(content, &inventory, &iron).unwrap();
+        assert!(alone.rows.iter().all(|row| row.was.is_none()));
+        inventory.add(content, stone.clone());
+        let beside = numbers(content, &inventory, &iron).unwrap();
+        assert_eq!(beside.title, "Beside your Stone Pickaxe");
+        let speed = (beside.rows.iter()).find(|row| row.now.name == "Mining speed");
+        let speed = speed.unwrap();
+        let was = attributes(content, &stone);
+        assert_eq!(speed.was.as_ref(), Some(&was[0].text));
+        let log = ItemStack::one(content.default_item("fixture:log").unwrap());
+        assert_eq!(numbers(content, &inventory, &log), None);
+    }
+}

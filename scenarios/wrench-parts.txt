@@ -14,25 +14,21 @@ hold KeyC 1                      # survival
 wait 2
 hold KeyE 1
 wait 3
-cursor 304 404                   # the loose head
-wait 1
-hold MouseLeft 1
-wait 3
-cursor 564 548                   # Parts
-wait 1
-hold MouseLeft 1
-wait 3
+click Inventory list: Luma Wrench Head
+wait 4
 screenshot target/scenarios/wrench-parts/0-loose.png
 wait 1
-cursor 252 404                   # the wrench
-wait 1
-hold MouseLeft 1
+click Back
 wait 3
+click Inventory list: Brindle Wrench
+wait 4
 screenshot target/scenarios/wrench-parts/1-parts.png
 wait 1
-cursor 740 424                   # the other head, onto it
+click Page: Luma Wrench Head     # only looked at
+wait 4
+screenshot target/scenarios/wrench-parts/2-looked-at.png
 wait 1
-hold MouseLeft 1
+click Fit it
 wait 5
-screenshot target/scenarios/wrench-parts/2-fitted.png
+screenshot target/scenarios/wrench-parts/3-fitted.png
 wait 1

@@ -25,7 +25,7 @@ use crate::{
         crafting::{KnownByServer, output_text},
         gesture::amount_of,
         list::ListSystems,
-        recipe_details::needs,
+        making::needs,
     },
     net::ToServer,
     recipe_book::book_known,

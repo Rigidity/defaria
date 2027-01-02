@@ -38,8 +38,6 @@ hold MouseLeft 1
 wait 1
 type stone
 wait 2
-cursor 252 304                   # the first of what's left, picked
-wait 1
-hold MouseLeft 1
+click Inventory list: Stone      # the first of what's left, its page
 wait 3
 screenshot target/scenarios/inventory-search/3-carried.png

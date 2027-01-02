@@ -1,0 +1,188 @@
+//! Something the player carries, on the inventory screen's page: what it's
+//! like, and for a tool its parts, each with what else they carry that fits
+//! there. Clicking one shows, in the same numbers, what the tool would be
+//! like with it ([`Preview`]); only **Fit it** changes the tool.
+//!
+//! For a part picked by itself it's the other way round: the tools it could
+//! go on, and what could be put together with it. What's offered is worked
+//! out by the server's own rules (`tool_parts`).
+
+use bevy::prelude::*;
+
+use super::{
+    attributes::{Numbers, attributes, changes, compare, numbers},
+    carried::{PickedItem, amount_text, full_name, picked_stack},
+    list::entry_slot,
+    page::{Act, Foot, OWN, PageView, Section, SlotView},
+    tool_parts::{self, Offer, PartsView, part_on},
+};
+use crate::ui::ItemSlot;
+use defaria_core::{
+    content::Content,
+    inventory::{Inventory, ItemStack},
+    tool_heat::ToolHeats,
+    tool_parts::{PartsChange, change as changed_parts},
+};
+
+/// The change to the picked item's parts that the player's looking at, which
+/// isn't made yet.
+#[derive(Resource, Debug, Clone, Default, PartialEq)]
+pub struct Preview(pub Option<PartsChange>);
+
+/// The page of the picked item, or none once they have none left.
+pub fn carried_page(
+    content: &Content,
+    inventory: &Inventory,
+    heats: Option<&ToolHeats>,
+    picked: &PickedItem,
+    preview: &mut ResMut<Preview>,
+) -> Option<PageView> {
+    let stack = picked_stack(picked, inventory)?;
+    let parts = PartsView::of(content, inventory, heats, stack);
+    let offers = |change: &PartsChange| {
+        (parts.iter())
+            .filter(|view| view.not_now.is_none())
+            .flat_map(|view| &view.sections)
+            .flat_map(|section| &section.offers)
+            .any(|offer| offer.change.as_ref() == Some(change))
+    };
+    // What isn't offered any more isn't looked at either.
+    if preview.0.as_ref().is_some_and(|change| !offers(change)) {
+        preview.bypass_change_detection().0 = None;
+    }
+    let shown = (preview.0.as_ref())
+        .and_then(|change| Some((change, changed(content, inventory, change)?)));
+    let mut foot = Foot::Carried {
+        count: stack.count,
+        apart: None,
+        says: None,
+    };
+    let mut sections = Vec::new();
+    if let Some(view) = parts {
+        let now = view.not_now.is_none();
+        sections = (view.sections.into_iter())
+            .map(|section| part_section(content, section, preview, now))
+            .collect();
+        if let Foot::Carried { apart, says, .. } = &mut foot {
+            *apart = view.apart.map(Act::Change);
+            *says = view.not_now;
+        }
+    }
+    if let Some((change, _)) = &shown {
+        let (label, says) = match change {
+            PartsChange::Swap { tool, part, .. } => {
+                let off = (inventory.copy(*tool)).and_then(|tool| part_on(content, tool, *part));
+                let off = off.map(|off| full_name(content, &off));
+                let says = off.map(|off| format!("The {off} on it goes to your pack."));
+                ("Fit it", says.unwrap_or_default())
+            }
+            _ => ("Put together", String::new()),
+        };
+        foot = Foot::Fit {
+            label: label.to_owned(),
+            act: Act::Change((*change).clone()),
+            says,
+        };
+    }
+    Some(PageView {
+        slot: entry_slot(content, OWN, stack),
+        name: full_name(content, stack),
+        line: amount_text(content, stack),
+        about: content.item_about(stack.item),
+        numbers: match shown {
+            Some((_, numbers)) => Some(numbers),
+            None => own_numbers(content, inventory, stack),
+        },
+        sections,
+        foot,
+        ..default()
+    })
+}
+
+/// A part of a tool, or something to do with a loose part: what's there and
+/// what could be, with the name of the one that's picked.
+fn part_section(
+    content: &Content,
+    section: tool_parts::Section,
+    preview: &Preview,
+    now: bool,
+) -> Section {
+    let picked = |offer: &&Offer| now && offer.change.is_some() && offer.change == preview.0;
+    let looked_at = section.offers.iter().find(picked);
+    let named = looked_at.or(section.has.as_ref());
+    let mut slots: Vec<SlotView> = (section.has.iter())
+        .map(|has| SlotView {
+            slot: ItemSlot {
+                selected: looked_at.is_none(),
+                explained: true,
+                ..entry_slot(content, OWN, &has.stack)
+            },
+            // Back to how it is.
+            act: looked_at
+                .and_then(|offer| offer.change.clone())
+                .map(Act::Preview),
+            says: match section.offers.is_empty() {
+                true => format!("on it now, {}", section.none),
+                false => "on it now".to_owned(),
+            },
+        })
+        .collect();
+    slots.extend(section.offers.iter().map(|offer| SlotView {
+        slot: ItemSlot {
+            selected: picked(&offer),
+            faded: !now,
+            // Once it's picked its name's over it, and what it changes is
+            // under it, which a tooltip would cover.
+            explained: true,
+            note: (!picked(&offer)).then(|| format!("{}\n{}", offer.name, offer.note)),
+            ..entry_slot(content, OWN, &offer.stack)
+        },
+        act: (offer.change.clone().filter(|_| now)).map(Act::Preview),
+        says: String::new(),
+    }));
+    let nothing = slots.is_empty();
+    Section {
+        title: section.title,
+        says: match named {
+            Some(offer) if offer.note.is_empty() => offer.name.clone(),
+            Some(offer) => format!("{}, {}", offer.name, offer.note),
+            None if nothing => section.none,
+            None => String::new(),
+        },
+        slots,
+        rows: Vec::new(),
+    }
+}
+
+/// What a tool is like, by itself, and a part beside the one on a tool.
+fn own_numbers(content: &Content, inventory: &Inventory, stack: &ItemStack) -> Option<Numbers> {
+    if content.part_of(stack.item).next().is_some() {
+        return numbers(content, inventory, stack);
+    }
+    numbers(content, &Inventory::new(), stack)
+}
+
+/// What the tool that `change` is made to would be like after it, beside what
+/// it's like now.
+fn changed(content: &Content, inventory: &Inventory, change: &PartsChange) -> Option<Numbers> {
+    let after = changed_parts(content, inventory, None, change).ok()?;
+    let name = |stack: &ItemStack| content.item_name(stack.item).unwrap_or_default().to_owned();
+    match change {
+        PartsChange::Swap { tool, with, .. } => {
+            let (before, after) = (inventory.copy(*tool)?, after.copy(*tool)?);
+            Some(Numbers {
+                title: format!("{} with the {}", name(before), name(with)),
+                rows: changes(&attributes(content, before), attributes(content, after)),
+            })
+        }
+        PartsChange::Assemble { item, parts } => {
+            let items: Vec<_> = parts.iter().map(|part| part.item).collect();
+            let made = after.latest(content.assembled(*item, &items)?)?;
+            Some(Numbers {
+                title: name(made),
+                rows: compare(&[], attributes(content, made)),
+            })
+        }
+        PartsChange::TakeApart { .. } => None,
+    }
+}

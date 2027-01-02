@@ -27,13 +27,11 @@ hold MouseLeft 1
 wait 3
 type lantern
 wait 5
-cursor 654 194
-wait 3
-hold MouseLeft 1
+click Recipes: Wick Lantern
 wait 4
 screenshot target/scenarios/wick-lantern/recipe.png
 wait 1
-hold MouseLeft 1
+click Page foot: Make
 wait 115
 inspect Inventory
 screenshot target/scenarios/wick-lantern/crafted.png

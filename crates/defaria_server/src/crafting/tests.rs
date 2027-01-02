@@ -625,6 +625,32 @@ fn a_repair_with_nothing_left_to_mend_gives_back_its_stone() {
     assert_eq!(inventory.count(items.stone), 9);
 }
 
+/// What a player asks to keep is left alone, in the recipe and in what's made
+/// for it first. A request to keep more than anyone would name does nothing.
+#[test]
+fn whats_to_be_kept_isnt_used() {
+    use defaria_core::recipe_knowledge::Known;
+    let content = fixture();
+    let items = items(content);
+    let mut queue = CraftingQueue::default();
+    let mut inventory = inventory(content);
+    let mut ask = |inventory: &mut Inventory, keep: &[ItemState]| {
+        let asked = queue.request_known(content, inventory, PICKAXE, 1, Known::All, keep);
+        queue = CraftingQueue::default();
+        asked
+    };
+    let before = inventory.clone();
+    assert_eq!(ask(&mut inventory, &[items.stone]), 0);
+    let too_many: Vec<ItemState> = (0..=MAX_KEEP as u32).map(|n| ItemState(n + 9000)).collect();
+    assert_eq!(ask(&mut inventory, &too_many), 0);
+    assert_eq!(inventory, before);
+    // Two sticks are all it needs, but keeping them has others made of a log.
+    inventory.add(content, ItemStack::new(items.sticks, 2));
+    assert_eq!(ask(&mut inventory, &[items.sticks]), 1);
+    assert_eq!(inventory.count(items.sticks), 2);
+    assert_eq!(inventory.count(items.log), before.count(items.log) - 1);
+}
+
 /// A request for a recipe the player doesn't know queues nothing.
 #[test]
 fn unknown_recipes_arent_made() {
@@ -634,7 +660,7 @@ fn unknown_recipes_arent_made() {
     let mut queue = CraftingQueue::default();
     let none = std::collections::BTreeSet::new();
     assert_eq!(
-        queue.request_known(content, &mut inventory, PICKAXE, 1, Known::Only(&none)),
+        queue.request_known(content, &mut inventory, PICKAXE, 1, Known::Only(&none), &[]),
         0
     );
     assert_eq!(inventory, self::inventory(content));
@@ -645,7 +671,14 @@ fn unknown_recipes_arent_made() {
     );
     assert!(known.contains(PICKAXE));
     assert_eq!(
-        queue.request_known(content, &mut inventory, PICKAXE, 1, Known::Only(&known)),
+        queue.request_known(
+            content,
+            &mut inventory,
+            PICKAXE,
+            1,
+            Known::Only(&known),
+            &[]
+        ),
         1
     );
 }

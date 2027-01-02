@@ -277,8 +277,9 @@ fn a_crate_with_things_in_it_is_the_only_one_in_creative() {
 /// there.
 #[test]
 fn trashing_a_loaded_crate_lists_whats_in_it_first() {
-    use super::inventory_screen::{click, close_with, named_at, trash_at, trash_prompt};
-    use defaria_client::inventory_screen::carried::PickedItem;
+    use super::inventory_screen::{
+        click, close_with, named_at, open_carried, trash_at, trash_prompt,
+    };
     use defaria_core::testing::crate_of;
     use defaria_server::dropped_item::DroppedItem;
 
@@ -307,8 +308,7 @@ fn trashing_a_loaded_crate_lists_whats_in_it_first() {
             .parts
             .is_empty()
     );
-    // Picked without a click, as it may be scrolled out of sight.
-    client.insert_resource(PickedItem(Some(shown.clone())));
+    open_carried(client, shown.clone());
     game.run(0, "wait 2");
     let open = click("MouseLeft", named_at(&mut game.clients[0], "Trash"));
     game.run(0, &open);

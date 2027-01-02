@@ -1,0 +1,350 @@
+use super::*;
+use bevy::ui_widgets::Activate;
+use defaria_core::{content::fixture, tool_parts};
+
+const STICKS: &str = "fixture:sticks[wood=fixture:oak]";
+
+fn state(id: &str, values: &[(&str, &str)]) -> ItemState {
+    fixture().item(id).unwrap().state(values).unwrap()
+}
+
+fn oak(id: &str) -> ItemState {
+    state(id, &[("wood", "fixture:oak")])
+}
+
+fn holding(stacks: impl IntoIterator<Item = ItemStack>) -> Inventory {
+    let mut inventory = Inventory::new();
+    for stack in stacks {
+        inventory.add(fixture(), stack);
+    }
+    inventory
+}
+
+/// An app with the page on a screen, and a player who has `inventory`.
+fn app(inventory: Inventory, mode: GameMode) -> (App, Entity) {
+    let mut app = App::new();
+    app.add_plugins(MinimalPlugins)
+        .insert_resource(fixture().clone())
+        .init_resource::<UiTheme>()
+        .init_resource::<KnownByServer>()
+        .init_resource::<PickedItem>()
+        .add_message::<ToServer>()
+        .add_plugins(PagePlugin);
+    let player = (app.world_mut())
+        .spawn((LocalPlayer, mode, ToolHeats::default(), inventory))
+        .id();
+    let theme = UiTheme::default();
+    let mut commands = app.world_mut().commands();
+    commands.spawn((Pane::List, Visibility::default()));
+    (commands.spawn((Pane::Page, Visibility::Hidden))).with_children(|pane| page(pane, &theme));
+    app.update();
+    (app, player)
+}
+
+fn open(app: &mut App, at: Looking) {
+    app.world_mut().resource_mut::<Page>().open(at);
+    app.update();
+}
+
+fn pick(app: &mut App, stack: ItemStack) {
+    app.insert_resource(PickedItem(Some(stack)));
+    open(app, Looking::Carried);
+}
+
+fn pick_recipe(app: &mut App, id: &str) {
+    (app.world_mut().resource_mut::<PickedRecipe>()).pick(fixture(), id);
+    open(app, Looking::Making);
+}
+
+fn at(app: &App) -> (Looking, Tab) {
+    let page = app.world().resource::<Page>();
+    (page.at, page.tab)
+}
+
+fn view(app: &mut App) -> PageView {
+    let world = app.world_mut();
+    let mut shown = world.query::<&Shown>();
+    shown.single(world).unwrap().0.clone().unwrap()
+}
+
+/// Every act there is to click that `is` one wanted.
+fn acts(app: &mut App, is: impl Fn(&Act) -> bool) -> Vec<(Entity, Act)> {
+    let world = app.world_mut();
+    let mut acts = world.query::<(Entity, &Act)>();
+    (acts.iter(world))
+        .filter(|(_, act)| is(act))
+        .map(|(entity, act)| (entity, act.clone()))
+        .collect()
+}
+
+/// Clicks the first act that `is` the one wanted.
+fn click(app: &mut App, is: impl Fn(&Act) -> bool) -> Act {
+    let (entity, act) = (acts(app, is).into_iter().next()).expect("something to click");
+    app.world_mut().trigger(Activate { entity });
+    app.update();
+    act
+}
+
+fn sent(app: &mut App) -> Vec<ClientMessage> {
+    let mut sent = app.world_mut().resource_mut::<Messages<ToServer>>();
+    sent.drain().map(|ToServer(message)| message).collect()
+}
+
+fn shown_panes(app: &mut App) -> Vec<Pane> {
+    let world = app.world_mut();
+    let mut panes = world.query::<(&Pane, &Visibility)>();
+    (panes.iter(world))
+        .filter(|(_, visibility)| **visibility != Visibility::Hidden)
+        .map(|(pane, _)| *pane)
+        .collect()
+}
+
+/// A part that fits is only looked at when it's clicked: the numbers are of
+/// the tool with it, what changes first. Fitting it is another click, after
+/// which the tool is still what's shown.
+#[test]
+fn a_part_is_looked_at_before_its_fitted() {
+    let metal = |id: &str, metal: &str| ItemStack::one(state(id, &[("metal", metal)]));
+    let saw = [("chain", "fixture:iron"), ("body", "fixture:iron")];
+    let saw = ItemStack::one(state("fixture:chainsaw", &saw));
+    let inventory = holding([saw, metal("fixture:saw_chain", "fixture:copper")]);
+    let tool = inventory.entries()[0].clone();
+    let (mut app, player) = app(inventory, GameMode::Survival);
+    pick(&mut app, tool.clone());
+    let looks = |act: &Act| matches!(act, Act::Preview(_));
+    let fits = |act: &Act| matches!(act, Act::Change(PartsChange::Swap { .. }));
+    assert_eq!(
+        acts(&mut app, fits),
+        [],
+        "nothing to fit before it's looked at"
+    );
+    assert!(
+        view(&mut app)
+            .numbers
+            .unwrap()
+            .rows
+            .iter()
+            .all(|row| row.was.is_none())
+    );
+
+    let Act::Preview(asks) = click(&mut app, looks) else {
+        unreachable!();
+    };
+    assert_eq!(sent(&mut app), [], "looking changes nothing");
+    let rows = view(&mut app).numbers.unwrap().rows;
+    let changed: Vec<bool> = rows.iter().map(|row| row.was.is_some()).collect();
+    let first_same = changed.iter().position(|changed| !changed).unwrap();
+    assert!(
+        first_same > 0 && !changed[first_same..].contains(&true),
+        "{rows:#?}"
+    );
+
+    click(&mut app, fits);
+    assert_eq!(sent(&mut app), [ClientMessage::ChangeParts(asks.clone())]);
+    assert_eq!(acts(&mut app, fits), []);
+    // As the server does it.
+    let mut inventory = app.world_mut().get_mut::<Inventory>(player).unwrap();
+    let after = tool_parts::change(fixture(), &inventory, None, &asks).unwrap();
+    *inventory = after;
+    app.update();
+    assert_eq!(at(&app), (Looking::Carried, Tab::About));
+    assert_ne!(view(&mut app).slot.item, Some(tool.item));
+
+    // Hot, there's nothing to click, and it's said why.
+    let hot = view(&mut app).slot.item.unwrap();
+    let mut heats = ToolHeats::default();
+    heats.add(fixture(), hot, 0.5);
+    app.world_mut().entity_mut(player).insert(heats);
+    app.update();
+    assert_eq!(acts(&mut app, looks), []);
+    assert!(matches!(
+        view(&mut app).foot,
+        Foot::Carried {
+            says: Some(_),
+            apart: None,
+            ..
+        }
+    ));
+
+    // Once it's gone there's the list again.
+    assert_eq!(shown_panes(&mut app), [Pane::Page]);
+    *app.world_mut().get_mut::<Inventory>(player).unwrap() = Inventory::new();
+    app.update();
+    app.update();
+    assert_eq!(at(&app), (Looking::Nothing, Tab::About));
+    assert_eq!(shown_panes(&mut app), [Pane::List]);
+}
+
+/// A loose part that's fitted leaves the tool it's on to be looked at.
+#[test]
+fn a_loose_part_leads_to_the_tool_its_fitted_to() {
+    let metal = |id: &str, metal: &str| ItemStack::one(state(id, &[("metal", metal)]));
+    let saw = [("chain", "fixture:iron"), ("body", "fixture:iron")];
+    let saw = ItemStack::one(state("fixture:chainsaw", &saw));
+    let inventory = holding([saw, metal("fixture:saw_chain", "fixture:copper")]);
+    let (tool, part) = (
+        inventory.entries()[0].clone(),
+        inventory.entries()[1].clone(),
+    );
+    let (mut app, _) = app(inventory, GameMode::Survival);
+    pick(&mut app, part);
+    click(&mut app, |act| matches!(act, Act::Preview(_)));
+    click(&mut app, |act| matches!(act, Act::Change(_)));
+    let picked = app.world().resource::<PickedItem>();
+    assert!(picked.is(&tool), "{picked:?}");
+}
+
+/// A click on what's in a recipe goes to its page: to make it, if it's made
+/// by hand, or what they carry of it, or just what it's like. Back comes
+/// back the same way, tab and all, and then to the list.
+#[test]
+fn recipes_lead_from_one_thing_to_another_and_back() {
+    let planks = ItemStack::new(oak("fixture:planks"), 9);
+    let log = ItemStack::new(oak("fixture:log"), 2);
+    let (mut app, _) = app(holding([planks.clone(), log.clone()]), GameMode::Survival);
+    pick(&mut app, planks.clone());
+    let used = (view(&mut app).tabs.iter())
+        .any(|(tab, name)| *tab == Tab::Used && name.starts_with("Used in "));
+    assert!(used);
+    click(&mut app, |act| *act == Act::Tab(Tab::Used));
+    let stick = oak("fixture:stick");
+    click(&mut app, |act| *act == Act::See(stick));
+    assert_eq!(at(&app), (Looking::Making, Tab::About));
+    assert_eq!(view(&mut app).slot.item, Some(stick));
+    click(&mut app, |act| *act == Act::Tab(Tab::Made));
+    // Planks are made by hand of logs, which aren't made of anything.
+    click(&mut app, |act| *act == Act::See(planks.item));
+    click(&mut app, |act| *act == Act::Tab(Tab::Made));
+    click(&mut app, |act| *act == Act::See(log.item));
+    assert_eq!(at(&app), (Looking::Carried, Tab::About));
+    let mut places = Vec::new();
+    for _ in 0..4 {
+        click(&mut app, |act| *act == Act::Back);
+        let item = match at(&app).0 {
+            Looking::Nothing => None,
+            _ => view(&mut app).slot.item,
+        };
+        places.push((at(&app), item));
+    }
+    assert_eq!(
+        places,
+        [
+            ((Looking::Making, Tab::Made), Some(planks.item)),
+            ((Looking::Making, Tab::Made), Some(stick)),
+            ((Looking::Carried, Tab::Used), Some(planks.item)),
+            ((Looking::Nothing, Tab::About), None),
+        ]
+    );
+}
+
+/// Without any of it, and no way to make it by hand, there's still what it's
+/// like. In creative everything is the catalog's.
+#[test]
+fn whats_neither_carried_nor_made_by_hand_has_a_page() {
+    let glass = fixture().default_item("fixture:glass").unwrap();
+    for (mode, leads_to) in [
+        (GameMode::Survival, Looking::Item(glass)),
+        (GameMode::Creative, Looking::Catalog),
+    ] {
+        let sand = state(
+            "fixture:soil",
+            &[("soil", "fixture:sand"), ("turf", "none")],
+        );
+        let (mut app, _) = app(holding([ItemStack::new(sand, 3)]), mode);
+        pick(&mut app, ItemStack::new(sand, 3));
+        click(&mut app, |act| *act == Act::Tab(Tab::Used));
+        click(&mut app, |act| *act == Act::See(glass));
+        assert_eq!(at(&app).0, leads_to);
+        assert_eq!(view(&mut app).slot.item, Some(glass));
+        let takes = acts(&mut app, |act| matches!(act, Act::Take(_)));
+        assert_eq!(takes.is_empty(), !mode.is_creative());
+    }
+}
+
+/// In survival the tabs have only what the player knows; in creative,
+/// everything.
+#[test]
+fn survival_shows_only_known_recipes() {
+    let log = ItemStack::new(oak("fixture:log"), 2);
+    let planks = "fixture:planks[wood=fixture:oak]".to_owned();
+    let tabs = |mode, known: &[&String]| {
+        let (mut app, _) = app(holding([log.clone()]), mode);
+        let known = known.iter().map(|id| (*id).clone()).collect();
+        app.insert_resource(KnownByServer(Some(known)));
+        pick(&mut app, log.clone());
+        let tabs = view(&mut app).tabs;
+        (tabs.into_iter())
+            .find(|(tab, _)| *tab == Tab::Used)
+            .map(|(_, name)| name)
+    };
+    assert_eq!(tabs(GameMode::Survival, &[]), None);
+    let one = Some("Used in 1".to_owned());
+    assert_eq!(tabs(GameMode::Survival, &[&planks]), one);
+    let all = tabs(GameMode::Creative, &[&planks]);
+    assert!(all.is_some() && all != one, "{all:?}");
+}
+
+/// The page waits for a button that's held down on it, and the steps never
+/// ask for fewer than one.
+#[test]
+fn how_many_goes_by_steps() {
+    let planks = ItemStack::new(oak("fixture:planks"), 7);
+    let (mut app, _) = app(holding([planks]), GameMode::Survival);
+    pick_recipe(&mut app, STICKS);
+    let amount = |app: &mut App| match view(app).foot {
+        Foot::Make { amount, most, .. } => (amount, most),
+        foot => panic!("{foot:?}"),
+    };
+    assert_eq!(amount(&mut app), (1, 3));
+    click(&mut app, |act| *act == Act::Amount(1));
+    assert_eq!(amount(&mut app), (2, 3));
+    click(&mut app, |act| *act == Act::AmountAll);
+    assert_eq!(amount(&mut app), (3, 3));
+    click(&mut app, |act| *act == Act::Amount(-1));
+    assert_eq!(amount(&mut app), (2, 3));
+    click(&mut app, |act| matches!(act, Act::Make { .. }));
+    let asks = ClientMessage::Craft {
+        recipe: STICKS.to_owned(),
+        count: 2,
+        keep: vec![],
+    };
+    assert_eq!(sent(&mut app), [asks]);
+}
+
+/// What's drawn stays while a button on it is held down, or it couldn't
+/// click, and catches up once it's let go.
+#[test]
+fn a_held_button_stays() {
+    let planks = ItemStack::new(oak("fixture:planks"), 7);
+    let (mut app, player) = app(holding([planks.clone()]), GameMode::Survival);
+    pick_recipe(&mut app, STICKS);
+    let (make, _) = acts(&mut app, |act| matches!(act, Act::Make { .. })).remove(0);
+    let mut state = PointerState::default();
+    let key = (
+        bevy::picking::pointer::PointerId::Mouse,
+        bevy::picking::pointer::PointerButton::Primary,
+    );
+    let hit = bevy::picking::backend::HitData::new(Entity::PLACEHOLDER, 0.0, None, None);
+    let now = bevy::platform::time::Instant::now();
+    let location = bevy::picking::pointer::Location {
+        target: bevy::camera::NormalizedRenderTarget::None {
+            width: 1,
+            height: 1,
+        },
+        position: Vec2::ZERO,
+    };
+    (state.pointer_buttons.entry(key).or_default().pressing).insert(make, (location, now, hit));
+    app.insert_resource(state);
+    app.world_mut().entity_mut(make).insert(Pressed);
+    let take = |app: &mut App| {
+        let mut inventory = app.world_mut().get_mut::<Inventory>(player).unwrap();
+        inventory.remove(planks.item, 2);
+        app.update();
+    };
+    take(&mut app);
+    assert!(app.world().get_entity(make).is_ok());
+    app.insert_resource(PointerState::default());
+    app.update();
+    assert!(app.world().get_entity(make).is_err());
+    assert!(matches!(view(&mut app).foot, Foot::Make { most: 2, .. }));
+}

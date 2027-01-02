@@ -1,31 +1,33 @@
-//! The inventory screen (E): what the player carries, and the creative
-//! catalog of every item.
+//! The inventory screen (E): what the player carries on the left, and on the
+//! right what there is to make or take, with a page over that of whatever's
+//! picked.
 //!
 //! - E opens and closes it, while no other screen is open; Escape closes it
-//!   too (see [`crate::ui::screen`]).
-//! - In creative, the right half of its frame is the catalog, which lists
-//!   every item the mods define, scrolling when there are more than fit.
-//!   In survival, crafting takes its place (see `crafting`).
-//! - On the left is what the player carries ([`carried`]): their
-//!   inventory, sorted, with how many of each and the weight they carry
-//!   out of what they can.
+//!   too (see [`crate::ui::screen`]). It opens on the list.
+//! - On the left is what the player carries ([`pack`]): what they wear, and
+//!   their inventory, sorted, with how many of each and the weight they
+//!   carry out of what they can.
+//! - On the right, in survival, is everything made by hand (`crafting`). In
+//!   creative it's the catalog of every item the mods define.
+//! - Clicking something in either half opens its [`page`] over the list on
+//!   the right: what it's like, which variant of it, what can be done with
+//!   it, and the recipes that make it and take it. Back goes to the list as
+//!   it was left. Right click and Shift make or take several from the list
+//!   at once.
 //! - The hotbar below stays where it is and takes part: items are dragged
-//!   onto it, and its slots dragged around.
-//! - Items move between the two lists with the mouse as `gesture`
-//!   describes. Moving them into the catalog throws them away.
-//! - The parts of a tool that's picked can be changed there, over the right
-//!   half (see `tool_parts`).
+//!   onto it, and its slots dragged around (`gesture`). Dragging something
+//!   carried onto the catalog throws it away.
 //! - The search box at the top right narrows that half to what matches (see
 //!   `search`).
 
 use bevy::prelude::*;
 
 use super::{
-    carried::{ItemUse, carried},
-    crafting::{crafting_section, show_buttons, show_buttons_width},
+    carried::pack,
+    crafting::{crafting_section, queue_section, show_buttons, show_buttons_width},
     list::{ItemList, ListSource, ListSystems, Owner, item_list},
+    page::{Page, Pane, page},
     search::SearchBox,
-    tool_parts::parts_panel,
 };
 use crate::{
     frame::{FrameTitle, RIGHT_COLUMNS, columns_width, frame, frame_root},
@@ -78,6 +80,7 @@ pub fn toggle_inventory(
     screens: Query<(), With<UiScreen>>,
     theme: Res<UiTheme>,
     player: Option<Single<&GameMode, With<LocalPlayer>>>,
+    mut page: ResMut<Page>,
 ) {
     if !actions.just_pressed(Action::Inventory) {
         return;
@@ -88,6 +91,7 @@ pub fn toggle_inventory(
     } else if screens.is_empty() {
         let creative = player.is_none_or(|mode| mode.is_creative());
         let key = actions.binding(Action::Inventory).label();
+        page.close();
         spawn_inventory(&mut commands, &theme, creative, key);
     }
 }
@@ -128,42 +132,57 @@ pub fn spawn_inventory(commands: &mut Commands, theme: &UiTheme, creative: bool,
         close: key,
         ..default()
     };
-    let left = |half: &mut ChildSpawnerCommands| {
-        // In survival there's nowhere for the items to go.
-        let to = creative.then_some(ListSource::Catalog);
-        carried(half, theme, to, ItemUse::Drop, ());
-    };
-    let right = |half: &mut ChildSpawnerCommands| {
+    let left = |half: &mut ChildSpawnerCommands| pack(half, theme);
+    let list = |list: &mut ChildSpawnerCommands| {
         let width = columns_width(theme, RIGHT_COLUMNS);
         if creative {
             let hint = "Search: words, category:, material:";
-            half.spawn((SearchBox, text_field(theme, width, hint, 64)));
-            let list = ItemList {
+            list.spawn((SearchBox, text_field(theme, width, hint, 64)));
+            let catalog = ItemList {
                 source: ListSource::Catalog,
                 sends_to: Some(ListSource::Inventory(Owner::LocalPlayer)),
             };
-            item_list(half, theme, list, RIGHT_COLUMNS, Name::new("Catalog"));
+            item_list(list, theme, catalog, RIGHT_COLUMNS, Name::new("Catalog"));
         } else {
-            half.spawn(Node::default()).with_children(|row| {
+            list.spawn(Node::default()).with_children(|row| {
                 let width = width - show_buttons_width();
                 row.spawn((SearchBox, text_field(theme, width, "Search", 64)));
                 show_buttons(row, theme);
             });
-            crafting_section(half, theme, RIGHT_COLUMNS);
+            crafting_section(list, theme, RIGHT_COLUMNS);
         }
-        parts_panel(half);
+    };
+    // One at a time shows, in all the room but the queue's. Both keep their
+    // size, and with it how far they're scrolled.
+    let pane = || Node {
+        position_type: PositionType::Absolute,
+        width: percent(100),
+        height: percent(100),
+        flex_direction: FlexDirection::Column,
+        row_gap: px(10),
+        ..default()
+    };
+    let right = |half: &mut ChildSpawnerCommands| {
+        half.spawn(Node {
+            flex_grow: 1.0,
+            flex_basis: px(0),
+            min_height: px(0),
+            ..default()
+        })
+        .with_children(|room| {
+            room.spawn((Pane::List, pane())).with_children(list);
+            room.spawn((Pane::Page, pane(), Visibility::Hidden))
+                .with_children(|pane| page(pane, theme));
+        });
+        if !creative {
+            queue_section(half, theme);
+        }
     };
     commands
         .spawn((Name::new("Inventory"), InventoryScreen, frame_root(theme)))
         .with_children(|root| {
-            frame(
-                root,
-                theme,
-                title,
-                super::gesture::ThrowsOutside,
-                left,
-                right,
-            );
+            let throws = super::gesture::ThrowsOutside;
+            frame(root, theme, title, throws, left, right);
         });
 }
 

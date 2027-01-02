@@ -161,14 +161,20 @@ fn groups_and_rows_read_well() {
     assert_eq!(group_name("fuel_burning"), "Fuel burning");
     let content = fixture();
     let ways = ways(content, content.recipe(STICKS).unwrap());
-    let part = |icon: &str, text: &str| Part {
-        icon: (content.item(icon).unwrap()).state(&[("wood", "fixture:oak")]),
-        text: text.to_owned(),
+    let part = |icon: &str, number: &str, text: &str| {
+        let item = (content.item(icon).unwrap()).state(&[("wood", "fixture:oak")]);
+        Part {
+            icon: item,
+            text: text.to_owned(),
+            items: Vec::from_iter(item),
+            number: number.to_owned(),
+            fluid: None,
+        }
     };
     assert_eq!(ways.len(), 1);
     assert!(ways[0].machines.is_empty());
-    assert_eq!(ways[0].gives, [part("fixture:stick", "4 Oak Stick")]);
-    assert_eq!(ways[0].takes, [part("fixture:planks", "2 Oak Planks")]);
+    assert_eq!(ways[0].gives, [part("fixture:stick", "4", "4 Oak Stick")]);
+    assert_eq!(ways[0].takes, [part("fixture:planks", "2", "2 Oak Planks")]);
 }
 
 /// Whether `way` is one of the machine called `name`.

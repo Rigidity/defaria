@@ -3,6 +3,33 @@
 Choices made deliberately simple for now, with what's wrong with them and
 what should replace them. Newest first.
 
+## An item's page says its numbers in the engine's words (2027-01-01)
+
+**Context.** Every menu that shows an item in full shows what it's like in
+numbers, and beside what it would replace: a tool's speed with another part,
+a pipe beside the one that's carried.
+
+**Decision.** `inventory_screen::attributes` lists them in Rust: each is
+something the engine itself reads from an item's file (a tool's damage and
+heat, food, wear, a conduit's rate), with its name, its unit and which way is
+better. So another mod's items have them without saying anything, and none
+names a mod's content. A part's are those of the tool it goes on that another
+material there would change. Crafting asks for a result, and the client
+works out which recipes make it and sends the server a request for each.
+
+**What's wrong with it.** The names can't be changed or translated by a mod,
+as the rest of the interface's words can't. A stat only a mod's scripts read
+isn't shown, nor can a mod hide a number or say that less is better. Requests
+sent together aren't one job: if the second is refused (the queue's full),
+the first is still made.
+
+**What should replace it.** A kind of file for stats, which says what one is
+called, its unit, which way is better and where it shows, for the engine's own
+stats as well. And one request for a result, planned by the server.
+
+**When to revisit.** When a mod's item has a number of its own that players
+should compare, or with translations.
+
 ## Optional longer visual falloff (2026-12-30)
 
 **Decision.** A source can request `extended_light`. A fixed curve

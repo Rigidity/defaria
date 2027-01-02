@@ -8,7 +8,7 @@
 //!   which has it then.
 //! - **Dragging** an entry, or a hotbar slot, onto a slot puts it on there
 //!   (`gesture`), those it doesn't go in fading meanwhile, and a **Wear**
-//!   button by the picked item ([`WearButton`], in `carried`) puts it on
+//!   button on the picked item's page ([`WearButton`]) puts it on
 //!   wherever it goes. What was there comes off.
 //!
 //! What can't be done says why, by the same rules the server goes by
@@ -22,6 +22,7 @@ use bevy::{
 use super::{
     carried::{PickedItem, full_name, picked_stack},
     list::{ListSource, ListSystems, Owner, entry_slot},
+    page::PageSystems,
 };
 use crate::{
     net::ToServer,
@@ -45,9 +46,11 @@ impl Plugin for WornPlugin {
             .add_observer(wear_picked)
             .add_systems(
                 Update,
-                (spawn_slots, show_worn, show_wear_button)
-                    .chain()
-                    .after(ListSystems),
+                (
+                    (spawn_slots, show_worn).chain().after(ListSystems),
+                    // Once the page it's on is there.
+                    show_wear_button.after(PageSystems),
+                ),
             );
     }
 }

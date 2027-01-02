@@ -4,10 +4,12 @@
 //! between the creative catalog and the player's inventory (there, moving
 //! items into the catalog throws them away):
 //!
-//! - **Left click** an entry moves one to the other list; **Shift** moves
-//!   them all (from the catalog, [`catalog_stack`]); **right click** moves
-//!   half (from the catalog, [`CATALOG_HALF`]). The catalog gives a unique
-//!   item, such as a pickaxe, one at a time ([`catalog_stack`]).
+//! - **Left click** an entry of the catalog opens its page (`page`), which
+//!   takes some; **right click** takes some at once ([`CATALOG_HALF`]) and
+//!   **Shift** many ([`catalog_stack`]), with the list still there. A unique
+//!   item, such as a pickaxe, comes one at a time.
+//! - In a list that sends its items to another, **left click** moves one,
+//!   **Shift** all and **right click** half.
 //! - **Dragging** an entry onto the other list moves them all (half with
 //!   the right button).
 //! - **Dragging** an entry onto a hotbar slot puts its item there, as do the
@@ -45,7 +47,9 @@ use bevy::{
 };
 
 use super::{
+    catalog::CatalogPicks,
     list::{EntryClicks, ItemList, ListEntry, ListSource, Owner, PressedEntries},
+    page::{Looking, Page},
     worn::{WornSlot, off, put_on},
 };
 use crate::{
@@ -191,17 +195,28 @@ fn click_entry(
     content: Res<Content>,
     parents: Query<&ChildOf>,
     lists: Query<&ItemList>,
+    mut page: ResMut<Page>,
+    mut picks: ResMut<CatalogPicks>,
     mut to_server: MessageWriter<ToServer>,
 ) {
     let Some(entry) = clicks.clicked(&click) else {
         return;
     };
-    let Some(to) = sends_to(click.entity, &parents, &lists) else {
-        return;
-    };
     let shift = crate::machine_screen::shift(&keys);
     let count = amount(&content, entry, click.button, shift);
-    move_items(&mut to_server, entry.source, to, &entry.stack, count);
+    if entry.source == ListSource::Catalog {
+        if shift || click.button == PointerButton::Secondary {
+            let to = ListSource::Inventory(Owner::LocalPlayer);
+            move_items(&mut to_server, entry.source, to, &entry.stack, count);
+        } else {
+            picks.pick(&content, entry.stack.item);
+            page.open(Looking::Catalog);
+        }
+        return;
+    }
+    if let Some(to) = sends_to(click.entity, &parents, &lists) {
+        move_items(&mut to_server, entry.source, to, &entry.stack, count);
+    }
 }
 
 fn start_drag(

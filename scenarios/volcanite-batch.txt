@@ -19,21 +19,18 @@ hold MouseLeft 1
 wait 3
 type volcanite
 wait 8
-cursor 655 192
-wait 4
-hold MouseLeft 1
+click Recipes: Volcanite
 wait 5
-cursor 600 350
-wait 10
+click Page foot: All
+wait 8
 screenshot target/scenarios/volcanite-batch/choices.png
 wait 1
-cursor 744 484
+point Page foot: Make
 wait 5
 press MouseLeft
 wait 2
 give stone[rock=greystone,ore=volcanite] 1
 wait 8
-inspect MakeVariants
 release MouseLeft
 wait 8
 screenshot target/scenarios/volcanite-batch/queued.png

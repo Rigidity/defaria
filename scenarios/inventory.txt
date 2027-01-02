@@ -20,21 +20,23 @@ hold KeyE 1                      # open the inventory
 wait 3
 screenshot target/scenarios/inventory/1-open.png
 wait 1
-cursor 914 217                   # open the three kinds of leaves
-wait 1
-hold MouseLeft 1
+click Catalog: Oak Leaves         # the page of the three kinds of leaves
 wait 3
-screenshot target/scenarios/inventory/1-palette.png
+screenshot target/scenarios/inventory/1-page.png
 wait 1
-cursor 940 235                   # the catalog's birch leaves
+click Page: Birch
+wait 3
+click Take 1                     # one of them
+wait 3
+click Back
+wait 3
+point Catalog: Birch Leaves
 wait 1
-press ShiftLeft                  # shift-click: a hundred of it
+press ShiftLeft                  # shift-click: a hundred more, from the list
 wait 1
 hold MouseLeft 1
 wait 1
 release ShiftLeft
-wait 1
-hold MouseLeft 1                 # and one more
 wait 2
 screenshot target/scenarios/inventory/2-taken.png
 wait 1

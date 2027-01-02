@@ -46,7 +46,8 @@ use crate::{
 };
 use defaria_core::{
     content::{
-        BlockState, Content, HAND, ItemState, MachineRecipes, Recipe, RecipeInput, RecipeOutput,
+        BlockState, Content, HAND, ItemOutput, ItemState, MachineRecipes, Recipe, RecipeInput,
+        RecipeOutput,
     },
     crafting::input_name,
     game_mode::GameMode,
@@ -368,10 +369,30 @@ fn items_of(recipe: &Recipe) -> impl Iterator<Item = ItemState> + '_ {
 
 /// What a recipe takes or gives one of: its icon, if it's an item, and it
 /// in words.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Part {
     pub icon: Option<ItemState>,
     pub text: String,
+    /// Every item that it can be.
+    pub items: Vec<ItemState>,
+    /// How many of them, as it's said beside one: "2", "1-3", "25%".
+    pub number: String,
+    /// The fluid it is, by its block's id.
+    pub fluid: Option<String>,
+}
+
+/// How many of an output there are, beside its icon.
+fn output_number(output: &ItemOutput) -> String {
+    let count = match output.min == output.max {
+        true => output.max.to_string(),
+        false => format!("{}-{}", output.min, output.max),
+    };
+    let chance = || format!("{}%", (output.chance * 100.0).round());
+    match (output.chance < 1.0, output.max > 1) {
+        (false, _) => count,
+        (true, false) => chance(),
+        (true, true) => format!("{count}, {}", chance()),
+    }
 }
 
 /// A way to make a recipe: who makes it so, what that takes and gives, and
@@ -392,18 +413,22 @@ fn gives(content: &Content, recipe: &Recipe, fuel: bool) -> Vec<Part> {
         RecipeOutput::Item(output) => Part {
             icon: Some(output.item),
             text: output_text(content, output),
+            items: vec![output.item],
+            number: output_number(output),
+            fluid: None,
         },
         RecipeOutput::Fluid { fluid, amount } => Part {
-            icon: None,
             text: format!("{} {}", format_fluid(*amount), fluid_name(content, fluid)),
+            fluid: Some(fluid.clone()),
+            ..default()
         },
         RecipeOutput::Energy(_) if fuel => Part {
-            icon: None,
             text: "stored heat".to_owned(),
+            ..default()
         },
         RecipeOutput::Energy(joules) => Part {
-            icon: None,
             text: format_energy(*joules),
+            ..default()
         },
     });
     let repairs = recipe.repair.iter().map(|repair| {
@@ -412,6 +437,9 @@ fn gives(content: &Content, recipe: &Recipe, fuel: bool) -> Vec<Part> {
         Part {
             icon: item,
             text: format!("Repairs {}", name.unwrap_or_default()),
+            items: repair.items.clone(),
+            number: format!("mended {}%", (repair.share * 100.0).round()),
+            fluid: None,
         }
     });
     outputs.chain(repairs).collect()
@@ -429,11 +457,18 @@ fn way(content: &Content, recipe: &Recipe, machine: Option<(&MachineRecipes, boo
                 takes.push(Part {
                     icon: items.first().copied(),
                     text: format!("{count} {}{kept}", input_name(content, items)),
+                    items: items.clone(),
+                    number: match *keep {
+                        true => format!("{count}, kept"),
+                        false => count.to_string(),
+                    },
+                    fluid: None,
                 });
             }
             RecipeInput::Fluid { fluid, amount } => takes.push(Part {
-                icon: None,
                 text: format!("{} {}", format_fluid(*amount), fluid_name(content, fluid)),
+                fluid: Some(fluid.clone()),
+                ..default()
             }),
             RecipeInput::Energy(_) => {}
         }
@@ -445,7 +480,7 @@ fn way(content: &Content, recipe: &Recipe, machine: Option<(&MachineRecipes, boo
             (true, false) => "Burning fuel".to_owned(),
             (false, _) => format_energy(cost),
         };
-        takes.push(Part { icon: None, text });
+        takes.push(Part { text, ..default() });
     }
     Way {
         machines: Vec::new(),
@@ -722,6 +757,7 @@ fn recipe_page(
         made = vec![Part {
             icon: Some(item),
             text: content.item_full_name(item).unwrap_or_default(),
+            ..default()
         }];
     }
     for given in &made {

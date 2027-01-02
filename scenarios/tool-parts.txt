@@ -1,5 +1,5 @@
 # The parts of the base game's tools: a drill whose bit's broken, picked in
-# the inventory; its parts with what else fits; another bit fitted; and the
+# the inventory; what another bit would change, then that bit fitted; and the
 # loose, broken one, with what it goes on.
 # Run: cargo headless scenarios/tool-parts.txt
 camera 64.5 90.7 92.5 0 0
@@ -23,27 +23,19 @@ hold KeyE 1
 wait 3
 screenshot target/scenarios/tool-parts/0-pack.png
 wait 1
-cursor 304 404                   # the drill
-wait 1
-hold MouseLeft 1
-wait 3
+click Inventory list: Brindle Drill
+wait 4
 screenshot target/scenarios/tool-parts/1-picked.png
 wait 1
-cursor 564 548                   # Parts
+click Page: Veyrite Drill Bit    # only looked at
+wait 4
+screenshot target/scenarios/tool-parts/2-looked-at.png
 wait 1
-hold MouseLeft 1
-wait 3
-screenshot target/scenarios/tool-parts/2-parts.png
-wait 1
-cursor 840 290                   # another bit
-wait 1
-hold MouseLeft 1
+click Fit it
 wait 5
 screenshot target/scenarios/tool-parts/3-fitted.png
 wait 30                          # a second click right away is ignored
-cursor 356 404                   # the broken bit, loose now
-wait 1
-hold MouseLeft 1
-wait 3
+click Inventory list: Brindle Drill Bit
+wait 4
 screenshot target/scenarios/tool-parts/4-loose.png
 wait 1

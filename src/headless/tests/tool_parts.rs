@@ -2,7 +2,7 @@
 //! the client's inventory screen, and on the server that does it.
 
 use bevy::{prelude::*, ui::UiGlobalTransform};
-use defaria_client::inventory_screen::tool_parts::{ChangeButton, PartsButton};
+use defaria_client::inventory_screen::page::{Act, Looking, Page};
 use defaria_core::{
     content::{ItemState, fixture},
     durability::is_broken,
@@ -19,12 +19,11 @@ fn item(id: &str, values: &[(&str, &str)]) -> ItemState {
     fixture().item(id).unwrap().state(values).unwrap()
 }
 
-/// Where the button is whose change `is` the one, if it's there.
-fn change_at(app: &mut App, is: impl Fn(&PartsChange) -> bool) -> Option<Vec2> {
+/// Where there's something to click that does what `is` the one, if there is.
+fn act_at(app: &mut App, is: impl Fn(&Act) -> bool) -> Option<Vec2> {
     let world = app.world_mut();
-    let mut buttons = world.query::<(&ChangeButton, &UiGlobalTransform)>();
-    let mut buttons = buttons.iter(world);
-    let (_, at) = buttons.find(|(button, _)| is(&button.0))?;
+    let mut acts = world.query::<(&Act, &UiGlobalTransform)>();
+    let (_, at) = acts.iter(world).find(|(act, _)| is(act))?;
     Some(at.translation)
 }
 
@@ -50,9 +49,9 @@ fn on_bar(app: &mut App, item: ItemState) -> usize {
     hotbar.0.iter().filter(|&&slot| slot == Some(item)).count()
 }
 
-/// A chainsaw with a broken chain is picked, another chain fitted, which
-/// has it work again in the same slot, and then it's taken apart: nothing's
-/// lost, and the old chain's still broken.
+/// A chainsaw with a broken chain is picked, another chain looked at, which
+/// changes nothing, and fitted, which has it work again in the same slot.
+/// Then it's taken apart: nothing's lost, and the old chain's still broken.
 #[test]
 fn a_broken_chain_is_changed_in_the_pack() {
     let mut app = test_game(Script::parse("camera 40.5 122.56 41.5 0 0\nsettle").unwrap());
@@ -82,17 +81,18 @@ fn a_broken_chain_is_changed_in_the_pack() {
 
     let at = mine_at(&mut app, iron);
     run_more(&mut app, &format!("{}\nwait 2", click("MouseLeft", at)));
-    let world = app.world_mut();
-    let mut opens = world.query_filtered::<&UiGlobalTransform, With<PartsButton>>();
-    let at = opens.single(world).unwrap().translation;
-    run_more(&mut app, &format!("{}\nwait 3", click("MouseLeft", at)));
-    let fits = |change: &PartsChange| match change {
+    let copper_chain = |change: &PartsChange| match change {
         PartsChange::Swap { with, .. } => with.item == chain("fixture:copper"),
         _ => false,
     };
-    let at = change_at(&mut app, fits).expect("the other chain's offered");
-    // A double click fits it once: the second would be on the old one,
-    // offered where it was.
+    let looks = |act: &Act| matches!(act, Act::Preview(change) if copper_chain(change));
+    let at = act_at(&mut app, looks).expect("the other chain's offered");
+    run_more(&mut app, &format!("{}\nwait 3", click("MouseLeft", at)));
+    assert_eq!(carried(&mut app), (before.clone(), Some(tool)));
+    let fits = |act: &Act| matches!(act, Act::Change(change) if copper_chain(change));
+    let at = act_at(&mut app, fits).expect("it's looked at");
+    // A double click fits it once: the second would be on whatever's there
+    // now.
     let twice = click("MouseLeft", at);
     run_more(&mut app, &format!("{twice}\nwait 8\n{twice}\nwait 40"));
 
@@ -109,8 +109,8 @@ fn a_broken_chain_is_changed_in_the_pack() {
     assert_eq!(after.entries().len(), before.entries().len());
 
     // It's still what's picked, with the old chain now offered.
-    let apart = |change: &PartsChange| matches!(change, PartsChange::TakeApart { .. });
-    let at = change_at(&mut app, apart).expect("it comes apart");
+    let apart = |act: &Act| matches!(act, Act::Change(PartsChange::TakeApart { .. }));
+    let at = act_at(&mut app, apart).expect("it comes apart");
     run_more(&mut app, &format!("{}\nwait 5", click("MouseLeft", at)));
     let (parts, in_hand) = carried(&mut app);
     assert_eq!((parts.copy(tool), in_hand), (None, None));
@@ -126,5 +126,6 @@ fn a_broken_chain_is_changed_in_the_pack() {
         fixture(),
         parts.latest(chain("fixture:iron")).unwrap()
     ));
-    assert_eq!(change_at(&mut app, |_| true), None, "nothing's picked");
+    let page = app.world().resource::<Page>();
+    assert_eq!(page.at, Looking::Nothing, "the list shows again");
 }
