@@ -3,7 +3,7 @@
 {
   tags: ["hand"],
   materials: { metal: "#metal" },
-  inputs: [{ item: "defaria:log" }, { item: "defaria:ingot", when: { metal: "{metal}" } }],
+  inputs: [{ item: "log" }, { item: "ingot", when: { metal: "{metal}" } }],
   outputs: [{ item: "power_pole", properties: { metal: "{metal}" }, count: 4 }],
   time: 1,
 }

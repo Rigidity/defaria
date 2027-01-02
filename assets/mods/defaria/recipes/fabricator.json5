@@ -1,0 +1,10 @@
+{
+  tags: ["hand"],
+  inputs: [
+    { item: "machine_casing" },
+    { item: "motor" },
+    { item: "circuit", count: 2 },
+  ],
+  outputs: [{ item: "fabricator" }],
+  time: 4,
+}

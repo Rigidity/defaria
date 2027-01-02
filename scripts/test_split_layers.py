@@ -53,9 +53,9 @@ class Folder(unittest.TestCase):
     def test_layers_go_in_the_base_game_or_the_mod_named(self):
         assets = split_layers.ASSETS
         self.assertEqual(split_layers.images(settings()), assets / "mods/defaria/images")
-        trial = settings(mod="trial-mods/automation")
+        trial = settings(mod="trial-mods/ship")
         split(image(*METAL, *WOOD), trial)
-        self.assertEqual(split_layers.images(trial), assets / "trial-mods/automation/images")
+        self.assertEqual(split_layers.images(trial), assets / "trial-mods/ship/images")
         for bad in ["../outside", "mods/../..", 3]:
             with self.assertRaises(Problem):
                 split(image(*METAL, *WOOD), settings(mod=bad))

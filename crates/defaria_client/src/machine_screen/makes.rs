@@ -16,7 +16,7 @@
 //!   makes is marked, with what it waits for over the list, and there's a
 //!   box to search them, since it may be everything there is to make.
 
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, time::Duration};
 
 use bevy::{
     picking::{events::PointerClick, hover::Hovered, pointer::PointerButton},
@@ -32,6 +32,7 @@ use crate::{
         list::{ListFilter, ListSystems},
         making::needs,
         search::SearchBox,
+        second_click::DOUBLE_CLICK,
     },
     net::ToServer,
     recipe_book::book_known,
@@ -330,21 +331,21 @@ fn list_makes(
             filter.0.is_empty()
                 || (row.iter().flatten())
                     .flat_map(|recipe| recipe.item_outputs())
-                    .any(|output| filter.0.matches(&content, output.item))
+                    .any(|output| filter.0.matches_recipe(&content, output.item))
         });
         let before: Vec<&MakesRow> = (children.into_iter().flatten())
             .filter_map(|&row| shown.get(row).ok())
             .collect();
         rows.sort_by_cached_key(|row| {
+            // Narrowed down and back, a long list stays in one order.
+            if list.choose {
+                return (0, false);
+            }
             let mut recipes = row.iter().flatten();
             let place = (before.iter()).position(|was| {
                 was.recipes()
                     .any(|id| row.iter().flatten().any(|r| r.id == *id))
             });
-            // Narrowed down and back, a long list stays in one order.
-            if list.choose {
-                return (0, false);
-            }
             let enough = recipes.any(|recipe| enough(&content, &have, recipe) > 0);
             (place.unwrap_or(before.len()), !enough)
         });
@@ -732,9 +733,12 @@ fn chosen(orders: Option<&Orders>) -> Option<&String> {
 }
 
 /// A click on a row of a machine that's told what to make: make that, or
-/// nothing if that's what it makes.
+/// nothing if that's what it makes. The second click of a double click on it
+/// does nothing, so it doesn't undo the first.
 fn choose_it(
     click: On<PointerClick>,
+    time: Res<Time>,
+    mut last: Local<Option<(MakesRow, Duration)>>,
     travel: Res<PointerTravel>,
     rows: Query<(&MakesRow, &ChildOf)>,
     lists: Query<&MakesList>,
@@ -747,6 +751,13 @@ fn choose_it(
     };
     let choose = lists.get(list.parent()).is_ok_and(|list| list.choose);
     if !choose || click.button != PointerButton::Primary || !travel.is_click(click.button) {
+        return;
+    }
+    let second = last.as_ref().is_some_and(|(clicked, at)| {
+        clicked.ways == row.ways && (time.elapsed() - *at).as_secs_f32() < DOUBLE_CLICK
+    });
+    *last = Some((row.clone(), time.elapsed()));
+    if second {
         return;
     }
     let now = chosen(machines.get(screen.machine).ok());

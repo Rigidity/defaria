@@ -3,18 +3,18 @@
 Choices made deliberately simple for now, with what's wrong with them and
 what should replace them. Newest first.
 
-## Automation trial: cables, local limits, chosen recipes and sorting crates (2027-01-01)
+## Automation: cables, local limits, chosen recipes and sorting crates (2027-01-01)
 
 **Context.** Machines worked one at a time, but joining them up didn't
 scale: power only went along the ground, one thin wire slowed every machine
 on its network, nothing made what the player makes by hand, every crate
 took everything, and nothing in the world showed which way a line ran.
 
-**Decision.** Provisional, for the user to play and decide on
-(`assets/trial-mods/automation`), but for three things they've settled
-(2027-01-02): each wire limits its own stretch, in the base game too; a
-block built through a cable leaves it up; and the trial's solar panels make
-200 W.
+**Decision.** The user had all of it put in the base game after seeing it as
+a trial mod (2027-01-02), to tune once they've played it. They settled three
+things on their own: each wire limits its own stretch; a block built through
+a cable leaves it up; and solar panels make 200 W. What a Power Pole and a
+Fabricator cost, carry and use is a first guess.
 
 - *Cables* (`conduit.spans`) are edges of the same networks wires make
   (`network/spans.rs`), so merging, splitting, freezing and saving are
@@ -28,7 +28,6 @@ block built through a cable leaves it up; and the trial's solar panels make
   most half of what's left. One that would take more goes by its weakest
   wire, as it did before. Nothing tells
   the player that: it takes a floor of hundreds of wires.
-  This one is the engine's, so the base game has it too.
 - *A machine told what to make* (`recipes.choose`) and *storage told what
   to keep* (`storage`) go by one part, `Orders`, set on the machine's
   screen.
@@ -39,6 +38,9 @@ block built through a cable leaves it up; and the trial's solar panels make
 - *Lines are marked* for a player with a wrench or a conduit in hand
   (`server/line_view.rs`, for networks with a `color`), at most four times
   a second and only near them.
+- *A separator's rock* comes out of its left and right, and only what was in
+  it below, so neither needs sorting. One built before this, emptied only
+  from below, stops once it's full of rock, until a tube joins its side.
 
 **What's wrong with it.** The way power takes is the shortest with room,
 not what electricity does, and the arrows show one way of several that
@@ -55,8 +57,9 @@ numbers a crate's **Up to** steps through (`STEPS` in
 `machine_screen/keeping.rs`) are the screen's, the same for every mod; a
 field to type one in would do away with them.
 
-**When to revisit.** After the user has played the trial. What they keep
-moves into the base game with a recipe of its own; the rest goes.
+**When to revisit.** Once the user has played it, for what things cost and
+make, and whether the steps (wire, then poles, then a Fabricator) come at the
+right time.
 
 ## Crafting asks for a result, which the client splits by recipe (2027-01-01)
 
@@ -4181,8 +4184,8 @@ overlapping recipes.
 
 ## Power is one pool per network, capped by its weakest wire, in joules and watts (2026-11-26)
 
-Since 2027-01-01 each wire caps only what goes through it: see "Automation
-trial" at the top.
+Since 2027-01-01 each wire caps only what goes through it: see "Automation"
+at the top.
 
 **Context.** Before the energy solver (#112), the spike (#110) had to
 decide how much electrical detail the game has: one pool per network,

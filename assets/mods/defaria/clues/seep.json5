@@ -2,5 +2,5 @@
   thread: "First expedition",
   title: "Refining Amber Seep",
   analyse: "amber_binder",
-  text: "A full bucket of Amber Seep yields four binders in a powered Seep Refinery. For continuous production, face a Pump into the pool and pipe it to either side of the refinery. Connect four Solar Panels in full sun.\n\nTube the bottom to a Fuel Mixer for rocket fuel, or to the back of a Press. Feed Silven Plates into the top of the Press for four Light Hull panels per binder."
+  text: "A full bucket of Amber Seep yields four binders in a powered Seep Refinery. For continuous production, face a Pump into the pool and pipe it to either side of the refinery. One Solar Panel in full sun runs it, and two keep it going as the light fades.\n\nTube the bottom to a Fuel Mixer for rocket fuel, or to the back of a Press. Feed Silven Plates into the top of the Press for four Light Hull panels per binder."
 }

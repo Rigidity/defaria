@@ -37,7 +37,7 @@ Settings:
   drawn above the bottom edge stands on the ground. Negative moves up for hanging plants. What it moves off must
   be clear. `split` and `shades` are of the image once it's moved.
 - `mod`: optional, the folder of the mod the layers are for, under assets,
-  such as "trial-mods/automation". The base game's by default.
+  such as "trial-mods/ship". The base game's by default.
 - `layers`: each image to write, named as textures name it, under
   the mod's images folder. A pixel goes to the layer with the color
   nearest its own (in Oklab), so list a few from each material: a light, a
@@ -241,7 +241,7 @@ def split(rows, settings):
     only_keys("the file", settings, ["source", "mod", "down", "layers", "split", "shades", "note"])
     mod = settings.get("mod", "mods/defaria")
     if not isinstance(mod, str) or not re.fullmatch(r"(trial-|test-)?mods/[a-z0-9_]+", mod):
-        raise Problem(f"`mod` is {mod!r}; give a mod's folder under assets, like trial-mods/automation")
+        raise Problem(f"`mod` is {mod!r}; give a mod's folder under assets, like trial-mods/ship")
     layers = settings.get("layers")
     check_layers(layers)
     height = len(rows)

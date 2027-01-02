@@ -5886,16 +5886,8 @@ items, though they're kept for when it's back.
   delete it and its tests, or move it into the base game.
 - **Editing the base game through the link edits the real one.**
 
-The trials there are now:
+The one there now:
 
-- `automation` adds power poles, the Fabricator (a machine that makes what
-  you choose of the recipes made by hand) and crates told what to keep,
-  marks the base game's wires, pipes and tubes as you look at them, lets
-  separators send rock out of their sides, and has solar panels make
-  200 W. In a fresh trial world use `/planet automation:works` for a
-  working factory, from oil and ore to Machine Casings, a small first setup, a line
-  held back by one wire, and crates of parts to build more with. See
-  `scenarios/automation-works.txt`. All of it is provisional.
 - `ship` adds a sample yard and Far World for testing flight range.
   [Ships](#ships), fuel, Alderra and Eshara are in the base game.
   In a fresh trial world use

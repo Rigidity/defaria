@@ -2,7 +2,7 @@
 # From the left, in a dark room: an electric furnace, crusher, separator
 # and powered lamp on enough power, and a fuel furnace, which needs none;
 # six crushers on a generator that runs two of them; and two crushers on
-# solar panels that give a third of their power and three quarters.
+# solar panels that give two fifths of their power and four fifths.
 # Then the first ones' wire is cut, and joined again.
 # Run: cargo headless scenarios/dark-while-waiting.txt
 camera 20 101.1 28 0 -3
@@ -28,15 +28,13 @@ fill 14 101 20 14 101 20 furnace[facing=south]
 fill 17 101 18 17 101 18 combustion_generator[facing=north]
 fill 17 101 19 22 101 19 wire
 fill 17 101 20 22 101 20 crusher[facing=south]
-# Three panels at 60 W, and six, outside behind the wall.
+# One panel at 200 W, and two, outside behind the wall.
 fill 25 101 17 25 101 19 wire
-fill 24 101 18 24 101 18 solar_panel
-fill 26 101 18 26 101 18 solar_panel
 fill 25 101 16 25 101 16 solar_panel
 fill 25 101 20 25 101 20 crusher[facing=south]
-fill 30 101 16 30 101 19 wire
-fill 29 101 16 29 101 18 solar_panel
-fill 31 101 16 31 101 18 solar_panel
+fill 30 101 17 30 101 19 wire
+fill 29 101 17 29 101 17 solar_panel
+fill 31 101 17 31 101 17 solar_panel
 fill 30 101 20 30 101 20 crusher[facing=south]
 wait 2
 put 8 101 18 fuel 8 volcanite
@@ -73,7 +71,7 @@ screenshot target/scenarios/dark-while-waiting/one-generator-for-six.png
 wait 1
 camera 27.5 101.1 26 0 -3
 wait 5
-screenshot target/scenarios/dark-while-waiting/a-third-and-three-quarters.png
+screenshot target/scenarios/dark-while-waiting/two-fifths-and-four-fifths.png
 wait 1
 # Each empties its buffer, then waits.
 fill 8 101 19 8 101 19 air

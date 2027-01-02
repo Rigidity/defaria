@@ -1,7 +1,7 @@
 // The Fabricator's front: an arm behind a dark window.
 {
   layers: [
-    { image: "fabricator_front", material: "defaria:brindle" },
+    { image: "fabricator_front", material: "brindle" },
     { image: "fabricator_window", palette: ["#14161f", "#1d2130", "#2a3044"] },
   ],
 }

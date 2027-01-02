@@ -1,7 +1,7 @@
 // As it works: the window lit behind the arm.
 {
   layers: [
-    { image: "fabricator_front", material: "defaria:brindle" },
+    { image: "fabricator_front", material: "brindle" },
     { image: "fabricator_window", palette: ["#f2a93b", "#ffc856", "#ffe08a"] },
   ],
 }

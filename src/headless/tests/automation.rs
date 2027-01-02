@@ -1,6 +1,7 @@
-//! Automation from end to end: the trial's factory
-//! (`assets/trial-mods/automation`), from ore and oil to what's in its last
-//! crate, through a power cut; and telling a machine what to make.
+//! Automation from end to end: the base game's factory of
+//! `scenarios/automation.txt`, from ore and oil to what's in its last crate,
+//! through a power cut; making its poles and machines in survival; and
+//! telling a machine what to make.
 
 use bevy::{ecs::system::RunSystemOnce, prelude::*};
 use defaria_client::{machine_screen::MachineScreen, net::ToServer};
@@ -20,11 +21,13 @@ use defaria_server::{
 
 use crate::headless::{Script, run_more, server, server_world, settle, test_game};
 
-/// Where things are in the factory (`structures/works.json5`), in the
-/// world.
-const MAST: IVec3 = IVec3::new(0, 20, -47);
-const PRODUCTS: IVec3 = IVec3::new(25, 21, -36);
-const QUARRY: IVec3 = IVec3::new(14, 20, -49);
+/// Where things are in the factory.
+const MAST: IVec3 = IVec3::new(41, 81, 37);
+const QUARRY: IVec3 = IVec3::new(55, 81, 35);
+const ROCK: IVec3 = IVec3::new(62, 82, 35);
+const CHUNKS: [IVec3; 2] = [IVec3::new(57, 84, 40), IVec3::new(60, 84, 40)];
+const INGOTS: IVec3 = IVec3::new(66, 82, 45);
+const PRODUCTS: IVec3 = IVec3::new(66, 82, 48);
 
 fn content(app: &App) -> Content {
     server_world(app).resource::<Content>().clone()
@@ -121,24 +124,32 @@ fn consumed(app: &App) -> u64 {
 /// nothing but the oil and ore in the ground. A pole down stops it, and the
 /// pole put back starts it again, with no metal made or lost all along.
 #[test]
-fn the_works_make_casings_and_wire_through_a_power_cut() {
-    let script = "mods trial-mods\nplanet automation:works\nwait 2";
-    let mut app = test_game(Script::parse(script).unwrap());
-    settle(&mut app);
-    run_more(&mut app, "camera 8 32 -40 0 -30");
-    settle(&mut app);
+fn a_factory_makes_casings_and_wire_through_a_power_cut() {
+    let scene = include_str!("../../../scenarios/automation.txt");
+    let (setup, _) = scene.split_once("# It starts.").unwrap();
+    let mut app = test_game(Script::parse(&format!("mods mods\n{setup}")).unwrap());
+    run_more(&mut app, "wait 2");
     let content = content(&app);
+    // What their screens were clicked on.
+    let world = server(&mut app);
+    let orders = |world: &mut World, pos: IVec3| {
+        let entity = world.resource::<BlockEntities>().get(pos).unwrap();
+        world.get::<Orders>(entity).unwrap().clone()
+    };
+    for (x, makes) in [
+        (58, "defaria:machine_casing"),
+        (62, "defaria:wire[metal=defaria:luma]"),
+    ] {
+        let told = orders(world, IVec3::new(x, 82, 45)).make;
+        assert_eq!(told, [makes], "at {x}");
+    }
+    for (pos, kinds) in [(ROCK, 1), (INGOTS, 2)] {
+        let keep = orders(world, pos).keep;
+        assert_eq!(keep["items"].only.as_ref().unwrap().len(), kinds, "{pos}");
+    }
+    run_more(&mut app, "put 30 84 38 items 60 charcoal\nwait 2");
     let before = metal(&mut app);
     assert!(before.iter().all(|&metal| metal > 6 * 10), "{before:?}");
-    // Its crates and Fabricators are told what the structure says.
-    let world = server(&mut app);
-    let orders: Vec<&Orders> = world.query::<&Orders>().iter(world).collect();
-    let told = |told: fn(&&&Orders) -> bool| orders.iter().filter(told).count();
-    assert_eq!(told(|orders| !orders.make.is_empty()), 2);
-    assert_eq!(
-        told(|orders| orders.keep.values().any(|k| k.only.is_some())),
-        2
-    );
 
     let made = |app: &App| {
         let stacks = held(app, PRODUCTS);
@@ -152,12 +163,19 @@ fn the_works_make_casings_and_wire_through_a_power_cut() {
     let first = made(&app);
     assert!(first.iter().all(|&made| made > 0), "{first:?}");
     assert!(consumed(&app) > 0);
+    // The separator's rock goes one way and its chunks another.
+    let rock = content.default_item("defaria:stone").unwrap();
+    let rocks = |pos| held(&app, pos).iter().all(|stack| stack.item == rock);
+    assert!(rocks(ROCK) && held(&app, ROCK)[0].count > 1);
+    for pos in CHUNKS {
+        assert!(held(&app, pos).iter().all(|stack| stack.item != rock));
+    }
 
     // The mast at the power station comes down: its cables with it. What
     // the machines hold runs them a little longer.
     let [x, y, z] = MAST.to_array();
     let top = y + 4;
-    let pole = "automation:power_pole[metal=defaria:luma]";
+    let pole = "power_pole[metal=luma]";
     run_more(
         &mut app,
         &format!("fill {x} {y} {z} {x} {top} {z} air\nwait 1200"),
@@ -183,6 +201,51 @@ fn the_works_make_casings_and_wire_through_a_power_cut() {
     let after = made(&app);
     assert!(after[0] > out[0] && after[1] > out[1], "{out:?} {after:?}");
     assert_eq!(metal(&mut app), before);
+}
+
+/// Poles and a Fabricator are made by hand in the base game's survival, by
+/// someone who's only picked up what goes into them.
+#[test]
+fn poles_and_a_fabricator_are_made_in_survival() {
+    let mut app = test_game(Script::parse("mods mods\nwait 2").unwrap());
+    settle(&mut app);
+    // (They start in creative here, with nothing known.)
+    run_more(
+        &mut app,
+        "hold KeyC 1\nwait 5\n\
+         give log 1\n\
+         give ingot[metal=brindle] 1\n\
+         give machine_casing 1\n\
+         give motor 1\n\
+         give circuit 2\n\
+         wait 10",
+    );
+    let content = content(&app);
+    for recipe in [
+        "defaria:power_pole[metal=defaria:brindle]",
+        "defaria:fabricator",
+    ] {
+        let craft = ClientMessage::Craft {
+            recipe: recipe.to_owned(),
+            count: 1,
+            keep: Vec::new(),
+        };
+        (app.world_mut()).write_message(ToServer(craft));
+    }
+    run_more(&mut app, "wait 400");
+    let world = server(&mut app);
+    let mut players =
+        world.query_filtered::<(&Inventory, &defaria_core::game_mode::GameMode), With<Player>>();
+    let (inventory, mode) = players.single(world).unwrap();
+    assert_eq!(*mode, defaria_core::game_mode::GameMode::Survival);
+    let pole = (content.item("defaria:power_pole").unwrap())
+        .state(&[("metal", "defaria:brindle")])
+        .unwrap();
+    let fabricator = content.default_item("defaria:fabricator").unwrap();
+    assert_eq!((inventory.count(pole), inventory.count(fabricator)), (4, 1));
+    let left = ["defaria:motor", "defaria:circuit", "defaria:machine_casing"]
+        .map(|id| inventory.count(content.default_item(id).unwrap()));
+    assert_eq!(left, [0; 3]);
 }
 
 /// Told to make sticks on its screen, an assembler makes them of the planks
@@ -346,6 +409,10 @@ fn a_machine_is_told_by_clicks_on_its_screen() {
     assert!(held(&app, pos).is_empty());
     assert!(!told.is_empty());
     assert_eq!(orders(&app).make, told);
+    // The second click of a double click doesn't undo it.
+    click(&mut app, at);
+    assert_eq!(orders(&app).make, told);
+    run_more(&mut app, "wait 35");
     click(&mut app, at);
     assert!(orders(&app).make.is_empty());
 
@@ -446,9 +513,19 @@ fn a_machines_screen_shows_what_its_told_to_make() {
     let all = rows(&mut app);
     assert!(marked(&all).is_empty());
 
-    // One that's well down the list, found by its name.
+    // Found by a word that only its row says of it.
     let box_at = search(&mut app);
     click(&mut app, box_at);
+    run_more(&mut app, "type pickaxe birch\nwait 3");
+    let birch = rows(&mut app);
+    assert!(!birch.is_empty());
+    let wood =
+        |(name, ..): &(String, Vec2, bool)| name.contains("pickaxe") && name.contains("birch");
+    assert!(birch.iter().all(wood), "{birch:?}");
+    let erase = "hold Backspace 1\nwait 1\n".repeat("pickaxe birch".len());
+    run_more(&mut app, &erase);
+
+    // One that's well down the list, found by its name.
     run_more(&mut app, "type wrench\nwait 3");
     let found = rows(&mut app);
     assert!(!found.is_empty() && found.len() < all.len(), "{found:?}");

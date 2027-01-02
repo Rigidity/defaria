@@ -1,6 +1,6 @@
 {
   name: "Separator",
-  description: "Splits ore into a chunk and its host rock.",
+  description: "Splits ore. The chunk comes out below, its rock at the left and right.",
   properties: {
     lit: ["false", "true"],
     // Face the player on placement. South shows the front in the icon.
@@ -27,7 +27,9 @@
     ports: [
       { faces: ["front", "back", "left", "right", "up", "down"], network: "electric", role: "consume" },
       { faces: ["up"], network: "item", role: "input", slots: "input" },
-      { faces: ["down"], network: "item", role: "output", slots: "output" },
+      // Each goes its own way with no sorting.
+      { faces: ["down"], network: "item", role: "output", slots: "output", filter: { not: "stone" } },
+      { faces: ["left", "right"], network: "item", role: "output", slots: "output", filter: "stone" },
     ],
     // The buffer can charge at 1 kW. A running recipe draws 500 W.
     energy: { capacity: 10000, max_in: 1000 },

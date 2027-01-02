@@ -1,19 +1,19 @@
 // Carries power through the air, four times what a wire of its metal does:
 // a cable is strung to the nearest pole of each other line as it's placed,
-// and with a wrench from one to another. Wires and machines join its sides. Another pole on
-// it makes a mast, whose cables hang from the top.
+// and with a wrench from one to another. Wires and machines join its sides.
+// Another pole on it makes a mast, whose cables hang from the top.
 {
   name: "{metal} Power Pole",
   description: "Strings a cable to the nearest pole of each line it isn't on yet. Use a wrench on two poles to add or take down a cable.",
   properties: {
-    metal: { materials: "#metal", default: "defaria:luma" },
+    metal: { materials: "#metal", default: "luma" },
     connect: { connections: true },
   },
   textures: {
-    side: { texture: "defaria:log_side", materials: { wood: "defaria:sailwood" } },
-    end: { texture: "defaria:log_top", materials: { wood: "defaria:sailwood" } },
-    wire: { texture: "defaria:wire", materials: { metal: "{metal}" } },
-    metal: { texture: "defaria:wire", materials: { metal: "{metal}" } },
+    side: { texture: "log_side", materials: { wood: "sailwood" } },
+    end: { texture: "log_top", materials: { wood: "sailwood" } },
+    wire: { texture: "wire", materials: { metal: "{metal}" } },
+    metal: { texture: "wire", materials: { metal: "{metal}" } },
   },
   parts: [
     { model: "power_pole" },
@@ -26,9 +26,9 @@
   ],
   hardness: { base: 0.3, materials: { metal: 1 } },
   weight: { base: 0.5, materials: { metal: 1 } },
-  category: "defaria:building",
+  category: "building",
   conduit: {
-    network: "defaria:electric",
+    network: "electric",
     capacity: 0,
     throughput: { base: 16000, stat: "conductivity", materials: { metal: 1 } },
     // At its longest, a cable between poles one block high clears the ground.
@@ -36,7 +36,7 @@
       reach: 24,
       most: 6,
       at: [0.5, 0.9375, 0.5],
-      texture: { texture: "defaria:wire", materials: { metal: "{metal}" } },
+      texture: { texture: "wire", materials: { metal: "{metal}" } },
       sag: 0.035,
     },
   },
