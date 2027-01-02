@@ -41,7 +41,7 @@ use bevy::{
 
 use super::{
     list::{ListFilter, ListSystems, variants_badge},
-    making::{RecipePicks, how_many, needs_by_hand, plan_outcome, range, requests},
+    making::{RecipePicks, how_many, needs_by_hand, plan_outcome, requests},
     outcome::Have,
     page::{Looking, Page, PageSystems},
     screen::InventoryScreen,
@@ -51,6 +51,7 @@ use crate::{
     machine_screen::shift,
     net::{FromServer, ToServer},
     session::GameState,
+    ui::format::{format_range, format_seconds},
     ui::{
         Bar, ItemSlot, OwnTooltip, PointerTravel, Prominent, Tooltip, UiTheme, bar, button,
         button_node, item_slot, scroll_panel, set_prominent,
@@ -575,15 +576,9 @@ fn refresh_recipes(
     }
 }
 
-/// Seconds, for people: tenths under ten.
+/// How long network `ticks` are, for people.
 pub fn seconds(ticks: u32) -> String {
-    let seconds = ticks as f32 / TICKS_PER_SECOND as f32;
-    if seconds < 10.0 {
-        let text = format!("{seconds:.1}");
-        format!("{} s", text.trim_end_matches(".0"))
-    } else {
-        format!("{} s", seconds.round())
-    }
+    format_seconds(ticks as f32 / TICKS_PER_SECOND as f32)
 }
 
 /// What `recipe` makes, or mends, in a line.
@@ -657,7 +652,7 @@ pub(super) fn repair_text(content: &Content, mends: Option<ItemState>, share: f3
 pub fn output_text(content: &Content, output: &ItemOutput) -> String {
     let name = content.item_full_name(output.item).unwrap_or_default();
     let count = if output.max > output.min {
-        format!("{} ", range(output.min, output.max))
+        format!("{} ", format_range(output.min, output.max))
     } else if output.min > 1 {
         format!("{} ", output.min)
     } else {

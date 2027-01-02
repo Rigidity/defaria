@@ -1,7 +1,7 @@
 //! Changing the parts of a tool through the real game, with the mouse: on
 //! the client's inventory screen, and on the server that does it.
 
-use bevy::{prelude::*, ui::UiGlobalTransform};
+use bevy::prelude::*;
 use defaria_client::inventory_screen::{
     carried::PickedItem,
     page::{Looking, Page, view::Act},
@@ -15,19 +15,11 @@ use defaria_core::{
     tool_parts::PartsChange,
 };
 
-use super::inventory_screen::{click, mine_at};
+use super::inventory_screen::{act_at, click, mine_at};
 use crate::headless::{Script, run_more, server, settle, test_game};
 
 fn item(id: &str, values: &[(&str, &str)]) -> ItemState {
     fixture().item(id).unwrap().state(values).unwrap()
-}
-
-/// Where there's something to click that does what `is` the one, if there is.
-fn act_at(app: &mut App, is: impl Fn(&Act) -> bool) -> Option<Vec2> {
-    let world = app.world_mut();
-    let mut acts = world.query::<(&Act, &UiGlobalTransform)>();
-    let (_, at) = acts.iter(world).find(|(act, _)| is(act))?;
-    Some(at.translation)
 }
 
 /// What the player carries and has in hand, on the server, which the client
@@ -89,11 +81,11 @@ fn a_broken_chain_is_changed_in_the_pack() {
         _ => false,
     };
     let looks = |act: &Act| matches!(act, Act::Preview(change) if copper_chain(change));
-    let at = act_at(&mut app, looks).expect("the other chain's offered");
+    let at = act_at(&mut app, looks);
     run_more(&mut app, &format!("{}\nwait 3", click("MouseLeft", at)));
     assert_eq!(carried(&mut app), (before.clone(), Some(tool)));
     let fits = |act: &Act| matches!(act, Act::Change(change) if copper_chain(change));
-    let at = act_at(&mut app, fits).expect("it's looked at");
+    let at = act_at(&mut app, fits);
     // A double click fits it once: the second would be on whatever's there
     // now.
     let twice = click("MouseLeft", at);
@@ -113,7 +105,7 @@ fn a_broken_chain_is_changed_in_the_pack() {
 
     // It's still what's picked, with the old chain now offered.
     let apart = |act: &Act| matches!(act, Act::Change(PartsChange::TakeApart { .. }));
-    let at = act_at(&mut app, apart).expect("it comes apart");
+    let at = act_at(&mut app, apart);
     run_more(&mut app, &format!("{}\nwait 5", click("MouseLeft", at)));
     let (parts, in_hand) = carried(&mut app);
     assert_eq!((parts.copy(tool), in_hand), (None, None));

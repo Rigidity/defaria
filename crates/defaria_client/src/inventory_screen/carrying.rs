@@ -42,7 +42,7 @@ pub fn carried_page(
     let parts = PartsView::of(content, inventory, heats, stack);
     let offers = |change: &PartsChange| {
         (parts.iter())
-            .filter(|view| view.not_now.is_none())
+            .filter(|view| !view.hot)
             .flat_map(|view| &view.sections)
             .flat_map(|section| &section.offers)
             .any(|offer| offer.change.as_ref() == Some(change))
@@ -62,13 +62,13 @@ pub fn carried_page(
     };
     let mut sections = Vec::new();
     if let Some(view) = parts {
-        let now = view.not_now.is_none();
+        let now = !view.hot;
         sections = (view.sections.into_iter())
             .map(|section| part_section(content, section, preview, now))
             .collect();
         if let Foot::Carried { apart, says, .. } = &mut foot {
             *apart = view.apart.map(Act::Change);
-            *says = view.not_now;
+            *says = view.says;
         }
     }
     if let Some((change, _)) = &shown {

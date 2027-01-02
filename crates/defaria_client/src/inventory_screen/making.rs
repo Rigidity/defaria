@@ -26,7 +26,7 @@ use super::{
         choice_rows, has_line,
     },
 };
-use crate::ui::ItemSlot;
+use crate::ui::{ItemSlot, format::format_range};
 use defaria_core::{
     content::{Content, ItemState, Recipe, RecipeInput, Repair},
     crafting::{self, CraftView, Craftable, MAX_JOBS, MAX_REQUEST, craftable_items, input_name},
@@ -232,7 +232,11 @@ pub fn making_page(
         true => Ledger::once(recipe),
         false => Ledger::of(content, &batch),
     };
-    let (uses, only_kept) = uses(content, inventory, recipe, known, keep, &ledger, most > 0);
+    let uses = uses(content, inventory, recipe, known, keep, &ledger, most > 0);
+    // What's kept is all that's in the way.
+    let only_kept = most == 0
+        && !keep.is_empty()
+        && plan_outcome(content, inventory, recipe, known, &default(), 1).crafts() > 0;
 
     let repair = recipe.repair.as_ref();
     let mut gives = gives(content, item, &ledger);
@@ -296,7 +300,11 @@ pub fn making_page(
                 _ if repair.is_some() => format!("Takes {}.", seconds(ledger.ticks)),
                 _ => {
                     let all = how_many(content, recipe, &all, item);
-                    format!("Takes {}. Enough for {all}.", seconds(ledger.ticks))
+                    let heavy = match too_heavy(content, inventory, &ledger) {
+                        true => " Too much to carry.",
+                        false => "",
+                    };
+                    format!("Takes {}. Enough for {all}.{heavy}", seconds(ledger.ticks))
                 }
             },
         },
@@ -308,8 +316,22 @@ pub fn making_page(
     })
 }
 
+/// Whether what's made would be too heavy to carry, once what it's made of is
+/// used up: the queue waits for room.
+fn too_heavy(content: &Content, inventory: &Inventory, ledger: &Ledger) -> bool {
+    let weight = |item: ItemState, count: u32| {
+        content.item_state(item).map_or(0.0, |info| info.weight) * count as f32
+    };
+    let takes: f32 = ledger.takes.iter().map(|&(item, n)| weight(item, n)).sum();
+    let gives: f32 = (ledger.gives.iter())
+        .map(|&(item, least, _)| weight(item, least))
+        .sum();
+    (inventory.max_weight)
+        .is_some_and(|most| gives > takes && inventory.weight(content) - takes + gives > most)
+}
+
 /// What making it uses up, and what it leaves alone as it's in `keep`, or what
-/// it needs if there isn't `enough`; and whether any of it is kept.
+/// it needs if there isn't `enough`.
 fn uses(
     content: &Content,
     inventory: &Inventory,
@@ -318,7 +340,7 @@ fn uses(
     keep: &BTreeSet<ItemState>,
     ledger: &Ledger,
     enough: bool,
-) -> (Vec<Row>, bool) {
+) -> Vec<Row> {
     let full = craftable_items(inventory);
     let count = |item: ItemState| full.get(&item).copied().unwrap_or(0);
     let keeping = |item: ItemState| Row {
@@ -338,7 +360,6 @@ fn uses(
         let there = |item: &ItemState| takes.contains(item) && count(*item) > 0;
         kept.extend(keep.iter().copied().filter(there));
     }
-    let only_kept = !kept.is_empty();
     if enough {
         for &(item, taken) in &ledger.takes {
             uses.push(Row {
@@ -396,11 +417,12 @@ fn uses(
             });
         }
     }
-    uses.extend(kept.into_iter().map(|item| Row {
+    // First, where they're seen however many there are, to be used after all.
+    let kept = kept.into_iter().map(|item| Row {
         dim: true,
         ..keeping(item)
-    }));
-    (uses, only_kept)
+    });
+    kept.chain(uses).collect()
 }
 
 /// Everything that may go into something, and into what goes into it, by the
@@ -522,16 +544,7 @@ pub fn how_many(content: &Content, recipe: &Recipe, batch: &Batch, item: ItemSta
 fn made(ledger: &Ledger, item: ItemState) -> String {
     let given = ledger.gives.iter().find(|&&(given, ..)| given == item);
     let (least, most) = given.map_or((1, 1), |&(_, least, most)| (least, most));
-    range(least, most)
-}
-
-/// How many there are, where that's up to chance: "2", "1-3", "up to 3".
-pub fn range(least: u32, most: u32) -> String {
-    match least {
-        _ if least == most => most.to_string(),
-        0 => format!("up to {most}"),
-        _ => format!("{least}-{most}"),
-    }
+    format_range(least, most)
 }
 
 /// Everything that comes of making it, what was asked for first.
@@ -541,7 +554,7 @@ fn gives(content: &Content, item: ItemState, ledger: &Ledger) -> Vec<Row> {
     (gives.into_iter())
         .map(|(given, least, most)| Row {
             icon: Some(given),
-            count: Some(range(least, most)),
+            count: Some(format_range(least, most)),
             ..named(content, given)
         })
         .collect()
@@ -1013,7 +1026,7 @@ mod tests {
         let view = page(&content, &inventory, Known::All, "test:b", &mut choice);
         assert_eq!(
             lines(&view, "Uses"),
-            ["2 Glass, have 2", " Lamp, keeping 3"]
+            [" Lamp, keeping 3", "2 Glass, have 2"]
         );
         let one = vec![asks("test:a", 2, &[lamp])];
         assert_eq!(asked(&view), ("Make 4".to_owned(), one));
@@ -1031,6 +1044,51 @@ mod tests {
         };
         assert_eq!(*make, None);
         assert_eq!(says, "Nothing else to make it of.");
+        // Without enough of it either way, that's not what's in the way.
+        let few = (content.recipe("fixture:rock_pickaxe[rock=fixture:stone,wood=fixture:oak]"))
+            .expect("a recipe of two things");
+        let stone = item("fixture:stone");
+        let mut inventory = Inventory::new();
+        inventory.add(&content, ItemStack::new(stone, 9));
+        choice.keep = [stone].into();
+        let view = page(&content, &inventory, Known::All, &few.id, &mut choice);
+        let Foot::Make { says, .. } = &view.foot else {
+            panic!("{view:#?}");
+        };
+        assert_eq!(says, "You can't make it yet.");
+    }
+
+    /// What's made is said to be too heavy only if it is once what it's made of
+    /// is used up, and only to someone with a limit.
+    #[test]
+    fn more_than_can_be_carried_is_said() {
+        let content = fixture();
+        let oak = [("wood", "fixture:oak")];
+        let log = content.item("fixture:log").unwrap().state(&oak).unwrap();
+        let id = "fixture:planks[wood=fixture:oak]";
+        let mut inventory = Inventory::new();
+        inventory.add(content, ItemStack::new(log, 9));
+        let full = inventory.weight(content);
+        let mut says = |limit, amount| {
+            inventory.max_weight = limit;
+            let mut choice = MakeChoice {
+                amount,
+                ..default()
+            };
+            let view = page(content, &inventory, Known::All, id, &mut choice);
+            let Foot::Make { says, .. } = view.foot else {
+                panic!("{:?}", view.foot);
+            };
+            says.ends_with("Too much to carry.")
+        };
+        let recipe = content.recipe(id).unwrap();
+        let weight = |item| content.item_state(item).unwrap().weight;
+        let planks = recipe.item_outputs().next().unwrap();
+        let more = planks.sure() as f32 * weight(planks.item) - weight(log);
+        assert!(more > 0.0, "planks weigh more than their log");
+        assert!(!says(None, u32::MAX));
+        assert!(!says(Some(full + more), 1));
+        assert!(says(Some(full + more), 2));
     }
 
     /// What varies is offered by the names a mod gives it, in just the

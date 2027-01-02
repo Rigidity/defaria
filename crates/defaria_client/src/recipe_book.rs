@@ -32,13 +32,12 @@ use crate::{
     inventory_screen::{
         crafting::{KnownByServer, output_text, seconds},
         list::ListFilter,
-        making::range,
         screen::rule,
         search::{ItemQuery, SearchBox},
     },
     quest_screen::list_heading,
     session::GameState,
-    ui::format::format_energy,
+    ui::format::{format_energy, format_range},
     ui::{
         ItemIcon, Mark, PickRow, UiScreen, UiTheme, fluid_name, format_fluid, mark, pick_row,
         row::{ROW_GAP, ROW_HEIGHT},
@@ -396,7 +395,7 @@ impl Part {
 /// How many of an output there are, beside its icon, where that's up to
 /// chance.
 fn output_note(output: &ItemOutput) -> Option<String> {
-    let count = range(output.min, output.max);
+    let count = format_range(output.min, output.max);
     let chance = || format!("{}%", (output.chance * 100.0).round());
     match (output.chance < 1.0, output.max > 1) {
         (false, _) => (output.min != output.max).then_some(count),

@@ -101,13 +101,56 @@ fn a_tools_parts_are_listed_with_what_fits() {
     let mut heats = ToolHeats::default();
     heats.add(content, saw(IRON, IRON).item, 0.5);
     let hot = view(&inventory, Some(&heats), 0).unwrap();
-    assert!(hot.not_now.is_some() && hot.apart.is_none());
+    assert!(hot.hot && hot.says.is_some() && hot.apart.is_none());
     // Nor is it offered to what could go on it.
     let onto = |heats| {
         let shown = view(&inventory, heats, 1).unwrap();
         shown.sections[0].offers.len()
     };
     assert_eq!((onto(None), onto(Some(&heats))), (1, 0));
+}
+
+/// A part a script keeps something on can't be fitted, nor a tool taken apart,
+/// which says why rather than that there's none, or none that's different.
+#[test]
+fn what_would_be_lost_is_said() {
+    let content = fixture();
+    let keeps = |inventory: &mut Inventory, at: usize| {
+        let copy = inventory.entries()[at].data.copy.unwrap();
+        let table = [("mine".to_owned(), defaria_core::block_entity::Value::Int(1))];
+        let table: std::collections::BTreeMap<_, _> = table.into();
+        assert!(inventory.set_table(content, copy, table));
+    };
+    let at = |inventory: &Inventory, id: &str| {
+        let kind = |stack: &ItemStack| content.item_of(stack.item).unwrap().id == id;
+        inventory.entries().iter().position(kind).unwrap()
+    };
+    let mut inventory = holding([saw(IRON, IRON), chain(COPPER, 0)]);
+    let (tool, part) = (
+        at(&inventory, "fixture:chainsaw"),
+        at(&inventory, "fixture:saw_chain"),
+    );
+    keeps(&mut inventory, part);
+    let shown = view(&inventory, None, tool).unwrap();
+    assert_eq!(shown.sections[0].none, "another would lose what it keeps");
+    assert!(shown.apart.is_some() && shown.says.is_none());
+    let shown = view(&inventory, None, part).unwrap();
+    assert_eq!(shown.sections[0].none, "It would lose what it keeps.");
+
+    let mut inventory = holding([saw(IRON, IRON), chain(IRON, 0)]);
+    let tool = at(&inventory, "fixture:chainsaw");
+    let shown = view(&inventory, None, tool).unwrap();
+    assert_eq!(shown.sections[0].none, "the others you have are the same");
+    keeps(&mut inventory, tool);
+    let shown = view(&inventory, None, tool).unwrap();
+    assert!(
+        shown.apart.is_none() && !shown.hot,
+        "its parts can still be changed"
+    );
+    assert_eq!(
+        shown.says.as_deref(),
+        Some("Taken apart, it would lose what it keeps.")
+    );
 }
 
 /// A loose part is listed with the tools it could go on and what it could

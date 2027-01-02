@@ -21,8 +21,10 @@ const MOST_WAYS: usize = 32;
 /// What there is to do with the parts of an item.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PartsView {
-    /// Why nothing can be done now, if so.
-    pub not_now: Option<String>,
+    /// Nothing can be done until it has cooled.
+    pub hot: bool,
+    /// Why not all of it can be done, if so.
+    pub says: Option<String>,
     pub sections: Vec<Section>,
     /// For a tool: what takes it apart, if it can be.
     pub apart: Option<PartsChange>,
@@ -74,11 +76,14 @@ impl PartsView {
             .map(|tool| PartsChange::TakeApart { tool });
         let can = (apart.as_ref())
             .map(|apart| tool_parts::change(content, inventory, heats, apart).map(|_| ()));
+        let refused = can.as_ref().and_then(|can| can.as_ref().err());
         Some(Self {
-            not_now: match can {
-                Some(Err(Refused::Hot)) => Some("Too hot to change: let it cool.".to_owned()),
-                _ => None,
-            },
+            hot: refused == Some(&Refused::Hot),
+            says: refused.and_then(|refused| match refused {
+                Refused::Hot => Some("Too hot to change: let it cool.".to_owned()),
+                Refused::HasData => Some("Taken apart, it would lose what it keeps.".to_owned()),
+                Refused::Gone | Refused::DoesntFit | Refused::Same => None,
+            }),
             sections,
             apart: apart.filter(|_| matches!(can, Some(Ok(())))),
         })
@@ -92,12 +97,14 @@ fn fitted(content: &Content, inventory: &Inventory, tool: &ItemStack) -> Vec<Sec
         let Some(now) = part_on(content, tool, index) else {
             continue;
         };
-        let offers: Vec<Offer> = (inventory.entries().iter())
-            .filter_map(|with| swap(content, inventory, tool, index, with, with))
-            .collect();
-        // What there is to offer leaves out what would change nothing.
-        let fits = |with: &ItemStack| content.with_part(tool.item, index, with.item).is_some();
-        let same = offers.is_empty() && inventory.entries().iter().any(fits);
+        let mut offers = Vec::new();
+        let mut why_not = Vec::new();
+        for with in inventory.entries() {
+            match swap(content, inventory, tool, index, with, with) {
+                Ok(offer) => offers.push(offer),
+                Err(refused) => why_not.push(refused),
+            }
+        }
         sections.push(Section {
             has: Some(Offer {
                 name: name(content, &now),
@@ -107,9 +114,12 @@ fn fitted(content: &Content, inventory: &Inventory, tool: &ItemStack) -> Vec<Sec
                 change: None,
             }),
             offers,
-            none: match same {
-                true => "the others you have are the same".to_owned(),
-                false => "no other that fits".to_owned(),
+            none: if why_not.contains(&Refused::HasData) {
+                "another would lose what it keeps".to_owned()
+            } else if why_not.contains(&Refused::Same) {
+                "the others you have are the same".to_owned()
+            } else {
+                "no other that fits".to_owned()
             },
             title: content.part_name(tool.item, index).unwrap_or_default(),
         });
@@ -123,7 +133,7 @@ fn fitted(content: &Content, inventory: &Inventory, tool: &ItemStack) -> Vec<Sec
 }
 
 /// `with` in place of part `index` of `tool`, as a choice that `shows` one of
-/// the two, unless it doesn't fit or changes nothing. How hot the tool is
+/// the two, or why it can't be. How hot the tool is
 /// is said once, for all of them.
 fn swap(
     content: &Content,
@@ -132,10 +142,10 @@ fn swap(
     index: usize,
     with: &ItemStack,
     shows: &ItemStack,
-) -> Option<Offer> {
-    let copy = tool.data.copy?;
+) -> Result<Offer, Refused> {
+    let copy = tool.data.copy.ok_or(Refused::Gone)?;
     // Asked first, as most of what's carried doesn't.
-    content.with_part(tool.item, index, with.item)?;
+    (content.with_part(tool.item, index, with.item)).ok_or(Refused::DoesntFit)?;
     let change = PartsChange::Swap {
         tool: copy,
         part: index,
@@ -144,8 +154,8 @@ fn swap(
             ..with.clone()
         },
     };
-    let after = tool_parts::change(content, inventory, None, &change).ok()?;
-    let after = after.copy(copy)?;
+    let after = tool_parts::change(content, inventory, None, &change)?;
+    let after = after.copy(copy).ok_or(Refused::Gone)?;
     // Of the tool, `broken` would seem to be how it is now.
     let still = (shows.item == tool.item)
         .then(|| broken_until(content, after))
@@ -163,7 +173,7 @@ fn swap(
             note = "works the same".to_owned();
         }
     }
-    Some(Offer {
+    Ok(Offer {
         stack: shows.clone(),
         name: name(content, shows),
         note,
@@ -181,12 +191,15 @@ fn loose(
     part: &ItemStack,
 ) -> Vec<Section> {
     let mut onto = Vec::new();
+    let mut loses = false;
     for tool in inventory.entries() {
         // One too hot to change isn't there to be offered.
         let hot = heats.is_some_and(|heats| !heats.of(tool.item).is_cold());
         for index in 0..content.parts(tool.item).len() {
             if !hot {
-                onto.extend(swap(content, inventory, tool, index, part, tool));
+                let offer = swap(content, inventory, tool, index, part, tool);
+                loses |= matches!(offer, Err(Refused::HasData));
+                onto.extend(offer);
             }
         }
     }
@@ -257,7 +270,10 @@ fn loose(
             title: "Fit it to".to_owned(),
             has: None,
             offers: onto,
-            none: "You carry no tool it would change.".to_owned(),
+            none: match loses {
+                true => "It would lose what it keeps.".to_owned(),
+                false => "You carry no tool it would change.".to_owned(),
+            },
         },
         Section {
             title: "Put together".to_owned(),

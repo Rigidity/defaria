@@ -214,7 +214,7 @@ impl<'a> Lookup<'a> {
             count: part.count.unwrap_or(1),
             ..ItemStack::one(shown)
         };
-        let several = (part.items.len() > 1).then(|| format!("Any of: {}", part.text));
+        let several = (part.items.len() > 1).then(|| part.text.clone());
         let slot = ItemSlot {
             note: several,
             ..entry_slot(content, OWN, &stack)

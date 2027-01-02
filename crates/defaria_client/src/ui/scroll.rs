@@ -204,9 +204,22 @@ fn scroll_with_wheel(
 
 /// The layout clamps what it shows but not the [`ScrollPosition`] itself;
 /// keep that in range too, so turning back the other way acts at once
-/// after the content shrinks.
-fn keep_scroll_in_range(mut nodes: Query<(&mut ScrollPosition, &ComputedNode), With<Scrollable>>) {
-    for (mut position, node) in &mut nodes {
+/// after the content shrinks. One that's hidden is left as it was, whatever
+/// room there is where it was, for when it shows again.
+fn keep_scroll_in_range(
+    mut nodes: Query<
+        (
+            &mut ScrollPosition,
+            &ComputedNode,
+            Option<&InheritedVisibility>,
+        ),
+        With<Scrollable>,
+    >,
+) {
+    for (mut position, node, visible) in &mut nodes {
+        if visible.is_some_and(|visible| !visible.get()) {
+            continue;
+        }
         let clamped = position.y.clamp(0.0, max_scroll(node));
         if clamped != position.y {
             position.y = clamped;
@@ -375,6 +388,15 @@ mod tests {
             .unwrap()
             .content_size
             .y = 140.0;
+        // Not while it's hidden, when there may be more room where it is.
+        app.world_mut()
+            .entity_mut(list)
+            .insert(InheritedVisibility::HIDDEN);
+        app.update();
+        assert_eq!(scrolled(&app, list), 75.0);
+        app.world_mut()
+            .entity_mut(list)
+            .insert(InheritedVisibility::VISIBLE);
         app.update();
         assert_eq!(scrolled(&app, list), 20.0);
     }

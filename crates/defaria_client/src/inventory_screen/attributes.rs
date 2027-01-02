@@ -19,7 +19,7 @@ use defaria_core::{
     tool_parts::part_on,
 };
 
-use crate::ui::format::{format_energy, format_power, format_weight};
+use crate::ui::format::{format_energy, format_power, format_seconds, format_weight};
 use crate::{
     stats_hud::HEALTH_NAME,
     ui::{fluid_name, format_fluid},
@@ -158,12 +158,7 @@ pub fn attributes(content: &Content, stack: &ItemStack) -> Vec<Attribute> {
                 short(lift.acceleration as f32),
                 More,
             ),
-            Attribute::new(
-                "Climbs for, new",
-                seconds,
-                format!("{} s", seconds.round()),
-                More,
-            ),
+            Attribute::new("Climbs for, new", seconds, format_seconds(seconds), More),
         ]);
     }
     if let Some(food) = &item.food {
@@ -271,7 +266,7 @@ fn tool_attributes(tool: &ToolStats, broken: bool, all: &mut Vec<Attribute>) {
                 all.push(Attribute::new(
                     name,
                     seconds,
-                    format!("{seconds:.1} s"),
+                    format_seconds(seconds),
                     better,
                 ));
             }
@@ -279,14 +274,13 @@ fn tool_attributes(tool: &ToolStats, broken: bool, all: &mut Vec<Attribute>) {
     }
 }
 
-/// What a loose part brings to `tool` as part `index` of it, and that kind of
-/// tool's name: those attributes of the tool's that are the part's doing,
+/// What a loose part brings to `tool` as part `index` of it: those attributes of the tool's that are the part's doing,
 /// which are those another material there would change.
 pub fn part_attributes(
     content: &Content,
     part: &ItemStack,
     (tool, index): (ItemState, usize),
-) -> Option<(String, Vec<Attribute>)> {
+) -> Option<Vec<Attribute>> {
     let with = |part: ItemState| content.with_part(tool, index, part);
     let kind = content.item_of(part.item)?;
     let others: Vec<Vec<Attribute>> = (kind.first_state..kind.first_state + kind.state_count)
@@ -310,13 +304,17 @@ pub fn part_attributes(
                     .is_none_or(|other| other.text != attribute.text)
             })
     });
-    // Of any material, or as it is if they've no name in common.
+    Some(own)
+}
+
+/// What a kind of tool is called, of any material, or as `tool` is if they've
+/// no name in common.
+fn kind_name(content: &Content, tool: ItemState) -> Option<String> {
     let any = content.item_of(tool)?;
     let names: Vec<&str> = (any.first_state..any.first_state + any.state_count)
         .filter_map(|state| content.item_name(ItemState(state)))
         .collect();
-    let name = shared_name(&names).or_else(|| content.item_name(tool).map(str::to_owned))?;
-    Some((name, own))
+    shared_name(&names).or_else(|| content.item_name(tool).map(str::to_owned))
 }
 
 /// Numbers under a title that says what they're of, and what they're beside.
@@ -355,7 +353,7 @@ fn part_numbers(content: &Content, inventory: &Inventory, part: &ItemStack) -> O
     let beside = (carried.iter())
         .filter_map(|&(tool, index)| {
             let had = part_on(content, tool, index)?;
-            let (_, was) = part_attributes(content, &had, (tool.item, index))?;
+            let was = part_attributes(content, &had, (tool.item, index))?;
             (had.item != part.item).then_some((tool, index, had, was))
         })
         .max_by(|(.., a), (.., b)| better(a, b));
@@ -366,13 +364,14 @@ fn part_numbers(content: &Content, inventory: &Inventory, part: &ItemStack) -> O
             (
                 format!("Beside the {} on your {}", name(&had), name(tool)),
                 was,
-                part_attributes(content, part, (tool.item, index))?.1,
+                part_attributes(content, part, (tool.item, index))?,
             )
         }
         None => {
             let place = (carried.first()).map(|&(tool, index)| (tool.item, index));
             let place = place.or_else(|| places.first().copied())?;
-            let (tool, own) = part_attributes(content, part, place)?;
+            let tool = kind_name(content, place.0)?;
+            let own = part_attributes(content, part, place)?;
             (format!("Fitted to: {tool}"), Vec::new(), own)
         }
     };
@@ -562,9 +561,9 @@ mod tests {
             let place = content.part_of(part.item).next().unwrap();
             part_attributes(content, &part, place).unwrap()
         };
-        let (tool, chain) = of("fixture:saw_chain");
-        assert_eq!(tool, "Chainsaw");
-        let (_, body) = of("fixture:chainsaw_body");
+        assert_eq!(kind_name(content, saw.item).unwrap(), "Chainsaw");
+        let chain = of("fixture:saw_chain");
+        let body = of("fixture:chainsaw_body");
         for name in ["Mining speed", "Uses left"] {
             assert!(names(&chain).contains(&name.to_owned()), "{chain:?}");
             assert!(!names(&body).contains(&name.to_owned()), "{body:?}");
