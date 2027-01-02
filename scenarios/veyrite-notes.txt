@@ -1,0 +1,16 @@
+# Base game, no ore or quests needed. Analyse a starter pickaxe in survival.
+wait 5
+hold MouseLeft 1
+wait 2
+hold KeyC 1
+wait 10
+camera 64.5 20.56 81.5 0 60
+give pickaxe 1
+hotbar 1 pickaxe
+wait 6
+hold MouseRight 1
+wait 8
+hold KeyL 1
+wait 8
+screenshot target/scenarios/veyrite-notes/journal.png
+wait 1

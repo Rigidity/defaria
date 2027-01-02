@@ -1,0 +1,137 @@
+# Fresh Alderra, seed 233808922. Camera jumps shorten the walks.
+mods trial-mods
+wait 5
+hold MouseLeft 1
+wait 2
+hold KeyC 1
+wait 6
+# Seven loose Ivrel and three Wickwood sticks.
+camera 70.5 20.56 81.5 0 -89
+wait 6
+hold MouseLeft 6
+wait 16
+camera 68.5 19.56 88.5 0 -89
+wait 6
+hold MouseLeft 6
+wait 16
+camera 62.5 19.56 86.5 0 -89
+wait 6
+hold MouseLeft 6
+wait 16
+camera 61.5 19.56 90.5 0 -89
+wait 6
+hold MouseLeft 6
+wait 16
+camera 59.5 19.56 90.5 0 -89
+wait 6
+hold MouseLeft 6
+wait 16
+camera 58.5 19.56 90.5 0 -89
+wait 6
+hold MouseLeft 6
+wait 16
+camera 58.5 21.56 76.5 0 -89
+wait 6
+hold MouseLeft 6
+wait 16
+camera 47.5 22.56 76.5 0 -89
+wait 6
+hold MouseLeft 6
+wait 16
+camera 50.5 21.56 81.5 0 -89
+wait 6
+hold MouseLeft 6
+wait 16
+camera 51.5 20.56 84.5 0 -89
+wait 6
+hold MouseLeft 6
+wait 16
+inspect Inventory
+# Make the fork by hand.
+hold KeyE 1
+wait 8
+cursor 712 143
+wait 3
+hold MouseLeft 1
+wait 3
+type fork
+wait 5
+cursor 654 194
+wait 3
+hold MouseLeft 1
+wait 4
+screenshot target/scenarios/prospect/fork.png
+wait 1
+hold MouseLeft 1
+wait 80
+inspect Inventory
+hold KeyE 1
+wait 6
+# Make the shovel by hand.
+hold KeyE 1
+wait 8
+cursor 712 143
+wait 3
+hold MouseLeft 1
+wait 3
+type shovel
+wait 5
+cursor 654 194
+wait 3
+hold MouseLeft 1
+wait 4
+wait 1
+hold MouseLeft 1
+wait 80
+inspect Inventory
+hold KeyE 1
+wait 6
+# Make the pickaxe by hand.
+hold KeyE 1
+wait 8
+cursor 712 143
+wait 3
+hold MouseLeft 1
+wait 3
+type pickaxe
+wait 5
+cursor 654 194
+wait 3
+hold MouseLeft 1
+wait 4
+wait 1
+hold MouseLeft 1
+wait 80
+inspect Inventory
+hold KeyE 1
+wait 6
+# The crafted tools occupy slots 3, 4 and 5.
+hold Digit3 1
+wait 6
+camera 58.5 20.56 81.5 0 -89
+wait 6
+hold MouseRight 1
+wait 10
+camera 56.5 21.56 81.5 0 -89
+wait 6
+hold MouseRight 1
+wait 10
+camera 53.5 21.56 81.5 0 -89
+wait 6
+hold MouseRight 1
+wait 10
+camera 53.5 21.56 81.5 90 -25
+wait 5
+screenshot target/scenarios/prospect/readings.png
+wait 1
+camera 53.5 21.56 81.5 0 -89
+hold Digit4 1
+wait 5
+hold MouseLeft 185
+wait 8
+inspect Inventory
+screenshot target/scenarios/prospect/dig.png
+wait 1
+hold MouseLeft 900
+wait 10
+inspect Inventory
