@@ -14,7 +14,7 @@ use super::{
     carried::{PickedItem, amount_text, full_name, picked_stack},
     list::entry_slot,
     page::view::{Act, Foot, OWN, PageView, Section, SlotView},
-    tool_parts::{self, Offer, PartsView, part_on},
+    tool_parts::{self, Offer, PartsView},
     trash::also_inside,
     worn::wearing,
 };
@@ -24,7 +24,7 @@ use defaria_core::{
     durability,
     inventory::{Inventory, ItemStack},
     tool_heat::ToolHeats,
-    tool_parts::{PartsChange, change as changed_parts},
+    tool_parts::{PartsChange, change as changed_parts, part_on},
     worn::{Worn, slot_for},
 };
 
@@ -88,6 +88,19 @@ pub fn carried_page(
             says,
         };
     }
+    let numbers = match shown {
+        Some((_, (_, numbers))) => Some(numbers),
+        None => own_numbers(content, inventory, worn, stack),
+    };
+    // Of several tools a loose part could go on, which it's compared on.
+    if let Some(beside) = numbers.as_ref().and_then(|numbers| numbers.beside) {
+        for section in sections.iter_mut().filter(|all| all.slots.len() > 1) {
+            let on = |slot: &&mut SlotView| matches!(&slot.act, Some(Act::Preview(PartsChange::Swap { tool, .. })) if *tool == beside);
+            if let Some(slot) = section.slots.iter_mut().find(on) {
+                slot.says = "compared below".to_owned();
+            }
+        }
+    }
     Some(PageView {
         slot: entry_slot(content, OWN, stack),
         copy: stack.data.copy,
@@ -97,10 +110,7 @@ pub fn carried_page(
             false => amount_text(content, stack),
         },
         about: content.item_about(about),
-        numbers: match shown {
-            Some((_, (_, numbers))) => Some(numbers),
-            None => own_numbers(content, inventory, worn, stack),
-        },
+        numbers,
         inside: also_inside(content, stack),
         sections,
         foot,
@@ -202,6 +212,7 @@ fn changed(
             let numbers = Numbers {
                 title: format!("{} with the {}", name(before), name(with)),
                 rows: changes(&attributes(content, before), attributes(content, after)),
+                beside: None,
             };
             Some((after.item, numbers))
         }
@@ -211,6 +222,7 @@ fn changed(
             let numbers = Numbers {
                 title: name(made),
                 rows: compare(&[], attributes(content, made)),
+                beside: None,
             };
             Some((made.item, numbers))
         }
@@ -221,7 +233,7 @@ fn changed(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use defaria_core::testing::test_content;
+    use defaria_core::{content::fixture, testing::test_content};
 
     /// What's said of a tool with a part that's looked at is of it with that
     /// part, not as it is.
@@ -264,5 +276,44 @@ mod tests {
             });
         let with = page(&mut Some(spare.expect("the iron blade fits")));
         assert!(with.about.unwrap().contains("Durable"));
+    }
+
+    /// Of several tools a loose part could go on, it's compared on the best,
+    /// the less worn of two just alike, which is marked.
+    #[test]
+    fn a_part_is_compared_on_the_best_tool() {
+        let content = fixture();
+        let state = |id: &str, values: &[(&str, &str)]| {
+            ItemStack::one(content.item(id).unwrap().state(values).unwrap())
+        };
+        let saw = [("chain", "fixture:copper"), ("body", "fixture:iron")];
+        let new = state("fixture:chainsaw", &saw);
+        let mut worn = new.clone();
+        worn.data.wear = 50 * durability::WEAR_PER_USE;
+        let chain = state("fixture:saw_chain", &[("metal", "fixture:iron")]);
+        for (saws, best) in [([&new, &worn], 0), ([&worn, &new], 1)] {
+            let mut inventory = Inventory::new();
+            for stack in saws.into_iter().chain([&chain]) {
+                inventory.add(content, stack.clone());
+            }
+            let of = |stack: &ItemStack| {
+                (inventory.entries().iter()).find(|other| other.item == stack.item)
+            };
+            let picked = PickedItem(of(&chain).cloned());
+            let page = carried_page(content, &inventory, None, None, &picked, &mut None).unwrap();
+            let best = (inventory.entries().iter())
+                .find(|stack| stack.item == new.item && stack.data.wear == saws[best].data.wear);
+            let best = best.unwrap().data.copy;
+            assert_eq!(page.numbers.unwrap().beside, best);
+            let marked: Vec<bool> = (page.sections[0].slots.iter())
+                .map(|slot| {
+                    let is = matches!(&slot.act, Some(Act::Preview(PartsChange::Swap { tool, .. })) if Some(*tool) == best);
+                    assert_eq!(slot.says == "compared below", is);
+                    is
+                })
+                .collect();
+            assert_eq!(marked.iter().filter(|marked| **marked).count(), 1);
+            assert_eq!(marked.len(), 2);
+        }
     }
 }

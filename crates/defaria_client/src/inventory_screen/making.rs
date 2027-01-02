@@ -227,7 +227,96 @@ pub fn making_page(
     let amount = choice.amount.clamp(1, most.max(1));
     let batch = plan_outcome(content, inventory, recipe, known, keep, amount);
     let have = usable(inventory, keep);
-    let ledger = Ledger::of(content, &batch);
+    // Of one, if there isn't enough for any.
+    let ledger = match batch.parts.is_empty() {
+        true => Ledger::once(recipe),
+        false => Ledger::of(content, &batch),
+    };
+    let (uses, only_kept) = uses(content, inventory, recipe, known, keep, &ledger, most > 0);
+
+    let repair = recipe.repair.as_ref();
+    let mut gives = gives(content, item, &ledger);
+    if let Some(repair) = repair {
+        let mended = mended(content, inventory, recipe, amount);
+        if mended.is_empty() {
+            gives.push(Row {
+                icon: Some(item),
+                name: repair_text(content, Some(item), repair.share),
+                ..default()
+            });
+        }
+        gives.extend(mended);
+    }
+    let worn = crafting::repairs_left(content, inventory, recipe);
+    let mut choices = variants(content, &have, recipe, known);
+    choices.extend(other_ways(content, &have, recipe, known, &batch));
+    let all_at_once = match unique_output(content, recipe) {
+        true => most.min(UNIQUE_BATCH),
+        false => most,
+    };
+    let fits = batch.parts.len() <= MAX_JOBS.saturating_sub(queue.len());
+    Some(PageView {
+        about: content.item_about(item),
+        choices,
+        numbers: (repair.is_none())
+            .then(|| numbers(content, inventory, &ItemStack::one(item)))
+            .flatten(),
+        sections: [("Uses", uses), ("Gives", gives)]
+            .into_iter()
+            .filter(|(_, rows)| !rows.is_empty())
+            .map(|(title, rows)| Section {
+                title: title.to_owned(),
+                rows,
+                ..default()
+            })
+            .collect(),
+        foot: Foot::Make {
+            label: match repair {
+                Some(_) if amount > 1 => format!("Repair {amount}"),
+                Some(_) => "Repair".to_owned(),
+                None => format!("Make {}", made(&ledger, item)),
+            },
+            amount,
+            most,
+            all: all_at_once,
+            make: (most > 0 && fits).then(|| Act::Make(requests(&batch, keep))),
+            says: match most {
+                0 if worn == 0 => "Nothing left to mend.".to_owned(),
+                0 if only_kept => "Nothing else to make it of.".to_owned(),
+                0 => "You can't make it yet.".to_owned(),
+                _ if !fits => "The queue is full.".to_owned(),
+                _ if repair.is_some() && worn > 1 => {
+                    format!(
+                        "Takes {}. Mends the most worn first.",
+                        seconds(ledger.ticks)
+                    )
+                }
+                _ if repair.is_some() => format!("Takes {}.", seconds(ledger.ticks)),
+                _ => {
+                    let all = how_many(content, recipe, &all, item);
+                    format!("Takes {}. Enough for {all}.", seconds(ledger.ticks))
+                }
+            },
+        },
+        beside: true,
+        made_first: (ledger.on_the_way.iter())
+            .map(|&(item, made)| format!("{made} {}", named(content, item).name))
+            .collect(),
+        ..head
+    })
+}
+
+/// What making it uses up, and what it leaves alone as it's in `keep`, or what
+/// it needs if there isn't `enough`; and whether any of it is kept.
+fn uses(
+    content: &Content,
+    inventory: &Inventory,
+    recipe: &Recipe,
+    known: Known,
+    keep: &BTreeSet<ItemState>,
+    ledger: &Ledger,
+    enough: bool,
+) -> (Vec<Row>, bool) {
     let full = craftable_items(inventory);
     let count = |item: ItemState| full.get(&item).copied().unwrap_or(0);
     let keeping = |item: ItemState| Row {
@@ -248,7 +337,7 @@ pub fn making_page(
         kept.extend(keep.iter().copied().filter(there));
     }
     let only_kept = !kept.is_empty();
-    if most > 0 {
+    if enough {
         for &(item, taken) in &ledger.takes {
             uses.push(Row {
                 icon: Some(item),
@@ -269,7 +358,7 @@ pub fn making_page(
             });
         }
     } else {
-        for needed in needs_by_hand(content, &have, recipe, known) {
+        for needed in needs_by_hand(content, &usable(inventory, keep), recipe, known) {
             // There is some, but it's to be kept: once is enough to say so.
             let held_back = (kept.iter())
                 .position(|item| !needed.enough() && needed.items.contains(item))
@@ -309,77 +398,7 @@ pub fn making_page(
         dim: true,
         ..keeping(item)
     }));
-
-    let repair = recipe.repair.as_ref();
-    let mut gives = gives(content, recipe, item, &batch, &ledger);
-    if let Some(repair) = repair {
-        let mended = mended(content, inventory, recipe, amount);
-        if mended.is_empty() {
-            gives.push(Row {
-                icon: Some(item),
-                name: repair_text(content, Some(item), repair.share),
-                ..default()
-            });
-        }
-        gives.extend(mended);
-    }
-    let worn = crafting::repairs_left(content, inventory, recipe);
-    let mut choices = variants(content, &have, recipe, known);
-    choices.extend(other_ways(content, &have, recipe, known, &batch));
-    let all_at_once = match unique_output(content, recipe) {
-        true => most.min(UNIQUE_BATCH),
-        false => most,
-    };
-    let fits = batch.parts.len() <= MAX_JOBS.saturating_sub(queue.len());
-    Some(PageView {
-        about: content.item_about(item),
-        choices,
-        numbers: (repair.is_none())
-            .then(|| numbers(content, inventory, &ItemStack::one(item)))
-            .flatten(),
-        sections: [("Uses", uses), ("Gives", gives)]
-            .into_iter()
-            .filter(|(_, rows)| !rows.is_empty())
-            .map(|(title, rows)| Section {
-                title: title.to_owned(),
-                rows,
-                ..default()
-            })
-            .collect(),
-        foot: Foot::Make {
-            label: match repair {
-                Some(_) if amount > 1 => format!("Repair {amount}"),
-                Some(_) => "Repair".to_owned(),
-                None => format!("Make {}", made(recipe, &ledger, item)),
-            },
-            amount,
-            most,
-            all: all_at_once,
-            make: (most > 0 && fits).then(|| Act::Make(requests(&batch, keep))),
-            says: match most {
-                0 if worn == 0 => "Nothing left to mend.".to_owned(),
-                0 if only_kept => "Nothing else to make it of.".to_owned(),
-                0 => "You can't make it yet.".to_owned(),
-                _ if !fits => "The queue is full.".to_owned(),
-                _ if repair.is_some() && worn > 1 => {
-                    format!(
-                        "Takes {}. Mends the most worn first.",
-                        seconds(ledger.ticks)
-                    )
-                }
-                _ if repair.is_some() => format!("Takes {}.", seconds(ledger.ticks)),
-                _ => {
-                    let all = how_many(content, recipe, &all, item);
-                    format!("Takes {}. Enough for {all}.", seconds(ledger.ticks))
-                }
-            },
-        },
-        beside: true,
-        made_first: (ledger.on_the_way.iter())
-            .map(|&(item, made)| format!("{made} {}", named(content, item).name))
-            .collect(),
-        ..head
-    })
+    (uses, only_kept)
 }
 
 /// Everything that may go into something, and into what goes into it, by the
@@ -490,21 +509,15 @@ pub fn how_many(content: &Content, recipe: &Recipe, batch: &Batch, item: ItemSta
     };
     let made = match recipe.repair {
         Some(_) => batch.crafts().to_string(),
-        None => made(recipe, &Ledger::of(content, batch), item),
+        None => made(&Ledger::of(content, batch), item),
     };
     format!("{made}{more}")
 }
 
-/// How many `item`s come of it, or of making it once if there's nothing to.
-fn made(recipe: &Recipe, ledger: &Ledger, item: ItemState) -> String {
+/// How many `item`s come of it.
+fn made(ledger: &Ledger, item: ItemState) -> String {
     let given = ledger.gives.iter().find(|&&(given, ..)| given == item);
-    let once = || Ledger::once(recipe).gives;
-    let (least, most) = match given {
-        Some(&(_, least, most)) => (least, most),
-        None => (once().iter())
-            .find(|&&(given, ..)| given == item)
-            .map_or((1, 1), |&(_, least, most)| (least, most)),
-    };
+    let (least, most) = given.map_or((1, 1), |&(_, least, most)| (least, most));
     range(least, most)
 }
 
@@ -517,19 +530,9 @@ pub fn range(least: u32, most: u32) -> String {
     }
 }
 
-/// Everything that comes of making it, what was asked for first: of what
-/// there's enough for, or of one if there isn't.
-fn gives(
-    content: &Content,
-    recipe: &Recipe,
-    item: ItemState,
-    batch: &Batch,
-    ledger: &Ledger,
-) -> Vec<Row> {
+/// Everything that comes of making it, what was asked for first.
+fn gives(content: &Content, item: ItemState, ledger: &Ledger) -> Vec<Row> {
     let mut gives = ledger.gives.clone();
-    if batch.parts.is_empty() {
-        gives = Ledger::once(recipe).gives;
-    }
     gives.sort_by_key(|&(given, ..)| given != item);
     (gives.into_iter())
         .map(|(given, least, most)| Row {

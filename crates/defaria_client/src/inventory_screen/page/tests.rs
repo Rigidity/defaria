@@ -3,7 +3,7 @@ use super::{
     *,
 };
 use crate::{
-    inventory_screen::{attributes::Change, trash},
+    inventory_screen::{attributes::Change, list::ListEntry, second_click},
     ui::{button::Prominent, scroll::ScrollsFor},
 };
 use bevy::{ecs::system::RunSystemOnce, ui::InteractionDisabled};
@@ -160,11 +160,11 @@ fn a_part_is_looked_at_before_its_fitted() {
 
     // What guards there are go as the pointer moves: see
     // `only_back_is_clicked_twice`.
-    assert!(!trash::guards(app.world_mut()).contains(&false));
+    assert!(!second_click::guards(app.world_mut()).contains(&false));
     click(&mut app, fits);
     assert_eq!(sent(&mut app), [ClientMessage::ChangeParts(asks.clone())]);
     // What came off is there now, wherever a second click is.
-    assert!(trash::guards(app.world_mut()).contains(&false));
+    assert!(second_click::guards(app.world_mut()).contains(&false));
     assert_eq!(acts(&mut app, fits), []);
     // As the server does it.
     let mut inventory = app.world_mut().get_mut::<Inventory>(player).unwrap();
@@ -219,6 +219,76 @@ fn a_loose_part_leads_to_the_tool_its_fitted_to() {
     click(&mut app, |act| matches!(act, Act::Change(_)));
     let picked = app.world().resource::<PickedItem>();
     assert!(picked.is(&tool), "{picked:?}");
+}
+
+/// A tool that's put together is what's looked at once it's there, though
+/// there's another like it.
+#[test]
+fn whats_put_together_is_looked_at() {
+    let iron = [("metal", "fixture:iron")];
+    let saw = [("chain", "fixture:iron"), ("body", "fixture:iron")];
+    let saw = ItemStack::one(state("fixture:chainsaw", &saw));
+    let [chain, body] =
+        ["fixture:saw_chain", "fixture:chainsaw_body"].map(|id| ItemStack::one(state(id, &iron)));
+    let inventory = holding([saw, chain, body]);
+    let (had, chain) = (
+        inventory.entries()[0].clone(),
+        inventory.entries()[1].clone(),
+    );
+    let (mut app, player) = app(inventory, GameMode::Survival);
+    pick(&mut app, chain);
+    let together = |act: &Act| matches!(act, Act::Preview(PartsChange::Assemble { .. }));
+    click(&mut app, together);
+    let Act::Change(asks) = click(&mut app, |act| matches!(act, Act::Change(_))) else {
+        unreachable!();
+    };
+    app.update();
+    // As the server does it.
+    let mut inventory = app.world_mut().get_mut::<Inventory>(player).unwrap();
+    *inventory = tool_parts::change(fixture(), &inventory, None, &asks).unwrap();
+    app.update();
+    assert_eq!(at(&app), (Looking::Carried, Tab::About));
+    let view = view(&mut app);
+    assert_eq!(view.slot.item, Some(had.item));
+    assert_ne!(view.copy, had.data.copy);
+}
+
+/// The second click of a double click on **Repair** doesn't mend something
+/// else with what's left.
+#[test]
+fn a_double_click_on_repair_mends_nothing_else() {
+    let pickaxe = |wood: &str, wear| {
+        let state = state(
+            "fixture:pickaxe",
+            &[("head", "fixture:stone"), ("handle", wood)],
+        );
+        let mut stack = ItemStack::one(state);
+        stack.data.wear = wear;
+        stack
+    };
+    let stone = ItemStack::new(fixture().default_item("fixture:stone").unwrap(), 9);
+    let worn = [pickaxe("fixture:oak", 90), pickaxe("fixture:birch", 20)];
+    let (mut app, _) = app(holding(worn.into_iter().chain([stone])), GameMode::Survival);
+    pick_recipe(&mut app, "fixture:repair_pickaxe[rock=fixture:stone]");
+    let oak = view(&mut app).slot.item.unwrap();
+    let guards = second_click::guards(app.world_mut()).len();
+    click(&mut app, |act| matches!(act, Act::Make(_)));
+    let job = defaria_core::crafting::CraftView {
+        id: 0,
+        item: oak,
+        count: 1,
+        max_count: 1,
+        making: oak,
+        ticks: 0,
+        total: 1,
+        ticks_left: 1,
+        weight_to_free: None,
+        repair: true,
+    };
+    app.insert_resource(CraftQueue(vec![job]));
+    app.update();
+    assert_ne!(view(&mut app).slot.item, Some(oak));
+    assert_eq!(second_click::guards(app.world_mut()).len(), guards + 1);
 }
 
 /// A click on what's in a recipe goes to its page: to make it, if it's made
@@ -344,14 +414,8 @@ fn how_many_goes_by_steps() {
     assert_eq!(sent(&mut app), [asks]);
 }
 
-/// What's drawn stays while a button on it is held down, or it couldn't
-/// click, and catches up once it's let go.
-#[test]
-fn a_held_button_stays() {
-    let planks = ItemStack::new(oak("fixture:planks"), 7);
-    let (mut app, player) = app(holding([planks.clone()]), GameMode::Survival);
-    pick_recipe(&mut app, STICKS);
-    let (make, _) = acts(&mut app, |act| matches!(act, Act::Make(_))).remove(0);
+/// Has the mouse hold its button down on `entity`.
+fn hold(app: &mut App, entity: Entity) {
     let mut state = PointerState::default();
     let key = (
         bevy::picking::pointer::PointerId::Mouse,
@@ -366,8 +430,19 @@ fn a_held_button_stays() {
         },
         position: Vec2::ZERO,
     };
-    (state.pointer_buttons.entry(key).or_default().pressing).insert(make, (location, now, hit));
+    (state.pointer_buttons.entry(key).or_default().pressing).insert(entity, (location, now, hit));
     app.insert_resource(state);
+}
+
+/// What's drawn stays while a button on it is held down, or it couldn't
+/// click, and catches up once it's let go.
+#[test]
+fn a_held_button_stays() {
+    let planks = ItemStack::new(oak("fixture:planks"), 7);
+    let (mut app, player) = app(holding([planks.clone()]), GameMode::Survival);
+    pick_recipe(&mut app, STICKS);
+    let (make, _) = acts(&mut app, |act| matches!(act, Act::Make(_))).remove(0);
+    hold(&mut app, make);
     app.world_mut().entity_mut(make).insert(Pressed);
     let take = |app: &mut App| {
         let mut inventory = app.world_mut().get_mut::<Inventory>(player).unwrap();
@@ -380,6 +455,29 @@ fn a_held_button_stays() {
     app.update();
     assert!(app.world().get_entity(make).is_err());
     assert!(matches!(view(&mut app).foot, Foot::Make { most: 2, .. }));
+}
+
+/// So does the slot of something from the catalog, which is no button: a right
+/// click takes some, though more arrive as it's made.
+#[test]
+fn a_held_slot_stays() {
+    let planks = oak("fixture:planks");
+    let (mut app, player) = app(holding([]), GameMode::Creative);
+    open(&mut app, Looking::Catalog(planks));
+    let slot = |app: &mut App| {
+        let world = app.world_mut();
+        let mut slots = world.query_filtered::<Entity, With<ListEntry>>();
+        slots.single(world).unwrap()
+    };
+    let held = slot(&mut app);
+    hold(&mut app, held);
+    *app.world_mut().get_mut::<Inventory>(player).unwrap() = holding([ItemStack::one(planks)]);
+    app.update();
+    assert_eq!(slot(&mut app), held);
+    app.insert_resource(PointerState::default());
+    app.update();
+    assert_ne!(slot(&mut app), held);
+    assert!(view(&mut app).line.starts_with("You have 1"));
 }
 
 fn make(app: &App) -> MakeChoice {
@@ -702,9 +800,9 @@ fn fewer_for_now_is_still_as_many_wanted() {
     click(&mut app, |act| *act == Act::Amount(-1));
     assert_eq!(amount(&mut app), 1);
 
-    let guards = trash::guards(app.world_mut()).len();
+    let guards = second_click::guards(app.world_mut()).len();
     click(&mut app, |act| matches!(act, Act::Keep(_)));
-    assert_eq!(trash::guards(app.world_mut()).len(), guards + 1);
+    assert_eq!(second_click::guards(app.world_mut()).len(), guards + 1);
 }
 
 /// Something carried that's picked while a page is open goes over it, and
@@ -747,12 +845,12 @@ fn a_double_click_on_make_uses_nothing_else() {
         let before = holding([planks(2), log.clone()]);
         let (mut app, player) = app(before, GameMode::Survival);
         pick_recipe(&mut app, STICKS);
-        let before = trash::guards(app.world_mut()).len();
+        let before = second_click::guards(app.world_mut()).len();
         click(&mut app, |act| matches!(act, Act::Make(_)));
         // As the server does it.
         *app.world_mut().get_mut::<Inventory>(player).unwrap() = holding(left);
         app.update();
-        let guards = trash::guards(app.world_mut()).len();
+        let guards = second_click::guards(app.world_mut()).len();
         assert_eq!(guards > before, guarded);
     }
 }
@@ -899,7 +997,8 @@ fn only_back_is_clicked_twice() {
         let world = app.world_mut();
         let mut body = world.query_filtered::<Entity, With<PageNodes>>();
         let body = body.single(world).unwrap();
-        let mut guards = world.query_filtered::<(Entity, &ScrollsFor), With<trash::SecondClick>>();
+        let mut guards =
+            world.query_filtered::<(Entity, &ScrollsFor), With<second_click::SecondClick>>();
         let found: Vec<(Entity, bool)> = (guards.iter(world))
             .map(|(guard, scrolls)| (guard, scrolls.0 == body))
             .collect();

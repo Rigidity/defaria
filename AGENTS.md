@@ -990,6 +990,7 @@ relative path.
   the mouse on lists and the hotbar (clicks, drags, binding the hotbar);
   `trash.rs` the prompt that destroys the picked item once it's
   confirmed (the server's `inventory/trash.rs` does it);
+  `second_click.rs` keeps a double click from doing more than one;
   `screen.rs` the screen itself: what's carried on the left, and on the
   right the list to pick from (what can be crafted, or the creative
   catalog) or the page that opens over it. `page.rs` is that page, its state

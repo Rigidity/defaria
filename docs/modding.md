@@ -3420,13 +3420,8 @@ sees it once: one tile in the crafting list, one row in the recipe book
 and in a machine's list, with each way to make it on its page. A torch
 from leaves and a torch from charcoal are two files and one torch.
 
-For hand recipes, **Make all** uses the selected way. **Make all variants**
-appears when the player carries multiple eligible input states for one
-template making the same stackable item state. Each known way in that
-template for this result must consume a single, distinct state of the same
-ingredient, one per craft. For example, splitting ore in several rocks
-queues a job per rock, each returning the right stone. The button counts
-crafts, up to 1,000, before any random outputs are rolled.
+Made by hand, they're all used together: see
+[Crafting](#crafting).
 
 **Materials.** `materials` names materials the inputs and outputs use:
 the recipe is made once for each combination, with `{name}` in them

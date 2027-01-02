@@ -187,6 +187,17 @@ fn swap(
     Ok(())
 }
 
+/// Part `index` of `tool`, as it is off it: as worn, and with its charge, if
+/// those are that part's.
+pub fn part_on(content: &Content, tool: &ItemStack, index: usize) -> Option<ItemStack> {
+    let mut part = ItemStack::one(content.part(tool.item, index)?);
+    if content.parts(tool.item)[index].wears {
+        part.data.table = tool.data.table.clone();
+        part.data.wear = tool.data.wear;
+    }
+    Some(part)
+}
+
 fn take_apart(
     content: &Content,
     inventory: &mut Inventory,
@@ -198,13 +209,8 @@ fn take_apart(
         return Err(Refused::HasData);
     }
     let mut off = Vec::new();
-    for (index, part) in content.parts(tool.item).iter().enumerate() {
-        let mut stack = ItemStack::one(content.part(tool.item, index).ok_or(Refused::DoesntFit)?);
-        if part.wears {
-            stack.data.table = tool.data.table.clone();
-            stack.data.wear = tool.data.wear;
-        }
-        off.push(stack);
+    for index in 0..content.parts(tool.item).len() {
+        off.push(part_on(content, &tool, index).ok_or(Refused::DoesntFit)?);
     }
     inventory.remove_copy(copy);
     for stack in off {

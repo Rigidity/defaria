@@ -256,9 +256,18 @@ pub fn input_name(content: &Content, items: &[ItemState]) -> String {
     if names.iter().all(|name| name == first) {
         return (*first).to_owned();
     }
+    match shared_name(&names) {
+        Some(shared) => format!("any {shared}"),
+        None => format!("{first} or similar"),
+    }
+}
+
+/// The words that all of `names` start or end with, if there are any: "Axe",
+/// of a "Stone Axe" and an "Iron Axe".
+pub fn shared_name(names: &[&str]) -> Option<String> {
     let words: Vec<Vec<&str>> = names.iter().map(|n| n.split(' ').collect()).collect();
     let shortest = words.iter().map(Vec::len).min().unwrap_or(0);
-    let w = &words[0];
+    let w = words.first()?;
     let front = (0..shortest)
         .take_while(|&i| words.iter().all(|other| other[i] == w[i]))
         .count();
@@ -274,11 +283,7 @@ pub fn input_name(content: &Content, items: &[ItemState]) -> String {
         .chain(&w[w.len() - back..])
         .copied()
         .collect();
-    if shared.is_empty() {
-        format!("{first} or similar")
-    } else {
-        format!("any {}", shared.join(" "))
-    }
+    (!shared.is_empty()).then(|| shared.join(" "))
 }
 
 /// Works a plan out, a recipe at a time.

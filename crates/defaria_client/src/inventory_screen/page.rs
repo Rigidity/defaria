@@ -37,7 +37,7 @@ use super::{
     list::ListSystems,
     lookup::{Lookup, made_by_hand},
     making::{MakeChoice, RecipePicks, making_page, queued_repairs},
-    trash::{DOUBLE_CLICK, ignore_second_click},
+    second_click::{DOUBLE_CLICK, ignore_second_click},
     worn::put_on,
 };
 use crate::{
@@ -49,11 +49,12 @@ use crate::{
 };
 use defaria_core::{
     content::{Content, ItemState},
-    crafting::MAX_KEEP,
+    crafting::{CraftView, MAX_KEEP},
     game_mode::GameMode,
     inventory::{Inventory, ItemStack},
     net::{ClientMessage, Transfer},
     player::LocalPlayer,
+    recipe_knowledge::Known,
     tool_heat::ToolHeats,
     tool_parts::PartsChange,
     worn::Worn,
@@ -142,18 +143,20 @@ pub struct Page {
     scroll: Option<Vec2>,
     /// What **Make** last said it would use, and when it was clicked.
     made: Option<(Uses, Duration)>,
+    /// What's being put together, and the copies there were already: it's
+    /// what to look at once it's there.
+    puts_together: Option<(ItemState, BTreeSet<u64>)>,
     /// Whether **Back** was clicked to get there, this frame.
     went_back: bool,
 }
 
-/// What a page says is used up: how many of each.
-type Uses = Vec<(Option<ItemState>, Option<String>)>;
+/// What a page says is made or mended, and how many of each are used up.
+type Uses = (Option<ItemState>, Vec<(Option<ItemState>, Option<String>)>);
 
 fn uses(view: &PageView) -> Uses {
     let rows = view.sections.first().map_or(&[][..], |first| &first.rows);
-    rows.iter()
-        .map(|row| (row.icon, row.count.clone()))
-        .collect()
+    let rows = rows.iter().map(|row| (row.icon, row.count.clone()));
+    (view.slot.item, rows.collect())
 }
 
 /// A page that was open: what was picked then.
@@ -352,6 +355,68 @@ fn let_go(
     }
 }
 
+/// What a page goes by, of the player's.
+struct Has<'a> {
+    inventory: &'a Inventory,
+    worn: Option<&'a Worn>,
+    heats: Option<&'a ToolHeats>,
+    /// What's picked of what they carry.
+    item: &'a PickedItem,
+    queue: &'a [CraftView],
+    knows: Known<'a>,
+    creative: bool,
+}
+
+/// What the page that's `open` says, or none if what it's of is gone. What of
+/// it can't be any more (a part to look at, a tab with nothing in it now) is
+/// taken out of `open`.
+fn page_view(content: &Content, has: &Has, open: &mut Page) -> Option<PageView> {
+    let &Has {
+        inventory,
+        knows,
+        creative,
+        ..
+    } = has;
+    let about = open.tab == Tab::About;
+    let mut view = match &open.at {
+        Looking::Carried => {
+            let preview = &mut open.preview;
+            carried_page(content, inventory, has.worn, has.heats, has.item, preview)
+        }
+        Looking::Making(id) if !creative => {
+            let make = &mut open.make;
+            making_page(content, inventory, knows, id, make, has.queue, about)
+        }
+        Looking::Catalog(item) if creative => catalog_page(content, inventory, *item),
+        Looking::Item(item) => item_page(content, inventory, *item),
+        Looking::Nothing | Looking::Making(_) | Looking::Catalog(_) => None,
+    }?;
+    let Some(item) = view.slot.item else {
+        return Some(view);
+    };
+    let lookup = Lookup::of(content, knows, item);
+    view.tabs = lookup.tabs(content, matches!(open.at, Looking::Making(_)));
+    if about {
+        return Some(view);
+    }
+    if !view.tabs.iter().any(|(tab, _)| *tab == open.tab) {
+        // Its recipes are gone, so the page is what it was without.
+        open.tab = Tab::About;
+        return page_view(content, has, open);
+    }
+    // What it's like is on the tab before.
+    Some(PageView {
+        tabs: view.tabs,
+        tab: open.tab,
+        slot: view.slot,
+        entry: view.entry,
+        name: view.name,
+        line: view.line,
+        recipes: lookup.views(content, inventory, open.tab, &open.whole, creative),
+        ..default()
+    })
+}
+
 /// Keeps the page in step with what's picked and what the player carries.
 fn show_page(
     mut guard: Guard,
@@ -375,6 +440,7 @@ fn show_page(
     >,
     mut pages: Query<(Entity, &PageNodes, &mut Shown, &mut ScrollPosition)>,
     pressed: Query<Entity, With<Pressed>>,
+    pointers: Option<Res<PointerState>>,
     mut pending: Local<bool>,
     mut queued: Local<(usize, u64)>,
     mut hot: Local<Vec<ItemState>>,
@@ -382,6 +448,15 @@ fn show_page(
     let Some((inventory, heats, worn, mode)) = player.map(|player| player.into_inner()) else {
         return;
     };
+    if let Some((tool, before)) = &page.puts_together {
+        let new = (inventory.entries().iter()).find(|stack| {
+            stack.item == *tool && stack.data.copy.is_some_and(|copy| !before.contains(&copy))
+        });
+        if let Some(new) = new {
+            item.0 = Some(new.clone());
+            page.puts_together = None;
+        }
+    }
     let picks = page.is_changed() || item.is_changed();
     // The jobs in the queue get on all the time, but that's all that counts.
     let repairs = queued_repairs(&queue.0).map(|(_, count)| u64::from(count));
@@ -403,13 +478,15 @@ fn show_page(
         || (page.at == Looking::Carried && cooled)
         || mode.as_ref().is_some_and(|mode| mode.is_changed());
     for (entity, nodes, mut shown, mut scroll) in &mut pages {
-        // A button held down stays to be let go of, unless what it's about
-        // isn't what's picked any more.
-        let mut held = false;
-        for button in &pressed {
-            held |= (guard.parents.iter_ancestors(button))
-                .any(|node| [entity, nodes.head, nodes.foot].contains(&node));
-        }
+        // A button held down stays to be let go of, as does a slot, which isn't
+        // one, unless what it's about isn't what's picked any more.
+        let pointed_at = (pointers.iter())
+            .flat_map(|state| state.pointer_buttons.values())
+            .flat_map(|state| state.pressing.keys().copied());
+        let held = (pressed.iter().chain(pointed_at)).any(|pressed| {
+            (guard.parents.iter_ancestors(pressed))
+                .any(|node| [entity, nodes.head, nodes.foot].contains(&node))
+        });
         if !(changed || *pending || shown.0.is_none()) {
             continue;
         }
@@ -417,27 +494,18 @@ fn show_page(
         if *pending {
             continue;
         }
-        let creative = mode.as_ref().is_some_and(|mode| mode.is_creative());
-        let heats = heats.as_deref();
-        let knows = book_known(&known, mode.as_deref());
-        // What these leave out of it is only what can't be any more.
+        // What this leaves out of it is only what can't be any more.
         let open = page.bypass_change_detection();
-        let worn = worn.as_deref();
-        let view = match &open.at {
-            Looking::Carried => {
-                let preview = &mut open.preview;
-                carried_page(&content, &inventory, worn, heats, &item, preview)
-            }
-            Looking::Making(id) if !creative => {
-                let about = open.tab == Tab::About;
-                let make = &mut open.make;
-                making_page(&content, &inventory, knows, id, make, &queue.0, about)
-            }
-            Looking::Catalog(item) if creative => catalog_page(&content, &inventory, *item),
-            Looking::Item(item) => item_page(&content, &inventory, *item),
-            Looking::Nothing | Looking::Making(_) | Looking::Catalog(_) => None,
+        let has = Has {
+            inventory: &inventory,
+            worn: worn.as_deref(),
+            heats: heats.as_deref(),
+            item: &item,
+            queue: &queue.0,
+            knows: book_known(&known, mode.as_deref()),
+            creative: mode.as_ref().is_some_and(|mode| mode.is_creative()),
         };
-        let Some(mut view) = view else {
+        let Some(view) = page_view(&content, &has, open) else {
             // What it was of is gone.
             if page.at != Looking::Nothing {
                 page.go_back(&mut item);
@@ -445,32 +513,6 @@ fn show_page(
             }
             continue;
         };
-        let of = view.slot.item;
-        if let Some(item) = of {
-            let lookup = Lookup::of(&content, knows, item);
-            view.tabs = lookup.tabs(&content, matches!(page.at, Looking::Making(_)));
-            if !view.tabs.iter().any(|(tab, _)| *tab == page.tab) {
-                // Its recipes are gone, so the page is what it was without.
-                page.tab = Tab::About;
-                *pending = true;
-                continue;
-            }
-            view.tab = page.tab;
-            if view.tab != Tab::About {
-                let recipes = lookup.views(&content, &inventory, view.tab, &page.whole, creative);
-                // What it's like is on the tab before.
-                view = PageView {
-                    tabs: view.tabs,
-                    tab: view.tab,
-                    slot: view.slot,
-                    entry: view.entry,
-                    name: view.name,
-                    line: view.line,
-                    recipes,
-                    ..default()
-                };
-            }
-        }
         let was = page.bypass_change_detection().scroll.take();
         if shown.0.as_ref() == Some(&view) {
             if let Some(was) = was {
@@ -616,6 +658,14 @@ fn act(
                 && !item.is(tool)
             {
                 item.0 = Some(tool.clone());
+            }
+            if let PartsChange::Assemble { item, parts } = change
+                && let Some(player) = &player
+            {
+                let items: Vec<ItemState> = parts.iter().map(|part| part.item).collect();
+                let there = player.0.entries().iter().filter_map(|s| s.data.copy);
+                page.puts_together =
+                    (content.assembled(*item, &items)).map(|tool| (tool, there.collect()));
             }
             // What came off is offered where what was clicked was.
             guard.ignore_second_click(Pane::Page, false);

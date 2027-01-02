@@ -100,12 +100,15 @@ struct ShownStat {
     warns: Option<StatWarns>,
 }
 
+/// What health is called, which no mod defines.
+pub const HEALTH_NAME: &str = "Health";
+
 /// The stats with a bar, in order: health, then each the content defines.
 fn stat_bars(theme: &UiTheme, content: &Content) -> Vec<ShownStat> {
     let health = ShownStat {
         hide_when_full: false,
         id: HEALTH.to_string(),
-        name: "Health".to_string(),
+        name: HEALTH_NAME.to_string(),
         color: theme.health,
         warns: content.health_warns(),
     };

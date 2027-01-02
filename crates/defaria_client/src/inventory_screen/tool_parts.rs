@@ -12,7 +12,7 @@ use defaria_core::{
     durability,
     inventory::{Inventory, ItemStack},
     tool_heat::ToolHeats,
-    tool_parts::{self, PartsChange, Refused},
+    tool_parts::{self, PartsChange, Refused, part_on},
 };
 
 /// The most ways of putting something together that are listed.
@@ -304,24 +304,6 @@ fn difference(content: &Content, before: &ItemStack, after: &ItemStack) -> Vec<S
             Some(format!("{}: {was} to {}", row.now.name, row.now.text))
         })
         .collect()
-}
-
-/// The part `tool` has where one of `part`'s kind goes, as worn as it is.
-pub fn fitted_like(content: &Content, tool: &ItemStack, part: ItemState) -> Option<ItemStack> {
-    let kind = content.item_state(part)?.item;
-    let parts = content.parts(tool.item);
-    let index = parts.iter().position(|place| place.item == kind)?;
-    part_on(content, tool, index)
-}
-
-/// Part `index` of `tool`, as worn as it is.
-pub fn part_on(content: &Content, tool: &ItemStack, index: usize) -> Option<ItemStack> {
-    let mut part = ItemStack::one(content.part(tool.item, index)?);
-    if content.parts(tool.item)[index].wears {
-        part.data.table = tool.data.table.clone();
-        part.data.wear = tool.data.wear;
-    }
-    Some(part)
 }
 
 #[cfg(test)]

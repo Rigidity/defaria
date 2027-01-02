@@ -161,19 +161,49 @@ fn groups_and_rows_read_well() {
     assert_eq!(group_name("fuel_burning"), "Fuel burning");
     let content = fixture();
     let ways = ways(content, content.recipe(STICKS).unwrap());
-    let part = |icon: &str, number: &str, text: &str| {
+    let part = |icon: &str, count: u32, text: &str| {
         let item = (content.item(icon).unwrap()).state(&[("wood", "fixture:oak")]);
         Part {
             text: text.to_owned(),
             items: Vec::from_iter(item),
-            number: number.to_owned(),
-            fluid: None,
+            count: Some(count),
+            ..default()
         }
     };
     assert_eq!(ways.len(), 1);
     assert!(ways[0].machines.is_empty());
-    assert_eq!(ways[0].gives, [part("fixture:stick", "4", "4 Oak Stick")]);
-    assert_eq!(ways[0].takes, [part("fixture:planks", "2", "2 Oak Planks")]);
+    assert_eq!(ways[0].gives, [part("fixture:stick", 4, "4 Oak Stick")]);
+    assert_eq!(ways[0].takes, [part("fixture:planks", 2, "2 Oak Planks")]);
+}
+
+/// A count that's all there is to say is a number; what's up to chance, or
+/// isn't used up, is said.
+#[test]
+fn counts_are_said_when_theres_more_to_them() {
+    let content = defaria_core::testing::test_content(&[(
+        "recipes/sort.json5",
+        r#"{ tags: "hand", time: 1,
+             inputs: [{ item: "fixture:stone", count: 100 }, { item: "fixture:bucket", keep: true }],
+             outputs: [
+                 { item: "fixture:glass", count: 100 },
+                 { item: "fixture:lamp", count: [1, 3] },
+                 { item: "fixture:crate", chance: 0.25 },
+                 { item: "fixture:stone", count: 2, chance: 0.5 },
+             ] }"#,
+    )]);
+    let ways = ways(&content, content.recipe("test:sort").unwrap());
+    let said = |parts: &[Part]| -> Vec<(Option<u32>, String)> {
+        (parts.iter())
+            .map(|part| (part.count, part.note.clone()))
+            .collect()
+    };
+    let number = |count| (Some(count), String::new());
+    let note = |note: &str| (None, note.to_owned());
+    assert_eq!(said(&ways[0].takes), [number(100), note("1, kept")]);
+    assert_eq!(
+        said(&ways[0].gives),
+        [number(100), note("1-3"), note("25%"), note("2, 50%")]
+    );
 }
 
 /// Whether `way` is one of the machine called `name`.

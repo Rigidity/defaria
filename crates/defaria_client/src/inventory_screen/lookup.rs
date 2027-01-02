@@ -211,9 +211,8 @@ impl<'a> Lookup<'a> {
                 .unwrap_or(first),
         };
         // Whole numbers go on the slot, as they do everywhere.
-        let count = part.number.parse().ok();
         let stack = ItemStack {
-            count: count.unwrap_or(1),
+            count: part.count.unwrap_or(1),
             ..ItemStack::one(shown)
         };
         let several = (part.items.len() > 1).then(|| format!("Any of: {}", part.text));
@@ -224,10 +223,7 @@ impl<'a> Lookup<'a> {
         Cell {
             slot: Some((slot, Act::See(shown))),
             swatch: None,
-            text: match count {
-                Some(_) => String::new(),
-                None => part.number.clone(),
-            },
+            text: part.note.clone(),
         }
     }
 }

@@ -10,6 +10,8 @@ use bevy::prelude::Reflect;
 
 pub const CHARGE: &str = "stored_joules";
 pub const CAPACITY: &str = "cell_capacity";
+/// What a tool draws from its cell while it works, in watts, as a stat of it.
+pub const WORK_WATTS: &str = "work_watts";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Cell {
@@ -106,7 +108,7 @@ pub fn spend(content: &Content, worn: &mut Worn, cost: u32) -> bool {
 }
 
 pub fn hit_cost(content: &Content, item: Option<ItemState>, seconds: f32) -> u32 {
-    item.and_then(|id| content.item_state(id)?.stat("work_watts"))
+    item.and_then(|id| content.item_state(id)?.stat(WORK_WATTS))
         .map_or(0, |watts| (watts * seconds).ceil() as u32)
 }
 

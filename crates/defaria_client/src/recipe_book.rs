@@ -379,8 +379,10 @@ pub struct Part {
     pub text: String,
     /// Every item that it can be: the first is its icon.
     pub items: Vec<ItemState>,
-    /// How many of them, as it's said beside one: "2", "1-3", "25%".
-    pub number: String,
+    /// How many of them, where that's all there is to say.
+    pub count: Option<u32>,
+    /// How many otherwise, as it's said beside one: "1-3", "25%", "1, kept".
+    pub note: String,
     /// The fluid it is, by its block's id.
     pub fluid: Option<String>,
 }
@@ -391,14 +393,15 @@ impl Part {
     }
 }
 
-/// How many of an output there are, beside its icon.
-fn output_number(output: &ItemOutput) -> String {
+/// How many of an output there are, beside its icon, where that's up to
+/// chance.
+fn output_note(output: &ItemOutput) -> Option<String> {
     let count = range(output.min, output.max);
     let chance = || format!("{}%", (output.chance * 100.0).round());
     match (output.chance < 1.0, output.max > 1) {
-        (false, _) => count,
-        (true, false) => chance(),
-        (true, true) => format!("{count}, {}", chance()),
+        (false, _) => (output.min != output.max).then_some(count),
+        (true, false) => Some(chance()),
+        (true, true) => Some(format!("{count}, {}", chance())),
     }
 }
 
@@ -427,12 +430,16 @@ impl Way {
 /// its own heat.
 fn gives(content: &Content, recipe: &Recipe, fuel: bool) -> Vec<Part> {
     let outputs = recipe.outputs.iter().map(|output| match output {
-        RecipeOutput::Item(output) => Part {
-            text: output_text(content, output),
-            items: vec![output.item],
-            number: output_number(output),
-            fluid: None,
-        },
+        RecipeOutput::Item(output) => {
+            let note = output_note(output);
+            Part {
+                text: output_text(content, output),
+                items: vec![output.item],
+                count: note.is_none().then_some(output.max),
+                note: note.unwrap_or_default(),
+                fluid: None,
+            }
+        }
         RecipeOutput::Fluid { fluid, amount } => Part {
             text: format!("{} {}", format_fluid(*amount), fluid_name(content, fluid)),
             fluid: Some(fluid.clone()),
@@ -453,8 +460,8 @@ fn gives(content: &Content, recipe: &Recipe, fuel: bool) -> Vec<Part> {
         Part {
             text: format!("Repairs {}", name.unwrap_or_default()),
             items: repair.items.clone(),
-            number: format!("mended {}%", (repair.share * 100.0).round()),
-            fluid: None,
+            note: format!("mended {}%", (repair.share * 100.0).round()),
+            ..default()
         }
     });
     outputs.chain(repairs).collect()
@@ -472,9 +479,10 @@ fn way(content: &Content, recipe: &Recipe, machine: Option<(&MachineRecipes, boo
                 takes.push(Part {
                     text: format!("{count} {}{kept}", input_name(content, items)),
                     items: items.clone(),
-                    number: match *keep {
+                    count: (!keep).then_some(*count),
+                    note: match *keep {
                         true => format!("{count}, kept"),
-                        false => count.to_string(),
+                        false => String::new(),
                     },
                     fluid: None,
                 });

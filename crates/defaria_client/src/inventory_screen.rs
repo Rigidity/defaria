@@ -17,6 +17,7 @@
 //!   [`lookup`] the recipes they're part of.
 //! - [`worn`]: what the player wears, over what they carry.
 //! - [`trash`]: destroying the picked item, once the player confirms it.
+//! - [`second_click`]: what keeps a double click from doing more than one.
 
 pub mod attributes;
 pub mod carried;
@@ -31,6 +32,7 @@ pub mod outcome;
 pub mod page;
 pub mod screen;
 pub mod search;
+pub mod second_click;
 pub mod tool_parts;
 pub mod trash;
 pub mod worn;
@@ -50,6 +52,7 @@ impl Plugin for InventoryScreenPlugin {
             crafting::CraftingPlugin,
             page::PagePlugin,
             trash::TrashPlugin,
+            second_click::SecondClickPlugin,
             worn::WornPlugin,
         ));
     }

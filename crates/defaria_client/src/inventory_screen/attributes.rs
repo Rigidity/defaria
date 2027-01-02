@@ -7,18 +7,23 @@
 //! They're of what the engine itself reads from an item's file, so another
 //! mod's tools, food and wires have them without saying anything.
 
+use std::cmp::Ordering;
+
 use defaria_core::{
     content::{Content, FULL_FLUID, ItemState, Solver, ToolStats},
-    crafting::input_name,
+    crafting::shared_name,
     durability,
     inventory::{Inventory, ItemStack},
-    portable::{CAPACITY, Cell, lift_of},
+    portable::{CAPACITY, Cell, WORK_WATTS, lift_of},
+    stats::HEALTH,
+    tool_parts::part_on,
 };
 
 use crate::ui::format::{format_energy, format_power, format_weight};
-use crate::ui::{fluid_name, format_fluid};
-
-use super::tool_parts::part_on;
+use crate::{
+    stats_hud::HEALTH_NAME,
+    ui::{fluid_name, format_fluid},
+};
 
 /// The one attribute everything has.
 const WEIGHT: &str = "Weight";
@@ -130,7 +135,7 @@ pub fn attributes(content: &Content, stack: &ItemStack) -> Vec<Attribute> {
         };
         all.push(Attribute::new("Uses left", uses as f32, text, More));
     }
-    if let Some(watts) = info.stat("work_watts") {
+    if let Some(watts) = info.stat(WORK_WATTS) {
         all.push(Attribute::new(
             "Power used",
             watts,
@@ -163,7 +168,11 @@ pub fn attributes(content: &Content, stack: &ItemStack) -> Vec<Attribute> {
     }
     if let Some(food) = &item.food {
         for (stat, amount) in &food.feeds {
-            let name = (content.stat(stat)).map_or("Health", |stat| stat.name.as_str());
+            let name = match content.stat(stat) {
+                Some(stat) => stat.name.as_str(),
+                None if stat == HEALTH => HEALTH_NAME,
+                None => continue,
+            };
             all.push(Attribute {
                 key: Key::Feeds(stat.to_string()),
                 name: name.to_owned(),
@@ -301,11 +310,12 @@ pub fn part_attributes(
                     .is_none_or(|other| other.text != attribute.text)
             })
     });
-    // Of any material: "any Axe" is an Axe.
-    let tool = content.item_of(tool)?;
-    let states = tool.first_state..tool.first_state + tool.state_count;
-    let name = input_name(content, &states.map(ItemState).collect::<Vec<_>>());
-    let name = name.strip_prefix("any ").unwrap_or(&name).to_owned();
+    // Of any material, or as it is if they've no name in common.
+    let any = content.item_of(tool)?;
+    let names: Vec<&str> = (any.first_state..any.first_state + any.state_count)
+        .filter_map(|state| content.item_name(ItemState(state)))
+        .collect();
+    let name = shared_name(&names).or_else(|| content.item_name(tool).map(str::to_owned))?;
     Some((name, own))
 }
 
@@ -314,11 +324,23 @@ pub fn part_attributes(
 pub struct Numbers {
     pub title: String,
     pub rows: Vec<Compared>,
+    /// Which copy of a tool has the part that a loose one is beside.
+    pub beside: Option<u64>,
 }
 
-/// What a loose part is like on a tool, if it's one: beside the other that's
-/// on a tool the player carries, or if none has another, on one they carry or
-/// else the first there is.
+/// Which of two is better: by the first number, which matters most, and if
+/// they're as good by that, by the next.
+fn better(a: &[Attribute], b: &[Attribute]) -> Ordering {
+    let worths = a
+        .iter()
+        .zip(b)
+        .map(|(a, b)| a.worth().total_cmp(&b.worth()));
+    worths.fold(Ordering::Equal, Ordering::then)
+}
+
+/// What a loose part is like on a tool, if it's one: beside the best other
+/// that's on a tool the player carries, or if none has another, on one they
+/// carry or else the first there is.
 fn part_numbers(content: &Content, inventory: &Inventory, part: &ItemStack) -> Option<Numbers> {
     let places: Vec<(ItemState, usize)> = content.part_of(part.item).collect();
     let kind = |item: ItemState| content.item_state(item).map(|info| info.item);
@@ -330,18 +352,21 @@ fn part_numbers(content: &Content, inventory: &Inventory, part: &ItemStack) -> O
             at.map(move |&(_, index)| (tool, index))
         })
         .collect();
-    let beside = (carried.iter()).find_map(|&(tool, index)| {
-        let had = part_on(content, tool, index)?;
-        (had.item != part.item).then_some((tool, index, had))
-    });
+    let beside = (carried.iter())
+        .filter_map(|&(tool, index)| {
+            let had = part_on(content, tool, index)?;
+            let (_, was) = part_attributes(content, &had, (tool.item, index))?;
+            (had.item != part.item).then_some((tool, index, had, was))
+        })
+        .max_by(|(.., a), (.., b)| better(a, b));
+    let copy = beside.as_ref().and_then(|(tool, ..)| tool.data.copy);
     let (title, was, own) = match beside {
-        Some((tool, index, had)) => {
-            let place = (tool.item, index);
+        Some((tool, index, had, was)) => {
             let name = |stack: &ItemStack| content.item_name(stack.item).unwrap_or_default();
             (
                 format!("Beside the {} on your {}", name(&had), name(tool)),
-                part_attributes(content, &had, place)?.1,
-                part_attributes(content, part, place)?.1,
+                was,
+                part_attributes(content, part, (tool.item, index))?.1,
             )
         }
         None => {
@@ -354,6 +379,7 @@ fn part_numbers(content: &Content, inventory: &Inventory, part: &ItemStack) -> O
     (!own.is_empty()).then(|| Numbers {
         title,
         rows: compare(&was, own),
+        beside: copy,
     })
 }
 
@@ -365,6 +391,7 @@ pub fn beside_worn(content: &Content, stack: &ItemStack, worn: &ItemStack) -> Nu
             content.item_name(worn.item).unwrap_or_default()
         ),
         rows: changes(&attributes(content, worn), attributes(content, stack)),
+        beside: None,
     }
 }
 
@@ -385,18 +412,17 @@ pub fn numbers(content: &Content, inventory: &Inventory, stack: &ItemStack) -> O
     let carried = (inventory.entries().iter())
         .filter(|other| kind(other.item) == kind(stack.item) && other.item != stack.item)
         .map(|other| (other, attributes(content, other)))
-        .max_by(|(_, a), (_, b)| {
-            let first = |all: &[Attribute]| all.first().map_or(0.0, Attribute::worth);
-            first(a).total_cmp(&first(b))
-        });
+        .max_by(|(_, a), (_, b)| better(a, b));
     Some(match carried {
         Some((other, was)) => Numbers {
             title: format!("Beside your {}", name(other)),
             rows: compare(&was, own),
+            beside: None,
         },
         None => Numbers {
             title: "What it's like".to_owned(),
             rows: compare(&[], own),
+            beside: None,
         },
     })
 }
