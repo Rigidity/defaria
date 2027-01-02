@@ -1,0 +1,55 @@
+# cargo headless scenarios/milestones.txt --radius 4
+mods trial-mods
+camera 48.5 84 44.5 0 -90
+settle
+time set noon
+fill 45 80 41 51 80 47 soil[turf=fern_grass]
+fill 45 81 41 51 86 47 air
+fill 48 81 44 48 81 44 honeybell
+wait 5
+hold MouseLeft 1
+wait 4
+hold MouseLeft 5
+wait 4
+fill 48 80 44 48 80 44 growing_bed[kind=loam]
+fill 48 81 44 48 81 44 crop_honeybell[stage=young]
+wait 6
+hold MouseRight 1
+wait 5
+hold MouseLeft 5
+wait 6
+quests # wild flower and immature crop
+fill 48 81 44 48 81 44 crop_honeybell[stage=ripe]
+wait 5
+hold MouseRight 1
+wait 6
+quests # harvest
+screenshot target/scenarios/milestones/harvest.png
+wait 1
+camera 48.5 84 44.5 0 10 # aim away from the sprout to analyse the ingot
+hotbar 1 ingot
+wait 5
+hold MouseRight 1
+wait 5
+camera 48.5 84 44.5 0 -90
+give silven_plate 1
+wait 5
+fill 48 81 44 48 81 44 stone[rock=saltstone]
+hotbar 1 pickaxe[head=veyrite]
+wait 5
+hold MouseLeft 5
+wait 6
+quests # plate and plain rock
+fill 48 81 44 48 81 44 stone[rock=saltstone,ore=silven]
+wait 5
+hold MouseLeft 5
+wait 6
+quests # all three
+hold KeyJ 1
+wait 5
+cursor 330 400
+wait 2
+scroll -10
+wait 5
+screenshot target/scenarios/milestones/log.png
+wait 1

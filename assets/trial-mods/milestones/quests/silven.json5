@@ -1,0 +1,9 @@
+{
+  line: "Optional milestones",
+  title: "Light Cargo",
+  text: "Mine Silven ore and collect a Silven Plate. Split the ore by hand or run it through a Separator.",
+  goals: [
+    { mine: { block: "defaria:stone", when: { ore: "defaria:silven" } }, text: "Mine Silven ore" },
+    { have: "defaria:silven_plate", text: "Carry a Silven Plate" },
+  ],
+}
