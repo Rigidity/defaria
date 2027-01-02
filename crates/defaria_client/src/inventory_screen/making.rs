@@ -29,7 +29,7 @@ use super::{
 use crate::ui::ItemSlot;
 use defaria_core::{
     content::{Content, ItemState, Recipe, RecipeInput},
-    crafting::{self, Craftable, MAX_REQUEST, craftable_items, input_name},
+    crafting::{self, CraftView, Craftable, MAX_JOBS, MAX_REQUEST, craftable_items, input_name},
     durability,
     inventory::{Inventory, ItemStack},
     net::ClientMessage,
@@ -37,31 +37,23 @@ use defaria_core::{
     recipe_knowledge::Known,
 };
 
-/// The hand recipe the player picked, by its id.
+/// The state and way last picked for each item in this world, by the recipe.
 #[derive(Resource, Debug, Clone, Default, PartialEq, Eq)]
-pub struct PickedRecipe {
-    pub current: Option<String>,
-    /// Last chosen state and way for each item in this world.
-    by_item: ByKind<String>,
-}
+pub struct RecipePicks(ByKind<String>);
 
-impl PickedRecipe {
-    pub(super) fn pick(&mut self, content: &Content, id: &str) {
-        self.current = Some(id.to_owned());
+impl RecipePicks {
+    pub fn pick(&mut self, content: &Content, id: &str) {
         if let Some(item) = content
             .recipe(id)
             .and_then(Recipe::makes)
             .and_then(|state| content.item_of(state))
         {
-            self.by_item.insert(item.first_state, id.to_owned());
+            self.0.insert(item.first_state, id.to_owned());
         }
     }
 
     pub(super) fn for_item(&self, first_state: u32) -> Option<&str> {
-        self.by_item
-            .get(&first_state)
-            .or(self.current.as_ref())
-            .map(String::as_str)
+        self.0.get(&first_state).map(String::as_str)
     }
 }
 
@@ -198,20 +190,22 @@ fn variants(content: &Content, have: &Have, picked: &Recipe, known: Known) -> Ve
     choice_rows(content, state, &variants)
 }
 
-/// The page of the picked recipe's outcome, or none if it isn't known any
-/// more. There's `room` for so many more jobs in the queue. Without `about`,
-/// for a tab of recipes, it's only what it's of.
+/// The page of what recipe `id` makes, or none if it isn't known any more,
+/// with what's on `queue` already. Without `about`, for a tab of recipes,
+/// it's only what it's of.
 pub fn making_page(
     content: &Content,
     inventory: &Inventory,
     known: Known,
-    picked: &PickedRecipe,
+    id: &str,
     choice: &mut MakeChoice,
-    room: usize,
+    queue: &[CraftView],
     about: bool,
 ) -> Option<PageView> {
-    let id = picked.current.as_ref().filter(|id| known.allows(id))?;
-    let recipe = content.recipe(id)?;
+    let recipe = content.recipe(id).filter(|_| known.allows(id))?;
+    // What's queued already mends first, and this what's left then.
+    let after = repaired(content, inventory, recipe, queue);
+    let inventory = after.as_ref().unwrap_or(inventory);
     let item = choice.last_worn.shown(content, inventory, recipe)?;
     let worn = crafting::most_worn(content, inventory, recipe);
     let head = PageView {
@@ -253,7 +247,8 @@ pub fn making_page(
     let mut kept = Vec::new();
     if !keep.is_empty() {
         let takes = ingredients(content, &hand_ways(content, recipe, known), known);
-        kept.extend(keep.iter().copied().filter(|item| takes.contains(item)));
+        let there = |item: &ItemState| takes.contains(item) && count(*item) > 0;
+        kept.extend(keep.iter().copied().filter(there));
     }
     let only_kept = !kept.is_empty();
     if most > 0 {
@@ -299,16 +294,27 @@ pub fn making_page(
                     tone: Tone::Bad,
                     ..keeping(item)
                 },
-                None => Row {
-                    icon: needed.icon,
-                    count: Some(needed.count.to_string()),
-                    name: needed.name.clone(),
-                    note: needed.note(),
-                    tone: needed.tone(),
-                    act: needed.icon.map(Act::See),
-                    tooltip: Some("Click for its page.".into()),
-                    ..default()
-                },
+                None => {
+                    // Some of it may be there all the same, and seen.
+                    let unfit = (inventory.entries().iter())
+                        .find(|stack| needed.items.contains(&stack.item))
+                        .filter(|_| needed.held == 0 && !needed.made_first);
+                    let note = match unfit.map(|stack| stack.data.wear > 0) {
+                        Some(true) => "only worn, not used".to_owned(),
+                        Some(false) => "only filled, not used".to_owned(),
+                        None => needed.note(),
+                    };
+                    Row {
+                        icon: needed.icon,
+                        count: Some(needed.count.to_string()),
+                        name: needed.name.clone(),
+                        note,
+                        tone: needed.tone(),
+                        act: needed.icon.map(Act::See),
+                        tooltip: Some("Click for its page.".into()),
+                        ..default()
+                    }
+                }
             });
         }
     }
@@ -337,7 +343,7 @@ pub fn making_page(
         true => most.min(UNIQUE_BATCH),
         false => most,
     };
-    let fits = batch.parts.len() <= room;
+    let fits = batch.parts.len() <= MAX_JOBS.saturating_sub(queue.len());
     Some(PageView {
         about: content.item_about(item),
         choices,
@@ -412,6 +418,30 @@ fn ingredients(content: &Content, ways: &[&Recipe], known: Known) -> BTreeSet<It
     all
 }
 
+/// What the repairs in `queue` mend, once for each time.
+pub fn queued_repairs(queue: &[CraftView]) -> impl Iterator<Item = ItemState> {
+    (queue.iter().filter(|job| job.repair))
+        .flat_map(|job| std::iter::repeat_n(job.item, job.count as usize))
+}
+
+/// `inventory` once the `queue` has mended what `repair` is for, if it will.
+fn repaired(
+    content: &Content,
+    inventory: &Inventory,
+    repair: &Recipe,
+    queue: &[CraftView],
+) -> Option<Inventory> {
+    let mends = repair.repair.as_ref()?;
+    let times = (queued_repairs(queue))
+        .filter(|item| mends.items.contains(item))
+        .count();
+    let mut after = (times > 0).then(|| inventory.clone())?;
+    for _ in 0..times {
+        durability::repair(content, &mut after, &mends.items, mends.share);
+    }
+    Some(after)
+}
+
 /// What `times` of a repair mend, and how far, as the server does it.
 fn mended(content: &Content, inventory: &Inventory, repair: &Recipe, times: u32) -> Vec<Row> {
     let Some(mends) = &repair.repair else {
@@ -479,7 +509,8 @@ fn made(recipe: &Recipe, ledger: &Ledger, item: ItemState) -> String {
     range(least, most)
 }
 
-fn range(least: u32, most: u32) -> String {
+/// How many there are, where that's up to chance: "2", "1-3", "up to 3".
+pub fn range(least: u32, most: u32) -> String {
     match least {
         _ if least == most => most.to_string(),
         0 => format!("up to {most}"),
@@ -855,13 +886,6 @@ mod tests {
         inventory
     }
 
-    fn picked(id: &str) -> PickedRecipe {
-        PickedRecipe {
-            current: Some(id.to_owned()),
-            ..default()
-        }
-    }
-
     /// The page of recipe `id`, as `choice` has it.
     fn page(
         content: &Content,
@@ -870,7 +894,7 @@ mod tests {
         id: &str,
         choice: &mut MakeChoice,
     ) -> PageView {
-        making_page(content, inventory, known, &picked(id), choice, 64, true).unwrap()
+        making_page(content, inventory, known, id, choice, &[], true).unwrap()
     }
 
     fn asks(recipe: &str, count: u32, keep: &[ItemState]) -> ClientMessage {
@@ -981,6 +1005,10 @@ mod tests {
         };
         let all = vec![asks("test:b", 3, &[]), asks("test:a", 2, &[])];
         assert_eq!(asked(&view), ("Make 10".to_owned(), all));
+        assert_eq!(
+            choice.amount, 5,
+            "fewer starts from as many as there can be"
+        );
 
         choice.keep.insert(lamp);
         let view = page(&content, &inventory, Known::All, "test:b", &mut choice);
@@ -1150,6 +1178,20 @@ mod tests {
             .map(|(way, _)| way.id.as_str())
             .collect();
         assert_eq!(by, ["test:c", "test:b"]);
+        // So that's what it says goes first, and not what was picked.
+        let view = page(
+            &content,
+            &inventory,
+            Known::All,
+            "test:a",
+            &mut MakeChoice::default(),
+        );
+        let first = (view.choices.iter().find(|row| row.label == "Use first")).unwrap();
+        let said: Vec<_> = (first.choices.iter())
+            .map(|choice| (&choice.act, choice.selected))
+            .collect();
+        let act = |id: &str| Act::Recipe(id.to_owned());
+        assert_eq!(said, [(&act("test:b"), false), (&act("test:c"), true)]);
     }
 
     /// What's short is only what the player has to find: not what could be
@@ -1235,6 +1277,69 @@ mod tests {
         let view = page(content, &inventory, Known::All, id, &mut choice);
         let twice = format!(" Stone Pickaxe (Handle: Oak), 0 to {uses} of {uses} uses left");
         assert_eq!(lines(&view, "Gives"), [twice]);
+
+        // One that's queued is counted in, and with enough there's no more to.
+        let queued = |count| CraftView {
+            id: 1,
+            item: of("fixture:oak", 0.0).item,
+            count,
+            max_count: count,
+            making: of("fixture:oak", 0.0).item,
+            ticks: 0,
+            total: 20,
+            ticks_left: 20,
+            weight_to_free: None,
+            repair: true,
+        };
+        let mut after = |count| {
+            choice.amount = 1;
+            let queue = [queued(count)];
+            making_page(
+                content,
+                &inventory,
+                Known::All,
+                id,
+                &mut choice,
+                &queue,
+                true,
+            )
+            .unwrap()
+        };
+        let next = format!(
+            " Stone Pickaxe (Handle: Oak), {} to {uses} of {uses} uses left",
+            uses / 2
+        );
+        assert_eq!(lines(&after(1), "Gives"), [next]);
+        let Foot::Make { make, says, .. } = after(3).foot else {
+            panic!("it's mended here");
+        };
+        assert_eq!((make, says.as_str()), (None, "Nothing left to mend."));
+    }
+
+    /// Something kept that's all gone is missing as anything else is, and a
+    /// worn part that's there is why there's none.
+    #[test]
+    fn whats_missing_says_what_it_is_short_of() {
+        let stone = fixture().default_item("fixture:stone").unwrap();
+        let mut choice = MakeChoice::default();
+        choice.keep.insert(stone);
+        let view = page(fixture(), &carrying(9, 0), Known::All, PICKAXE, &mut choice);
+        let uses = lines(&view, "Uses");
+        assert!(uses.contains(&"3 Stone, none".to_owned()), "{uses:?}");
+
+        let content = defaria_core::testing::test_content(&[(
+            "recipes/a.json5",
+            r#"{ tags: "hand", inputs: [{ item: "fixture:saw_chain" }],
+                 outputs: [{ item: "fixture:lamp" }], time: 1 }"#,
+        )]);
+        let mut chain = ItemStack::one(content.default_item("fixture:saw_chain").unwrap());
+        chain.data.wear = 1;
+        let mut inventory = Inventory::new();
+        inventory.add(&content, chain);
+        let choice = &mut MakeChoice::default();
+        let view = page(&content, &inventory, Known::All, "test:a", choice);
+        let uses = lines(&view, "Uses");
+        assert!(uses[0].ends_with(", only worn, not used"), "{uses:?}");
     }
 
     /// Of what doesn't stack, All makes only ten, as Shift does, but the

@@ -202,7 +202,7 @@ fn click_entry(
         .is_ok_and(|up| lists.contains(up.parent()))
     {
         picks.pick(&content, entry.stack.item);
-        page.open(Looking::Catalog);
+        page.open(Looking::Catalog(entry.stack.item));
     }
 }
 

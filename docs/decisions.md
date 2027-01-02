@@ -3,6 +3,28 @@
 Choices made deliberately simple for now, with what's wrong with them and
 what should replace them. Newest first.
 
+## Crafting asks for a result, which the client splits by recipe (2027-01-01)
+
+**Context.** Several hand recipes can make the same thing: a metal's chunks
+come out of its ore in any rock. Players think of the chunks, not of which
+ore they have how many of.
+
+**Decision.** An item's page uses every known recipe for exactly that item
+together, the one under **Use first** before the others, and says what all
+that takes and gives. A click on an ingredient leaves it alone. The client
+plans this (`inventory_screen::outcome`, with the server's own planner) and
+sends a `ClientMessage::Craft` for each recipe it takes, with the ingredients
+to `keep` (at most `MAX_KEEP`).
+
+**What's wrong with it.** Requests sent together aren't one job: if the
+second is refused (the queue's full), the first is still made. What an
+ingredient that's made first is made of is load order, but for what's kept.
+
+**What should replace it.** One request for a result, planned by the server.
+
+**When to revisit.** When a mod has many ways to make one thing, or players
+want the queue to show one job for it.
+
 ## An item's page says its numbers in the engine's words (2027-01-01)
 
 **Context.** An item's page in the inventory shows what it's like in
@@ -14,18 +36,15 @@ something the engine itself reads from an item's file (a tool's damage and
 heat, food, wear, a conduit's rate), with its name, its unit and which way is
 better. So another mod's items have them without saying anything, and none
 names a mod's content. A part's are those of the tool it goes on that another
-material there would change. Crafting asks for a result, and the client
-works out which recipes make it and sends the server a request for each.
+material there would change.
 
 **What's wrong with it.** The names can't be changed or translated by a mod,
 as the rest of the interface's words can't. A stat only a mod's scripts read
-isn't shown, nor can a mod hide a number or say that less is better. Requests
-sent together aren't one job: if the second is refused (the queue's full),
-the first is still made.
+isn't shown, nor can a mod hide a number or say that less is better.
 
 **What should replace it.** A kind of file for stats, which says what one is
 called, its unit, which way is better and where it shows, for the engine's own
-stats as well. And one request for a result, planned by the server.
+stats as well.
 
 **When to revisit.** When a mod's item has a number of its own that players
 should compare, or with translations.
@@ -1582,9 +1601,9 @@ like the queue's weight prompt, cancellation and time labels, live in
 the client until the UI has a shared catalogue of translatable strings.
 
 **What's wrong with it.**
-- Which recipe makes a missing ingredient is load order, not the
-  player's choice: with two ways to make sticks, the first that works is
-  used, even if the player would rather keep its ingredients.
+- Which recipe makes a missing ingredient is load order: with two ways to
+  make sticks, the first that works is used, unless the player keeps its
+  ingredients on the page.
 - The planner is a depth-first search with a budget (12 deep, 20,000
   recipes tried a plan), not an optimiser: it can miss a plan that
   exists when the first ingredients it picks starve a later input.
@@ -1599,8 +1618,8 @@ the client until the UI has a shared catalogue of translatable strings.
 - The base game's torch (a stick and leaves) stands in until the game
   has a fuel to make one from.
 
-**What should replace it.** Recipe choice (a preferred recipe per item,
-or one the player picks from the tooltip), a saved queue, known
+**What should replace it.** A preferred recipe for each ingredient, a saved
+queue, known
 recipes kept per player, and conditions on hand recipes (a block within
 reach) once the content needs them.
 

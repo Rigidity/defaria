@@ -48,10 +48,10 @@ impl Plugin for CarriedPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<PickedItem>()
             .register_type::<SortButton>()
-            .register_type::<ItemButton>()
+            .register_type::<PutButton>()
             .add_observer(pick_item)
             .add_observer(choose_sort)
-            .add_observer(use_picked)
+            .add_observer(put_picked)
             .add_systems(OnEnter(GameState::Playing), forget_pick)
             // After the screen spawns, so it opens showing the pick.
             .add_systems(Update, show_picked.after(ListSystems))
@@ -75,20 +75,11 @@ impl PickedItem {
     }
 }
 
-/// What the picked item's buttons do with it.
-#[derive(Reflect, Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ItemUse {
-    /// Throw it into the world.
-    Drop,
-    /// Put it in the machine whose menu it is.
-    Put,
-}
-
-/// One of the picked item's buttons: for one of it, or for all.
+/// A button that puts the picked item in the machine whose menu it is: one
+/// of it, or all.
 #[derive(Component, Reflect, Debug, Clone, Copy, PartialEq, Eq)]
 #[reflect(Component)]
-pub struct ItemButton {
-    pub does: ItemUse,
+pub struct PutButton {
     pub all: bool,
 }
 
@@ -239,10 +230,9 @@ fn picked_row(bottom: &mut ChildSpawnerCommands, theme: &UiTheme) {
                 ..line(auto())
             };
             row.spawn(buttons).with_children(|row| {
-                let does = ItemUse::Put;
-                row.spawn((ItemButton { does, all: false }, button(theme, "Put 1")));
+                row.spawn((PutButton { all: false }, button(theme, "Put 1")));
                 // What a machine's menu is for.
-                let all = ItemButton { does, all: true };
+                let all = PutButton { all: true };
                 row.spawn((all, Prominent, button(theme, "Put all")));
             });
         });
@@ -421,10 +411,10 @@ fn show_picked(
     }
 }
 
-/// The picked item's buttons ask the server to drop it or put it in.
-fn use_picked(
+/// The picked item's buttons ask the server to put it in.
+fn put_picked(
     pressed: On<Activate>,
-    buttons: Query<&ItemButton>,
+    buttons: Query<&PutButton>,
     picked: Res<PickedItem>,
     player: Option<Single<&Inventory, With<LocalPlayer>>>,
     mut to_server: MessageWriter<ToServer>,
@@ -436,15 +426,11 @@ fn use_picked(
         return;
     };
     let count = if button.all { stack.count } else { 1 };
-    let kind = stack.clone();
-    to_server.write(ToServer(match button.does {
-        ItemUse::Drop => ClientMessage::Drop(ItemStack { count, ..kind }),
-        ItemUse::Put => ClientMessage::Transfer(Transfer::IntoMachine {
-            kind,
-            count,
-            first: None,
-        }),
-    }));
+    to_server.write(ToServer(ClientMessage::Transfer(Transfer::IntoMachine {
+        kind: stack.clone(),
+        count,
+        first: None,
+    })));
 }
 
 #[cfg(test)]
@@ -465,7 +451,7 @@ mod tests {
             .insert_resource(content.clone())
             .init_resource::<PickedItem>()
             .add_message::<ToServer>()
-            .add_observer(use_picked)
+            .add_observer(put_picked)
             .add_systems(Update, show_picked);
         let player = app.world_mut().spawn((LocalPlayer, inventory)).id();
         let theme = UiTheme::default();
@@ -486,7 +472,7 @@ mod tests {
         assert_eq!(shown(&mut app), Some(format!("7, weigh {weight}")));
 
         let world = app.world_mut();
-        let mut buttons = world.query::<(Entity, &ItemButton)>();
+        let mut buttons = world.query::<(Entity, &PutButton)>();
         let buttons: Vec<_> = buttons.iter(world).map(|(e, b)| (e, b.all)).collect();
         for (entity, all) in buttons {
             app.world_mut().trigger(Activate { entity });

@@ -16,14 +16,17 @@
 //! Each of those works out a [`PageView`](view::PageView), which is only data
 //! (`view`), and `draw` draws it. What a click on a part of it does is an
 //! [`Act`] on that part, made with the view, so it does just what the page
-//! said.
+//! said. Only **Trash** is a button of its own, which asks first (`trash`).
 //!
 //! The page is drawn again when its view changes, though never while the
 //! button under the pointer is held down, or it couldn't click.
 
 use std::collections::BTreeSet;
 
-use bevy::{picking::events::PointerState, prelude::*, ui::Pressed, ui_widgets::Activate};
+use bevy::{
+    ecs::system::SystemParam, picking::events::PointerState, prelude::*, ui::Pressed,
+    ui_widgets::Activate,
+};
 
 use super::{
     attributes::numbers,
@@ -33,25 +36,27 @@ use super::{
     crafting::{CraftQueue, KnownByServer},
     list::ListSystems,
     lookup::{Lookup, made_by_hand},
-    making::{MakeChoice, PickedRecipe, making_page},
+    making::{MakeChoice, RecipePicks, making_page, queued_repairs},
     trash::ignore_second_click,
+    worn::put_on,
 };
 use crate::{
     machine_screen::shift,
     net::ToServer,
     recipe_book::book_known,
     session::GameState,
-    ui::{ItemSlot, UiTheme, screen::CloseScreens},
+    ui::{ItemSlot, UiTheme, screen::CloseScreens, scroll::Scrollable},
 };
 use defaria_core::{
     content::{Content, ItemState},
-    crafting::{MAX_JOBS, MAX_KEEP},
+    crafting::MAX_KEEP,
     game_mode::GameMode,
     inventory::{Inventory, ItemStack},
     net::{ClientMessage, Transfer},
     player::LocalPlayer,
     tool_heat::ToolHeats,
     tool_parts::PartsChange,
+    worn::Worn,
 };
 
 pub mod draw;
@@ -65,7 +70,7 @@ pub struct PagePlugin;
 impl Plugin for PagePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Page>()
-            .init_resource::<PickedRecipe>()
+            .init_resource::<RecipePicks>()
             .init_resource::<CatalogPicks>()
             .init_resource::<CraftQueue>()
             .register_type::<PageNodes>()
@@ -88,16 +93,17 @@ impl Plugin for PagePlugin {
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct PageSystems;
 
-/// What the page is of: which list it was picked in, each of which remembers
-/// its own pick ([`PickedItem`], [`PickedRecipe`], [`CatalogPicks`]).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+/// What the page is of, by the list it was picked in.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum Looking {
     /// Nothing: the list shows.
     #[default]
     Nothing,
+    /// The [`PickedItem`], which the machines' menus go by too.
     Carried,
-    Making,
-    Catalog,
+    /// What this hand recipe makes.
+    Making(String),
+    Catalog(ItemState),
     /// Something the player has none of and can't make by hand, come to from
     /// a recipe.
     Item(ItemState),
@@ -131,6 +137,10 @@ pub struct Page {
     whole: BTreeSet<String>,
     /// Where Back goes, the last first.
     back: Vec<Place>,
+    /// How far it's to be scrolled once it's drawn: as it was before.
+    scroll: Option<Vec2>,
+    /// Whether **Back** was clicked to get there, this frame.
+    went_back: bool,
 }
 
 /// A page that was open: what was picked then.
@@ -139,9 +149,8 @@ struct Place {
     at: Looking,
     tab: Tab,
     item: PickedItem,
-    recipe: Option<String>,
-    catalog: Option<ItemState>,
     make: MakeChoice,
+    scroll: Vec2,
 }
 
 impl Page {
@@ -154,6 +163,23 @@ impl Page {
     /// Goes back to the list.
     pub fn close(&mut self) {
         *self = default();
+    }
+
+    /// Goes back to the page before, as it was, or the list.
+    fn go_back(&mut self, item: &mut ResMut<PickedItem>) {
+        let Some(place) = self.back.pop() else {
+            return self.close();
+        };
+        *self = Self {
+            at: place.at,
+            tab: place.tab,
+            make: place.make,
+            scroll: Some(place.scroll),
+            back: std::mem::take(&mut self.back),
+            whole: std::mem::take(&mut self.whole),
+            ..default()
+        };
+        item.set_if_neq(place.item);
     }
 
     /// Goes on to another page, from which Back leads to `here`.
@@ -174,27 +200,66 @@ impl Page {
 pub enum Pane {
     List,
     Page,
+    /// The page's buttons, which aren't in the same place.
+    Foot,
+}
+
+/// The panes, to have a double click do no more than its first click.
+#[derive(SystemParam)]
+struct Guard<'w, 's> {
+    commands: Commands<'w, 's>,
+    panes: Query<'w, 's, (Entity, &'static Pane)>,
+    scrolling: Query<'w, 's, Entity, With<Scrollable>>,
+    parents: Query<'w, 's, &'static ChildOf>,
+}
+
+impl Guard<'_, '_> {
+    /// Ignores a second click on them all, and the queue among them, which
+    /// what `shows` scrolls under ([`ignore_second_click`]).
+    fn ignore_second_click(&mut self, shows: Pane, still: bool) {
+        let pane = |which: Pane| {
+            let mut panes = self.panes.iter();
+            panes.find(|(_, pane)| **pane == which).map(|(at, _)| at)
+        };
+        let half = pane(Pane::Foot).and_then(|foot| self.parents.get(foot).ok());
+        let (Some(half), Some(shown)) = (half, pane(shows)) else {
+            return;
+        };
+        let mut scrolling = self.scrolling.iter();
+        let scrolls =
+            scrolling.find(|&list| (self.parents.iter_ancestors(list)).any(|up| up == shown));
+        ignore_second_click(&mut self.commands, half.parent(), still, scrolls);
+    }
 }
 
 /// Shows the list, or the page over it. The second click of a double click
-/// on what opened a page does nothing to what the page has there.
+/// on what led to either does nothing to what's there now, unless it's on
+/// **Back** and there's another page to go back from.
 fn show_pane(
-    mut commands: Commands,
-    page: Res<Page>,
-    mut panes: Query<(Entity, Ref<Pane>, &mut Visibility)>,
+    mut page: ResMut<Page>,
+    mut guard: Guard,
+    mut panes: Query<(Ref<Pane>, &mut Visibility, &mut Node)>,
     mut last: Local<(Looking, usize)>,
 ) {
-    let now = (page.at, page.back.len());
-    let opened = now.0 != Looking::Nothing && now != *last && now.1 >= last.1;
+    let now = (page.at.clone(), page.back.len());
+    let open = now.0 != Looking::Nothing;
+    let back = std::mem::take(&mut page.bypass_change_detection().went_back);
+    if now != *last && !(back && open) {
+        guard.ignore_second_click(if open { Pane::Page } else { Pane::List }, true);
+    }
     *last = now;
-    for (entity, pane, mut visibility) in &mut panes {
-        if opened && *pane == Pane::Page {
-            ignore_second_click(&mut commands, entity, true);
-        }
+    for (pane, mut visibility, mut node) in &mut panes {
         if !(page.is_changed() || pane.is_added()) {
             continue;
         }
-        let shown = (*pane == Pane::Page) == (page.at != Looking::Nothing);
+        let shown = (*pane != Pane::List) == open;
+        if *pane == Pane::Foot {
+            node.display = match shown {
+                true => Display::Flex,
+                false => Display::None,
+            };
+            continue;
+        }
         visibility.set_if_neq(match shown {
             true => Visibility::Inherited,
             false => Visibility::Hidden,
@@ -218,7 +283,7 @@ fn item_page(content: &Content, inventory: &Inventory, item: ItemState) -> Optio
 /// What a new world has is its own.
 fn forget(
     mut page: ResMut<Page>,
-    mut recipe: ResMut<PickedRecipe>,
+    mut recipe: ResMut<RecipePicks>,
     mut catalog: ResMut<CatalogPicks>,
 ) {
     page.close();
@@ -233,15 +298,14 @@ fn show_page(
     content: Res<Content>,
     known: Res<KnownByServer>,
     mut page: ResMut<Page>,
-    item: Res<PickedItem>,
-    recipe: Res<PickedRecipe>,
-    catalog: Res<CatalogPicks>,
+    mut item: ResMut<PickedItem>,
     queue: Res<CraftQueue>,
     player: Option<
         Single<
             (
                 Ref<Inventory>,
                 Option<Ref<ToolHeats>>,
+                Option<Ref<Worn>>,
                 Option<Ref<GameMode>>,
             ),
             With<LocalPlayer>,
@@ -252,24 +316,30 @@ fn show_page(
     pointers: Option<Res<PointerState>>,
     parents: Query<&ChildOf>,
     mut pending: Local<bool>,
-    mut had_room: Local<usize>,
+    mut queued: Local<(usize, usize)>,
+    mut hot: Local<Vec<ItemState>>,
 ) {
-    let Some((inventory, heats, mode)) = player.map(|player| player.into_inner()) else {
+    let Some((inventory, heats, worn, mode)) = player.map(|player| player.into_inner()) else {
         return;
     };
-    let picks =
-        page.is_changed() || item.is_changed() || recipe.is_changed() || catalog.is_changed();
+    let picks = page.is_changed() || item.is_changed();
     // The jobs in the queue get on all the time, but that's all that counts.
-    let room = MAX_JOBS.saturating_sub(queue.0.len());
-    let room_changed = std::mem::replace(&mut *had_room, room) != room;
-    // A tool cools for a while, which only its own page shows.
-    let cooling = heats.as_ref().is_some_and(|heats| heats.is_changed());
+    let now_queued = (queue.0.len(), queued_repairs(&queue.0).count());
+    let queue_changed = std::mem::replace(&mut *queued, now_queued) != now_queued;
+    // Nor does how hot a tool is, only that its parts can't be changed.
+    let now_hot: Vec<ItemState> = (heats.iter())
+        .flat_map(|heats| heats.0.iter())
+        .filter_map(|heat| (!heat.is_cold()).then_some(heat.item))
+        .collect();
+    let cooled = now_hot != *hot;
+    *hot = now_hot;
     let changed = picks
         || content.is_changed()
         || known.is_changed()
         || inventory.is_changed()
-        || (page.at == Looking::Making && room_changed)
-        || (page.at == Looking::Carried && cooling)
+        || worn.as_ref().is_some_and(|worn| worn.is_changed())
+        || (matches!(page.at, Looking::Making(_)) && queue_changed)
+        || (page.at == Looking::Carried && cooled)
         || mode.as_ref().is_some_and(|mode| mode.is_changed());
     for (entity, nodes, mut shown, mut scroll) in &mut pages {
         // A button held down stays to be let go of, unless what it's about
@@ -299,28 +369,33 @@ fn show_page(
         let knows = book_known(&known, mode.as_deref());
         // What these leave out of it is only what can't be any more.
         let open = page.bypass_change_detection();
-        let view = match open.at {
-            Looking::Carried => carried_page(&content, &inventory, heats, &item, &mut open.preview),
-            Looking::Making if !creative => {
+        let worn = worn.as_deref();
+        let view = match &open.at {
+            Looking::Carried => {
+                let preview = &mut open.preview;
+                carried_page(&content, &inventory, worn, heats, &item, preview)
+            }
+            Looking::Making(id) if !creative => {
                 let about = open.tab == Tab::About;
                 let make = &mut open.make;
-                making_page(&content, &inventory, knows, &recipe, make, room, about)
+                making_page(&content, &inventory, knows, id, make, &queue.0, about)
             }
-            Looking::Catalog if creative => catalog_page(&content, &inventory, &catalog),
-            Looking::Item(item) => item_page(&content, &inventory, item),
+            Looking::Catalog(item) if creative => catalog_page(&content, &inventory, *item),
+            Looking::Item(item) => item_page(&content, &inventory, *item),
             _ => None,
         };
         let Some(mut view) = view else {
             // What it was of is gone.
             if page.at != Looking::Nothing {
-                page.close();
+                page.go_back(&mut item);
+                *pending = true;
             }
             continue;
         };
         let of = view.slot.item;
         if let Some(item) = of {
             let lookup = Lookup::of(&content, knows, item);
-            view.tabs = lookup.tabs(&content, page.at == Looking::Making);
+            view.tabs = lookup.tabs(&content, matches!(page.at, Looking::Making(_)));
             if !view.tabs.iter().any(|(tab, _)| *tab == page.tab) {
                 // Its recipes are gone, so the page is what it was without.
                 page.tab = Tab::About;
@@ -344,6 +419,7 @@ fn show_page(
             }
         }
         if shown.0.as_ref() == Some(&view) {
+            page.bypass_change_detection().scroll = None;
             continue;
         }
         // Something else starts at its top. Another variant of the same
@@ -355,6 +431,9 @@ fn show_page(
         if shown.0.as_ref().map(kind) != Some(kind(&view)) {
             *scroll = default();
         }
+        if let Some(was) = page.bypass_change_detection().scroll.take() {
+            scroll.0 = was;
+        }
         draw(&mut commands, &theme, entity, nodes, &view);
         shown.0 = Some(view);
     }
@@ -363,16 +442,16 @@ fn show_page(
 /// Does what was clicked.
 fn act(
     pressed: On<Activate>,
-    mut commands: Commands,
     acts: Query<&Act>,
     keys: Option<Res<ButtonInput<KeyCode>>>,
     content: Res<Content>,
     known: Res<KnownByServer>,
     player: Option<Single<(&Inventory, Option<&GameMode>), With<LocalPlayer>>>,
-    panes: Query<(Entity, &Pane)>,
+    mut guard: Guard,
+    scrolled: Option<Single<&ScrollPosition, With<PageNodes>>>,
     mut page: ResMut<Page>,
     mut item: ResMut<PickedItem>,
-    mut recipe: ResMut<PickedRecipe>,
+    mut recipe: ResMut<RecipePicks>,
     mut catalog: ResMut<CatalogPicks>,
     mut to_server: MessageWriter<ToServer>,
 ) {
@@ -380,24 +459,17 @@ fn act(
         return;
     };
     let here = Place {
-        at: page.at,
+        at: page.at.clone(),
         tab: page.tab,
         item: item.clone(),
-        recipe: recipe.current.clone(),
-        catalog: catalog.current,
         make: page.make.clone(),
+        scroll: scrolled.map_or(Vec2::ZERO, |scrolled| scrolled.0),
     };
     match act {
-        Act::Back => match page.back.pop() {
-            Some(place) => {
-                (page.at, page.tab, page.make) = (place.at, place.tab, place.make);
-                page.preview = None;
-                item.set_if_neq(place.item);
-                recipe.current = place.recipe;
-                catalog.current = place.catalog;
-            }
-            None => page.close(),
-        },
+        Act::Back => {
+            page.go_back(&mut item);
+            page.went_back = true;
+        }
         Act::Tab(tab) => page.tab = *tab,
         Act::Whole(file) => {
             if !page.whole.remove(file) {
@@ -411,10 +483,10 @@ fn act(
             let knows = book_known(&known, mode);
             let at = if mode.is_some_and(|mode| mode.is_creative()) {
                 catalog.pick(&content, *seen);
-                Looking::Catalog
+                Looking::Catalog(*seen)
             } else if let Some(way) = made_by_hand(&content, knows, *seen) {
                 recipe.pick(&content, &way.id);
-                Looking::Making
+                Looking::Making(way.id.clone())
             } else if let Some(stack) = inventory.entries().iter().find(|s| s.item == *seen) {
                 item.0 = Some(stack.clone());
                 Looking::Carried
@@ -424,11 +496,17 @@ fn act(
             page.go(at, here);
         }
         Act::SeeMaking(id) => {
-            page.go(Looking::Making, here);
+            page.go(Looking::Making(id.clone()), here);
             recipe.pick(&content, id);
         }
-        Act::Recipe(id) => recipe.pick(&content, id),
-        Act::Catalog(item) => catalog.pick(&content, *item),
+        Act::Recipe(id) => {
+            page.at = Looking::Making(id.clone());
+            recipe.pick(&content, id);
+        }
+        Act::Catalog(item) => {
+            page.at = Looking::Catalog(*item);
+            catalog.pick(&content, *item);
+        }
         Act::Keep(item) => {
             let keep = &mut page.make.keep;
             if !keep.remove(item) && keep.len() < MAX_KEEP {
@@ -447,6 +525,8 @@ fn act(
         Act::Preview(change) => {
             let looked_at = page.preview.as_ref() == Some(change);
             page.preview = (!looked_at).then(|| change.clone());
+            // The second click of a double click would take it back.
+            guard.ignore_second_click(Pane::Page, true);
         }
         Act::Change(change) => {
             to_server.write(ToServer(ClientMessage::ChangeParts(change.clone())));
@@ -460,11 +540,13 @@ fn act(
                 item.0 = Some(tool.clone());
             }
             // What came off is offered where what was clicked was.
-            for (pane, which) in &panes {
-                if *which == Pane::Page {
-                    ignore_second_click(&mut commands, pane, false);
-                }
-            }
+            guard.ignore_second_click(Pane::Page, false);
+        }
+        Act::Wear(stack) => {
+            to_server.write(put_on(stack, None));
+        }
+        Act::Drop(stack) => {
+            to_server.write(ToServer(ClientMessage::Drop(stack.clone())));
         }
         Act::Take(stack) => {
             to_server.write(ToServer(ClientMessage::Transfer(Transfer::Catalog {

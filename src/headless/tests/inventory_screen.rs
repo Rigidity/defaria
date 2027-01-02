@@ -4,7 +4,7 @@
 use bevy::prelude::*;
 use defaria_client::inventory_screen::screen::*;
 use defaria_client::inventory_screen::{
-    carried::{ItemButton, PickedItem, SortButton},
+    carried::{PickedItem, SortButton},
     catalog::CatalogPicks,
     list::{ItemList, ListSource, Owner},
     page::{Looking, Page, Tab, draw::PageNodes, view::Act},
@@ -91,6 +91,10 @@ pub(super) fn catalog_at(app: &mut App, item: ItemState) -> Vec2 {
     world.resource_mut::<Page>().close();
     run_more(app, "wait 2");
     entry_at(app, ListSource::Catalog, item)
+}
+
+fn in_catalog(app: &App) -> bool {
+    matches!(app.world().resource::<Page>().at, Looking::Catalog(_))
 }
 
 /// Opens the page of something carried without a click, as it may be scrolled
@@ -293,7 +297,7 @@ fn e_opens_and_closes_the_inventory() {
     let planks = item(&app, "fixture:planks");
     let at = group_at(&mut app, planks);
     run_more(&mut app, &click("MouseLeft", at));
-    assert_eq!(app.world().resource::<Page>().at, Looking::Catalog);
+    assert!(in_catalog(&app));
     act(&mut app, |act| *act == Act::Back);
     assert_eq!(app.world().resource::<Page>().at, Looking::Nothing);
     assert_eq!(scrolled(&mut app), 2.0 * row);
@@ -361,6 +365,50 @@ fn every_variant_is_chosen_by_name_on_the_page() {
     act(&mut app, |act| *act == Act::Back);
     // (The page's own slot is still there, out of sight.)
     assert!(of(&mut app).iter().all(|item| *item == birch));
+}
+
+/// Dropping the last of something closes its page, and the second click of a
+/// double click does nothing to the list that's there then. The wheel scrolls
+/// what's under it all the same.
+#[test]
+fn a_double_click_that_ends_a_page_stops_there() {
+    let mut app = open_inventory();
+    let stone = item(&app, "fixture:stone");
+    let one = ItemStack::new(stone, 1);
+    let world = crate::headless::server(&mut app);
+    let mut bags = world.query::<&mut Inventory>();
+    let mut bag = bags.single_mut(world).unwrap();
+    let all = bag.count(stone);
+    bag.remove(stone, all - 1);
+    run_more(&mut app, "wait 3");
+    let catalog = |app: &mut App| {
+        let world = app.world_mut();
+        let mut lists = world.query::<(&ItemList, &ScrollPosition)>();
+        let mut lists = lists.iter(world);
+        let (_, scroll) = lists
+            .find(|(list, _)| list.source == ListSource::Catalog)
+            .unwrap();
+        scroll.y
+    };
+    open_carried(&mut app, one);
+    run_more(&mut app, "wait 35");
+    let at = act_at(&mut app, |act| matches!(act, Act::Drop(_)));
+    // Over an entry of the catalog.
+    let world = app.world_mut();
+    let mut entries = world.query::<(&ListEntry, &ComputedNode, &UiGlobalTransform)>();
+    let under = (entries.iter(world))
+        .filter(|(entry, ..)| entry.source == ListSource::Catalog)
+        .any(|(_, node, place)| Rect::from_center_size(place.translation, node.size).contains(at));
+    assert!(under, "nothing's under the button");
+    let once = click("MouseLeft", at);
+    run_more(
+        &mut app,
+        &format!("{once}\nwait 3\nhold MouseLeft 1\nwait 2\nscroll -1\nwait 2"),
+    );
+    assert_eq!(app.world().resource::<Page>().at, Looking::Nothing);
+    assert!(catalog(&mut app) > 0.0);
+    run_more(&mut app, "wait 35\nhold MouseLeft 1\nwait 3");
+    assert!(in_catalog(&app));
 }
 
 /// A page's own slot is an entry of the catalog too, but a click on it stays
@@ -442,7 +490,7 @@ fn clicks_take_items_from_the_catalog() {
 
     let at = catalog_at(&mut app, gravel);
     run_more(&mut app, &format!("{}\nwait 3", click("MouseLeft", at)));
-    assert_eq!(app.world().resource::<Page>().at, Looking::Catalog);
+    assert!(in_catalog(&app));
     assert_eq!(inventory(&mut app).count(gravel), 0);
     let mut had = 0;
     for count in [1, CATALOG_HALF, CATALOG_BATCH] {
@@ -521,6 +569,18 @@ fn dragging_moves_items_and_fills_the_hotbar() {
     let have = 1 + CATALOG_HALF + CATALOG_BATCH;
     assert_eq!(inventory(&mut app).count(glass), have);
 
+    // Back to the catalog: half of it, and then the rest. A hotbar slot that
+    // names it stays, so it's got again after.
+    run_more(&mut app, "wait 1");
+    let mine = mine_at(&mut app, glass);
+    run_more(&mut app, &drag("MouseRight", mine, from));
+    assert_eq!(inventory(&mut app).count(glass), have - have.div_ceil(2));
+    let mine = mine_at(&mut app, glass);
+    run_more(&mut app, &drag("MouseLeft", mine, from));
+    assert_eq!(inventory(&mut app).count(glass), 0);
+    run_more(&mut app, &drag("MouseLeft", from, to));
+    let have = 1;
+
     let slot_9 = hotbar_slot_at(&mut app, 8);
     run_more(&mut app, &drag("MouseLeft", from, slot_9));
     assert_eq!(hotbar(&mut app).0[8], Some(glass));
@@ -584,7 +644,7 @@ fn a_drag_back_to_the_start_moves_nothing() {
             at.y + 1.0
         ),
     );
-    assert_eq!(app.world().resource::<Page>().at, Looking::Catalog);
+    assert!(in_catalog(&app));
 }
 
 /// Dragging hotbar slots: a right drag does nothing (not even away and
@@ -966,7 +1026,10 @@ fn a_picked_item_is_dropped_and_the_sort_lasts() {
     let at = mine_at(&mut app, stone);
     run_more(&mut app, &click("MouseLeft", at));
     assert_eq!(inventory(&mut app).count(stone), before, "only picked");
-    let at = button_at(&mut app, |button: &ItemButton| !button.all);
+    let at = act_at(
+        &mut app,
+        |act| matches!(act, Act::Drop(one) if one.count == 1),
+    );
     run_more(&mut app, &click("MouseLeft", at));
     run_more(&mut app, "wait 2");
     assert_eq!(inventory(&mut app).count(stone), before - 1);

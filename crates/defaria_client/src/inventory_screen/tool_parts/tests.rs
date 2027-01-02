@@ -156,3 +156,18 @@ fn a_loose_part_is_listed_with_what_it_goes_with() {
     let onto = &view(&inventory, None, 0).unwrap().sections[0].offers[0];
     assert_eq!(onto.note, "would be broken until its chain is mended");
 }
+
+/// With only the same as what's on it there's nothing to offer, which isn't
+/// for want of one that fits.
+#[test]
+fn spares_that_are_the_same_are_told_from_none() {
+    let saw = saw(IRON, IRON);
+    let none = |inventory: &Inventory| {
+        let view = view(inventory, None, 0).unwrap();
+        let of: Vec<String> = view.sections.into_iter().map(|part| part.none).collect();
+        of
+    };
+    let (other, same) = ("no other that fits", "the others you have are the same");
+    assert_eq!(none(&holding([saw.clone()])), [other, other]);
+    assert_eq!(none(&holding([saw, chain(IRON, 0)])), [same, other]);
+}

@@ -33,7 +33,7 @@ pub struct Labels<'w, 's> {
 impl Labels<'_, '_> {
     /// Where the middle of what's called `label` is, in the frame's pixels.
     /// It's what says just that, whatever the case, or else what starts with
-    /// it, or has it in it; the first of several. `place: label` looks only
+    /// it, or has it in it; of several an item's slot, and then the first. `place: label` looks only
     /// in the node with that `Name`, if there is one: an item's name may have
     /// a colon in it too. What's scrolled out of sight doesn't
     /// count. Without any, it's what there is instead.
@@ -44,7 +44,7 @@ impl Labels<'_, '_> {
             _ => (None, label),
         };
         let label = label.to_lowercase();
-        let seen: Vec<(String, Vec2)> = (self.nodes.iter())
+        let seen: Vec<(String, bool, Vec2)> = (self.nodes.iter())
             .filter_map(|(entity, computed, transform, visible, clip, said)| {
                 let middle = transform.translation;
                 let seen = visible.get()
@@ -57,11 +57,12 @@ impl Labels<'_, '_> {
                             .is_ok_and(|name| name.as_str() == place)
                     })
                 });
+                let slot = said.0.is_none();
                 let says = match said {
                     (Some(text), _) => text.0.clone(),
                     (None, slot) => (self.content.as_ref()?).item_full_name(slot?.item?)?,
                 };
-                (seen && there).then_some((says, middle))
+                (seen && there).then_some((says, slot, middle))
             })
             .collect();
         let how_well = |says: &str| {
@@ -73,12 +74,15 @@ impl Labels<'_, '_> {
                 _ => None,
             }
         };
-        // Of those that say it as well, the first from the top left.
+        // Of those that say it as well, a slot, which does more than the name
+        // beside it, and then the first from the top left.
         (seen.iter())
-            .filter_map(|(says, at)| Some((how_well(says)?, at.y as i32, at.x as i32, *at)))
-            .min_by_key(|&(well, y, x, _)| (well, y, x))
-            .map(|(.., at)| at)
-            .ok_or_else(|| seen.into_iter().map(|(says, _)| says).collect())
+            .filter_map(|(says, slot, at)| {
+                Some(((how_well(says)?, !slot, at.y as i32, at.x as i32), *at))
+            })
+            .min_by_key(|&(order, _)| order)
+            .map(|(_, at)| at)
+            .ok_or_else(|| seen.into_iter().map(|(says, ..)| says).collect())
     }
 }
 
@@ -153,6 +157,8 @@ mod tests {
         };
         world.spawn((of("fixture:birch"), at(10.0)));
         world.spawn((of("fixture:oak"), at(20.0)));
+        // Its name over it isn't what's pointed at.
+        world.spawn((Text::new("Stone Pickaxe (Handle: Oak)"), at(15.0)));
         world
             .spawn((Name::new("Page"), at(0.0)))
             .with_child((of("fixture:oak"), at(30.0)));

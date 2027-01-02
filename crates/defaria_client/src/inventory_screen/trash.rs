@@ -29,7 +29,8 @@ use crate::{
     net::ToServer,
     ui::{
         DRAG_DISTANCE, OverOtherScreens, Prominent, UiPointer, UiScreen, UiTheme, button,
-        contents_lines, fluid_name, format_fluid, item_slot, screen::CloseScreens, scroll_panel,
+        contents_lines, fluid_name, format_fluid, item_slot, screen::CloseScreens,
+        scroll::ScrollsFor, scroll_panel,
     },
 };
 use defaria_core::{
@@ -233,7 +234,7 @@ fn counts_to_trash(count: u32) -> Vec<u32> {
 
 /// Everything in `stack` that goes with it, a line each, if it has
 /// something packed in it.
-fn also_inside(content: &Content, stack: &ItemStack) -> Vec<String> {
+pub fn also_inside(content: &Content, stack: &ItemStack) -> Vec<String> {
     (stack.data.packed.as_ref()).map_or_else(Vec::new, |packed| {
         contents_lines(content, &packed.about, usize::MAX)
     })
@@ -311,12 +312,19 @@ fn keep(
 /// one, do nothing.
 fn close(commands: &mut Commands, prompt: Entity, screen: &ChildOf) {
     commands.entity(prompt).try_despawn();
-    ignore_second_click(commands, screen.parent(), false);
+    ignore_second_click(commands, screen.parent(), false, None);
 }
 
 /// Has a second click on the inventory `screen`, or one still on its way, do
-/// nothing: what it was meant for has changed under it.
-pub(super) fn ignore_second_click(commands: &mut Commands, screen: Entity, still: bool) {
+/// nothing: what it was meant for has changed under it. With `still`, moving
+/// the pointer away lets it through at once, as a page that opened has things
+/// to click elsewhere. The wheel scrolls `scrolls` all the same.
+pub(super) fn ignore_second_click(
+    commands: &mut Commands,
+    screen: Entity,
+    still: bool,
+    scrolls: Option<Entity>,
+) {
     let over = Node {
         position_type: PositionType::Absolute,
         width: percent(100),
@@ -335,9 +343,22 @@ pub(super) fn ignore_second_click(commands: &mut Commands, screen: Entity, still
     // and gets the death screen.
     commands
         .entity(screen)
-        .queue_silenced(|mut screen: EntityWorldMut| {
-            screen.with_child(guard);
+        .queue_silenced(move |mut screen: EntityWorldMut| {
+            screen.with_children(|screen| {
+                let mut guard = screen.spawn(guard);
+                if let Some(scrolls) = scrolls {
+                    guard.insert(ScrollsFor(scrolls));
+                }
+            });
         });
+}
+
+/// Whether each guard there is goes as the pointer moves, for the tests of
+/// what puts them there.
+#[cfg(test)]
+pub(super) fn guards(world: &mut World) -> Vec<bool> {
+    let mut guards = world.query::<&SecondClick>();
+    guards.iter(world).map(|guard| guard.still).collect()
 }
 
 fn let_clicks_through(

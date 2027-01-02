@@ -92,9 +92,12 @@ fn fitted(content: &Content, inventory: &Inventory, tool: &ItemStack) -> Vec<Sec
         let Some(now) = part_on(content, tool, index) else {
             continue;
         };
-        let offers = (inventory.entries().iter())
+        let offers: Vec<Offer> = (inventory.entries().iter())
             .filter_map(|with| swap(content, inventory, tool, index, with, with))
             .collect();
+        // What there is to offer leaves out what would change nothing.
+        let fits = |with: &ItemStack| content.with_part(tool.item, index, with.item).is_some();
+        let same = offers.is_empty() && inventory.entries().iter().any(fits);
         sections.push(Section {
             has: Some(Offer {
                 name: name(content, &now),
@@ -104,7 +107,10 @@ fn fitted(content: &Content, inventory: &Inventory, tool: &ItemStack) -> Vec<Sec
                 change: None,
             }),
             offers,
-            none: "no other that fits".to_owned(),
+            none: match same {
+                true => "the others you have are the same".to_owned(),
+                false => "no other that fits".to_owned(),
+            },
             title: content.part_name(tool.item, index).unwrap_or_default(),
         });
     }

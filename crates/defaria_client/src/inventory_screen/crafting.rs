@@ -41,7 +41,7 @@ use bevy::{
 
 use super::{
     list::{ListFilter, ListSystems},
-    making::{PickedRecipe, how_many, needs_by_hand, plan_outcome, requests},
+    making::{RecipePicks, how_many, needs_by_hand, plan_outcome, range, requests},
     outcome::Have,
     page::{Looking, Page, PageSystems},
     screen::InventoryScreen,
@@ -376,7 +376,7 @@ fn shown_recipes(
     inventory: &Inventory,
     have: &Have,
     known: Known,
-    picked: &PickedRecipe,
+    picked: &RecipePicks,
 ) -> Vec<(RecipeEntry, ItemSlot, bool)> {
     let mut groups = BTreeMap::<_, Vec<_>>::new();
     for recipe in content.hand_recipes().filter(|r| known.allows(&r.id)) {
@@ -472,7 +472,7 @@ fn refresh_recipes(
     player: Option<Single<Ref<Inventory>, With<LocalPlayer>>>,
     known: Res<KnownByServer>,
     shows: Res<ShowRecipes>,
-    picked: Res<PickedRecipe>,
+    picked: Res<RecipePicks>,
     mut grids: Query<(
         Entity,
         &mut RecipeGrid,
@@ -664,7 +664,7 @@ pub(super) fn repair_text(content: &Content, mends: Option<ItemState>, share: f3
 pub fn output_text(content: &Content, output: &ItemOutput) -> String {
     let name = content.item_full_name(output.item).unwrap_or_default();
     let count = if output.max > output.min {
-        format!("{}-{} ", output.min, output.max)
+        format!("{} ", range(output.min, output.max))
     } else if output.min > 1 {
         format!("{} ", output.min)
     } else {
@@ -748,7 +748,7 @@ fn click_recipe(
     travel: Res<PointerTravel>,
     player: Option<Single<&Inventory, With<LocalPlayer>>>,
     mut page: ResMut<Page>,
-    mut picked: ResMut<PickedRecipe>,
+    mut picked: ResMut<RecipePicks>,
     mut to_server: MessageWriter<ToServer>,
 ) {
     let Ok(entry) = entries.get(click.entity) else {
@@ -763,7 +763,7 @@ fn click_recipe(
     let unique = unique_output(&content, recipe);
     let Some(count) = craft_count(click.button, shift(&keys), unique) else {
         picked.pick(&content, &entry.recipe);
-        page.open(Looking::Making);
+        page.open(Looking::Making(entry.recipe.clone()));
         return;
     };
     let keep = default();
@@ -1118,9 +1118,9 @@ mod tests {
     use super::*;
     use defaria_core::{content::fixture, inventory::ItemStack};
 
-    fn pick(id: &str) -> PickedRecipe {
-        let mut pick = PickedRecipe::default();
-        pick.current = Some(id.into());
+    fn pick(content: &Content, id: &str) -> RecipePicks {
+        let mut pick = RecipePicks::default();
+        pick.pick(content, id);
         pick
     }
 
@@ -1156,6 +1156,16 @@ mod tests {
              Missing 3 Stone, 2 Oak Stick\n\
              Click to see what it takes"
         );
+        // The sticks can be made, so they aren't missing.
+        let mut inventory = Inventory::new();
+        inventory.add(content, ItemStack::new(log, 30));
+        let text = describe(content, &inventory, pickaxe, Known::All);
+        assert_eq!(text.lines().nth(1), Some("Missing 3 Stone"));
+        // They don't stack, so Shift makes only so many.
+        inventory.add(content, ItemStack::new(stone, 90));
+        let text = describe(content, &inventory, pickaxe, Known::All);
+        let clicks = text.lines().last().unwrap();
+        assert!(clicks.ends_with(", Shift: 10"), "{clicks}");
     }
 
     /// The tooltip says each output's count range and chance.
@@ -1255,10 +1265,10 @@ mod tests {
             .state(&[("wood", "fixture:oak")])
             .unwrap();
         let have = [(log, 1)].into();
-        let mut picks = PickedRecipe::default();
+        let mut picks = RecipePicks::default();
         picks.pick(content, oak);
         picks.pick(content, "fixture:sticks[wood=fixture:oak]");
-        let tile = |query, picks: &PickedRecipe| {
+        let tile = |query, picks: &RecipePicks| {
             let filter = ListFilter(ItemQuery::parse(query));
             let mut tiles = shown_recipes(
                 content,
@@ -1291,7 +1301,7 @@ mod tests {
             .insert_resource(fixture().clone())
             .init_resource::<UiTheme>()
             .init_resource::<ShowRecipes>()
-            .init_resource::<PickedRecipe>()
+            .init_resource::<RecipePicks>()
             .add_systems(Update, refresh_recipes);
         app.world_mut().spawn((LocalPlayer, Inventory::new()));
         app.world_mut().spawn(RecipeGrid::default());
@@ -1345,7 +1355,7 @@ mod tests {
                     inventory,
                     &have,
                     known,
-                    &picked.map(pick).unwrap_or_default(),
+                    &picked.map(|id| pick(&content, id)).unwrap_or_default(),
                 )
                 .into_iter())
                 .map(|(entry, slot, _)| (entry.recipe, entry.ways, slot.count, slot.faded))
@@ -1404,19 +1414,20 @@ mod tests {
             let says = describe(&content, inventory, recipe, Known::Only(&both));
             assert_eq!(says.contains("Can make 1\n"), can, "{says}");
         }
+        let (first, other) = (pick(&content, "test:b"), pick(&content, "test:a"));
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
             .insert_resource(content)
             .init_resource::<UiTheme>()
             .insert_resource(KnownByServer(Some(both)))
             .insert_resource(ShowRecipes::CanMake)
-            .insert_resource(pick("test:b"))
+            .insert_resource(first)
             .add_systems(Update, refresh_recipes);
         let player = app.world_mut().spawn((LocalPlayer, inventory)).id();
         let grid = app.world_mut().spawn(RecipeGrid::default()).id();
         app.update();
         assert_eq!(tiles(&mut app), [("test:b".to_owned(), false)]);
-        app.insert_resource(pick("test:a"));
+        app.insert_resource(other);
         app.update();
         // There's nothing for that way, but its page makes it all the same.
         assert_eq!(tiles(&mut app), [("test:a".to_owned(), false)]);
@@ -1572,7 +1583,14 @@ mod tests {
             let ways = hand_ways(&content, content.recipe(picked).unwrap(), known);
             assert_eq!(ways.len(), 2, "two buttons");
             let filter = ListFilter::default();
-            let shown = shown_recipes(&content, &filter, &inventory, &have, known, &pick(picked));
+            let shown = shown_recipes(
+                &content,
+                &filter,
+                &inventory,
+                &have,
+                known,
+                &pick(&content, picked),
+            );
             let tile = shown.iter().find(|(entry, ..)| entry.recipe == picked);
             assert_eq!(tile.map(|(entry, ..)| entry.ways), Some(2));
         }
@@ -1587,7 +1605,14 @@ mod tests {
         let have = craftable_items(&birch);
         let picked = "test:b[wood=fixture:oak]";
         let filter = ListFilter::default();
-        let shown = shown_recipes(&content, &filter, &birch, &have, known, &pick(picked));
+        let shown = shown_recipes(
+            &content,
+            &filter,
+            &birch,
+            &have,
+            known,
+            &pick(&content, picked),
+        );
         let tiles: Vec<(&str, usize, bool)> = (shown.iter())
             .map(|(entry, _, can_make)| (entry.recipe.as_str(), entry.ways, *can_make))
             .collect();
@@ -1619,7 +1644,7 @@ mod tests {
             .init_resource::<UiTheme>()
             .insert_resource(KnownByServer(Some(["test:a".to_owned()].into())))
             .insert_resource(ShowRecipes::All)
-            .init_resource::<PickedRecipe>()
+            .init_resource::<RecipePicks>()
             .add_systems(Update, refresh_recipes);
         let player = app.world_mut().spawn((LocalPlayer, Inventory::new())).id();
         let grid = app.world_mut().spawn(RecipeGrid::default()).id();
@@ -1700,7 +1725,7 @@ mod tests {
             .init_resource::<UiTheme>()
             .init_resource::<KnownByServer>()
             .init_resource::<ShowRecipes>()
-            .init_resource::<PickedRecipe>()
+            .init_resource::<RecipePicks>()
             .add_systems(Update, refresh_recipes);
         let player = app.world_mut().spawn((LocalPlayer, inventory)).id();
         let grid = app.world_mut().spawn(RecipeGrid::default()).id();
@@ -1865,7 +1890,7 @@ mod tests {
             .init_resource::<UiTheme>()
             .init_resource::<KnownByServer>()
             .init_resource::<ShowRecipes>()
-            .init_resource::<PickedRecipe>()
+            .init_resource::<RecipePicks>()
             .add_systems(Update, refresh_recipes);
         app.world_mut().spawn((LocalPlayer, inventory));
         let grid = app.world_mut().spawn(RecipeGrid::default()).id();
@@ -1897,10 +1922,10 @@ mod tests {
         let stone = fixture().default_item("fixture:stone").unwrap();
         for (at, jobs, shows) in [
             (Looking::Nothing, vec![], true),
-            (Looking::Making, vec![], false),
-            (Looking::Making, vec![view(1, stone)], true),
+            (Looking::Making(String::new()), vec![], false),
+            (Looking::Making(String::new()), vec![view(1, stone)], true),
         ] {
-            app.world_mut().resource_mut::<Page>().open(at);
+            app.world_mut().resource_mut::<Page>().open(at.clone());
             app.insert_resource(CraftQueue(jobs));
             app.update();
             let shown = app.world().get::<Node>(section).unwrap().display;
@@ -1938,7 +1963,7 @@ mod tests {
             .insert_resource(KnownByServer(Some(both)))
             // So what's shown changes, and is held.
             .insert_resource(ShowRecipes::CanMake)
-            .init_resource::<PickedRecipe>()
+            .init_resource::<RecipePicks>()
             .add_systems(Update, refresh_recipes);
         let player = app.world_mut().spawn((LocalPlayer, inventory)).id();
         let grid = app.world_mut().spawn(RecipeGrid::default()).id();

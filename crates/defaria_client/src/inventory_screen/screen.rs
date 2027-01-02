@@ -26,7 +26,10 @@ use super::{
     carried::pack,
     crafting::{crafting_section, queue_section, show_buttons, show_buttons_width},
     list::{ItemList, ListSource, ListSystems, item_list},
-    page::{Page, Pane, draw::page},
+    page::{
+        Page, Pane,
+        draw::{page, page_foot},
+    },
     search::SearchBox,
 };
 use crate::{
@@ -162,20 +165,22 @@ pub fn spawn_inventory(commands: &mut Commands, theme: &UiTheme, creative: bool,
         ..default()
     };
     let right = |half: &mut ChildSpawnerCommands| {
-        half.spawn(Node {
+        let room = Node {
             flex_grow: 1.0,
             flex_basis: px(0),
             min_height: px(0),
             ..default()
-        })
-        .with_children(|room| {
+        };
+        let mut parts = None;
+        half.spawn(room).with_children(|room| {
             room.spawn((Pane::List, pane())).with_children(list);
             room.spawn((Pane::Page, pane(), Visibility::Hidden))
-                .with_children(|pane| page(pane, theme));
+                .with_children(|pane| parts = Some(page(pane, theme)));
         });
         if !creative {
             queue_section(half, theme);
         }
+        page_foot(half, parts.expect("the page was just spawned"));
     };
     commands
         .spawn((Name::new("Inventory"), InventoryScreen, frame_root(theme)))

@@ -140,6 +140,9 @@ impl CraftJob {
             count += output.sure() * units;
             max_count += output.max * units;
         }
+        if self.repair {
+            (count, max_count) = (units, units);
+        }
         let step = self.steps.front().expect("a queued job has steps");
         CraftView {
             id: self.id,

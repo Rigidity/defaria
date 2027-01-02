@@ -65,13 +65,8 @@ impl<'a> Lookup<'a> {
     pub fn of(content: &'a Content, known: Known, item: ItemState) -> Self {
         let block = content.item_state(item).and_then(|info| info.block);
         let machine = block.and_then(|block| content.machine(block));
-        let runs = |recipe: &Recipe| {
-            machine.is_some_and(|machine| {
-                let spec = machine.recipes.as_ref();
-                spec.is_some_and(|spec| spec.tags.iter().any(|tag| recipe.tags.contains(tag)))
-                    && content.can_run(machine, recipe)
-            })
-        };
+        let runs =
+            |recipe: &Recipe| machine.is_some_and(|machine| content.can_run(machine, recipe));
         let files = |does: &dyn Fn(&Recipe) -> bool| {
             by_file((content.recipes.iter()).filter(|r| does(r) && known.allows(&r.id)))
         };
@@ -104,8 +99,8 @@ impl<'a> Lookup<'a> {
         ways
     }
 
-    /// The tabs there's something in, by name, with how many ways each shows
-    /// at first: the first is what's `making` it, or what it's like.
+    /// The tabs there's something in, by name, with how many ways there are:
+    /// the first is what's `making` it, or what it's like.
     pub fn tabs(&self, content: &Content, making: bool) -> Vec<(Tab, String)> {
         let first = if making { "Make" } else { "About" };
         let rest = [
@@ -116,7 +111,7 @@ impl<'a> Lookup<'a> {
         let rest = (rest.into_iter())
             .map(|(tab, name)| {
                 let files = self.files(tab).iter();
-                let ways = files.map(|file| self.ways(content, tab, file[0]).len());
+                let ways = files.map(|file| file.len() * self.ways(content, tab, file[0]).len());
                 (tab, name, ways.sum::<usize>())
             })
             .filter(|(.., count)| *count > 0)
@@ -300,7 +295,8 @@ mod tests {
             .unwrap();
         let mut inventory = Inventory::new();
         inventory.add(content, ItemStack::new(stone, 3));
-        inventory.add(content, ItemStack::new(birch, 2));
+        let oak = item("fixture:stick", &[("wood", "fixture:oak")]);
+        inventory.add(content, ItemStack::new(oak, 2));
         let pickaxes = |inventory: &Inventory, whole: &[&str]| -> Vec<RecipeView> {
             let whole = whole.iter().map(|&file| file.to_owned()).collect();
             let views = lookup.views(content, inventory, Tab::Used, &whole, false);
@@ -328,12 +324,14 @@ mod tests {
                     .is_some_and(|(slot, _)| slot.item == Some(item))
             })
         };
-        assert!(takes(&one[0], birch), "{one:#?}");
-        // One stick of oak isn't enough, though it's first.
-        let oak = item("fixture:stick", &[("wood", "fixture:oak")]);
-        inventory.add(content, ItemStack::new(oak, 1));
+        assert!(takes(&one[0], oak), "{one:#?}");
+        // One stick of birch isn't enough, though it's first.
+        assert!((file[0].inputs.iter()).any(
+            |input| matches!(input, RecipeInput::Item { items, .. } if items.contains(&birch))
+        ));
+        inventory.add(content, ItemStack::new(birch, 1));
         let one = pickaxes(&inventory, &[]);
-        assert!(takes(&one[0], birch), "{one:#?}");
+        assert!(takes(&one[0], oak), "{one:#?}");
         let (text, act) = one[0].more.clone().unwrap();
         assert_eq!(text, format!("{} more like it", file.len() - 1));
         assert_eq!(act, Act::Whole("fixture:rock_pickaxe".to_owned()));
@@ -341,5 +339,92 @@ mod tests {
             pickaxes(&inventory, &["fixture:rock_pickaxe"]).len(),
             file.len()
         );
+    }
+
+    /// What a slot of a recipe shows.
+    fn shown(cells: &[Cell]) -> Vec<Option<ItemState>> {
+        let slots = cells.iter().map(|cell| cell.slot.as_ref());
+        slots
+            .map(|slot| slot.and_then(|(slot, _)| slot.item))
+            .collect()
+    }
+
+    /// A machine's tab has what it can make, as it makes it: not what only
+    /// another of its tag has the room for, nor how another does it.
+    #[test]
+    fn a_machine_shows_only_what_it_makes() {
+        let machine = |name: &str, inputs: u32, speed: f32| {
+            format!(
+                r#"{{ name: "{name}", model: "fixture:cube", textures: {{ all: "fixture:lamp" }}, hardness: 1, weight: 1, category: "fixture:machines",
+                     machine: {{ slots: {{ input: {inputs}, output: 1 }},
+                                recipes: {{ tags: "baking", speed: {speed} }} }} }}"#
+            )
+        };
+        let recipe = |takes: &str| {
+            format!(
+                r#"{{ tags: "baking", inputs: [{takes}], outputs: [{{ item: "fixture:glass" }}], time: 4 }}"#
+            )
+        };
+        let stone = r#"{ item: "fixture:stone" }"#;
+        let content = defaria_core::testing::test_content(&[
+            ("blocks/kiln.json5", &machine("Kiln", 1, 1.0)),
+            ("blocks/oven.json5", &machine("Oven", 2, 2.0)),
+            ("recipes/bake.json5", &recipe(stone)),
+            (
+                "recipes/mix.json5",
+                &recipe(&format!(r#"{stone}, {{ item: "fixture:lamp" }}"#)),
+            ),
+        ]);
+        let makes = |id: &str| -> Vec<(String, usize)> {
+            let lookup = Lookup::of(&content, Known::All, content.default_item(id).unwrap());
+            let none = (Inventory::new(), BTreeSet::new());
+            let views = lookup.views(&content, &none.0, Tab::Runs, &none.1, false);
+            (views.into_iter())
+                .map(|view| (view.who, view.takes.len()))
+                .collect()
+        };
+        let (kiln, oven) = ("Kiln".to_owned(), "Oven".to_owned());
+        assert_eq!(makes("test:kiln"), [(kiln, 1)]);
+        assert_eq!(makes("test:oven"), [(oven.clone(), 1), (oven, 2)]);
+    }
+
+    /// Where several things would do, a slot shows what the page is of, or
+    /// else what the player carries. What's made by hand leads to where it's
+    /// made, but not in creative, which has no such page.
+    #[test]
+    fn a_recipe_shows_what_the_player_has_to_do_with() {
+        let content = defaria_core::testing::test_content(&[(
+            "recipes/press.json5",
+            r#"{ tags: "hand", inputs: [{ item: "fixture:planks" }],
+                 outputs: [{ item: "fixture:bucket" }], time: 1 }"#,
+        )]);
+        let planks = |wood| {
+            let kind = content.item("fixture:planks").unwrap();
+            kind.state(&[("wood", wood)]).unwrap()
+        };
+        let bucket = content.default_item("fixture:bucket").unwrap();
+        let press = |item, tab, inventory: &Inventory, creative| {
+            let lookup = Lookup::of(&content, Known::All, item);
+            let views = lookup.views(&content, inventory, tab, &BTreeSet::new(), creative);
+            let mut views = views.into_iter();
+            (views.find(|view| shown(&view.gives) == [Some(bucket)] && view.takes.len() == 1))
+                .unwrap()
+        };
+        let mut inventory = Inventory::new();
+        let takes = |view: RecipeView| shown(&view.takes);
+        let first = takes(press(bucket, Tab::Made, &inventory, false));
+        let woods = ["fixture:oak", "fixture:birch", "fixture:spruce"].map(planks);
+        let others: Vec<ItemState> = (woods.into_iter())
+            .filter(|&wood| first != [Some(wood)])
+            .collect();
+        let (carried, asked) = (others[0], others[1]);
+        inventory.add(&content, ItemStack::new(carried, 1));
+        let made = press(bucket, Tab::Made, &inventory, false);
+        let make = ("Make".to_owned(), Act::SeeMaking("test:press".to_owned()));
+        assert_eq!(made.make, Some(make));
+        assert_eq!(takes(made), [Some(carried)]);
+        let used = press(asked, Tab::Used, &inventory, true);
+        assert_eq!(used.make, None);
+        assert_eq!(takes(used), [Some(asked)]);
     }
 }

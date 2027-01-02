@@ -53,6 +53,10 @@ pub enum Act {
     Preview(PartsChange),
     /// Makes it.
     Change(PartsChange),
+    /// Puts it on.
+    Wear(ItemStack),
+    /// Throws this many into the world.
+    Drop(ItemStack),
     /// Takes this many from the catalog.
     Take(ItemStack),
 }
@@ -95,6 +99,8 @@ pub struct PageView {
     pub about: Option<String>,
     pub choices: Vec<ChoiceRow>,
     pub numbers: Option<Numbers>,
+    /// What's packed in it: a line on all of it, and then one on each.
+    pub inside: Vec<String>,
     pub sections: Vec<Section>,
     /// The sections go side by side, not one under another.
     pub beside: bool,
@@ -150,7 +156,6 @@ pub struct Row {
     pub note: String,
     pub tone: Tone,
     pub act: Option<Act>,
-    pub picked: bool,
     pub tooltip: Option<String>,
 }
 
@@ -200,8 +205,10 @@ pub enum Foot {
         says: String,
     },
     Carried {
-        /// How many there are.
-        count: u32,
+        /// For what's worn, the button that puts it on.
+        wear: Option<Wear>,
+        /// All there are.
+        stack: ItemStack,
         /// Takes it apart.
         apart: Option<Act>,
         /// Why its parts can't be changed.
@@ -216,6 +223,14 @@ pub enum Foot {
     },
     /// From the catalog, each of these many.
     Take(Vec<ItemStack>),
+}
+
+/// Something that can be put on.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Wear {
+    /// What it does while it's worn, or why it can't be put on now.
+    pub says: String,
+    pub able: bool,
 }
 
 /// How many the player has of something, and what one weighs.

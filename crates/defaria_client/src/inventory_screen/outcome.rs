@@ -243,4 +243,19 @@ mod tests {
         let ledger = Ledger::of(&content, &batch);
         assert!(ledger.takes.contains(&(item("lamp"), 7)));
     }
+
+    /// What's used up isn't also said to be kept, where a recipe does both.
+    #[test]
+    fn whats_used_up_isnt_kept_too() {
+        let content = test_content(&[(
+            "recipes/spark.json5",
+            r#"{ tags: "hand", inputs: [{ item: "fixture:lamp" }, { item: "fixture:lamp", keep: true }],
+                 outputs: [{ item: "fixture:glass" }], time: 1 }"#,
+        )]);
+        let lamp = content.default_item("fixture:lamp").unwrap();
+        let spark = content.recipe("test:spark").unwrap();
+        let batch = Batch::plan(&content, &Have::from([(lamp, 2)]), &[spark], Known::All, 1);
+        let ledger = Ledger::of(&content, &batch);
+        assert_eq!((ledger.takes, ledger.keeps), (vec![(lamp, 1)], vec![]));
+    }
 }

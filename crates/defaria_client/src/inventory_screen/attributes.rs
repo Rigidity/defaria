@@ -512,4 +512,101 @@ mod tests {
         assert!(water.text.starts_with("500 L of "), "{water:?}");
         assert!(weight(&full) > weight(&empty));
     }
+
+    /// Each kind of thing says what's its own, with its unit, before what it
+    /// weighs.
+    #[test]
+    fn each_kind_of_thing_has_its_numbers() {
+        let item = |rest: &str| {
+            format!(
+                r#"{{ name: "Thing", texture: "fixture:mushroom", hardness: 1, weight: 1, category: "fixture:tools", {rest} }}"#
+            )
+        };
+        let content = defaria_core::testing::test_content(&[
+            (
+                "items/welder.json5",
+                &item("unique: true, stats: { work_watts: 1500 }"),
+            ),
+            (
+                "items/vest.json5",
+                &item(
+                    r#"unique: true, wear: { slots: ["back"], light: [2, 7, 1], adds: {
+                    max_weight: 40, contact_protection: 0.75, breath_protection: 0.5 } }"#,
+                ),
+            ),
+        ]);
+        let said = |id: &str, values: &[(&str, &str)]| -> Vec<String> {
+            let item = content.item(id).unwrap().state(values).unwrap();
+            let mut all = attributes(&content, &ItemStack::one(item));
+            assert_eq!(all.pop().unwrap().name, WEIGHT, "{id}");
+            (all.into_iter())
+                .map(|attribute| format!("{}: {}", attribute.name, attribute.text))
+                .collect()
+        };
+        assert_eq!(said("fixture:ration", &[]), ["Hunger: +30"]);
+        assert_eq!(said("test:welder", &[]), ["Power used: 1.5 kW"]);
+        assert_eq!(
+            said("test:vest", &[]),
+            [
+                "Carry more: +40",
+                "Stops contact harm: 75%",
+                "Saves breath: 50%",
+                "Light: 7"
+            ]
+        );
+        assert_eq!(said("fixture:blue_lamp", &[]), ["Light: 15"]);
+        let copper = [("metal", "fixture:copper")];
+        let frame = [("frame", "fixture:copper")];
+        assert_eq!(said("fixture:wire", &copper), ["Carries: 1 kW"]);
+        assert_eq!(said("fixture:pipe", &copper), ["Carries: 1,250 L/s"]);
+        assert_eq!(said("fixture:tube", &frame), ["Carries: 5/s"]);
+
+        // Half worn, a cell holds half what it's rated for.
+        let mut pack = ItemStack::one(content.default_item("fixture:flight_pack").unwrap());
+        pack.data.wear = durability::most(&content, pack.item).unwrap() / 2;
+        defaria_core::portable::charge(&content, &mut pack, 20_000);
+        let all = attributes(&content, &pack);
+        let said: Vec<_> = (all.iter().map(|a| (a.name.as_str(), a.text.as_str()))).collect();
+        assert_eq!(
+            said[..2],
+            [("Charge", "20 kJ of 50 kJ"), ("Holds, new", "100 kJ")]
+        );
+        assert!(said.iter().all(|(name, _)| *name != "Uses left"));
+    }
+
+    /// Of several the player has, it's beside the best; and a part is beside
+    /// one that isn't the same.
+    #[test]
+    fn numbers_are_beside_the_best_and_not_the_same() {
+        let content = fixture();
+        let pickaxe = |head, handle| {
+            let values = [("head", head), ("handle", handle)];
+            one("fixture:pickaxe", &values)
+        };
+        let stone = pickaxe("fixture:stone", "fixture:oak");
+        let iron = pickaxe("fixture:iron", "fixture:oak");
+        let other = pickaxe("fixture:iron", "fixture:birch");
+        for carried in [[&stone, &iron], [&iron, &stone]] {
+            let mut inventory = Inventory::new();
+            for tool in carried {
+                inventory.add(content, tool.clone());
+            }
+            let beside = numbers(content, &inventory, &other).unwrap();
+            assert_eq!(beside.title, "Beside your Iron Pickaxe");
+        }
+
+        let saw = |chain| {
+            one(
+                "fixture:chainsaw",
+                &[("chain", chain), ("body", "fixture:iron")],
+            )
+        };
+        let chain = one("fixture:saw_chain", &[("metal", "fixture:iron")]);
+        let mut inventory = Inventory::new();
+        inventory.add(content, saw("fixture:iron"));
+        let title = |inventory: &Inventory| numbers(content, inventory, &chain).unwrap().title;
+        assert_eq!(title(&inventory), "Fitted to: Chainsaw");
+        inventory.add(content, saw("fixture:copper"));
+        assert!(title(&inventory).starts_with("Beside the Copper "));
+    }
 }

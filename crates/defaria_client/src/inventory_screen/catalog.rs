@@ -19,18 +19,14 @@ use defaria_core::{
     inventory::{Inventory, ItemStack, transfer::catalog_stack},
 };
 
-/// What's picked in the catalog, and the variant last picked of each item.
+/// The variant last picked of each item in the catalog.
 #[derive(Resource, Debug, Clone, Default, PartialEq)]
-pub struct CatalogPicks {
-    pub current: Option<ItemState>,
-    by_item: ByKind<ItemState>,
-}
+pub struct CatalogPicks(ByKind<ItemState>);
 
 impl CatalogPicks {
     pub fn pick(&mut self, content: &Content, item: ItemState) {
-        self.current = Some(item);
         if let Some(kind) = content.item_of(item) {
-            self.by_item.insert(kind.first_state, item);
+            self.0.insert(kind.first_state, item);
         }
     }
 
@@ -38,8 +34,7 @@ impl CatalogPicks {
     /// `states`, or else the first of them.
     pub fn shown(&self, content: &Content, states: &[ItemStack]) -> Option<ItemStack> {
         let first = states.first()?;
-        let last =
-            (content.item_of(first.item)).and_then(|kind| self.by_item.get(&kind.first_state));
+        let last = (content.item_of(first.item)).and_then(|kind| self.0.get(&kind.first_state));
         let last = last.and_then(|last| states.iter().find(|stack| stack.item == *last));
         Some(last.unwrap_or(first).clone())
     }
@@ -54,13 +49,8 @@ pub fn clicks(content: &Content, stack: &ItemStack) -> String {
     }
 }
 
-/// The page of what's picked in the catalog.
-pub fn catalog_page(
-    content: &Content,
-    inventory: &Inventory,
-    picks: &CatalogPicks,
-) -> Option<PageView> {
-    let item = picks.current?;
+/// The page of an item from the catalog.
+pub fn catalog_page(content: &Content, inventory: &Inventory, item: ItemState) -> Option<PageView> {
     let info = content.item_state(item)?;
     let kind = content.item_of(item)?;
     let variants: Vec<Variant> = (kind.first_state..kind.first_state + kind.state_count)
@@ -99,4 +89,30 @@ pub fn catalog_page(
         ),
         ..default()
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use defaria_core::content::fixture;
+
+    /// What doesn't stack comes one at a time, and is said to.
+    #[test]
+    fn as_many_can_be_taken_as_come_at_once() {
+        let content = fixture();
+        let takes = |id: &str| {
+            let stack = ItemStack::one(content.default_item(id).unwrap());
+            let page = catalog_page(content, &Inventory::new(), stack.item).unwrap();
+            let Foot::Take(stacks) = page.foot else {
+                panic!("{:?}", page.foot);
+            };
+            let counts: Vec<u32> = stacks.iter().map(|stack| stack.count).collect();
+            (counts, clicks(content, &stack))
+        };
+        let all = catalog_stack(content, content.default_item("fixture:glass").unwrap());
+        let some = format!("Drag: take 1, right click: {CATALOG_HALF}, Shift: {all}");
+        assert_eq!(takes("fixture:glass"), (vec![1, CATALOG_HALF, all], some));
+        let one = "Drag or right click: take 1".to_owned();
+        assert_eq!(takes("fixture:pickaxe"), (vec![1], one));
+    }
 }

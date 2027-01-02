@@ -3047,8 +3047,8 @@ wear: { slots: ["head"], light: [8, 12, 11] },
 An item that places a block, or a `fluid_container`, can't be worn yet.
 
 One item can do all of these, so a pack can have a lamp on it. Players put
-one on with the **Wear** button by an item they've picked, by dragging it to
-its place above what they carry, or by using it (right click) from the hand.
+one on with the **Wear** button on its page in the inventory, by dragging it
+to its place above what they carry, or by using it (right click) from the hand.
 A click takes it off, as does dragging it back, out of the inventory or onto
 a hotbar slot, which has it then. Putting on another swaps the two.
 

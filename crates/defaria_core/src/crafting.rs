@@ -449,7 +449,8 @@ pub struct CraftView {
     pub id: u32,
     /// The first item listed by the requested recipe, or the tool to mend.
     pub item: ItemState,
-    /// The least and most of that item the remaining crafts can give.
+    /// The least and most of that item the remaining crafts can give, or how
+    /// many times it's mended.
     pub count: u32,
     pub max_count: u32,
     /// What the step being made now makes (the item, or an ingredient on

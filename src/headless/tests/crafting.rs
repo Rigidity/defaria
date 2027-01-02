@@ -6,7 +6,6 @@
 use bevy::{prelude::*, ui::UiGlobalTransform};
 use defaria_client::inventory_screen::{
     crafting::{CraftQueue, QueueSlot, RecipeEntry, RecipeGrid, ShowButton, ShowRecipes},
-    making::PickedRecipe,
     page::{Looking, Page, Tab, draw::PageNodes, view::Act},
 };
 use defaria_client::ui::{Faded, Prominent, UiTheme, scroll::max_scroll};
@@ -73,8 +72,10 @@ fn goes_to(id: &'static str) -> impl Fn(&Act) -> bool {
 }
 
 fn picked(app: &App) -> Option<String> {
-    assert_eq!(app.world().resource::<Page>().at, Looking::Making);
-    app.world().resource::<PickedRecipe>().current.clone()
+    match &app.world().resource::<Page>().at {
+        Looking::Making(id) => Some(id.clone()),
+        _ => None,
+    }
 }
 
 /// Every other variant or way the page leads to, and whether it's dim:
@@ -663,8 +664,7 @@ fn a_remembered_way_leaves_the_available_way_in_reach() {
     let mut app = test_game(Script::parse("camera 64.5 70 92.5 0 0\nwait 2").unwrap());
     app.insert_resource(content);
     open_crafting(&mut app);
-    (app.world_mut().resource_mut::<PickedRecipe>()).current = Some("test:lamp".into());
-    (app.world_mut().resource_mut::<Page>()).open(Looking::Making);
+    (app.world_mut().resource_mut::<Page>()).open(Looking::Making("test:lamp".into()));
     run_more(&mut app, "wait 3");
     let world = app.world_mut();
     let mut acts = world.query::<&Act>();
@@ -804,14 +804,7 @@ fn a_double_click_only_opens_the_page() {
     let mut app = crafting();
     run_more(&mut app, "give log[wood=fixture:oak] 9\nwait 3");
     open_page(&mut app, PLANKS);
-    let state = |app: &App| {
-        let world = app.world();
-        format!(
-            "{:?} {:?}",
-            world.resource::<Page>(),
-            world.resource::<PickedRecipe>()
-        )
-    };
+    let state = |app: &App| app.world().resource::<Page>().clone();
     let opened = state(&app);
     let world = app.world_mut();
     let mut acts = world.query::<(&Act, &ComputedNode, &UiGlobalTransform)>();
@@ -846,4 +839,23 @@ fn a_double_click_only_opens_the_page() {
     // A while later it's a click on what's there.
     run_more(&mut app, "wait 35\nhold MouseLeft 1\nwait 3");
     assert_ne!(state(&app), opened);
+}
+
+/// The button that makes something stays under the pointer as the queue
+/// shows, so clicking it again makes another.
+#[test]
+fn making_again_is_clicking_again() {
+    let mut app = crafting();
+    run_more(&mut app, "give planks[wood=fixture:oak] 60\nwait 3");
+    open_page(&mut app, "fixture:sticks[wood=fixture:oak]");
+    let before = act_at(&mut app, makes);
+    run_more(
+        &mut app,
+        &format!("wait 35\n{}", click("MouseLeft", before)),
+    );
+    run_more(&mut app, "wait 3");
+    assert_eq!(app.world().resource::<CraftQueue>().0.len(), 1);
+    assert_eq!(act_at(&mut app, makes), before);
+    run_more(&mut app, "hold MouseLeft 1\nwait 3");
+    assert_eq!(app.world().resource::<CraftQueue>().0.len(), 2);
 }

@@ -1,8 +1,18 @@
-use super::{draw::page, view::Foot, *};
-use bevy::ui_widgets::Activate;
-use defaria_core::{content::fixture, tool_parts};
+use super::{
+    draw::{page, page_foot},
+    view::Foot,
+    *,
+};
+use crate::{inventory_screen::trash, ui::scroll::ScrollsFor};
+use bevy::ui::InteractionDisabled;
+use defaria_core::{content::fixture, crafting::MAX_JOBS, tool_parts};
 
 const STICKS: &str = "fixture:sticks[wood=fixture:oak]";
+const PLANKS: &str = "fixture:planks[wood=fixture:oak]";
+
+fn making(id: &str) -> Looking {
+    Looking::Making(id.to_owned())
+}
 
 fn state(id: &str, values: &[(&str, &str)]) -> ItemState {
     fixture().item(id).unwrap().state(values).unwrap()
@@ -35,8 +45,13 @@ fn app(inventory: Inventory, mode: GameMode) -> (App, Entity) {
         .id();
     let theme = UiTheme::default();
     let mut commands = app.world_mut().commands();
-    commands.spawn((Pane::List, Visibility::default()));
-    (commands.spawn((Pane::Page, Visibility::Hidden))).with_children(|pane| page(pane, &theme));
+    commands.spawn((Pane::List, Node::default(), Visibility::default()));
+    (commands.spawn(Node::default())).with_children(|half| {
+        let mut parts = None;
+        (half.spawn((Pane::Page, Node::default(), Visibility::Hidden)))
+            .with_children(|pane| parts = Some(page(pane, &theme)));
+        page_foot(half, parts.unwrap());
+    });
     app.update();
     (app, player)
 }
@@ -52,13 +67,13 @@ fn pick(app: &mut App, stack: ItemStack) {
 }
 
 fn pick_recipe(app: &mut App, id: &str) {
-    (app.world_mut().resource_mut::<PickedRecipe>()).pick(fixture(), id);
-    open(app, Looking::Making);
+    (app.world_mut().resource_mut::<RecipePicks>()).pick(fixture(), id);
+    open(app, making(id));
 }
 
 fn at(app: &App) -> (Looking, Tab) {
     let page = app.world().resource::<Page>();
-    (page.at, page.tab)
+    (page.at.clone(), page.tab)
 }
 
 fn view(app: &mut App) -> PageView {
@@ -92,10 +107,12 @@ fn sent(app: &mut App) -> Vec<ClientMessage> {
 
 fn shown_panes(app: &mut App) -> Vec<Pane> {
     let world = app.world_mut();
-    let mut panes = world.query::<(&Pane, &Visibility)>();
+    let mut panes = world.query::<(&Pane, &Visibility, &Node)>();
     (panes.iter(world))
-        .filter(|(_, visibility)| **visibility != Visibility::Hidden)
-        .map(|(pane, _)| *pane)
+        .filter(|(_, visibility, node)| {
+            **visibility != Visibility::Hidden && node.display != Display::None
+        })
+        .map(|(pane, ..)| *pane)
         .collect()
 }
 
@@ -139,8 +156,11 @@ fn a_part_is_looked_at_before_its_fitted() {
         "{rows:#?}"
     );
 
+    assert!(!trash::guards(app.world_mut()).contains(&false));
     click(&mut app, fits);
     assert_eq!(sent(&mut app), [ClientMessage::ChangeParts(asks.clone())]);
+    // What came off is there now, wherever a second click is.
+    assert!(trash::guards(app.world_mut()).contains(&false));
     assert_eq!(acts(&mut app, fits), []);
     // As the server does it.
     let mut inventory = app.world_mut().get_mut::<Inventory>(player).unwrap();
@@ -150,7 +170,10 @@ fn a_part_is_looked_at_before_its_fitted() {
     assert_eq!(at(&app), (Looking::Carried, Tab::About));
     assert_ne!(view(&mut app).slot.item, Some(tool.item));
 
-    // Hot, there's nothing to click, and it's said why.
+    // Hot, there's nothing to click, nor to fit that was looked at, and it's
+    // said why.
+    click(&mut app, looks);
+    assert!(matches!(view(&mut app).foot, Foot::Fit { .. }));
     let hot = view(&mut app).slot.item.unwrap();
     let mut heats = ToolHeats::default();
     heats.add(fixture(), hot, 0.5);
@@ -167,7 +190,7 @@ fn a_part_is_looked_at_before_its_fitted() {
     ));
 
     // Once it's gone there's the list again.
-    assert_eq!(shown_panes(&mut app), [Pane::Page]);
+    assert_eq!(shown_panes(&mut app), [Pane::Foot, Pane::Page]);
     *app.world_mut().get_mut::<Inventory>(player).unwrap() = Inventory::new();
     app.update();
     app.update();
@@ -209,7 +232,7 @@ fn recipes_lead_from_one_thing_to_another_and_back() {
     click(&mut app, |act| *act == Act::Tab(Tab::Used));
     let stick = oak("fixture:stick");
     click(&mut app, |act| *act == Act::See(stick));
-    assert_eq!(at(&app), (Looking::Making, Tab::About));
+    assert_eq!(at(&app), (making(STICKS), Tab::About));
     assert_eq!(view(&mut app).slot.item, Some(stick));
     click(&mut app, |act| *act == Act::Tab(Tab::Made));
     // Planks are made by hand of logs, which aren't made of anything.
@@ -229,8 +252,8 @@ fn recipes_lead_from_one_thing_to_another_and_back() {
     assert_eq!(
         places,
         [
-            ((Looking::Making, Tab::Made), Some(planks.item)),
-            ((Looking::Making, Tab::Made), Some(stick)),
+            ((making(PLANKS), Tab::Made), Some(planks.item)),
+            ((making(STICKS), Tab::Made), Some(stick)),
             ((Looking::Carried, Tab::Used), Some(planks.item)),
             ((Looking::Nothing, Tab::About), None),
         ]
@@ -244,7 +267,7 @@ fn whats_neither_carried_nor_made_by_hand_has_a_page() {
     let glass = fixture().default_item("fixture:glass").unwrap();
     for (mode, leads_to) in [
         (GameMode::Survival, Looking::Item(glass)),
-        (GameMode::Creative, Looking::Catalog),
+        (GameMode::Creative, Looking::Catalog(glass)),
     ] {
         let sand = state(
             "fixture:soil",
@@ -298,8 +321,14 @@ fn how_many_goes_by_steps() {
     assert_eq!(amount(&mut app), (1, 3));
     click(&mut app, |act| *act == Act::Amount(1));
     assert_eq!(amount(&mut app), (2, 3));
+    let stuck = |app: &mut App| {
+        let (more, _) = acts(app, |act| *act == Act::Amount(1))[0];
+        app.world().entity(more).contains::<InteractionDisabled>()
+    };
+    assert!(!stuck(&mut app));
     click(&mut app, |act| *act == Act::AmountTo(3));
     assert_eq!(amount(&mut app), (3, 3));
+    assert!(stuck(&mut app), "there aren't any more to make");
     click(&mut app, |act| *act == Act::Amount(-1));
     assert_eq!(amount(&mut app), (2, 3));
     click(&mut app, |act| matches!(act, Act::Make(_)));
@@ -368,10 +397,10 @@ fn how_many_and_what_to_keep_are_a_pages_own() {
     assert_eq!((chosen.amount, chosen.keep.len()), (2, 1));
     click(&mut app, |act| *act == Act::Tab(Tab::Made));
     click(&mut app, |act| *act == Act::See(planks.item));
-    assert_eq!(at(&app), (Looking::Making, Tab::About));
+    assert_eq!(at(&app), (making(PLANKS), Tab::About));
     assert_eq!(make(&app), MakeChoice::default());
     click(&mut app, |act| *act == Act::Back);
-    assert_eq!(at(&app), (Looking::Making, Tab::Made));
+    assert_eq!(at(&app), (making(STICKS), Tab::Made));
     assert_eq!(make(&app).keep, chosen.keep);
     pick_recipe(&mut app, STICKS);
     assert_eq!((make(&app).amount, make(&app).keep.len()), (1, 0));
@@ -389,7 +418,7 @@ fn another_world_starts_with_no_page() {
     app.world_mut().run_schedule(OnEnter(GameState::Playing));
     let world = app.world();
     assert_eq!(*world.resource::<Page>(), Page::default());
-    assert_eq!(*world.resource::<PickedRecipe>(), PickedRecipe::default());
+    assert_eq!(*world.resource::<RecipePicks>(), RecipePicks::default());
     assert_eq!(*world.resource::<CatalogPicks>(), CatalogPicks::default());
 }
 
@@ -421,6 +450,42 @@ fn a_preview_goes_with_its_page() {
     }
 }
 
+/// Back scrolls a page to where it was, and when what a page is of is gone,
+/// so does that.
+#[test]
+fn a_page_is_come_back_to_as_it_was_left() {
+    let planks = ItemStack::new(oak("fixture:planks"), 7);
+    let log = ItemStack::new(oak("fixture:log"), 2);
+    let (mut app, player) = app(holding([planks.clone(), log.clone()]), GameMode::Survival);
+    let scrolled = |app: &mut App, to: Option<f32>| {
+        let world = app.world_mut();
+        let mut pages = world.query_filtered::<&mut ScrollPosition, With<PageNodes>>();
+        let mut scroll = pages.single_mut(world).unwrap();
+        if let Some(to) = to {
+            scroll.y = to;
+        }
+        scroll.y
+    };
+    for gone in [false, true] {
+        pick_recipe(&mut app, PLANKS);
+        click(&mut app, |act| *act == Act::Tab(Tab::Made));
+        scrolled(&mut app, Some(40.0));
+        click(&mut app, |act| *act == Act::See(log.item));
+        assert_eq!(at(&app), (Looking::Carried, Tab::About));
+        assert_eq!(scrolled(&mut app, None), 0.0);
+        if gone {
+            let mut inventory = app.world_mut().get_mut::<Inventory>(player).unwrap();
+            inventory.remove(log.item, 2);
+            app.update();
+            app.update();
+        } else {
+            click(&mut app, |act| *act == Act::Back);
+        }
+        assert_eq!(at(&app), (making(PLANKS), Tab::Made), "gone: {gone}");
+        assert_eq!(scrolled(&mut app, None), 40.0);
+    }
+}
+
 /// A recipe's own button opens the page it's made on, by it.
 #[test]
 fn a_recipe_leads_to_where_its_made() {
@@ -432,9 +497,7 @@ fn a_recipe_leads_to_where_its_made() {
         &mut app,
         |act| matches!(act, Act::SeeMaking(id) if id == STICKS),
     );
-    assert_eq!(at(&app), (Looking::Making, Tab::About));
-    let picked = app.world().resource::<PickedRecipe>();
-    assert_eq!(picked.current.as_deref(), Some(STICKS));
+    assert_eq!(at(&app), (making(STICKS), Tab::About));
 }
 
 /// All of a file's recipes show once they're asked for, and one again.
@@ -518,4 +581,20 @@ fn a_full_queue_says_so() {
         assert_eq!(make.is_none(), full);
         assert_eq!(says == "The queue is full.", full, "{says}");
     }
+}
+
+/// The wheel scrolls the page from over its name and its buttons too.
+#[test]
+fn the_whole_page_scrolls() {
+    let (mut app, _) = app(Inventory::new(), GameMode::Survival);
+    let world = app.world_mut();
+    let mut bodies = world.query_filtered::<Entity, With<PageNodes>>();
+    let body = bodies.single(world).unwrap();
+    let mut over = world.query::<(&Name, &ScrollsFor)>();
+    let mut over: Vec<&str> = (over.iter(world))
+        .filter(|(_, scrolls)| scrolls.0 == body)
+        .map(|(name, _)| name.as_str())
+        .collect();
+    over.sort();
+    assert_eq!(over, ["Page foot", "Page head"]);
 }

@@ -5,7 +5,7 @@ use bevy::prelude::*;
 use defaria_client::machine_screen::*;
 use defaria_client::{
     frame::LEFT_COLUMNS,
-    inventory_screen::{carried::ItemButton, crafting::KnownByServer, list::ListEntry},
+    inventory_screen::{carried::PutButton, crafting::KnownByServer, list::ListEntry},
     machine_screen::{
         makes::{MakesList, MakesRow},
         moving::TakeButton,
@@ -441,7 +441,7 @@ fn a_row_of_what_it_makes_puts_in_what_it_takes() {
     let put_off = |app: &mut App| {
         let mut buttons = app
             .world_mut()
-            .query_filtered::<Has<bevy::ui::InteractionDisabled>, With<ItemButton>>();
+            .query_filtered::<Has<bevy::ui::InteractionDisabled>, With<PutButton>>();
         buttons.iter(app.world()).collect::<Vec<bool>>()
     };
     let at = entry_at(&mut app, planks);

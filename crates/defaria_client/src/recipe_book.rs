@@ -32,6 +32,7 @@ use crate::{
     inventory_screen::{
         crafting::{KnownByServer, output_text, seconds},
         list::ListFilter,
+        making::range,
         screen::rule,
         search::{ItemQuery, SearchBox},
     },
@@ -392,10 +393,7 @@ impl Part {
 
 /// How many of an output there are, beside its icon.
 fn output_number(output: &ItemOutput) -> String {
-    let count = match output.min == output.max {
-        true => output.max.to_string(),
-        false => format!("{}-{}", output.min, output.max),
-    };
+    let count = range(output.min, output.max);
     let chance = || format!("{}%", (output.chance * 100.0).round());
     match (output.chance < 1.0, output.max > 1) {
         (false, _) => count,

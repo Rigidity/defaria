@@ -7,17 +7,16 @@ use super::view::{Act, Cell, ChoiceRow, Foot, PageView, RecipeView, Row, Section
 use crate::{
     inventory_screen::{
         attributes::{Change, Compared},
-        carried::{ItemButton, ItemUse},
+        page::Pane,
         screen::rule,
         trash::{ask_to_trash, trash_button},
-        worn::WearButton,
     },
     ui::{
         Faded, ItemIcon, ItemSlot, PickRow, Prominent, Tooltip, UiButton, UiTheme, button,
         button_node, item_slot, pick_row, scroll::ScrollsFor, scroll_panel,
     },
 };
-use defaria_core::content::ItemState;
+use defaria_core::{content::ItemState, inventory::ItemStack};
 
 /// The icon of something in one of its rows.
 const ROW_ICON: f32 = 24.0;
@@ -42,8 +41,9 @@ pub struct PageNodes {
 #[derive(Component, Debug, Clone, Default, PartialEq)]
 pub struct Shown(pub Option<PageView>);
 
-/// The page, empty till it's filled, to fill a pane.
-pub fn page(pane: &mut ChildSpawnerCommands, theme: &UiTheme) {
+/// The page, empty till it's filled, to fill a pane: but for its foot, which
+/// [`page_foot`] has.
+pub fn page(pane: &mut ChildSpawnerCommands, theme: &UiTheme) -> PageParts {
     let column = Node {
         flex_direction: FlexDirection::Column,
         ..default()
@@ -61,22 +61,34 @@ pub fn page(pane: &mut ChildSpawnerCommands, theme: &UiTheme) {
         min_width: px(0),
         height: percent(100),
         row_gap: px(PART_GAP),
-        ..column.clone()
-    };
-    let body = scroll_panel(pane, theme, list, ROW_ICON, Name::new("Page"), |_| {});
-    let foot = Node {
-        flex_shrink: 0.0,
-        row_gap: px(8),
         ..column
     };
-    let foot = pane.spawn((Name::new("Page foot"), foot)).id();
-    pane.commands()
-        .entity(body)
-        .insert((PageNodes { head, foot }, Shown::default()));
+    let body = scroll_panel(pane, theme, list, ROW_ICON, Name::new("Page"), |_| {});
     // The pointer's still up there after a click on a tab.
-    for part in [head, foot] {
-        pane.commands().entity(part).insert(ScrollsFor(body));
-    }
+    pane.commands().entity(head).insert(ScrollsFor(body));
+    PageParts { head, body }
+}
+
+/// A [`page`] that has no foot yet.
+pub struct PageParts {
+    head: Entity,
+    body: Entity,
+}
+
+/// The page's buttons, at the very bottom of the screen: under the crafting
+/// queue, which comes and goes, so they stay under the pointer.
+pub fn page_foot(half: &mut ChildSpawnerCommands, page: PageParts) {
+    let PageParts { head, body } = page;
+    let foot = Node {
+        flex_direction: FlexDirection::Column,
+        flex_shrink: 0.0,
+        row_gap: px(8),
+        display: Display::None,
+        ..default()
+    };
+    let foot = (Name::new("Page foot"), Pane::Foot, foot, ScrollsFor(body));
+    let foot = half.spawn(foot).id();
+    (half.commands().entity(body)).insert((PageNodes { head, foot }, Shown::default()));
 }
 
 /// Fills the page's `nodes`, its own scrolling part `body`, with `view`.
@@ -210,6 +222,14 @@ fn fill_body(body: &mut ChildSpawnerCommands, theme: &UiTheme, view: &PageView) 
             section_title(all, theme, &numbers.title, "");
             for row in &numbers.rows {
                 number_row(all, theme, row);
+            }
+        });
+    }
+    if let Some((holds, each)) = view.inside.split_first() {
+        body.spawn(column(1.0)).with_children(|all| {
+            section_title(all, theme, holds, "");
+            for line in each {
+                all.spawn(words(theme, line.trim_start(), theme.text_dim));
             }
         });
     }
@@ -456,7 +476,7 @@ fn section_row(parent: &mut ChildSpawnerCommands, theme: &UiTheme, row: &Row) {
     let mut line = parent.spawn(pick_row(theme));
     match &row.act {
         Some(act) => {
-            line.insert((act.clone(), PickRow { picked: row.picked }));
+            line.insert((act.clone(), PickRow::default()));
         }
         // Nothing happens on a click, so it doesn't light up.
         None => {
@@ -559,24 +579,34 @@ fn fill_foot(foot: &mut ChildSpawnerCommands, theme: &UiTheme, shows: &Foot) {
                 line.spawn((act.clone(), Prominent, button(theme, label.as_str())));
             });
         }
-        Foot::Carried { count, apart, says } => {
+        Foot::Carried {
+            wear,
+            stack,
+            apart,
+            says,
+        } => {
             if let Some(says) = says {
                 foot.spawn(words(theme, says, theme.text_dim));
             }
             foot.spawn(line()).with_children(|line| {
                 // First, where the way to use it is looked for.
-                line.spawn((WearButton, button(theme, "Wear")))
-                    .insert(Node {
-                        display: Display::None,
-                        ..button_node(theme)
-                    });
-                let does = ItemUse::Drop;
-                let drops: &[(bool, &str)] = match count {
-                    1 => &[(false, "Drop")],
-                    _ => &[(false, "Drop 1"), (true, "Drop all")],
+                if let Some(wear) = wear {
+                    let mut on = line.spawn((Act::Wear(stack.clone()), button(theme, "Wear")));
+                    on.insert(Tooltip(wear.says.clone()));
+                    if !wear.able {
+                        on.insert(InteractionDisabled);
+                    }
+                }
+                let drops: &[(u32, &str)] = match stack.count {
+                    1 => &[(1, "Drop")],
+                    all => &[(1, "Drop 1"), (all, "Drop all")],
                 };
-                for &(all, label) in drops {
-                    line.spawn((ItemButton { does, all }, button(theme, label)));
+                for &(count, label) in drops {
+                    let stack = ItemStack {
+                        count,
+                        ..stack.clone()
+                    };
+                    line.spawn((Act::Drop(stack), button(theme, label)));
                 }
                 if let Some(apart) = apart {
                     line.spawn((apart.clone(), button(theme, "Take apart")));

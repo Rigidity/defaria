@@ -9,7 +9,7 @@ use bevy::{prelude::*, ui::InteractionDisabled, ui_widgets::Activate};
 use super::{MachineScreen, SendsToMachine};
 use crate::{
     inventory_screen::{
-        carried::{ItemButton, ItemUse, PickedItem},
+        carried::{PickedItem, PutButton},
         list::{ListEntry, ListSystems},
     },
     net::ToServer,
@@ -197,7 +197,7 @@ fn dim_refused(
     picked: Res<PickedItem>,
     lists: Query<&Children, With<SendsToMachine>>,
     mut entries: Query<(&ListEntry, &mut ItemSlot)>,
-    buttons: Query<(Entity, &ItemButton, Has<InteractionDisabled>)>,
+    buttons: Query<(Entity, Has<InteractionDisabled>), With<PutButton>>,
 ) {
     let Some(machine) = screen.and_then(|screen| content.machine(screen.state)) else {
         return;
@@ -213,10 +213,8 @@ fn dim_refused(
     }
     let refused =
         (picked.0.as_ref()).is_some_and(|stack| refused(&content, machine, stack).is_some());
-    for (entity, button, disabled) in &buttons {
-        if button.does == ItemUse::Put {
-            disable(&mut commands, entity, refused, disabled);
-        }
+    for (entity, disabled) in &buttons {
+        disable(&mut commands, entity, refused, disabled);
     }
 }
 

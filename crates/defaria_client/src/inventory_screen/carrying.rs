@@ -15,14 +15,17 @@ use super::{
     list::entry_slot,
     page::view::{Act, Foot, OWN, PageView, Section, SlotView},
     tool_parts::{self, Offer, PartsView, part_on},
+    trash::also_inside,
+    worn::wearing,
 };
 use crate::ui::ItemSlot;
 use defaria_core::{
-    content::Content,
+    content::{Content, ItemState},
     durability,
     inventory::{Inventory, ItemStack},
     tool_heat::ToolHeats,
     tool_parts::{PartsChange, change as changed_parts},
+    worn::Worn,
 };
 
 /// The page of the picked item, with the change to its parts in `preview`,
@@ -30,6 +33,7 @@ use defaria_core::{
 pub fn carried_page(
     content: &Content,
     inventory: &Inventory,
+    worn: Option<&Worn>,
     heats: Option<&ToolHeats>,
     picked: &PickedItem,
     preview: &mut Option<PartsChange>,
@@ -49,8 +53,10 @@ pub fn carried_page(
     }
     let shown =
         (preview.as_ref()).and_then(|change| Some((change, changed(content, inventory, change)?)));
+    let about = (shown.as_ref()).map_or(stack.item, |&(_, (after, _))| after);
     let mut foot = Foot::Carried {
-        count: stack.count,
+        wear: worn.and_then(|worn| wearing(content, inventory, worn, stack)),
+        stack: stack.clone(),
         apart: None,
         says: None,
     };
@@ -88,11 +94,12 @@ pub fn carried_page(
             true => format!("broken, {}", amount_text(content, stack)),
             false => amount_text(content, stack),
         },
-        about: content.item_about(stack.item),
+        about: content.item_about(about),
         numbers: match shown {
-            Some((_, numbers)) => Some(numbers),
+            Some((_, (_, numbers))) => Some(numbers),
             None => own_numbers(content, inventory, stack),
         },
+        inside: also_inside(content, stack),
         sections,
         foot,
         ..default()
@@ -168,26 +175,32 @@ fn own_numbers(content: &Content, inventory: &Inventory, stack: &ItemStack) -> O
     numbers(content, &Inventory::new(), stack)
 }
 
-/// What the tool that `change` is made to would be like after it, beside what
-/// it's like now.
-fn changed(content: &Content, inventory: &Inventory, change: &PartsChange) -> Option<Numbers> {
+/// What the tool that `change` is made to would be after it, and what that's
+/// like, beside what it's like now.
+fn changed(
+    content: &Content,
+    inventory: &Inventory,
+    change: &PartsChange,
+) -> Option<(ItemState, Numbers)> {
     let after = changed_parts(content, inventory, None, change).ok()?;
     let name = |stack: &ItemStack| content.item_name(stack.item).unwrap_or_default().to_owned();
     match change {
         PartsChange::Swap { tool, with, .. } => {
             let (before, after) = (inventory.copy(*tool)?, after.copy(*tool)?);
-            Some(Numbers {
+            let numbers = Numbers {
                 title: format!("{} with the {}", name(before), name(with)),
                 rows: changes(&attributes(content, before), attributes(content, after)),
-            })
+            };
+            Some((after.item, numbers))
         }
         PartsChange::Assemble { item, parts } => {
             let items: Vec<_> = parts.iter().map(|part| part.item).collect();
             let made = after.latest(content.assembled(*item, &items)?)?;
-            Some(Numbers {
+            let numbers = Numbers {
                 title: name(made),
                 rows: compare(&[], attributes(content, made)),
-            })
+            };
+            Some((made.item, numbers))
         }
         PartsChange::TakeApart { .. } => None,
     }
