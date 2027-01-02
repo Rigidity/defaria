@@ -252,6 +252,8 @@ pub fn making_page(
         gives.extend(mended);
     }
     let worn = crafting::repairs_left(content, inventory, recipe);
+    // What's kept is there, so that isn't missing.
+    let missing = missing(content, &craftable_items(inventory), recipe, known);
     let mut choices = variants(content, &have, recipe, known);
     choices.extend(other_ways(content, &have, recipe, known, &batch));
     let all_at_once = match unique_output(content, recipe) {
@@ -288,8 +290,10 @@ pub fn making_page(
                 0 if worn == 0 => "Nothing left to mend.".to_owned(),
                 0 if only_kept && repair.is_some() => "Nothing else to mend it with.".to_owned(),
                 0 if only_kept => "Nothing else to make it of.".to_owned(),
-                0 if repair.is_some() => "You can't mend it yet.".to_owned(),
-                0 => "You can't make it yet.".to_owned(),
+                0 => missing.map_or_else(
+                    || "You can't make it yet.".to_owned(),
+                    |missing| format!("{missing}."),
+                ),
                 _ if !fits => "The queue is full.".to_owned(),
                 _ if repair.is_some() && worn > 1 => {
                     format!(
@@ -706,6 +710,17 @@ pub fn needs<'a>(content: &Content, have: &Have, recipe: &'a Recipe) -> Vec<Need
     needs
 }
 
+/// What the player has to find before they can use hand recipe `recipe`, if
+/// there's anything.
+pub fn missing(content: &Content, have: &Have, recipe: &Recipe, known: Known) -> Option<String> {
+    let missing: Vec<String> = needs_by_hand(content, have, recipe, known)
+        .iter()
+        .filter(|needed| !needed.enough() && !needed.made_first)
+        .map(|needed| format!("{} {}", needed.count - needed.held, needed.name))
+        .collect();
+    (!missing.is_empty()).then(|| format!("Missing {}", missing.join(", ")))
+}
+
 /// [`needs`] of a hand recipe there isn't enough for, those marked that the
 /// player could make of the rest: what's left is what they have to find.
 pub fn needs_by_hand<'a>(
@@ -982,7 +997,7 @@ mod tests {
             panic!("{view:#?}");
         };
         assert_eq!((*most, make), (0, &None));
-        assert_eq!(says, "You can't make it yet.");
+        assert_eq!(says, "Missing 2 Stone, 2 Oak Stick.");
     }
 
     /// Everything that makes the same thing is used for it, the picked way
@@ -1058,7 +1073,7 @@ mod tests {
         let Foot::Make { says, .. } = &view.foot else {
             panic!("{view:#?}");
         };
-        assert_eq!(says, "You can't make it yet.");
+        assert_eq!(says, "Missing 2 Oak Stick.");
     }
 
     /// What's made is said to be too heavy only if it is once what it's made of
@@ -1236,7 +1251,7 @@ mod tests {
         let done = "Nothing left to mend.".to_owned();
         assert_eq!(
             says(&inventory),
-            (birch.item, "You can't mend it yet.".to_owned())
+            (birch.item, "Missing 1 Stone.".to_owned())
         );
         inventory.copy_mut(copy).unwrap().data.wear = 0;
         let first = crafting::shown_item(content, &inventory, content.recipe(id).unwrap());

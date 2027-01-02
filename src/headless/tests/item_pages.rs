@@ -11,9 +11,12 @@ use defaria_client::inventory_screen::{
 };
 use defaria_core::{
     content::{Content, HAND, ItemState},
+    durability,
     game_mode::GameMode,
     inventory::{Inventory, ItemStack},
     player::LocalPlayer,
+    testing::test_content,
+    worn::Worn,
 };
 
 use crate::headless::{Script, run_more, settle, test_game};
@@ -72,9 +75,13 @@ fn misplaced(app: &mut App) -> Vec<String> {
 }
 
 /// The pages of everything in the game `script` plays that don't fit, and how
-/// many there are. To measure the base game's, have it start `mods mods`.
-fn sweep(script: &str) -> (Vec<String>, usize) {
+/// many there are of each kind. To measure the base game's, have it start
+/// `mods mods`, with no `content` to play instead.
+fn sweep(script: &str, content: Option<Content>) -> (Vec<String>, BTreeMap<String, usize>) {
     let mut app = test_game(Script::parse(script).unwrap());
+    if let Some(content) = content {
+        app.insert_resource(content);
+    }
     settle(&mut app);
     run_more(&mut app, "hold KeyE 1\nwait 3");
     let content = app.world().resource::<Content>().clone();
@@ -100,7 +107,7 @@ fn sweep(script: &str) -> (Vec<String>, usize) {
             *longest = recipe.id.clone();
         }
     }
-    let (mut wrong, mut pages) = (Vec::new(), 0);
+    let (mut wrong, mut pages) = (Vec::new(), BTreeMap::new());
     let mut look = |app: &mut App, at: Looking, tab: Tab, name: &str| {
         let mut page = app.world_mut().resource_mut::<Page>();
         page.open(at);
@@ -126,7 +133,12 @@ fn sweep(script: &str) -> (Vec<String>, usize) {
                 app.update();
                 app.update();
             }
-            pages += 1;
+            let (kind, _) = name.split_once(',').unwrap();
+            let kind = match &preview {
+                Some(_) => format!("{kind}, changed"),
+                None => kind.to_owned(),
+            };
+            *pages.entry(kind).or_insert(0) += 1;
             let found = misplaced(app).into_iter();
             wrong.extend(found.map(|found| format!("{name}, {tab:?}, {preview:?}: {found}")));
         }
@@ -151,6 +163,15 @@ fn sweep(script: &str) -> (Vec<String>, usize) {
     let mut all = Inventory::new();
     for &item in &items {
         all.add(&content, ItemStack::one(item));
+        // And one that's worn, and one that's worn out.
+        let most = durability::most(&content, item).unwrap_or(0);
+        for wear in [most / 3, most] {
+            let mut stack = ItemStack::one(item);
+            stack.data.wear = wear;
+            if wear > 0 {
+                all.add(&content, stack);
+            }
+        }
     }
     *inventory = all.clone();
     app.insert_resource(KnownByServer(None));
@@ -165,17 +186,74 @@ fn sweep(script: &str) -> (Vec<String>, usize) {
     for stack in all.entries() {
         app.insert_resource(PickedItem(Some(stack.clone())));
         let name = content.item_full_name(stack.item).unwrap_or_default();
-        for tab in TABS {
+        let name = format!("{name} worn by {}", stack.data.wear);
+        // The other tabs say nothing of how worn it is.
+        let tabs = match stack.data.wear {
+            0 => &TABS[..],
+            _ => &TABS[..1],
+        };
+        for &tab in tabs {
             look(&mut app, Looking::Carried, tab, &format!("carried, {name}"));
+        }
+    }
+    // Beside something worn in each slot.
+    let wearable = |slot: &str| {
+        all.entries().iter().find(|stack| {
+            let item = content.item_of(stack.item);
+            let wear = item.and_then(|item| item.wear.as_ref());
+            wear.is_some_and(|wear| wear.slots.iter().any(|of| of == slot))
+        })
+    };
+    let on: BTreeMap<String, ItemStack> = (content.wear_slots().iter())
+        .filter_map(|&(slot, _)| Some((slot.to_owned(), wearable(slot)?.clone())))
+        .collect();
+    let world = app.world_mut();
+    let mut worn = world.query_filtered::<&mut Worn, With<LocalPlayer>>();
+    worn.single_mut(world).unwrap().0 = on;
+    for stack in all.entries() {
+        let item = content.item_of(stack.item);
+        if item.is_some_and(|item| item.wear.is_some()) {
+            app.insert_resource(PickedItem(Some(stack.clone())));
+            let name = content.item_full_name(stack.item).unwrap_or_default();
+            let name = format!("beside worn, {name}");
+            look(&mut app, Looking::Carried, Tab::About, &name);
         }
     }
     (wrong, pages)
 }
 
 /// Nothing on any item's page leaves it or is written over something else.
+/// What says the most is a tool with long numbers and nothing left.
 #[test]
 fn every_page_fits() {
-    let (wrong, pages) = sweep("camera 64.5 70 92.5 0 0\nwait 2");
-    assert!(pages > 100, "{pages}");
+    let content = test_content(&[
+        (
+            "items/edge.json5",
+            r##"{ name: "{metal} Saw Edge", properties: { metal: { materials: "#metal", default: "fixture:iron" } },
+                 texture: "fixture:mushroom", hardness: 1, unique: true, category: "fixture:materials" }"##,
+        ),
+        (
+            "items/saw.json5",
+            r##"{ name: "{edge} Saw", texture: "fixture:mushroom", hardness: 1, unique: true,
+                 category: "fixture:tools",
+                 properties: { edge: { materials: "#metal", default: "fixture:iron" } },
+                 parts: { edge: { item: "edge", wears: true } },
+                 tool: { kind: "axe", interval: 0.1, durability: { materials: { edge: 1 }, default: 300 },
+                         damage: { base: 1.137, materials: { edge: 1 }, default: 1.7 },
+                         heat: { heating: 0.2, cooling: 0.8, hot: 0.5, speed: 1.87, vent: 2 } } }"##,
+        ),
+    ]);
+    let (wrong, pages) = sweep("camera 64.5 70 92.5 0 0\nwait 2", Some(content));
     assert!(wrong.is_empty(), "{wrong:#?}");
+    // It looked at some of every kind, and not only the odd one.
+    for (kind, least) in [
+        ("catalog", 150),
+        ("making", 15),
+        ("carried", 150),
+        ("carried, changed", 75),
+        ("beside worn", 5),
+    ] {
+        let looked = pages.get(kind).copied().unwrap_or(0);
+        assert!(looked >= least, "{kind}: {pages:?}");
+    }
 }

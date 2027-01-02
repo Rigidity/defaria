@@ -41,7 +41,7 @@ use bevy::{
 
 use super::{
     list::{ListFilter, ListSystems, variants_badge},
-    making::{RecipePicks, how_many, needs_by_hand, plan_outcome, requests},
+    making::{RecipePicks, how_many, missing, plan_outcome, requests},
     outcome::Have,
     page::{Looking, Page, PageSystems},
     screen::InventoryScreen,
@@ -607,12 +607,8 @@ pub fn describe(content: &Content, inventory: &Inventory, recipe: &Recipe, known
         lines.push(if crafting::repairs_left(content, inventory, recipe) == 0 {
             "Nothing of yours to repair".to_owned()
         } else {
-            let missing: Vec<String> = needs_by_hand(content, &have, recipe, known)
-                .iter()
-                .filter(|needed| !needed.enough() && !needed.made_first)
-                .map(|needed| format!("{} {}", needed.count - needed.held, needed.name))
-                .collect();
-            format!("Missing {}", missing.join(", "))
+            missing(content, &have, recipe, known)
+                .unwrap_or_else(|| "You can't make it yet".to_owned())
         });
         lines.push("Click to see what it takes".to_owned());
         return lines.join("\n");

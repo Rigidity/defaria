@@ -33,6 +33,8 @@ use crate::{
 const WEIGHT: &str = "Weight";
 const USES: &str = "Uses left";
 const CHARGE: &str = "Charge";
+/// What follows a broken tool's numbers.
+const MENDED: &str = " once mended";
 
 /// Which way a number goes for the better.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -260,7 +262,7 @@ fn tool_attributes(tool: &ToolStats, broken: bool, all: &mut Vec<Attribute>) {
         all.push(match broken {
             true => Attribute {
                 mended: Some(value),
-                ..Attribute::new(name, 0.0, format!("{} once mended", short(value)), More)
+                ..Attribute::new(name, 0.0, short(value) + MENDED, More)
             },
             false => Attribute::new(name, value, short(value), More),
         });
@@ -458,6 +460,8 @@ pub fn changes(was: &[Attribute], now: Vec<Attribute>) -> Vec<Compared> {
             },
             was: Some(old.text.clone()),
             change: match old.better {
+                // It did nothing for them.
+                _ if old.value == 0.0 => Change::Same,
                 Better::More => Change::Worse,
                 Better::Less => Change::Better,
             },
@@ -470,6 +474,7 @@ pub fn changes(was: &[Attribute], now: Vec<Attribute>) -> Vec<Compared> {
         if new && !was.is_empty() {
             row.was = Some("none".to_owned());
             row.change = match row.now.better {
+                _ if row.now.value == 0.0 => Change::Same,
                 Better::More => Change::Better,
                 Better::Less => Change::Worse,
             };
@@ -498,11 +503,13 @@ pub fn compare(was: &[Attribute], now: Vec<Attribute>) -> Vec<Compared> {
                 (Some(old), _) if now.value == old.value => Change::Same,
                 _ => Change::Worse,
             };
-            Compared {
-                was: differs.map(|old| old.text.clone()),
-                now,
-                change,
-            }
+            // With both broken, saying so once is enough.
+            let both = now.mended.is_some();
+            let was = differs.map(|old| match old.text.strip_suffix(MENDED) {
+                Some(value) if both => value.to_owned(),
+                _ => old.text.clone(),
+            });
+            Compared { was, now, change }
         })
         .collect()
 }
@@ -596,6 +603,33 @@ mod tests {
         assert_eq!(content.part_of(saw.item).count(), 0);
     }
 
+    /// A loose cell says its charge even when it's empty, as another of its
+    /// material is.
+    #[test]
+    fn a_loose_cell_says_its_charge() {
+        let thing = |name: &str, rest: &str| {
+            format!(
+                r#"{{ name: "{name}", texture: "fixture:mushroom", hardness: 1, unique: true, category: "fixture:tools", {rest} }}"#
+            )
+        };
+        let of = |part: &str| {
+            format!(
+                r#"stats: {{ cell_capacity: 1000, tool_durability: 100 }},
+                   properties: {{ {part}: {{ materials: ["fixture:iron"], default: "fixture:iron" }} }}"#
+            )
+        };
+        let rig = of("cell") + r#", parts: { cell: { item: "cell", wears: true } }"#;
+        let content = defaria_core::testing::test_content(&[
+            ("items/cell.json5", &thing("Cell", &of("metal"))),
+            ("items/rig.json5", &thing("Rig", &rig)),
+        ]);
+        let cell = ItemStack::one(content.default_item("test:cell").unwrap());
+        let place = content.part_of(cell.item).next().unwrap();
+        let all = part_attributes(&content, &cell, place).unwrap();
+        let said: Vec<_> = (all.iter().map(|a| (a.name.as_str(), a.text.as_str()))).collect();
+        assert_eq!(said, [("Charge", "0 J of 1 kJ")]);
+    }
+
     /// What's looked at is beside what the player has of its kind; something
     /// with nothing to say but its weight says nothing.
     #[test]
@@ -651,6 +685,17 @@ mod tests {
         broken_stone.data.wear = durability::most(content, stone.item).unwrap();
         let working = pickaxe("fixture:iron");
         assert_eq!(change(&broken_stone, &working), Change::Better);
+        // Of two that are, it's said once.
+        let rows = compare(
+            &attributes(content, &broken_stone),
+            attributes(content, &iron),
+        );
+        let speed = rows.iter().find(|row| row.now.name == "Mining speed");
+        let speed = speed.unwrap();
+        let was = speed.was.as_deref().unwrap();
+        assert!(was.parse::<f32>().is_ok(), "{speed:?}");
+        assert!(speed.now.text.ends_with(" once mended"), "{speed:?}");
+        assert_eq!(speed.change, Change::Same);
     }
 
     /// What's in something is among its numbers, and in what it weighs.
@@ -727,6 +772,22 @@ mod tests {
             [("Charge", "20 kJ of 50 kJ"), ("Holds, new", "100 kJ")]
         );
         assert!(said.iter().all(|(name, _)| *name != "Uses left"));
+        // Gaining or losing an empty one is no better and no worse.
+        let empty = one("fixture:flight_pack", &[]);
+        for (stack, change) in [(&pack, true), (&empty, false)] {
+            let light = || attributes(&content, &one("fixture:lamp_cap", &[]));
+            let own = || attributes(&content, stack);
+            let of = |rows: Vec<Compared>| {
+                let row = rows.into_iter().find(|row| row.now.name == CHARGE);
+                row.unwrap().change
+            };
+            let (gained, lost) = match change {
+                true => (Change::Better, Change::Worse),
+                false => (Change::Same, Change::Same),
+            };
+            assert_eq!(of(changes(&light(), own())), gained);
+            assert_eq!(of(changes(&own(), light())), lost);
+        }
         for flies in [
             ("Climbing speed", "12 m/s"),
             ("Thrust", "80"),
