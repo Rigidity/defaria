@@ -135,7 +135,7 @@ fn machine(app: &mut App, client: &mut ClientLink, pos: IVec3) -> MachineDoing {
 #[test]
 fn a_pole_that_does_nothing_says_so() {
     let pole = block("power_pole");
-    let at = v(4, 4, 4);
+    let (at, top) = (v(4, 4, 4), v(4, 5, 4));
     let reach = fixture().spans(pole).map(|spans| spans.reach);
     let generator = (v(3, 4, 4), block("creative_generator"));
     for (others, expected) in [
@@ -147,6 +147,15 @@ fn a_pole_that_does_nothing_says_so() {
             None,
         ),
         (vec![(v(12, 4, 4), pole)], None),
+        // A mast, looked at by its foot: what its poles join is what counts,
+        // and not that they join each other.
+        (vec![(top, pole)], reach),
+        (vec![(top, pole), generator], reach),
+        (
+            vec![(top, pole), generator, (v(5, 5, 4), block("assembler"))],
+            None,
+        ),
+        (vec![(top, pole), (v(12, 4, 4), pole)], None),
     ] {
         let voxels = [vec![(at, pole)], others.clone()].concat();
         let (mut app, mut client) = app(voxels);
@@ -526,9 +535,9 @@ fn a_crate_says_what_its_told_to_keep() {
     let at = v(4, 4, 4);
     let (mut app, mut client) = app(vec![(at, block("store"))]);
     assert_eq!(machine(&mut app, &mut client, at).keeps, None);
-    let stone = fixture().default_item("fixture:stone").unwrap();
+    let kinds: Vec<ItemState> = (0..MOST_KINDS as u32 + 2).map(ItemState).collect();
     let keep = Keep {
-        only: Some(vec![stone]),
+        only: Some(kinds.clone()),
         most: Some(10),
         missing: vec!["gone:gem".into()],
     };
@@ -544,7 +553,7 @@ fn a_crate_says_what_its_told_to_keep() {
     let Doing::Machine(holds) = of.doing else {
         panic!("{of:?}");
     };
-    let only = Some((vec![stone], 1));
+    let only = Some((kinds[..MOST_KINDS].to_vec(), 3));
     let most = Some(10);
     assert_eq!(holds.keeps, Some(Keeps { only, most }));
 }

@@ -439,6 +439,38 @@ fn empty_crates_stack() {
     assert_eq!(carried(&app, miner), [stack("fixture:crate", 2)]);
 }
 
+/// A crate with something in it goes on keeping what it was told to, and an
+/// empty one is as plain as any other.
+#[test]
+fn a_crate_keeps_to_what_its_told() {
+    use defaria_core::machine::{Keep, Orders};
+    let mut app = app();
+    let by = player(&mut app, 1000.0, GameMode::Survival);
+    let keep = Keep {
+        most: Some(5),
+        ..default()
+    };
+    let tell = |app: &mut App| {
+        set(app, POS, "fixture:store");
+        edit::<Orders>(app, |orders| {
+            orders.keep.insert("items".into(), keep.clone());
+        });
+    };
+    tell(&mut app);
+    put(&mut app, stack("fixture:stone", 3));
+    strike(&mut app, by, 100.0);
+    place(&mut app, by);
+    assert_eq!(part::<Orders>(&app, POS).keep["items"], keep);
+
+    let mut app = self::app();
+    let by = player(&mut app, 1000.0, GameMode::Survival);
+    tell(&mut app);
+    strike(&mut app, by, 100.0);
+    set(&mut app, POS, "fixture:store");
+    strike(&mut app, by, 100.0);
+    assert_eq!(carried(&app, by), [stack("fixture:store", 2)]);
+}
+
 /// A crate that's too heavy with what's in it can't be started on: a hit
 /// does no damage and costs nothing, and says what it weighs and what
 /// there's room for. One a tube fills while it's being mined is as it was

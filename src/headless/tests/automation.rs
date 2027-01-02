@@ -376,3 +376,137 @@ fn a_machine_is_told_by_clicks_on_its_screen() {
     click(&mut app, only);
     assert_eq!(orders(&app).keep["items"].only, None);
 }
+
+/// The screen of a machine that's told what to make says what it's told, or
+/// to pick something, and what it waits for; its search narrows the list,
+/// which stays in one order, with the one picked marked and in view.
+#[test]
+fn a_machines_screen_shows_what_its_told_to_make() {
+    use bevy::ui::UiGlobalTransform;
+    use defaria_client::{
+        inventory_screen::search::SearchBox,
+        machine_screen::makes::{MakesList, MakesRow},
+        ui::UiTheme,
+    };
+
+    let mut app = test_game(Script::parse("camera 64.5 70.5 92.5 0 0\nwait 2").unwrap());
+    settle(&mut app);
+    run_more(
+        &mut app,
+        "fill 60 66 84 68 74 92 air\n\
+         fill 64 70 89 64 70 89 assembler\n\
+         wait 30\n\
+         hold MouseLeft 1\n\
+         wait 1\n\
+         hold MouseRight 1\n\
+         wait 5",
+    );
+    // Each row's first recipe, its middle and whether it's marked, in order.
+    let rows = |app: &mut App| -> Vec<(String, Vec2, bool)> {
+        let world = app.world_mut();
+        let marked = BackgroundColor(world.resource::<UiTheme>().slot_selected_fill);
+        let mut rows = world.query::<(&MakesRow, &UiGlobalTransform, &BackgroundColor)>();
+        let mut rows: Vec<_> = (rows.iter(world))
+            .map(|(row, at, fill)| {
+                let first = row.recipes().next().unwrap().clone();
+                (first, at.translation, *fill == marked)
+            })
+            .collect();
+        rows.sort_by(|(_, a, _), (_, b, _)| a.y.total_cmp(&b.y));
+        rows
+    };
+    let names = |rows: &[(String, Vec2, bool)]| -> Vec<String> {
+        rows.iter().map(|(name, ..)| name.clone()).collect()
+    };
+    let marked = |rows: &[(String, Vec2, bool)]| -> Vec<String> {
+        (rows.iter().filter(|(.., marked)| *marked))
+            .map(|(name, ..)| name.clone())
+            .collect()
+    };
+    let says = |app: &mut App, words: &str| {
+        let world = app.world_mut();
+        let mut texts = world.query::<&Text>();
+        texts.iter(world).any(|text| text.0 == words)
+    };
+    let click = |app: &mut App, at: Vec2| {
+        let script = format!("cursor {} {}\nwait 1\nhold MouseLeft 1\nwait 5", at.x, at.y);
+        run_more(app, &script);
+    };
+    // (Its list's, which is on the right.)
+    let search = |app: &mut App| {
+        let world = app.world_mut();
+        let mut boxes = world.query_filtered::<&UiGlobalTransform, With<SearchBox>>();
+        (boxes.iter(world).map(|at| at.translation))
+            .max_by(|a, b| a.x.total_cmp(&b.x))
+            .unwrap()
+    };
+
+    let pick = "Pick something for it to make";
+    assert!(says(&mut app, pick));
+    let all = rows(&mut app);
+    assert!(marked(&all).is_empty());
+
+    // One that's well down the list, found by its name.
+    let box_at = search(&mut app);
+    click(&mut app, box_at);
+    run_more(&mut app, "type wrench\nwait 3");
+    let found = rows(&mut app);
+    assert!(!found.is_empty() && found.len() < all.len(), "{found:?}");
+    assert!(found.iter().all(|(name, ..)| name.contains("wrench")));
+    let (wrench, at, _) = found[0].clone();
+    let place = names(&all).iter().position(|name| *name == wrench).unwrap();
+    assert!(place > 10, "it'd be in view anyway: {place}");
+    click(&mut app, at);
+    assert_eq!(marked(&rows(&mut app)), [wrench.clone()]);
+    assert!(!says(&mut app, pick));
+    // Looked through for something else and back, it's in the same order.
+    click(&mut app, box_at);
+    let erase = "hold Backspace 1\nwait 1\n".repeat("wrench".len());
+    run_more(&mut app, &format!("{erase}wait 3"));
+    assert_eq!(names(&rows(&mut app)), names(&all));
+
+    // What it waits for, then what it makes once it has that.
+    let pos = IVec3::new(64, 70, 89);
+    let of = content(&app);
+    let recipe = of.recipe(&wrench).unwrap();
+    let takes: Vec<(ItemState, u32)> = (recipe.inputs.iter())
+        .filter_map(|input| match input {
+            defaria_core::content::RecipeInput::Item { items, count, .. } => {
+                Some((items[0], *count))
+            }
+            _ => None,
+        })
+        .collect();
+    let named: Vec<String> = (takes.iter())
+        .map(|&(item, count)| format!("{count} {}", of.item_name(item).unwrap()))
+        .collect();
+    let waiting = format!("Waiting for {}", named.join(", "));
+    assert!(says(&mut app, &waiting), "{waiting}");
+    let world = server(&mut app);
+    let entity = world.resource::<BlockEntities>().get(pos).unwrap();
+    let mut slots = world.get_mut::<Slots>(entity).unwrap();
+    for (slot, &(item, count)) in takes.iter().enumerate() {
+        slots.0[0].slots[slot] = Some(ItemStack::new(item, count));
+    }
+    run_more(&mut app, "wait 15");
+    let makes = of.item_name(recipe.makes().unwrap()).unwrap();
+    assert!(says(&mut app, &format!("Makes {makes}")), "{makes}");
+
+    // Opened again, with the search empty, it's all there in the same order,
+    // scrolled to the one it makes.
+    run_more(
+        &mut app,
+        "press Escape\nwait 1\nrelease Escape\nwait 3\nhold MouseRight 1\nwait 8",
+    );
+    let again = rows(&mut app);
+    assert_eq!(names(&again), names(&all));
+    assert_eq!(marked(&again), [wrench]);
+    let world = app.world_mut();
+    let mut lists = world.query_filtered::<(&ComputedNode, &UiGlobalTransform), With<MakesList>>();
+    let (node, list_at) = lists.single(world).unwrap();
+    let (at, half) = (again[place].1, node.size().y / 2.0);
+    assert!(
+        (at.y - list_at.translation.y).abs() < half,
+        "{at} of {node:?}"
+    );
+}

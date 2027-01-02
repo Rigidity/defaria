@@ -442,6 +442,10 @@ mod tests {
         let smelted = (content.recipes.iter())
             .find(|recipe| !content.can_run(assembler, recipe))
             .unwrap();
+        // One that mends a tool makes nothing.
+        let mends = (content.recipes.iter())
+            .find(|recipe| recipe.repair.is_some())
+            .unwrap();
         let mut take = |order, machine, slots: &Slots| {
             orders
                 .take(&order, content, machine, Some(slots))
@@ -453,6 +457,7 @@ mod tests {
             vec![sticks.clone(); 2],
             vec![sticks.clone(), other.id.clone()],
             vec![smelted.id.clone()],
+            vec![mends.id.clone()],
         ] {
             assert_eq!(take(Order::Make(make), assembler, &slots), None);
         }
@@ -626,6 +631,44 @@ mod tests {
         assert_eq!(more(&slots, stone), Some(1));
         slots.0[0].slots[1] = Some(ItemStack::one(stone));
         assert_eq!(more(&slots, stone), Some(0), "it keeps the one");
+    }
+
+    /// Of several ways to make something, it lacks what the one that's
+    /// missing the least does.
+    #[test]
+    fn it_lacks_what_the_nearest_way_needs() {
+        let content = crate::testing::test_content(&[
+            (
+                "blocks/bench.json5",
+                r#"{ model: "fixture:cube", textures: { all: "fixture:crate_side" },
+                     machine: { slots: { input: 4, output: 1 },
+                                recipes: { tags: "bench", choose: true } } }"#,
+            ),
+            (
+                "recipes/long.json5",
+                r#"{ tags: ["bench"], time: 1, outputs: [{ item: "fixture:glass" }],
+                     inputs: [{ item: "fixture:log" }, { item: "fixture:stone" }] }"#,
+            ),
+            (
+                "recipes/short.json5",
+                r#"{ tags: ["bench"], time: 1, outputs: [{ item: "fixture:glass" }],
+                     inputs: [{ item: "fixture:stick", count: 3 }] }"#,
+            ),
+        ]);
+        let state = content.default_state("test:bench").unwrap();
+        let machine = content.machine(state).unwrap();
+        let mut slots = Slots::new(state, &content).unwrap();
+        let orders = Orders {
+            make: vec!["test:long".into(), "test:short".into()],
+            ..default()
+        };
+        let [log, stone, stick] = ["fixture:log", "fixture:stone", "fixture:stick"]
+            .map(|id| content.default_item(id).unwrap());
+        assert_eq!(orders.lacks(&content, machine, &slots), [(stick, 3)]);
+        for (slot, item) in [log, stone].into_iter().enumerate() {
+            slots.0[0].slots[slot] = Some(ItemStack::one(item));
+        }
+        assert_eq!(orders.lacks(&content, machine, &slots), []);
     }
 
     /// An item that two of a recipe's inputs take is brought for the one

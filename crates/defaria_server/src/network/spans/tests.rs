@@ -159,6 +159,24 @@ fn a_lowered_cable_goes_through_nothing() {
     assert_eq!(cables(&app), []);
 }
 
+/// A pole in land that isn't loaded can be strung to, and keeps its cable as
+/// the mast at the other end comes down.
+#[test]
+fn a_pole_thats_not_loaded_is_strung_to() {
+    let mut app = app();
+    let (here, far) = (v(12, 4, 4), v(18, 4, 4));
+    set(&mut app, &[(far, pole())]);
+    unload_chunk(&mut app, IVec3::X);
+    app.update();
+    set(&mut app, &[(here, pole())]);
+    assert_eq!(cables(&app), [(here, far)]);
+    let top = here + IVec3::Y;
+    set(&mut app, &[(top, pole())]);
+    assert_eq!(cables(&app), [(top, far)]);
+    set(&mut app, &[(top, BlockState::AIR)]);
+    assert_eq!(cables(&app), [(here, far)]);
+}
+
 /// A mast that goes up, or comes down, several poles at once keeps its
 /// cables, and a full one all of them.
 #[test]

@@ -492,6 +492,48 @@ mod tests {
         assert_eq!(none, None);
     }
 
+    /// Cables that are there stay as another's strung, and are hung again in
+    /// their own colour once the textures have loaded.
+    #[test]
+    fn cables_are_hung_again_only_when_they_look_different() {
+        let pole = defaria_core::content::block("power_pole");
+        let cable = |x: i32| Cable {
+            ends: [(IVec3::ZERO, pole), (IVec3::X * x, pole)],
+        };
+        let mut app = App::new();
+        app.insert_resource(defaria_core::content::fixture().clone())
+            .insert_resource(Strung {
+                cables: vec![cable(5)],
+                picked: None,
+            })
+            .init_resource::<BlockTiles>()
+            .add_systems(Update, hang_cables);
+        let hung = |app: &mut App| -> Vec<(i32, Entity)> {
+            app.update();
+            let world = app.world_mut();
+            let mut hanging = world.query::<(Entity, &Hanging)>();
+            let mut hung: Vec<_> = (hanging.iter(world))
+                .map(|(entity, hanging)| (hanging.0.ends[1].0.x, entity))
+                .collect();
+            hung.sort();
+            hung
+        };
+        let first = hung(&mut app);
+        assert_eq!(first.len(), 1);
+        let mut strung = app.world_mut().resource_mut::<Strung>();
+        strung.cables.push(cable(8));
+        let both = hung(&mut app);
+        assert_eq!((both.len(), both[0]), (2, first[0]));
+        app.world_mut().resource_mut::<BlockTiles>().set_changed();
+        let again = hung(&mut app);
+        assert_eq!(again.len(), 2);
+        assert!(
+            again
+                .iter()
+                .all(|(_, entity)| both.iter().all(|(_, was)| was != entity))
+        );
+    }
+
     /// Cables fade into the fog as the land does, and are gone at its edge.
     #[test]
     fn cables_fade_into_the_fog() {

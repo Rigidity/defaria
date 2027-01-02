@@ -1136,6 +1136,48 @@ fn items_turned_to_storage_stop_at_the_most_its_told() {
     assert_eq!(total(&mut app, &[line.from, side], planks()), 4);
 }
 
+/// An item that's stuck takes the way of one behind it only if they're of a
+/// kind: another may not be let in where that one's going.
+#[test]
+fn a_stuck_item_doesnt_take_the_way_of_another_kind() {
+    use defaria_core::machine::Keep;
+    let stone = item("fixture:stone", &[]);
+    let mut app = app();
+    let line = line(&mut app, IVec3::new(0, 50, -5), 6);
+    fill(&mut app, line.from, ItemStack::new(planks(), 1));
+    run_ticks(&mut app, 2);
+    fill(&mut app, line.from, ItemStack::new(stone, 1));
+    for _ in 0..100 {
+        run_ticks(&mut app, 1);
+        if carried(&mut app).len() == 2 {
+            break;
+        }
+    }
+    let ahead = |app: &mut App, kind: ItemState| {
+        let items = carried(app);
+        let of = items.iter().find(|item| item.stack.item == kind);
+        of.unwrap().tube.x
+    };
+    assert!(ahead(&mut app, planks()) > ahead(&mut app, stone));
+    set(&mut app, line.to, BlockState::AIR);
+    run_ticks(&mut app, 40);
+    // A store that only takes stone, past both of them.
+    let side_tube = *line.tubes.last().unwrap() + IVec3::Z;
+    let side = side_tube + IVec3::Z;
+    set(&mut app, side, state("fixture:store"));
+    let store = app.world().resource::<BlockEntities>().get(side).unwrap();
+    let keep = Keep {
+        only: Some(vec![stone]),
+        ..default()
+    };
+    let mut orders = app.world_mut().get_mut::<Orders>(store).unwrap();
+    orders.keep.insert("items".into(), keep);
+    set(&mut app, side_tube, state("fixture:tube"));
+    run_ticks(&mut app, 200);
+    assert_eq!(held(&app, &[side], planks()), 0);
+    assert_eq!(in_tubes(&mut app, planks()), 1);
+}
+
 /// Items don't go in by a face that's been closed with a wrench since
 /// they left for it, and do once it's open again.
 #[test]
