@@ -236,7 +236,8 @@ fn move_cables(
     }
 }
 
-/// Strings poles that were just placed, or grew with the land: one on
+/// Strings poles that were just placed, or grew with the land, but not
+/// those a ship landed with (`ship::flight`): one on
 /// another takes over its cables, and one that has none is strung to the
 /// nearest of each separate line it reaches, the closest of all of them
 /// first, so a row that comes at once is strung one to the next.
@@ -253,6 +254,8 @@ pub(super) fn string_new_poles(
     let mut new: Vec<IVec3> = std::mem::take(&mut grown.bypass_change_detection().0);
     new.extend(
         (placed.read())
+            // One that came with a ship has the cables it came with.
+            .filter(|edit| !edit.moved)
             .filter(|edit| holds(&content, edit.after) && !holds(&content, edit.before))
             .map(|edit| edit.pos),
     );

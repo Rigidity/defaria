@@ -127,7 +127,7 @@ blocks supporting a wire, and waits on full output. Move it after 24 layers.
 One log and an ingot of any metal make four **Power Poles** by hand. Put one
 beside a generator and another beside a machine up to 24 blocks away: a cable
 strings itself between them. Stack poles into a mast to clear what's in the
-way. With a wrench, click one pole and then another to add or take down a
+way: click the top of the last one, and climb on something past the second. With a wrench, click one pole and then another to add or take down a
 cable. Each wire or pole only holds back what goes through it, so a thin wire
 to one lamp leaves the rest of the line alone.
 

@@ -174,7 +174,9 @@ pub fn makes_section(
                 },
             ));
             let width = columns_width(theme, RIGHT_COLUMNS);
-            section.spawn((SearchBox, text_field(theme, width, "Search", 64)));
+            section
+                .spawn((Name::new(heading), Node::default()))
+                .with_child((SearchBox, text_field(theme, width, "Search", 64)));
         }
         let list = Node {
             flex_direction: FlexDirection::Column,
@@ -674,7 +676,7 @@ fn ingredients(
         }
         let mut left = if *keep { *count } else { count * times };
         for stack in inventory.entries() {
-            if left > 0 && items.contains(&stack.item) && !stack.is_loaded() {
+            if left > 0 && items.contains(&stack.item) && stack.is_plain() {
                 let count = left.min(stack.count);
                 left -= count;
                 put.push(Transfer::IntoMachine {

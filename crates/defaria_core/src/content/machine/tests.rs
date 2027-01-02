@@ -70,6 +70,7 @@ fn base_machines_have_their_ports_and_stores() {
             label: None,
             nesting: 2,
             loaded: true,
+            plain: false,
             storage: false,
         }]
     );

@@ -615,7 +615,7 @@ fn a_pole_with_no_cables_says_so() {
     };
     assert_eq!(
         words("power_pole", wire(line))[0],
-        "No cables: needs another within 16 blocks, with nothing between"
+        "No cables: use a wrench on this and another within 16 blocks"
     );
 }
 

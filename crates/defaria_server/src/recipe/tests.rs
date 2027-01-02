@@ -1194,6 +1194,33 @@ fn a_machine_makes_only_what_its_told() {
     assert!(machine.slot("output").is_some(), "it goes on by itself");
 }
 
+/// It uses up nothing that's worn or filled, should it hold some (from
+/// before its recipes took it, say): what it makes would have none of that.
+#[test]
+fn a_machine_uses_up_only_whats_as_made() {
+    let planks = fixture().item("fixture:planks").unwrap();
+    let oak = planks.state(&[("wood", "fixture:oak")]).unwrap();
+    let mut machine = Held::new("assembler");
+    machine.make = vec!["fixture:sticks[wood=fixture:oak]".into()];
+    machine.energy().stored = 1_000_000;
+    let mut worn = ItemStack::new(oak, 8);
+    worn.data.wear = 1;
+    assert!(
+        machine
+            .group("input")
+            .insert(fixture(), worn.clone())
+            .is_some()
+    );
+    machine.group("input").slots[0] = Some(worn.clone());
+    assert_eq!(machine.run(50), 0);
+    assert!(machine.slot("output").is_none());
+    assert_eq!(machine.slot("input"), Some(worn));
+    // And it holds up nothing else.
+    machine.put("input", oak, 8);
+    machine.run(50);
+    assert!(machine.slot("output").is_some());
+}
+
 /// What a machine's `recipes.power` uses of its energy: as much as that
 /// many watts for as long as the recipe takes; and with none, it makes
 /// nothing and uses nothing up.

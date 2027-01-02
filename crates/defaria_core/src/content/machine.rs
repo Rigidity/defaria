@@ -294,6 +294,9 @@ pub struct SlotGroupSpec {
     pub nesting: u32,
     /// Whether items with something packed in them go in it.
     pub loaded: bool,
+    /// Whether only items as they're made go in it
+    /// ([`ItemStack::is_plain`](crate::inventory::ItemStack::is_plain)).
+    pub plain: bool,
     /// Whether it only keeps items: tubes fill it last, and the player
     /// says what they bring it ([`Keep`](crate::machine::Keep)).
     pub storage: bool,
@@ -504,6 +507,7 @@ impl MachineMix {
                     label: group.label.clone(),
                     nesting: nesting - 1,
                     loaded: true,
+                    plain: false,
                     storage: group.storage,
                 });
                 continue;
@@ -531,6 +535,7 @@ impl MachineMix {
                 label: group.label.clone(),
                 nesting: nesting - 1,
                 loaded: true,
+                plain: false,
                 storage: group.storage,
             });
         }
@@ -888,6 +893,10 @@ impl MachineMix {
             .chain(burns.iter().map(|burns| &burns.slots));
         for &group in used_up {
             slots[group].loaded = false;
+        }
+        // And so would its wear, or what fills it.
+        for &group in recipes.iter().flat_map(|recipes| &recipes.input_slots) {
+            slots[group].plain = true;
         }
 
         Ok(MachineMix {

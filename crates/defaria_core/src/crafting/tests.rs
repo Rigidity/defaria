@@ -1,7 +1,11 @@
 use std::collections::BTreeSet;
 
 use super::*;
-use crate::{content::fixture, inventory::ItemStack, testing::test_content};
+use crate::{
+    content::fixture,
+    inventory::{ItemStack, model::ItemData},
+    testing::test_content,
+};
 
 fn item(content: &Content, id: &str, values: &[(&str, &str)]) -> ItemState {
     content.item(id).unwrap().state(values).unwrap()

@@ -300,6 +300,8 @@ destination, landing search box and aim, seconds left, and offsets
 from the ship's lowest corner. The blocks carry their states by name,
 damage, remaining time to a scheduled tick and saved block entity parts.
 Items in tubes keep their relative positions and find routes again.
+`cables` is the two ends of each cable between the ship's own poles, by
+their offsets (none if it's left out).
 Each pipe network's pool travels once, in one pipe. Fuel has already
 been deducted from the tanks.
 

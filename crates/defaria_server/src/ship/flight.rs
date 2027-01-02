@@ -11,7 +11,7 @@ use crate::{
         pipes::{Reclaim, is_fluid_conduit},
     },
     inventory::player::{KeepSavedPlayer, LeftPlayer, LeftPlayers, PlayersWaiting, Saved},
-    network::{NetworkId, NetworkMap, Networks, transit},
+    network::{NetworkId, NetworkMap, Networks, spans::SpanEdits, transit},
     planet::{Arrival, Arrivals, depart},
     respawn_point::CheckAir,
     save::{
@@ -243,6 +243,9 @@ pub struct Flight {
     pub remaining: f32,
     blocks: Vec<Block>,
     items: Vec<Value>,
+    /// The cables between its poles, by their ends' offsets.
+    #[serde(default)]
+    cables: Vec<[IVec3; 2]>,
     passengers: Vec<Passenger>,
     #[serde(skip)]
     pub loaders: Vec<Entity>,
@@ -327,7 +330,7 @@ pub fn launch(world: &mut World, request: &Request, ready: Ready) -> Result<Flig
         }
     }
     let feet: Vec<_> = aboard.iter().map(|(_, feet)| *feet).collect();
-    let (blocks, items) = world
+    let (blocks, items, cables) = world
         .run_system_once(
             move |mut commands: Commands,
                   content: Res<Content>,
@@ -336,6 +339,7 @@ pub fn launch(world: &mut World, request: &Request, ready: Ready) -> Result<Flig
                   registry: Res<BlockEntityParts>,
                   held: Query<&Tanks, With<SavedParts>>,
                   networks: Res<Networks>,
+                  strung: Res<SpanEdits>,
                   mut pools: ResMut<NetworkMap<FluidNet>>,
                   pending: Res<Reclaim>,
                   carried: Query<(Entity, &transit::Carried)>,
@@ -431,6 +435,15 @@ pub fn launch(world: &mut World, request: &Request, ready: Ready) -> Result<Flig
                 if fuel > 0 {
                     return Err("Not enough fuel");
                 }
+                // Those to poles that stay behind come down with the ship's.
+                let cables: Vec<[IVec3; 2]> = (blocks.iter())
+                    .flat_map(|&pos| {
+                        let ends = strung.cables_at(&networks, pos).into_iter();
+                        ends.map(move |end| [pos, end])
+                    })
+                    .filter(|[a, b]| a.to_array() < b.to_array() && aboard.contains(b))
+                    .map(|ends| ends.map(|end| end - origin))
+                    .collect();
                 let mut items = Vec::new();
                 let mut carried_entities = Vec::new();
                 for (entity, item) in &carried {
@@ -479,7 +492,7 @@ pub fn launch(world: &mut World, request: &Request, ready: Ready) -> Result<Flig
                     }
                     voxels.relocate(pos, BlockState::AIR.into());
                 }
-                Ok((payload, items))
+                Ok((payload, items, cables))
             },
         )
         .unwrap()?;
@@ -523,6 +536,7 @@ pub fn launch(world: &mut World, request: &Request, ready: Ready) -> Result<Flig
         remaining: seconds,
         blocks,
         items,
+        cables,
         passengers,
         loaders: vec![],
         waiting: false,
@@ -794,6 +808,10 @@ impl Flight {
                 (self.blocks, blocks, items),
             )
             .unwrap();
+        let mut strung = world.resource_mut::<SpanEdits>();
+        for [a, b] in self.cables {
+            strung.string(at + a, at + b);
+        }
         let mut ids = Vec::new();
         for mut p in self.passengers.drain(..) {
             ids.push(p.id);
@@ -897,6 +915,8 @@ impl Flights {
                     site.radius,
                     &ship.blocks.iter().map(|b| b.offset).collect::<Vec<_>>(),
                 ) != (site.clone(), IVec3::ZERO)
+                || (ship.cables.iter())
+                    .any(|[a, b]| a == b || !offsets.contains(a) || !offsets.contains(b))
                 || ship.passengers.is_empty()
                 || ship.passengers.iter().any(|p| {
                     !ids.insert(p.id)

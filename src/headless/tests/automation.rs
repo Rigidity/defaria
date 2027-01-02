@@ -6,9 +6,9 @@
 use bevy::{ecs::system::RunSystemOnce, prelude::*};
 use defaria_client::{machine_screen::MachineScreen, net::ToServer};
 use defaria_core::{
-    content::{BlockState, Content, ItemState},
+    content::{BlockState, Content, ItemState, RecipeInput, RecipeOutput},
     inventory::{Inventory, ItemStack},
-    machine::{Order, Orders, Slots},
+    machine::{EnergyBuffer, Order, Orders, Slots},
     net::{ClientMessage, Transfer},
     player::Player,
     recipe::{RecipeProgress, RecipeStatus},
@@ -25,9 +25,10 @@ use crate::headless::{Script, run_more, server, server_world, settle, test_game}
 const MAST: IVec3 = IVec3::new(41, 81, 37);
 const QUARRY: IVec3 = IVec3::new(55, 81, 35);
 const ROCK: IVec3 = IVec3::new(62, 82, 35);
-const CHUNKS: [IVec3; 2] = [IVec3::new(57, 84, 40), IVec3::new(60, 84, 40)];
 const INGOTS: IVec3 = IVec3::new(66, 82, 45);
 const PRODUCTS: IVec3 = IVec3::new(66, 82, 48);
+/// What its two Fabricators are told to make.
+const MAKES: [&str; 2] = ["defaria:machine_casing", "defaria:wire[metal=defaria:luma]"];
 
 fn content(app: &App) -> Content {
     server_world(app).resource::<Content>().clone()
@@ -55,7 +56,7 @@ fn count(content: &Content, stacks: &[ItemStack], id: &str, values: &[(&str, &st
 
 /// How much Brindle and Luma there is between the quarry and the last
 /// crate, in the ground, machines and tubes and in what's made of them, in
-/// sixths of an ingot (six wires come of one).
+/// whatever part of an ingot makes all of it whole.
 fn metal(app: &mut App) -> [u32; 2] {
     let content = content(app);
     let world = server(app);
@@ -81,7 +82,7 @@ fn metal(app: &mut App) -> [u32; 2] {
             continue;
         };
         for input in &recipe.inputs {
-            if let defaria_core::content::RecipeInput::Item { items, count, .. } = input {
+            if let RecipeInput::Item { items, count, .. } = input {
                 stacks.push(ItemStack::new(items[0], *count));
             }
         }
@@ -96,18 +97,28 @@ fn metal(app: &mut App) -> [u32; 2] {
                 .collect::<Vec<_>>()
         })
         .unwrap();
+    // What they take is the base game's to change.
+    let [(casing_takes, casings), (wire_takes, wires)] = MAKES.map(|id| {
+        let recipe = content.recipe(id).unwrap();
+        match (&recipe.inputs[..], &recipe.outputs[..]) {
+            ([RecipeInput::Item { count, .. }], [RecipeOutput::Item(made)]) => (*count, made.min),
+            other => panic!("{other:?}"),
+        }
+    });
     ["defaria:brindle", "defaria:luma"].map(|metal| {
         let rock = [("ore", metal), ("rock", "defaria:greystone")];
         let ore = content.block_state("defaria:stone", &rock).unwrap();
         let ore = ground.iter().filter(|&&state| state == ore).count() as u32
             + count(&content, &stacks, "defaria:stone", &rock);
         let of = |id: &str| count(&content, &stacks, id, &[("metal", metal)]);
-        let casings = match metal {
+        let in_casings = match metal {
             "defaria:brindle" => count(&content, &stacks, "defaria:machine_casing", &[]),
             _ => 0,
         };
-        let whole = ore + of("defaria:metal_chunk") + of("defaria:ingot") + 5 * casings;
-        6 * whole + of("defaria:wire")
+        let whole = ore + of("defaria:metal_chunk") + of("defaria:ingot");
+        whole * casings * wires
+            + in_casings * casing_takes * wires
+            + of("defaria:wire") * wire_takes * casings
     })
 }
 
@@ -136,10 +147,7 @@ fn a_factory_makes_casings_and_wire_through_a_power_cut() {
         let entity = world.resource::<BlockEntities>().get(pos).unwrap();
         world.get::<Orders>(entity).unwrap().clone()
     };
-    for (x, makes) in [
-        (58, "defaria:machine_casing"),
-        (62, "defaria:wire[metal=defaria:luma]"),
-    ] {
+    for (x, makes) in [58, 62].into_iter().zip(MAKES) {
         let told = orders(world, IVec3::new(x, 82, 45)).make;
         assert_eq!(told, [makes], "at {x}");
     }
@@ -149,7 +157,7 @@ fn a_factory_makes_casings_and_wire_through_a_power_cut() {
     }
     run_more(&mut app, "put 30 84 38 items 60 charcoal\nwait 2");
     let before = metal(&mut app);
-    assert!(before.iter().all(|&metal| metal > 6 * 10), "{before:?}");
+    assert!(before.iter().all(|&metal| metal > 0), "{before:?}");
 
     let made = |app: &App| {
         let stacks = held(app, PRODUCTS);
@@ -163,13 +171,9 @@ fn a_factory_makes_casings_and_wire_through_a_power_cut() {
     let first = made(&app);
     assert!(first.iter().all(|&made| made > 0), "{first:?}");
     assert!(consumed(&app) > 0);
-    // The separator's rock goes one way and its chunks another.
     let rock = content.default_item("defaria:stone").unwrap();
     let rocks = |pos| held(&app, pos).iter().all(|stack| stack.item == rock);
     assert!(rocks(ROCK) && held(&app, ROCK)[0].count > 1);
-    for pos in CHUNKS {
-        assert!(held(&app, pos).iter().all(|stack| stack.item != rock));
-    }
 
     // The mast at the power station comes down: its cables with it. What
     // the machines hold runs them a little longer.
@@ -201,6 +205,45 @@ fn a_factory_makes_casings_and_wire_through_a_power_cut() {
     let after = made(&app);
     assert!(after[0] > out[0] && after[1] > out[1], "{out:?} {after:?}");
     assert_eq!(metal(&mut app), before);
+}
+
+/// The base game's separator gives only chunks below and only rock at its
+/// sides, though the other has nowhere else to go: one with a crate under
+/// it, one on its left and one on its right.
+#[test]
+fn a_separators_rock_and_chunks_go_their_own_ways() {
+    let mut app = test_game(Script::parse("mods mods\nwait 2").unwrap());
+    settle(&mut app);
+    run_more(&mut app, "fill 50 80 30 68 90 40 air");
+    let ways = [(52, 0_i32), (58, -1), (64, 1)];
+    for (x, side) in ways {
+        let to = x + side;
+        run_more(
+            &mut app,
+            &format!(
+                "fill {x} 85 35 {x} 85 35 separator[facing=south]\n\
+                 fill {to} 84 35 {to} {} 35 tube\n\
+                 fill {to} 83 35 {to} 83 35 crate\n\
+                 wait 5\n\
+                 put {x} 85 35 input 3 stone[ore=luma]",
+                84 + side.abs()
+            ),
+        );
+        let world = server(&mut app);
+        let separator = IVec3::new(x, 85, 35);
+        let entity = world.resource::<BlockEntities>().get(separator).unwrap();
+        let mut energy = world.get_mut::<EnergyBuffer>(entity).unwrap();
+        energy.stored = energy.capacity;
+    }
+    run_more(&mut app, "wait 900");
+    let content = content(&app);
+    let rock = content.default_item("defaria:stone").unwrap();
+    for (x, side) in ways {
+        let went = held(&app, IVec3::new(x + side, 83, 35));
+        assert!(!went.is_empty(), "at {x}");
+        let right = |stack: &ItemStack| (stack.item == rock) == (side != 0);
+        assert!(went.iter().all(right), "at {x}: {went:?}");
+    }
 }
 
 /// Poles and a Fabricator are made by hand in the base game's survival, by
@@ -400,7 +443,7 @@ fn a_machine_is_told_by_clicks_on_its_screen() {
     let mut players = world.query_filtered::<&mut Inventory, With<Player>>();
     let mut inventory = players.single_mut(world).unwrap();
     for input in &recipe.inputs {
-        if let defaria_core::content::RecipeInput::Item { items, count, .. } = input {
+        if let RecipeInput::Item { items, count, .. } = input {
             inventory.add(&content_now, ItemStack::new(items[0], *count));
         }
     }
@@ -548,9 +591,7 @@ fn a_machines_screen_shows_what_its_told_to_make() {
     let recipe = of.recipe(&wrench).unwrap();
     let takes: Vec<(ItemState, u32)> = (recipe.inputs.iter())
         .filter_map(|input| match input {
-            defaria_core::content::RecipeInput::Item { items, count, .. } => {
-                Some((items[0], *count))
-            }
+            RecipeInput::Item { items, count, .. } => Some((items[0], *count)),
             _ => None,
         })
         .collect();

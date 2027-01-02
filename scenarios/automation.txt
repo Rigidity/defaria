@@ -90,13 +90,11 @@ camera 58.5 82.5 48.5 0 0
 wait 5
 hold MouseRight 1
 wait 10
-cursor 840 396                   # its search
-wait 1
-hold MouseLeft 1
+click What to make: Search
 wait 2
 type casing
 wait 5
-click Machine Casing
+click What it makes: Machine Casing
 wait 10
 screenshot target/scenarios/automation/1-fabricator.png
 wait 1
@@ -106,13 +104,11 @@ camera 62.5 82.5 47.4 0 0
 wait 5
 hold MouseRight 1
 wait 10
-cursor 840 396                   # its search
-wait 1
-hold MouseLeft 1
+click What to make: Search
 wait 2
 type luma wire
 wait 5
-click 6 Luma Wire
+click What it makes: Luma Wire
 wait 10
 hold KeyE 1
 wait 5

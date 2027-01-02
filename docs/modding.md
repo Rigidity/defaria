@@ -2464,7 +2464,9 @@ Every field is optional; `machine: {}` is a machine with nothing.
   fuel can't use such a group. (It stops at 1000 kinds, however light, so
   that a world's crates can always be saved and sent.) Slots a recipe takes its
   inputs from, or that hold what a machine burns, never take an item with
-  [something in it](#taking-blocks-up-with-what-they-hold). A group or a tank can also
+  [something in it](#taking-blocks-up-with-what-they-hold), and a recipe's
+  take none that's worn, filled or otherwise changed, as crafting by hand
+  doesn't. A group or a tank can also
   have a **`label`**, what the machine's screen calls it, and a group
   **`storage: true`**, which says it only keeps items (not for slots the
   machine's recipes, fuel or charging use): tubes bring it what no machine

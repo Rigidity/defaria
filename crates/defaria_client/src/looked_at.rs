@@ -695,7 +695,7 @@ fn part(
 fn wire_lines(content: &Content, theme: &UiTheme, pos: IVec3, line: &PowerLine) -> Vec<Line> {
     let mut lines = Vec::new();
     if let Some(reach) = line.no_cables {
-        let says = format!("No cables: needs another within {reach} blocks, with nothing between");
+        let says = format!("No cables: use a wrench on this and another within {reach} blocks");
         lines.push(Line::Status(says, theme.made_first));
     }
     let mut color = theme.energy;

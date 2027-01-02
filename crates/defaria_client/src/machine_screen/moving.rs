@@ -142,6 +142,8 @@ pub enum Refused {
     Kind,
     /// It holds something, and would be used up.
     Loaded,
+    /// It's worn or charged, and what's made of it wouldn't be.
+    Used,
     /// Its containers would go deeper than this many, the machine's own
     /// level counted.
     TooDeep(u32),
@@ -155,6 +157,7 @@ impl Refused {
         match self {
             Self::Kind => None,
             Self::Loaded => Some("Won't go in with something in it".into()),
+            Self::Used => Some("Won't go in: only an unused one does".into()),
             Self::TooDeep(1) => Some("Won't go in: containers don't go in this".into()),
             Self::TooDeep(most) => Some(format!("Won't go in: containers only go {most} deep")),
             Self::TooHeavy(most) => Some(format!(
@@ -182,6 +185,12 @@ pub fn refused(
         }
         why = if stack.is_loaded() && !spec.loaded {
             Refused::Loaded
+        } else if spec.plain && !stack.is_plain() {
+            // A full bucket, or a worn tool.
+            match stack.data.fluid {
+                Some(_) => Refused::Loaded,
+                None => Refused::Used,
+            }
         } else if too_deep(content, stack, spec.nesting) {
             Refused::TooDeep(spec.nesting + 1)
         } else {
@@ -289,6 +298,30 @@ mod tests {
             let fits = slots.0[0].room_for(content, stack) > 0;
             assert_eq!(fits, refused(content, chest, None, stack).is_none());
         }
+    }
+
+    /// What's been used doesn't go where it would be used up, and says why;
+    /// it goes in a crate like anything else.
+    #[test]
+    fn used_things_arent_used_up() {
+        use defaria_core::inventory::model::ItemData;
+        let content = fixture();
+        let machine = |id| content.machine(content.default_state(id).unwrap()).unwrap();
+        let (assembler, chest) = (machine("fixture:assembler"), machine("fixture:crate"));
+        let plain = ItemStack::one(content.default_item("fixture:planks").unwrap());
+        let (mut worn, mut full) = (plain.clone(), plain.clone());
+        worn.data.wear = 1;
+        full.data = ItemData::holding("fixture:water", 1000);
+        for (stack, why) in [
+            (&plain, None),
+            (&worn, Some(Refused::Used)),
+            (&full, Some(Refused::Loaded)),
+        ] {
+            assert_eq!(refused(content, assembler, None, stack), why);
+            assert_eq!(refused(content, chest, None, stack), None);
+        }
+        let why = Refused::Used.why().unwrap();
+        assert!(why.contains("unused"), "{why}");
     }
 
     /// One limited by weight takes anything up to all of it, and says so of
